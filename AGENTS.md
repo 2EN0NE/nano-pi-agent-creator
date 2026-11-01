@@ -979,11 +979,36 @@ bash scripts/recreate-worktrees.sh context
 # ① 特性开发在 worktree 完成 → 合入 dev（squash，1 特性 1 提交）
 git checkout dev && git merge --squash wt/xxx && git commit -m "feat(xxx): 完整特性"
 
-# ② 发版：dev → main（merge --no-ff，dev 不 reset）
-git checkout main && git merge --no-ff dev -m "release: vX.Y.Z" && git tag vX.Y.Z
+# ② 发版：dev → main（merge --no-ff，dev 不 reset），tag 打在 main 的 merge 提交上并推送
+git checkout main && git merge --no-ff dev -m "release: vX.Y.Z" \
+  && git tag -a "vX.Y.Z" -m "release: vX.Y.Z" \
+  && git push --follow-tags origin main
 ```
 
 发版提交规范：`release: vX.Y.Z`，CHANGELOG 同步 `## Unreleased` → `## vX.Y.Z (日期)`。
+
+#### Tag 与 changelog 基线
+
+- **tag 只打 `main`，且只用 annotated**（`git tag -a`），名字只允许 `v<major>.<minor>.<patch>`。
+  理由：dev 是允许被 `reset --hard` / 压平重建的一侧，tag 钉在 dev 上会被改写丢成孤儿 tag；main 不会被改写。
+  规则只约束新 tag：历史遗留 tag（lightweight、无 `v` 前缀等）保留不动、不追改，因此仓库里会长期混着
+  不合规旧 tag。**这类 tag 的具体清单与计数不要写进本文档**（每次发版都会变，写进来必过期），需要时现查：
+  `git tag --format='%(refname:short)|%(objecttype)'`。
+- **tag 必须推到 `origin`**：基线与交叉校验读的都是 `origin/main` 与**远端** tag，没推送的本地 tag 会被
+  `git fetch --tags` 忽略 → 下次写 changelog 时基线回落到上一个版本、交叉校验直接红。发版片段用
+  `git push --follow-tags origin main` 一次推送分支与 annotated tag（`--follow-tags` 不带 lightweight）。
+- **取基线一律锚 `origin/main`**：`git describe --tags --abbrev=0 origin/main`，并用「基线 tag ⇔
+  `origin/main:package.json` 版本」交叉校验。dev 与 main 每次发版后必然分叉，**当前分支上的 `describe`
+  会静默落到更旧的 tag**（带不带 `--tags` 落点还不同），把已发布的一整段当新变更重写；配方与实测反例见
+  `skills/development/update-changelog/SKILL.md` 第 1 步。
+- **不要靠 tag 列表挑基线**：不许按版本号排序（`--sort=-v:refname` 会选中历史遗留的高版本号 tag）或按日期
+  取最新；也不许按 commit message 找——`release: vX.Y.Z` 在 dev（changelog 落定提交）与 main
+  （`--no-ff` merge 提交）各有一条同名。
+- **不再使用 lightweight tag**：`git describe` 不加 `--tags` 时只看 annotated，混用会导致再偏移一个版本。
+- 若将来加 tag/changelog 一致性门禁：CI 必须 `fetch-depth: 0` + `fetch-tags: true` 并锚 `origin/main`，
+  否则 CI 里既无 tag 也无 `origin/main`，门禁会假绿。**当前 tag 命名 / annotated 规则只被文档文本门禁覆盖，
+  实际 tag 对象没有任何自动化门禁**（`test/vitest/scripts/changelog-baseline.test.ts` 校验 AGENTS/README
+  的发版配方文本 + changelog 基线配方的执行层；执行层在缺 `origin/main`/tag 的环境自动跳过），属已知欠账。
 
 ## 本地同步
 

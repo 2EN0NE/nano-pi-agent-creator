@@ -9,18 +9,58 @@ description: '在更新 changelog 前阅读此技能'
 
 ### 1. 确定基线版本
 
-如果没有提供基线版本，就使用最近的 git tag。可以通过 `git describe --tags --abbrev=0` 找到它。
+基线 = **最近一次发布 tag**。本仓库的发布 tag 约定打在 `main` 上，而 changelog 通常在 `dev` 上写，
+两者在每次发版后必然分叉 —— 所以基线**必须显式锚 `origin/main`**。
+下面的 `origin/main` 是本仓库口径；若在默认分支不叫 `main` 的仓库用这份技能，把它换成该仓库的默认分支
+（对应「编写 changelog 时的基本规则」里那条），不要直接照抄。
+
+```bash
+# 基线 = 最近一次发布 tag（tag 打在 main 上，当前分支的 describe 会拿到旧 tag）
+# fetch 失败必须停下：本地 origin/main 与 tag 会一起停在旧版本，交叉校验也会跟着"自洽"通过
+# 失败原因不止网络/凭据：远端不叫 origin、本地同名 tag 与远端分叉（would clobber existing tag）、ref 被锁等。
+# 先看 git 自己的报错，不要一律当成网络问题重试。
+git fetch --tags origin || { echo "ERROR: git fetch 失败（先读上面 git 的原始报错：网络/凭据、无 origin 远端、本地与远端同名 tag 冲突等）。本地 origin/main 与 tag 可能已过期，不要在此基础上继续" >&2; exit 1; }
+BASE="$(git describe --tags --abbrev=0 origin/main)" || { echo "ERROR: origin/main 上找不到可达的发布 tag" >&2; exit 1; }
+
+# 交叉校验：基线 tag 必须等于 origin/main 上的 package.json 版本
+# （tag 打错分支、漏打、或选中历史遗留 tag 时，这里会红）
+# 注意：package.json 用 tab 缩进，版本提取必须用 [[:space:]] 容错；只吃空格会读出空值，让本校验静默失效
+MAIN_VERSION="$(git show origin/main:package.json 2>/dev/null | sed -n 's/^[[:space:]]*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -1)"
+# 取不到版本 = 校验无法执行，同样要红（不许"校验不了就跳过"）
+[ -n "$MAIN_VERSION" ] || { echo "ERROR: 读不到 origin/main:package.json 的 version，交叉校验无法执行" >&2; exit 1; }
+if [ "$BASE" != "v$MAIN_VERSION" ]; then
+	echo "基线不可信：tag=${BASE}，但 origin/main 的 package.json=v${MAIN_VERSION}" >&2
+	exit 1
+fi
+
+echo "基线=$BASE 未发布提交=$(git rev-list --count "$BASE"..HEAD)"
+```
+
+最后一行打印的「未发布提交」条数就是本次 changelog 该覆盖的规模。数字明显偏大（把已发布内容又算进来了）
+就是口径错了——停下来查，不要照着写。
+
+**本仓库实测反例（2026-10-30）**：在 `dev` 上跑 `git describe --tags` 得 `v0.2.0`，真实基线是 `v0.3.0`
+（tag 打在 main 的 `--no-ff` merge 提交上，不在 dev 的可达路径）→ 会把 v0.3.0 已发布的一整段当新变更重写。
+同一状态下若再去掉 `--tags`，还会再退一版（得 `v0.1.0`）——两种写法都错，只是偏的程度不同。
+
+**三条禁令**（下面的 tag 分布是 **2026-10 实测快照**，会随发版变化，只用于说明「为什么」，不要当断言用）：
+
+- 不许按版本号或日期排序取最新 tag：仓库残留无 `v` 前缀的数字 tag（如 `1.0.1`…`1.6.0`），且它们的日期可能
+  比真正的新基线还早（快照里 `1.6.0` 是 2026-04-17，而 `v0.3.0` 是 2026-10-20）；`git tag --sort=-v:refname`
+  会选出更早的高版本号 tag（快照里是 `v1.3.0`）。
+- 不许用 commit message 找基线：`release: vX.Y.Z` 在 dev（changelog 落定提交）与 main（`--no-ff` merge 提交）各有一条同名。
+- 校验不过时必须停下询问，**不许**回落到当前分支的 `describe`，也不许退化成某个内部提交号。
+
+若用户显式给了基线版本，不要直接采信：把 `BASE` 换成它，重跑上面的交叉校验（tag 必须可从 `origin/main`
+到达、且与 `origin/main:package.json` 版本一致），不满足就停下询问。
 
 ### 2. 查找 git 中的提交
 
-使用以下命令收集提交信息：
+复用第 1 步得到的 `$BASE`，**不要**在这里重新 `describe`（否则又会拿到当前分支的旧 tag）：
 
 ```bash
-# 获取基线版本（如果没有提供）
-git describe --tags --abbrev=0
-
-# 获取自基线版本以来的所有提交
-git log <baseline-version>..HEAD
+git log "$BASE"..HEAD --oneline   # 提交清单
+git diff --stat "$BASE"..HEAD     # 改动面（只含未发布提交）
 ```
 
 ### 3. 更新 changelog

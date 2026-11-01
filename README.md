@@ -178,8 +178,10 @@ bash scripts/recreate-worktrees.sh context
 # ① 特性开发在 worktree 完成 → 合入 dev（squash）
 git checkout dev && git merge --squash wt/xxx && git commit -m "feat(xxx): ..."
 
-# ② 发版：dev → main（merge，不打乱 main）
-git checkout main && git merge --no-ff dev -m "release: vX.Y.Z" && git tag vX.Y.Z
+# ② 发版：dev → main（merge，不打乱 main）；tag 用 annotated 并一并推送
+git checkout main && git merge --no-ff dev -m "release: vX.Y.Z" \
+  && git tag -a "vX.Y.Z" -m "release: vX.Y.Z" \
+  && git push --follow-tags origin main
 ```
 
 详细规范见 [`AGENTS.md`](AGENTS.md#分支管理规范)。
