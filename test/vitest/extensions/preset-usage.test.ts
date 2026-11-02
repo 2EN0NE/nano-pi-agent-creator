@@ -265,28 +265,26 @@ describe('preset-usage 实验（record 型）', () => {
 	});
 
 	it('DEFAULT_PRESETS 三个内置默认 preset 字段正确', () => {
-		// plan：调研规划，不修改代码
+		// plan：调研规划，不修改代码（ADR-0071/0072 后：不钉死模型、不含写类工具）
 		expect(DEFAULT_PRESETS.plan).toMatchObject({
-			provider: 'cli-proxy-api',
-			model: 'deepseek-v4-pro',
 			thinkingLevel: 'high',
-			tools: ['read', 'grep', 'find', 'ls'],
+			tools: ['read', 'grep', 'find', 'ls', 'questionnaire', 'todo'],
 		});
+		expect(DEFAULT_PRESETS.plan.provider).toBeUndefined();
+		expect(DEFAULT_PRESETS.plan.model).toBeUndefined();
 		expect(DEFAULT_PRESETS.plan.instructions).toContain('不修改任何代码');
 
-		// implement：TDD + 端到端 + UAT
-		expect(DEFAULT_PRESETS.implement).toMatchObject({
-			provider: 'cli-proxy-api',
-			model: 'deepseek-v4-pro',
-			thinkingLevel: 'medium',
-		});
+		// implement：TDD + 端到端 + UAT（不声明 tools → 该维度不约束）
+		expect(DEFAULT_PRESETS.implement).toMatchObject({ thinkingLevel: 'medium' });
 		expect(DEFAULT_PRESETS.implement.instructions).toContain('UAT');
 		expect(DEFAULT_PRESETS.implement.tools).toBeUndefined();
 		expect(DEFAULT_PRESETS.implement.skills).toBeUndefined();
+		expect(DEFAULT_PRESETS.implement.provider).toBeUndefined();
+		expect(DEFAULT_PRESETS.implement.model).toBeUndefined();
 
-		// raw：默认工具集 + 禁技能 + 不填 model/thinkingLevel
+		// raw：默认工具集 + 禁技能 + 不填 model/thinkingLevel；不含 Windows 专属 powershell
 		expect(DEFAULT_PRESETS.raw).toMatchObject({
-			tools: ['read', 'bash', 'powershell', 'edit', 'write', 'grep', 'find', 'ls'],
+			tools: ['read', 'bash', 'edit', 'write', 'grep', 'find', 'ls'],
 			skills: [],
 		});
 		expect(DEFAULT_PRESETS.raw.provider).toBeUndefined();

@@ -357,19 +357,20 @@ store.reload();
 
 建议以alt（option)+插件英文首字母或关联字母为插件相关快捷键，一个插件不应占用太多快捷键，建议一个插件有众多功能都需要分配快捷键时，采用二级组合按键的形式进行设计。
 
-### preset 策略源与子工具锁定（ADR-0049）【强制】
+### preset 策略源与子工具锁定（ADR-0049 / ADR-0071 / ADR-0072）【强制】
 
 `preset` 是 tools / skills / instructions 三个维度的**唯一策略声明者**；`/tools`、`/skills`、`/prompt` 是它的**子工具**（执行臂），三者均由 preset 插件注册（`extensions/meta/preset/`）。硬约束：
 
-- **preset 激活 = 硬约束 + 子工具锁死**。激活期间 `/tools`、`/skills`、`/prompt` 的写操作一律**拒绝并告警**（读视图仍可用）；要改配置只能通过 `/preset` 编辑/切换，或先清除预设。ADR-0035 的「默认不锁定、偏离仅提示」语义被取代（**激活即锁定**）。
+- **preset 激活 = 硬约束 + 按维度锁死**（ADR-0049 头部「部分修订（2026-11-01）」注记）。**只有 preset 声明过的维度**才锁定：声明了 `tools` → `/tools` 的写操作**拒绝并告警**；未声明 → 用户可以自由改（**不约束就不锁定**）；`skills` / `instructions` 同理。`model` / `thinking` 维度一旦声明，仍由 `model_select` / `thinking_level_select` 硬回滚。读视图始终可用；要改被锁维度只能通过 `/preset` 编辑/切换，或先清除预设。ADR-0035 的「默认不锁定、偏离仅提示」语义被取代（**激活即锁定**）。
 - **无 preset（none）= 不施加任何限制**。三轴回到「无策略」默认：**工具回到默认工具选择**（pi 的 `defaultTools` 解析 ∪ 非内置工具，ADR-0065）、技能不限制、无 preset instructions。清除预设与任何恢复路径（`/reload`、`session_tree`、分支恢复）**不得复活**上一次的约束。
 - **tools 白名单是封闭集**。preset 激活且声明了 `tools` 时，运行时新注册的工具（org / MCP 等）一律视为禁用，`/tools` 视图同样显示为**不可用**；要启用须写进该 preset 的 `tools`。
 - **preset 不得污染长期工具状态**（ADR-0065）。preset 不持有任何"基础层"快照；`/tools` 手改直接写 pi 的活动集（由 pi 记录），清除/切换 preset 一律复位到**默认工具选择**。任何扩展**不得**从 `pi.getActiveTools()` 反推禁用集（pi 1.4 的装载清单会在扩展 `session_start` 之前恢复，反推必然把上一次 preset 的限制固化）。
+- **启动优先级：`--preset` > 目录级策略链 > 会话记忆**（ADR-0072 D4）。cwd 及其祖先目录的 `.agents/preset.jsonc` 组成**策略链**（远 → 近逐层合并，扫到 `/`），存在时**压过会话记忆**（`pi -c` 续会话仍按链），`--preset` 一次性覆盖。链文件与 preset 同义：`tools: []` = 空集（ADR-0071），未注册项忽略但必须可见（横幅 + `log.warn`）。
 - **会话恢复只认 preset 状态**。`preset-state` entry 的 `name: null` = 已清除 → 复位到默认工具选择；有 name = 仍激活 → 重放白名单；**无记录 = 不干预** pi（保护 `--no-builtin-tools` / `--tools -name` 等启动修饰）。
 - **限制权只有两个来源：preset 与三个子工具**。其它扩展 / 实验**不得**用 `pi.setActiveTools()` 或写 `disabledTools` 去缩减活动工具集，只能观测/记录；`registerTool` 的动态注册不算限制（属 pi 的基础启用行为，在封闭集 preset 下由 overlay 遮罩）。`tool-range` 实验按 B2：默认只记录，用户显式报名后才按其臂收紧活动集（不落长期状态），preset 激活时退避（ADR-0050 / ADR-0065）。**唯一已登记的例外：org 的自门控**——`/org off` 用 `setActiveTools()` 移出**自己注册的** org 工具（pi 无 `unregisterTool`，这是撤回自有工具的唯一手段；与"限制他人工具"不同型），见 ADR-0065「已知限制」与 ADR-0070 `D11`；该例外与封闭集 preset 叠加时是否真冲突**尚未实测**，降级前必须先补实测。
 - **必须有语义级 e2e 保护**（仅"无报错 / 退出码"不算）：① 激活带 `tools` 的 preset 后 `/tools` 视图 == preset 白名单；② 清除 preset 后工具/技能恢复无限制（`bash` 可调用）；③ `/reload` 后不复活已清除的 preset；④ 动态注册工具在激活的封闭集 preset 下不可用；⑤ **resume 复位**：已清除 → 工具回到默认工具选择；仍激活 → 保持白名单（探针 `test/e2e/helpers/tools-probe.ts`）。
 
-> 术语见 `CONTEXT.md`「preset 预设」节；决策与实现契约见 `docs/adr/0049-preset-hard-policy-source-and-subtool-lock.md`、`docs/adr/0050-active-toolset-ownership-and-restriction-authority.md`；**工具权威与复位语义以 `docs/adr/0065-tool-authority-and-default-tool-selection.md` 为准**（它修正了 0049 的"两层"假设与 0050 的"两个来源"）。
+> 术语见 `CONTEXT.md`「preset 预设」节；决策与实现契约见 `docs/adr/0049-preset-hard-policy-source-and-subtool-lock.md`、`docs/adr/0071-preset-tools-empty-array-means-empty-set.md`、`docs/adr/0072-cwd-preset-policy-chain.md`、`docs/adr/0050-active-toolset-ownership-and-restriction-authority.md`；**工具权威与复位语义以 `docs/adr/0065-tool-authority-and-default-tool-selection.md` 为准**（它修正了 0049 的"两层"假设与 0050 的"两个来源"）。
 
 ### 测试辅助扩展（跨扩展交互测试）
 

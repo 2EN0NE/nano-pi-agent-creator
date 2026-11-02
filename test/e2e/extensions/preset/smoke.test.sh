@@ -97,24 +97,7 @@ test_it "resume：已清除的 preset 不复活工具限制，仍激活则保持
     "$test_home/.pi/extensions-data/preset" "$test_home/src"
 
   # 依赖：preset + 日志/配置/状态/选择器 + mock-llm + 工具探针
-  cp -r "$ROOT_DIR/extensions/meta/preset" "$test_home/.pi/extensions/preset"
-  cp -r "$ROOT_DIR/extensions/meta/pi-logger" "$test_home/.pi/extensions/pi-logger"
-  cp -r "$ROOT_DIR/extensions/meta/pi-config" "$test_home/.pi/extensions/pi-config"
-  cp -r "$ROOT_DIR/extensions/meta/pi-state" "$test_home/.pi/extensions/pi-state"
-  cp -r "$ROOT_DIR/extensions/meta/selector" "$test_home/.pi/extensions/selector"
-  mkdir -p "$test_home/.pi/extensions/mock-llm" "$test_home/.pi/extensions/tools-probe"
-  cp "$ROOT_DIR/test/e2e/helpers/mock-llm.ts" "$test_home/.pi/extensions/mock-llm/index.ts"
-  cp "$ROOT_DIR/test/e2e/helpers/tools-probe.ts" \
-    "$test_home/.pi/extensions/tools-probe/index.ts"
-
-  mkdir -p "$test_home/node_modules/@zenone"
-  ln -sf "$ROOT_DIR/extensions/meta/pi-logger" "$test_home/node_modules/@zenone/pi-logger"
-  ln -sf "$ROOT_DIR/extensions/meta/pi-config" "$test_home/node_modules/@zenone/pi-config"
-  ln -sf "$ROOT_DIR/extensions/meta/pi-state" "$test_home/node_modules/@zenone/pi-state"
-  ln -sf "$ROOT_DIR/extensions/meta/selector" "$test_home/node_modules/@zenone/pi-selector"
-  cp -r "$ROOT_DIR/src/tui" "$test_home/src/tui"
-  cp "$ROOT_DIR/extensions/meta/pi-logger/pi-logger.json" "$test_home/.pi/pi-logger.json" 2>/dev/null
-  git -C "$test_home" init --initial-branch main >/dev/null 2>&1 || true
+  preset_install_deps "$test_home" probe
 
   printf '{ "plan": { "tools": ["read"] } }' \
     > "$test_home/.pi/extensions-data/preset/config.json"
@@ -189,22 +172,7 @@ EOF
   done
 
   # 依赖：preset + 日志/配置/状态/选择器 + mock-llm
-  cp -r "$ROOT_DIR/extensions/meta/preset" "$test_home/.pi/extensions/preset"
-  cp -r "$ROOT_DIR/extensions/meta/pi-logger" "$test_home/.pi/extensions/pi-logger"
-  cp -r "$ROOT_DIR/extensions/meta/pi-config" "$test_home/.pi/extensions/pi-config"
-  cp -r "$ROOT_DIR/extensions/meta/pi-state" "$test_home/.pi/extensions/pi-state"
-  cp -r "$ROOT_DIR/extensions/meta/selector" "$test_home/.pi/extensions/selector"
-  mkdir -p "$test_home/.pi/extensions/mock-llm"
-  cp "$ROOT_DIR/test/e2e/helpers/mock-llm.ts" "$test_home/.pi/extensions/mock-llm/index.ts"
-
-  mkdir -p "$test_home/node_modules/@zenone"
-  ln -sf "$ROOT_DIR/extensions/meta/pi-logger" "$test_home/node_modules/@zenone/pi-logger"
-  ln -sf "$ROOT_DIR/extensions/meta/pi-config" "$test_home/node_modules/@zenone/pi-config"
-  ln -sf "$ROOT_DIR/extensions/meta/pi-state" "$test_home/node_modules/@zenone/pi-state"
-  ln -sf "$ROOT_DIR/extensions/meta/selector" "$test_home/node_modules/@zenone/pi-selector"
-  cp -r "$ROOT_DIR/src/tui" "$test_home/src/tui"
-  cp "$ROOT_DIR/extensions/meta/pi-logger/pi-logger.json" "$test_home/.pi/pi-logger.json" 2>/dev/null
-  git -C "$test_home" init --initial-branch main >/dev/null 2>&1 || true
+  preset_install_deps "$test_home"
 
   printf '{ "plan": { "skills": ["alpha"] } }' \
     > "$test_home/.pi/extensions-data/preset/config.json"
@@ -273,22 +241,8 @@ export default function (pi: any) {
 TS
 
   # preset 走项目目录自动发现（晚于 `-e` 的 forcer，见用例头注）
-  cp -r "$ROOT_DIR/extensions/meta/preset" "$test_home/.pi/extensions/preset"
-  cp -r "$ROOT_DIR/extensions/meta/pi-logger" "$test_home/.pi/extensions/pi-logger"
-  cp -r "$ROOT_DIR/extensions/meta/pi-config" "$test_home/.pi/extensions/pi-config"
-  cp -r "$ROOT_DIR/extensions/meta/pi-state" "$test_home/.pi/extensions/pi-state"
-  cp -r "$ROOT_DIR/extensions/meta/selector" "$test_home/.pi/extensions/selector"
-  mkdir -p "$test_home/.pi/extensions/mock-llm"
-  cp "$ROOT_DIR/test/e2e/helpers/mock-llm.ts" "$test_home/.pi/extensions/mock-llm/index.ts"
-
-  mkdir -p "$test_home/node_modules/@zenone"
-  ln -sf "$ROOT_DIR/extensions/meta/pi-logger" "$test_home/node_modules/@zenone/pi-logger"
-  ln -sf "$ROOT_DIR/extensions/meta/pi-config" "$test_home/node_modules/@zenone/pi-config"
-  ln -sf "$ROOT_DIR/extensions/meta/pi-state" "$test_home/node_modules/@zenone/pi-state"
-  ln -sf "$ROOT_DIR/extensions/meta/selector" "$test_home/node_modules/@zenone/pi-selector"
-  cp -r "$ROOT_DIR/src/tui" "$test_home/src/tui"
-  cp "$ROOT_DIR/extensions/meta/pi-logger/pi-logger.json" "$test_home/.pi/pi-logger.json" 2>/dev/null
-  git -C "$test_home" init --initial-branch main >/dev/null 2>&1 || true
+  # preset 走项目目录自动发现（晚于 `-e` 的 forcer，见用例头注）
+  preset_install_deps "$test_home"
 
   printf '{ "plan": { "skills": ["alpha"] } }' \
     > "$test_home/.pi/extensions-data/preset/config.json"
@@ -318,6 +272,333 @@ TS
   fi
   echo "PASS: skills 走 force 兜底分支（path=force）"
   echo "PASS: force 之后 system prompt 仍只有白名单技能（${surfaced}）"
+
+  rm -rf "$test_home"
+  exit 0
+TEST
+
+# ══════════════════════════════════════════════════════════════════════════════
+# 目录级策略链（ADR-0072）— 语义级断言：工具**真的**不可/可用（tools-probe），
+# 不是只看日志。仅 mock LLM，其余走真实 pi。
+# ══════════════════════════════════════════════════════════════════════════════
+
+# 安装 preset e2e 的公共依赖：preset + 日志/配置/状态/选择器 + mock-llm + `@zenone/*` 软链
+# + `src/tui` + 日志配置 + git init。沙箱目录（含各用例自有目录）需先 mkdir。
+#
+# 第 2 参数传 "probe" = 额外装 tools-probe（语义级工具断言用）。
+# 为什么共用：这些依赖一旦漂移，症状是「扩展加载失败」而不是断言失败，极难定位——
+# 历史上有四处相同装配，改一份忘三份就会得到互不一致的失败信息。
+preset_install_deps() {
+  local test_home="$1"
+  local with_probe="${2:-}"
+
+  cp -r "$ROOT_DIR/extensions/meta/preset" "$test_home/.pi/extensions/preset"
+  cp -r "$ROOT_DIR/extensions/meta/pi-logger" "$test_home/.pi/extensions/pi-logger"
+  cp -r "$ROOT_DIR/extensions/meta/pi-config" "$test_home/.pi/extensions/pi-config"
+  cp -r "$ROOT_DIR/extensions/meta/pi-state" "$test_home/.pi/extensions/pi-state"
+  cp -r "$ROOT_DIR/extensions/meta/selector" "$test_home/.pi/extensions/selector"
+  mkdir -p "$test_home/.pi/extensions/mock-llm"
+  cp "$ROOT_DIR/test/e2e/helpers/mock-llm.ts" "$test_home/.pi/extensions/mock-llm/index.ts"
+  if [[ "$with_probe" == "probe" ]]; then
+    mkdir -p "$test_home/.pi/extensions/tools-probe"
+    cp "$ROOT_DIR/test/e2e/helpers/tools-probe.ts" \
+      "$test_home/.pi/extensions/tools-probe/index.ts"
+  fi
+
+  mkdir -p "$test_home/node_modules/@zenone"
+  ln -sf "$ROOT_DIR/extensions/meta/pi-logger" "$test_home/node_modules/@zenone/pi-logger"
+  ln -sf "$ROOT_DIR/extensions/meta/pi-config" "$test_home/node_modules/@zenone/pi-config"
+  ln -sf "$ROOT_DIR/extensions/meta/pi-state" "$test_home/node_modules/@zenone/pi-state"
+  ln -sf "$ROOT_DIR/extensions/meta/selector" "$test_home/node_modules/@zenone/pi-selector"
+  cp -r "$ROOT_DIR/src/tui" "$test_home/src/tui"
+  # 装配失败必须可见：源文件缺失时若静默跳过，症状是 `chain_log_has` 断言莫名失败（见本函数头注释）
+  if ! cp "$ROOT_DIR/extensions/meta/pi-logger/pi-logger.json" \
+    "$test_home/.pi/pi-logger.json"; then
+    echo "FATAL: 缺少 pi-logger.json（$ROOT_DIR/extensions/meta/pi-logger/）" >&2
+    return 1
+  fi
+  git -C "$test_home" init --initial-branch main >/dev/null 2>&1 || true
+}
+
+# 复用 resume 用例的装配（preset + 依赖 + mock-llm + tools-probe + git init）。
+# 输出：「<sandbox>」一行，供调用方捕获。
+preset_chain_sandbox() {
+  local slug="$1"
+  local test_home="$ROOT_DIR/.pi/tmp/$slug"
+  rm -rf "$test_home"
+  mkdir -p "$test_home/home/.pi/agent/extensions" "$test_home/.pi/extensions" \
+    "$test_home/.pi/extensions-data/preset" "$test_home/src"
+
+  preset_install_deps "$test_home" probe
+
+  echo "$test_home"
+}
+
+# 建一个可用作 pi cwd 的子目录。
+#
+# 为什么要把 `.pi` / `src` / `node_modules` 都软链进去：pi 从 **cwd** 发现项目扩展，
+# 而扩展源码用相对路径 import `../../../src/tui/helpers.js`、`@zenone/*` —— jiti 按
+# **请求路径**（软链位置）解析，所以这三样必须在同一相对深度上齐备，否则扩展加载失败。
+chain_subdir() {
+  local test_home="$1"
+  local rel="$2"
+  mkdir -p "$test_home/$rel"
+  local entry
+  for entry in .pi src node_modules; do
+    if [[ -e "$test_home/$entry" && ! -e "$test_home/$rel/$entry" ]]; then
+      ln -s "$test_home/$entry" "$test_home/$rel/$entry"
+    fi
+  done
+  echo "$test_home/$rel"
+}
+
+# 在沙箱里任一 preset 日志里找 pattern（日志目录随 cwd 变化，故全沙箱搜）。
+chain_log_has() {
+  local sandbox="$1"
+  local pattern="$2"
+  grep -rq --include='preset_*.log' "$pattern" "$sandbox" 2>/dev/null
+}
+
+# 策略链会扫到 `/`：本仓或开发机 home 里若真有 `.agents/preset.jsonc`（正是该特性的推荐
+# 用法），沙箱的工具集会被祖先层影响，绝对断言与「无策略文件」对照组都不再可控。
+# 命中即**可见地**跳过，避免环境差异变成假红。
+chain_require_clean_ancestors() {
+  local dir="$1"
+  local found=()
+  while :; do
+    dir="$(dirname "$dir")"
+    if [[ -f "$dir/.agents/preset.jsonc" ]]; then
+      found+=("$dir/.agents/preset.jsonc")
+    fi
+    [[ "$dir" == "/" ]] && break
+  done
+  if [[ ${#found[@]} -gt 0 ]]; then
+    echo "SKIP: 祖先目录存在策略文件，沙箱工具集会受其影响: ${found[*]}"
+    exit 0
+  fi
+}
+
+# ── 用例：多层继承 + 逐层合并（D5）──
+# 期望：read,bash,edit,write 起步 → -write → -bash → +grep → +find
+test_it "chain：多层继承按「远→近」逐层合并，落到真实工具集（ADR-0072 D5）" <<'TEST'
+  local test_home
+  test_home="$(preset_chain_sandbox "e2e-preset-chain-$$")"
+  chain_require_clean_ancestors "$test_home"
+  local rundir
+  rundir="$(chain_subdir "$test_home" "pkg/sub")"
+  mkdir -p "$test_home/.agents" "$test_home/pkg/.agents" "$test_home/pkg/sub/.agents"
+
+  cat > "$test_home/.agents/preset.jsonc" <<'JSONC'
+// 仓库级：不许写文件（JSONC 注释 + 尾随逗号都要能吃下）
+{
+  "name": "repo",
+  "tools": ["-write"],
+  "instructions": "只读模式：不修改任何文件",
+}
+JSONC
+  printf '{ "tools": ["-bash", "+grep"] }\n' > "$test_home/pkg/.agents/preset.jsonc"
+  printf '{ "tools": ["+find"] }\n' > "$test_home/pkg/sub/.agents/preset.jsonc"
+
+  cd "$rundir"
+  set +e
+  HOME="$test_home/home" pi -a --no-session -p "hi" >"$test_home/run.log" 2>&1
+  local rc=$?
+  set -e
+  cd "$ROOT_DIR"
+  [[ $rc -eq 0 ]] || { echo "FAIL: pi 启动失败 rc=$rc"; tail -40 "$test_home/run.log"; exit 1; }
+
+  local probe
+  probe=$(grep -o '\[tools-probe\] active=.*' "$test_home/run.log" | tail -1)
+  [[ -n "$probe" ]] || { echo "FAIL: 未见 tools-probe 输出"; tail -40 "$test_home/run.log"; exit 1; }
+
+  local t
+  for t in read edit grep find; do
+    [[ "$probe" == *"\"$t\""* ]] || { echo "FAIL: 期望工具 $t 不在活动集：$probe"; exit 1; }
+  done
+  for t in bash write; do
+    [[ "$probe" != *"\"$t\""* ]] || { echo "FAIL: 被上层删掉的工具 $t 仍可用：$probe"; exit 1; }
+  done
+  echo "PASS: 三层继承净效果 = $probe"
+
+  chain_log_has "$test_home" 'preset-chain' || {
+    echo "FAIL: 日志缺 preset-chain 报告"; exit 1; }
+  chain_log_has "$test_home" '净效果' || { echo "FAIL: 日志缺净效果行"; exit 1; }
+  echo "PASS: 启动日志含分层报告与净效果"
+
+  rm -rf "$test_home"
+  exit 0
+TEST
+
+# ── 用例：D2a 优先级（链 > 会话记忆；--preset > 链）──
+test_it "chain：D2a 优先级——续会话仍按链，--preset 一次性覆盖（ADR-0072 D4）" <<'TEST'
+  local test_home
+  test_home="$(preset_chain_sandbox "e2e-preset-chain-prio-$$")"
+  chain_require_clean_ancestors "$test_home"
+  mkdir -p "$test_home/.agents"
+  printf '{ "tools": ["read"] }\n' > "$test_home/.agents/preset.jsonc"
+
+  cd "$test_home"
+  set +e
+  HOME="$test_home/home" pi -a -p "hi" --session-id chain-prio >"$test_home/run1.log" 2>&1
+  set -e
+  cd "$ROOT_DIR"
+  grep -q '\[tools-probe\] active=\["read"\]' "$test_home/run1.log" || {
+    echo "FAIL: 首跑未按链限制为 [read]"; grep -o '\[tools-probe\].*' "$test_home/run1.log" | tail -2; exit 1; }
+  echo "PASS: 首跑按链限制为 [read]"
+
+  cd "$test_home"
+  set +e
+  HOME="$test_home/home" pi -a -c -p "again" >"$test_home/run2.log" 2>&1
+  set -e
+  cd "$ROOT_DIR"
+  local probe2
+  probe2=$(grep -o '\[tools-probe\] active=.*' "$test_home/run2.log" | tail -1)
+  [[ "$probe2" == *'["read"]'* ]] || {
+    echo "FAIL: 续会话未按链（期望仅 read）：$probe2"; exit 1; }
+  echo "PASS: 续会话仍按链限制"
+
+  cd "$test_home"
+  set +e
+  HOME="$test_home/home" pi -a --no-session -p "hi" --preset raw >"$test_home/run3.log" 2>&1
+  set -e
+  cd "$ROOT_DIR"
+  local probe3
+  probe3=$(grep -o '\[tools-probe\] active=.*' "$test_home/run3.log" | tail -1)
+  [[ "$probe3" == *'"bash"'* && "$probe3" == *'"write"'* ]] || {
+    echo "FAIL: --preset raw 未覆盖链：$probe3"; exit 1; }
+  chain_log_has "$test_home" '被 --preset 覆盖' || {
+    echo "FAIL: 日志未记录「被 --preset 覆盖」"; exit 1; }
+  echo "PASS: --preset 一次性覆盖链并留痕"
+
+  rm -rf "$test_home"
+  exit 0
+TEST
+
+# ── 用例：未知项 / 未知字段不阻塞启动，但必须可见（D6）──
+test_it "chain：未注册工具与未知字段不阻塞启动且可见（D6）" <<'TEST'
+  local test_home
+  test_home="$(preset_chain_sandbox "e2e-preset-chain-unknown-$$")"
+  chain_require_clean_ancestors "$test_home"
+  mkdir -p "$test_home/.agents" "$test_home/home/.pi/agent/skills/alpha"
+  # 装一个真技能：技能清单非空，「不存在的技能」才判定得了（全空时按「清单还没到位」挂起）
+  cat > "$test_home/home/.pi/agent/skills/alpha/SKILL.md" <<EOF
+---
+name: alpha
+description: skill alpha for chain unknown-skill e2e
+---
+EOF
+
+  cat > "$test_home/.agents/preset.jsonc" <<'JSONC'
+{
+  "tool": ["read"],
+  "tools": ["read", "org_whoami"],
+  "skills": ["nope-not-a-skill"]
+}
+JSONC
+
+  cd "$test_home"
+  set +e
+  HOME="$test_home/home" pi -a --no-session -p "hi" >"$test_home/run.log" 2>&1
+  local rc=$?
+  set -e
+  cd "$ROOT_DIR"
+  [[ $rc -eq 0 ]] || { echo "FAIL: 未知项导致启动失败 rc=$rc"; tail -40 "$test_home/run.log"; exit 1; }
+
+  local probe
+  probe=$(grep -o '\[tools-probe\] active=.*' "$test_home/run.log" | tail -1)
+  [[ "$probe" == *'"read"'* ]] || { echo "FAIL: 有效工具未生效：$probe"; exit 1; }
+  echo "PASS: 未知工具被忽略，其余字段照常生效"
+
+  chain_log_has "$test_home" '未注册工具' || { echo "FAIL: 未报告未注册工具"; exit 1; }
+  chain_log_has "$test_home" '未知字段' || { echo "FAIL: 未报告未知字段（tool vs tools）"; exit 1; }
+  echo "PASS: 未知项与未知字段都写进了启动报告"
+
+  # 技能轴：启动时清单未收集 → 不误报；清单就绪后必须补报（ADR-0072 D6「忽略 + 可见」）
+  chain_log_has "$test_home" '不存在的技能' || {
+    echo "FAIL: 技能清单就绪后未补报不存在的技能"; exit 1; }
+  echo "PASS: 冷启动判定不了的技能名在清单就绪后可见上报"
+
+  rm -rf "$test_home"
+  exit 0
+TEST
+
+# ── 用例：解析失败不阻塞，其他层照常（错误必须点名文件）──
+test_it "chain：策略文件语法错误不阻塞启动，其余层照常生效（D6）" <<'TEST'
+  local test_home
+  test_home="$(preset_chain_sandbox "e2e-preset-chain-parse-$$")"
+  chain_require_clean_ancestors "$test_home"
+  local rundir
+  rundir="$(chain_subdir "$test_home" "proj")"
+  mkdir -p "$test_home/.agents" "$test_home/proj/.agents"
+  printf '{ oops\n' > "$test_home/.agents/preset.jsonc"
+  printf '{ "tools": ["read"] }\n' > "$test_home/proj/.agents/preset.jsonc"
+
+  cd "$rundir"
+  set +e
+  HOME="$test_home/home" pi -a --no-session -p "hi" >"$test_home/run.log" 2>&1
+  local rc=$?
+  set -e
+  cd "$ROOT_DIR"
+  [[ $rc -eq 0 ]] || { echo "FAIL: 解析失败导致启动失败 rc=$rc"; tail -40 "$test_home/run.log"; exit 1; }
+
+  local probe
+  probe=$(grep -o '\[tools-probe\] active=.*' "$test_home/run.log" | tail -1)
+  [[ "$probe" == *'"read"'* ]] || { echo "FAIL: 有效层未生效：$probe"; exit 1; }
+  chain_log_has "$test_home" '解析失败' || { echo "FAIL: 未报告解析失败"; exit 1; }
+  echo "PASS: 坏文件被跳过且点名，好文件照常生效"
+
+  rm -rf "$test_home"
+  exit 0
+TEST
+
+# ── 用例：tools: [] = 空集（ADR-0071）──
+test_it "chain：tools 空数组是空集，不是「不限制」（ADR-0071）" <<'TEST'
+  local test_home
+  test_home="$(preset_chain_sandbox "e2e-preset-chain-empty-$$")"
+  chain_require_clean_ancestors "$test_home"
+  mkdir -p "$test_home/.agents"
+  printf '{ "tools": [] }\n' > "$test_home/.agents/preset.jsonc"
+
+  cd "$test_home"
+  set +e
+  HOME="$test_home/home" pi -a --no-session -p "hi" >"$test_home/run.log" 2>&1
+  local rc=$?
+  set -e
+  cd "$ROOT_DIR"
+  [[ $rc -eq 0 ]] || { echo "FAIL: rc=$rc"; tail -40 "$test_home/run.log"; exit 1; }
+
+  local probe
+  probe=$(grep -o '\[tools-probe\] active=.*' "$test_home/run.log" | tail -1)
+  [[ "$probe" == *'active=[]'* ]] || { echo "FAIL: tools: [] 未变成空集：$probe"; exit 1; }
+  echo "PASS: 空数组 = 无任何工具可用"
+
+  rm -rf "$test_home"
+  exit 0
+TEST
+
+# ── 用例：无策略文件 → 与传统行为一致（对照组）──
+test_it "chain：无策略文件时行为不变（对照组）" <<'TEST'
+  local test_home
+  test_home="$(preset_chain_sandbox "e2e-preset-chain-none-$$")"
+  chain_require_clean_ancestors "$test_home"
+
+  cd "$test_home"
+  set +e
+  HOME="$test_home/home" pi -a --no-session -p "hi" >"$test_home/run.log" 2>&1
+  local rc=$?
+  set -e
+  cd "$ROOT_DIR"
+  [[ $rc -eq 0 ]] || { echo "FAIL: rc=$rc"; tail -40 "$test_home/run.log"; exit 1; }
+
+  local probe
+  probe=$(grep -o '\[tools-probe\] active=.*' "$test_home/run.log" | tail -1)
+  [[ "$probe" == *'"bash"'* && "$probe" == *'"write"'* ]] || {
+    echo "FAIL: 无策略文件时不应受限：$probe"; exit 1; }
+  if chain_log_has "$test_home" 'preset-chain'; then
+    echo "FAIL: 无策略文件时不应打印策略链报告"
+    exit 1
+  fi
+  echo "PASS: 无策略文件 → 默认工具选择，且无策略链报告"
 
   rm -rf "$test_home"
   exit 0

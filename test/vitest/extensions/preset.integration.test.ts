@@ -330,7 +330,7 @@ describe('preset 真实 closure — applyPreset 失败路径', () => {
 		cleanupDirs();
 	});
 
-	it('tools: [] 空数组 → 恢复全部工具（不限制）', async () => {
+	it('tools: [] 空数组 → 空集（一个工具都不允许，ADR-0071）', async () => {
 		setupDirs({ plan: { tools: [] } });
 		const { pi, rec, commands, handlers } = makeFakePi({
 			allTools: ['read', 'bash', 'edit', 'write', 'web_search'],
@@ -342,7 +342,9 @@ describe('preset 真实 closure — applyPreset 失败路径', () => {
 
 		await commands['preset']('plan', ctx);
 
-		expect(rec.setActiveToolsCalls).toContainEqual([
+		// `[]` 是真实断言：overlay 空集 → 活动集为空，而不是「不限制」
+		expect(rec.setActiveToolsCalls).toContainEqual([]);
+		expect(rec.setActiveToolsCalls).not.toContainEqual([
 			'read',
 			'bash',
 			'edit',
@@ -487,6 +489,41 @@ describe('preset 子工具锁死（ADR-0049 决策 4）', () => {
 		// model 维度未在 plan 配置，但 preset 激活期间子工具写操作一律拒绝
 		const r = guard.canModify('model', { provider: 'mock', id: 'm2' });
 		expect(r.allowed).toBe(false);
+		cleanupDirs();
+	});
+
+	it('preset 未声明 tools → /tools 可改（不约束就不锁定，ADR-0049 修订注记 / ticket 06）', async () => {
+		// implement 的经典形状：只给 instructions，不声明 tools
+		setupDirs({ impl: { instructions: '按 ticket 实现' } });
+		const { pi, commands, handlers } = makeFakePi({ activeTools: ['read', 'bash'] });
+		presetExtension(pi as never);
+		const { ctx } = makeCtx({ model: { provider: 'mock', id: 'm1' } });
+		await fireEvent(handlers, 'session_start', null, ctx);
+		await commands['preset']('impl', ctx);
+
+		const guard = (globalThis as Record<string, unknown>).__presetGuard as {
+			canModify: (d: string, nextValue?: unknown) => { allowed: boolean; reason?: string };
+		};
+		expect(guard.canModify('tools', ['read', 'bash', 'grep']).allowed).toBe(true);
+		// 但声明了的维度仍然锁定
+		expect(guard.canModify('instructions').allowed).toBe(false);
+		cleanupDirs();
+	});
+
+	it('preset 声明 skills 但未声明 instructions → 各自独立判定', async () => {
+		setupDirs({ s: { skills: ['alpha'] } });
+		const { pi, commands, handlers } = makeFakePi({ activeTools: ['read'] });
+		presetExtension(pi as never);
+		const { ctx } = makeCtx({ model: { provider: 'mock', id: 'm1' } });
+		await fireEvent(handlers, 'session_start', null, ctx);
+		await commands['preset']('s', ctx);
+
+		const guard = (globalThis as Record<string, unknown>).__presetGuard as {
+			canModify: (d: string, nextValue?: unknown) => { allowed: boolean; reason?: string };
+		};
+		expect(guard.canModify('skills', ['beta']).allowed).toBe(false);
+		expect(guard.canModify('instructions').allowed).toBe(true);
+		expect(guard.canModify('tools', ['read', 'bash']).allowed).toBe(true);
 		cleanupDirs();
 	});
 
@@ -1133,6 +1170,73 @@ describe('preset editField 真实 closure 六字段', () => {
 		await tick();
 
 		expect(comp.render(80).join('\n')).toContain('read');
+		cleanupDirs();
+	});
+
+	it('tools 字段：全不选落成空集（全禁），不退化成「不限制」', async () => {
+		// ADR-0071 的语义反转后，面板必须能表达「空集」：全不选 = []，缺失才是不限制。
+		setupDirs({ plan: { thinkingLevel: 'high' } });
+		const { pi, commands, handlers } = makeFakePi({ allTools: ['read', 'bash'] });
+		presetExtension(pi as never);
+		const harness = makeCustomHarness([]);
+		const { ctx } = makeCtx({
+			custom: harness.custom as never,
+			input: async () => 'debug',
+		});
+		await fireEvent(handlers, 'session_start', null, ctx);
+
+		void commands['preset']('', ctx);
+		const comp = harness.getComponent()!;
+		await enterFieldEdit(comp, 3); // Tools 字段
+		comp.handleInput('\r');
+		await tick();
+
+		expect(comp.render(80).join('\n')).toContain('(空集: 无工具可用)');
+		cleanupDirs();
+	});
+
+	it('tools 字段：已有空集时打开编辑器直接退出仍保持空集（不放开）', async () => {
+		setupDirs({ plan: { tools: [] } });
+		const { pi, commands, handlers } = makeFakePi({ allTools: ['read', 'bash'] });
+		presetExtension(pi as never);
+		// Esc 直接完成 = 选择集仍是初值（空集）
+		const harness = makeCustomHarness([]);
+		const { ctx } = makeCtx({
+			custom: harness.custom as never,
+			input: async () => 'debug',
+		});
+		await fireEvent(handlers, 'session_start', null, ctx);
+
+		void commands['preset']('', ctx);
+		const comp = harness.getComponent()!;
+		await enterFieldEdit(comp, 3); // Tools 字段
+		comp.handleInput('\r');
+		await tick();
+
+		expect(comp.render(80).join('\n')).toContain('(空集: 无工具可用)');
+		cleanupDirs();
+	});
+
+	it('tools 字段：不限制时打开编辑器直接退出仍是不限制（不变全禁/白名单）', async () => {
+		setupDirs({ plan: { thinkingLevel: 'high' } });
+		const { pi, commands, handlers } = makeFakePi({ allTools: ['read', 'bash'] });
+		presetExtension(pi as never);
+		// 不限制时初值 = 全部工具；原样返回 = 未改动
+		const harness = makeCustomHarness(['read', 'bash']);
+		const { ctx } = makeCtx({
+			custom: harness.custom as never,
+			input: async () => 'debug',
+		});
+		await fireEvent(handlers, 'session_start', null, ctx);
+
+		void commands['preset']('', ctx);
+		const comp = harness.getComponent()!;
+		await enterFieldEdit(comp, 3); // Tools 字段
+		comp.handleInput('\r');
+		await tick();
+
+		// 「不限制」这个词也会出现在 skills 行，故断言 tools 行没有落成白名单
+		expect(comp.render(80).join('\n')).not.toContain('read, bash');
 		cleanupDirs();
 	});
 

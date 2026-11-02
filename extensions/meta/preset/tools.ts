@@ -23,6 +23,7 @@ import { getSettingsListTheme, DynamicBorder } from '@earendil-works/pi-coding-a
 import { Container, type SettingItem, SettingsList } from '@earendil-works/pi-tui';
 import { topBorder } from '../../../src/tui/helpers.js';
 import { createLogger } from '@zenone/pi-logger';
+import { applyToolEntries } from './chain.js';
 import { loadLayeredConfig } from '@zenone/pi-config';
 
 const log = createLogger('tools');
@@ -50,23 +51,14 @@ export function resolveCoreToolNames(allNames: string[]): string[] {
 // 护栏（升级基座后 pi 改了默认集 → 该测试立刻红）。
 export const DEFAULT_TOOL_NAMES = ['read', 'bash', 'edit', 'write'];
 
-/** `+name` / `-name` 修饰项判定（与 pi 的 defaultTools 语义一致）。 */
-function isToolModifier(entry: string): boolean {
-	return entry.startsWith('+') || entry.startsWith('-');
-}
-
-/** 按 pi 语义解析声明的 defaultTools：纯名字替换默认集，`+name`/`-name` 依次增删。 */
+/**
+ * 按 pi 语义解析声明的 defaultTools：纯名字替换默认集，`+name`/`-name` 依次增删。
+ *
+ * 实现委托给 `chain.ts` 的 {@link applyToolEntries}——策略链的逐层合并用的是**同一套**
+ * `+/-` 语义（ADR-0072 D5）。两处各写一份的话，pi 调整语义时必然只改一处。
+ */
 export function resolveDeclaredDefaultTools(entries: string[]): string[] {
-	const plain = entries.filter((e) => !isToolModifier(e));
-	const base = plain.length > 0 || entries.length === 0 ? [...plain] : [...DEFAULT_TOOL_NAMES];
-	for (const entry of entries) {
-		if (!isToolModifier(entry)) continue;
-		const name = entry.slice(1);
-		const index = base.indexOf(name);
-		if (entry.startsWith('+') && index === -1 && name) base.push(name);
-		else if (entry.startsWith('-') && index !== -1) base.splice(index, 1);
-	}
-	return base;
+	return applyToolEntries(DEFAULT_TOOL_NAMES, entries);
 }
 
 interface ToolRangeConfig {
@@ -577,6 +569,15 @@ export default function toolsExtension(pi: ExtensionAPI) {
 		/** 当前有效活动集（供测试/调试观测）。 */
 		getEffective(): string[] {
 			return effectiveTools();
+		},
+		/**
+		 * 默认工具选择（pi `defaultTools` 解析 ∪ 非内置工具）。
+		 *
+		 * 供策略链解析用：链里第一层出现 `+name`/`-name` 时需要一个基线（ADR-0072 D5）。
+		 */
+		getDefaultSelection(): string[] {
+			allTools = pi.getAllTools();
+			return defaultToolSelection();
 		},
 		/** 撤回 tool-range 注入的限制（preset 激活时实验退避）。 */
 		clearExperimentInjection() {

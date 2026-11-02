@@ -39,6 +39,14 @@
 
 import type { Api, Model } from '@earendil-works/pi-ai/compat';
 import {
+	type ChainResult,
+	type PolicyFileResult,
+	type PresetPolicy,
+	type ResolveChainOptions,
+	readChain,
+	resolveChain,
+} from './chain.js';
+import {
 	type ExtensionAPI,
 	type ExtensionContext,
 	DynamicBorder,
@@ -79,26 +87,25 @@ import modelExtension, { pickModel } from './model.js';
 
 const log = createLogger('preset');
 
-// Preset configuration
-interface Preset {
-	/** Provider name (e.g., "anthropic", "openai") */
-	provider?: string;
-	/** Model ID (e.g., "claude-sonnet-4-5") */
-	model?: string;
-	/** Thinking level */
-	thinkingLevel?: 'off' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
-	/** Tools to enable (replaces default set) */
-	tools?: string[];
-	/**
-	 * 技能控制（三态，与 tools 语义不同，见 preset README）：
-	 * - 非空数组：白名单（只启用列出的技能）
-	 * - []：全部禁止（如 raw-pi 模拟无扩展环境）
-	 * - 未配置（undefined）：不限制（不改变技能状态）
-	 */
-	skills?: string[];
-	/** Instructions to append to system prompt */
-	instructions?: string;
-}
+/**
+ * preset 配置字段（canonical 定义在 `chain.ts`，避免与策略链解析两处漂移）。
+ * 三态（ADR-0071）：缺失 / `null` = 无规则；`[]` = 空集；非空 = 白名单。
+ */
+export type Preset = PresetPolicy;
+
+/** preset 的施加来源（写进 `preset-state` entry 的 `source`，见 ADR-0072 D4）。 */
+export type PresetSource = 'cwd-chain' | 'flag' | 'manual';
+
+/**
+ * 策略链的**身份**（写进 `preset-state` 的 `name`，也是会话恢复的查找键）。
+ *
+ * 必须是固定值，不能拿链的展示名（`ChainResult.name`）顶替：两者混用会让链与具名 preset
+ * 共享命名空间——面板把同名 preset 标成 active、链文件删除后按同名真实 preset 静默恢复。
+ * 展示名另存 `activeLabel`，只用于状态栏与告警文案（ADR-0072 D4 / D7）。
+ *
+ * ⚠ 保留名：不要用它命名具名 preset（否则恢复路径又会命中它）。
+ */
+export const CHAIN_PRESET_ID = 'cwd-chain';
 
 interface PresetsConfig {
 	[name: string]: Preset;
@@ -127,6 +134,26 @@ interface FilePresets {
 }
 
 /**
+ * ADR-0071：JSON 里显式 `null` 与字段缺失同义（= 无规则）。
+ * 归一成 `undefined`，否则 `null` 会一路传到 `preset.tools.length` / `formatToolsField`
+ * 变成运行期 `TypeError`（面板路径）。
+ */
+function normalizePresetDimensions(preset: Preset): Preset {
+	const next = { ...preset } as Preset & { tools?: string[] | null; skills?: string[] | null };
+	if (next.tools === null) next.tools = undefined;
+	if (next.skills === null) next.skills = undefined;
+	return next;
+}
+
+function normalizePresets(config: PresetsConfig): PresetsConfig {
+	const out: PresetsConfig = {};
+	for (const [name, preset] of Object.entries(config)) {
+		out[name] = normalizePresetDimensions(preset);
+	}
+	return out;
+}
+
+/**
  * Load file-level presets from config files (user + project, 不合并).
  * Uses @zenone/pi-config standard paths.
  */
@@ -141,30 +168,38 @@ function loadFilePresets(cwd: string): FilePresets {
 	// 必须是**克隆**：DEFAULT_PRESETS 是模块级常量，而 repairStaleRefs → applyStaleFix
 	// 会就地把 preset.tools/skills/provider 改掉；直接返回引用会让「内置默认值」被
 	// 一次修复永久改写（同进程内后续会话/保存都拿到改过的基底）。
-	const user =
-		(readJsonFile(paths.userFile) as PresetsConfig | null) ?? structuredClone(DEFAULT_PRESETS);
-	const project = (readJsonFile(paths.projectFile) as PresetsConfig | null) ?? {};
+	const user = normalizePresets(
+		(readJsonFile(paths.userFile) as PresetsConfig | null) ?? structuredClone(DEFAULT_PRESETS),
+	);
+	const project = normalizePresets(
+		(readJsonFile(paths.projectFile) as PresetsConfig | null) ?? {},
+	);
 	return { user, project };
 }
 
 /**
  * 内置默认全局 preset：**只在内存里作为兜底**（用户级 config.json 缺失时生效），
  * 不落盘——读取不产生写入副作用。用户一旦保存即写入 config.json，此后以文件为准。
+ *
+ * 刻意**不写 `provider` / `model`**：模型是「本机环境事实」，写进内置默认值后，在没配该
+ * provider 的机器上每次激活都会触发陈旧引用告警甚至修复流程（ADR-0065）。想固定模型
+ * 就在自己的 `config.json` 里覆盖。
+ *
+ * `plan` 的工具集刻意不含写类工具（`bash` 也算：它能写文件）。加 `questionnaire` / `todo`
+ * 是因为「一次只问一个问题」的追问流与待办记录正是调研要用的能力；缺这两个扩展的机器上
+ * 它们只是未注册名（无害，激活时提示一次）。
  */
 export const DEFAULT_PRESETS: PresetsConfig = {
 	plan: {
-		provider: 'cli-proxy-api',
-		model: 'deepseek-v4-pro',
 		thinkingLevel: 'high',
-		tools: ['read', 'grep', 'find', 'ls'],
+		tools: ['read', 'grep', 'find', 'ls', 'questionnaire', 'todo'],
 		instructions:
 			'规划模式：仅做调研与规划，绝不修改任何代码、不执行写操作。\n' +
 			'- 事实靠探索环境（读代码、文件系统、工具）确认，不臆测。\n' +
-			'- 决策类问题一次只问一个，逐个提交用户确认；用户确认共识前不采取任何行动。',
+			'- 决策类问题一次只问一个，逐个提交用户确认；用户确认共识前不采取任何行动。\n' +
+			'- 需要 `git log` / 跑测试这类只读但必须用 shell 的检查时，请用户显式切到 implement。',
 	},
 	implement: {
-		provider: 'cli-proxy-api',
-		model: 'deepseek-v4-pro',
 		thinkingLevel: 'medium',
 		instructions:
 			'实现模式：按 spec/ticket 分步骤实现，遵循 TDD。\n' +
@@ -173,10 +208,23 @@ export const DEFAULT_PRESETS: PresetsConfig = {
 			'- 交付前自查可观测性与验证方式，确保用户 UAT 一次性通过。',
 	},
 	raw: {
-		tools: ['read', 'bash', 'powershell', 'edit', 'write', 'grep', 'find', 'ls'],
+		// 纯 pi（无扩展技能）。`powershell` 是 Windows 才有的内置工具，不进默认集。
+		// 刻意不含 `codemode` / `tool_search`：它们由内置扩展注册且默认未激活。
+		tools: ['read', 'bash', 'edit', 'write', 'grep', 'find', 'ls'],
 		skills: [],
 	},
 };
+
+/**
+ * `tools` 字段的三态展示（ADR-0071）：缺失 = 不限制；`[]` = 空集；非空 = 白名单。
+ *
+ * 必须放在模块作用域：面板/详情组件是顶层函数，看不到 `presetExtension` 内部的闭包。
+ */
+export function formatToolsField(tools: string[] | null | undefined): string {
+	if (tools === undefined || tools === null) return '不限制';
+	if (tools.length === 0) return '(空集: 无工具可用)';
+	return tools.join(', ');
+}
 
 /**
  * 合并三级 preset（纯函数，供测试）：同名 session > project > user（shadow）。
@@ -249,6 +297,9 @@ interface OriginalState {
 export default function presetExtension(pi: ExtensionAPI) {
 	// 子模块：工具/技能/命令/prompt/模型控制（作为 preset 的基础能力，统一注册命令）
 	toolsExtension(pi);
+	// 策略链的 skills 补算必须**先于** skills.ts 的 before_agent_start（它在该事件里按 overlay
+	// 裁剪本次提示词）：注册顺序 = 执行顺序（pi 不排序），故占位在所有子模块之前。
+	pi.on('before_agent_start', (_event, ctx) => replayChainSkills(ctx));
 	skillsExtension(pi);
 	commandsExtension(pi);
 	promptEditorExtension(pi);
@@ -274,7 +325,13 @@ export default function presetExtension(pi: ExtensionAPI) {
 	function persistSessionState(): void {
 		// 会话 entry 与文件落盘解耦：entry 是工具轴判定「preset 是否涉及过」的唯一判据，
 		// 无 session 文件（如 --no-session）时它仍必须写（ADR-0065）。
-		pi.appendEntry('preset-state', { name: activePresetName ?? null });
+		// `source` 记录本进程的施加者（策略链 / flag / 手动），**仅供审计**：恢复路径不读它
+		// （跨会话恢复一律按 `manual`，见 ADR-0072 D7——`pi --preset plan` 之后的 `pi -c`
+		// 若据它恢复，状态栏会长期显示过期的 `(flag)`）。
+		pi.appendEntry('preset-state', {
+			name: activePresetName ?? null,
+			source: activePresetName ? (activeSource ?? 'manual') : null,
+		});
 		const sessionFile = presetStore.getPaths().sessionFile;
 		if (!sessionFile) return;
 		// readJsonFile 对「文件不存在」与「损坏/非对象」都返回 null，须用 existsSync 区分：
@@ -292,7 +349,22 @@ export default function presetExtension(pi: ExtensionAPI) {
 	let userPresets: PresetsConfig = {};
 	let projectPresets: PresetsConfig = {};
 	let activePresetName: string | undefined;
+	/**
+	 * 当前 preset 的**展示名**（状态栏 / 告警文案用）。身份是 `activePresetName`。
+	 *
+	 * 两者分开的原因见 {@link CHAIN_PRESET_ID}：链的身份固定、展示名来自链文件；具名 preset
+	 * 两者相同。任何需要"给人看的名字"的地方用 `activeLabel ?? activePresetName`，需要
+	 * "是谁"的地方（落盘、面板比对、恢复查找）只认 `activePresetName`。
+	 */
+	let activeLabel: string | undefined;
 	let activePreset: Preset | undefined;
+	/**
+	 * 当前 preset 的来源（ADR-0072 D4 / 来源标记）：
+	 * - `cwd-chain`：由目录级策略链施加（项目默认，压过会话记忆）
+	 * - `flag`：`--preset` 启动参数
+	 * - `manual`：用户经 `/preset` 选择（也用于会话恢复——恢复路径不读 entry 的 `source`）
+	 */
+	let activeSource: PresetSource | undefined;
 	let originalState: OriginalState | undefined;
 	// 缓存最近的 ExtensionContext，供 tools.ts/skills.ts 修改启用集后触发偏离状态即时刷新
 	let latestCtx: ExtensionContext | undefined;
@@ -473,6 +545,9 @@ export default function presetExtension(pi: ExtensionAPI) {
 		name: string,
 		preset: Preset,
 		ctx: ExtensionContext,
+		source: PresetSource = 'manual',
+		/** 展示名（默认同身份）。链用固定身份 + 链文件里的展示名，见 CHAIN_PRESET_ID。 */
+		label?: string,
 	): Promise<boolean> {
 		// Snapshot state before the first preset is applied (i.e. only when transitioning from no-preset)
 		if (activePresetName === undefined) {
@@ -506,12 +581,14 @@ export default function presetExtension(pi: ExtensionAPI) {
 			pi.setThinkingLevel(preset.thinkingLevel);
 		}
 
-		// Apply tools as preset overlay（ADR-0049）：非空白名单 → 封闭集 overlay；
-		// 空数组 / 未配置 → 撤回 overlay（该维度不限制）。不写基础层。
+		// Apply tools as preset overlay（ADR-0049 / ADR-0071）：
+		// 缺失 / null → 无规则（撤回 overlay）；`[]` → 空集（一个工具都不允许）；非空 → 封闭集白名单。
 		if (preset.tools !== undefined) {
 			const allToolNames = pi.getAllTools().map((t) => t.name);
 			const invalidTools = preset.tools.filter((t) => !allToolNames.includes(t));
-			if (invalidTools.length > 0) {
+			// 策略链路径不在此notify：未知项由启动横幅统一展示（ADR-0072 D6），
+			// 否则每次启动都会弹一串 toast。
+			if (invalidTools.length > 0 && source !== 'cwd-chain') {
 				ctx.ui.notify(
 					`Preset "${name}": Unknown tools: ${invalidTools.join(', ')}`,
 					'warning',
@@ -519,8 +596,9 @@ export default function presetExtension(pi: ExtensionAPI) {
 			}
 			// overlay 保留**声明名**（非当前已注册集）：白名单是封闭集，未注册名现在
 			// 不生效，但一旦运行时注册（org/MCP 等）就按 preset 声明启用。若按「过滤后
-			// 空集」回落为 null，会把非空白名单静默降级成「不限制」（ADR-0049 R3）。
-			applyToolsOverlay(preset.tools.length > 0 ? preset.tools : null);
+			// 空集」回落为 null，会把白名单静默降级成「不限制」（ADR-0049 R3）。
+			// `[]` 直接作为空集传下去：tools.ts 的 overlay 是封闭集，空集 = 无工具可用。
+			applyToolsOverlay(preset.tools);
 		} else {
 			// 切换到未声明 tools 的 preset：撤回上一个 preset 的 overlay
 			applyToolsOverlay(null);
@@ -537,6 +615,10 @@ export default function presetExtension(pi: ExtensionAPI) {
 		// Store active preset for system prompt injection
 		activePresetName = name;
 		activePreset = preset;
+		activeSource = source;
+		activeLabel = label ?? name;
+		// 臂 id 用身份（链固定为 `cwd-chain`）：具名 preset 的臂列表在 _initUsageExperiment
+		// 里按名字注册，链不在其中，故它作为一个独立臂出现在统计里（不参与臂分配）。
 		_startUsage(name);
 		persistSessionState();
 		return true;
@@ -553,6 +635,8 @@ export default function presetExtension(pi: ExtensionAPI) {
 			// Clear preset and restore original state
 			activePresetName = undefined;
 			activePreset = undefined;
+			activeSource = undefined;
+			activeLabel = undefined;
 			_startUsage(null);
 			persistSessionState();
 			// 撤回 preset 叠加层（基础层原样保留，ADR-0049 决策 5）
@@ -758,6 +842,8 @@ export default function presetExtension(pi: ExtensionAPI) {
 							persistSessionState();
 							if (activePresetName === name) {
 								activePresetName = trimmed;
+								// 展示名与身份同步（具名 preset 二者相同；链不会走到这里）
+								activeLabel = trimmed;
 							}
 							return { preset: current, name: trimmed };
 						}
@@ -791,16 +877,28 @@ export default function presetExtension(pi: ExtensionAPI) {
 						}
 						case 'tools': {
 							const allTools = pi.getAllTools().map((t) => t.name);
+							// 三态（ADR-0071）：全不选 = 空集（全禁）、全选 = 不限制、其余 = 白名单。
+							// 初值取「真实选择集」：不限制（`undefined`）时以全部工具为初值，否则打开
+							// 编辑器直接退出，空选择集会被落成 `[]`（全禁）——反之已有 `[]` 也会因
+							// `length === 0 → undefined` 被静默放开。两者都是「看一眼」就改策略。
+							const initialTools = current.tools ?? allTools;
 							const result = await showMultiSelect(
 								ctx,
 								allTools,
-								new Set(current.tools ?? []),
+								new Set(initialTools),
 								'选择工具',
 							);
+							// 选择集未变 → 原样返回，避免「打开即退出」改写策略。
+							if (
+								result.length === initialTools.length &&
+								result.every((t) => initialTools.includes(t))
+							) {
+								return { preset: current };
+							}
 							return commit({
 								preset: {
 									...current,
-									tools: result.length > 0 ? result : undefined,
+									tools: result.length === allTools.length ? undefined : result,
 								},
 							});
 						}
@@ -906,6 +1004,18 @@ export default function presetExtension(pi: ExtensionAPI) {
 	function validToolNames(tools: string[]): string[] {
 		const all = pi.getAllTools().map((t) => t.name);
 		return tools.filter((t) => all.includes(t));
+	}
+	// ── 三态展示与维度声明判定（ADR-0071 / ADR-0072）───────────────────────
+
+	/**
+	 * preset 是否声明了该维度（只有声明了的维度才锁定对应子工具）。
+	 * 「激活即锁定」的按维度化见 ADR-0049 的修订注记与 ticket 06；ADR-0072 的 D6 讲的是未知项处理，不是这条。
+	 */
+	function isDimensionDeclared(preset: Preset, dimension: string): boolean {
+		if (dimension === 'tools') return preset.tools !== undefined;
+		if (dimension === 'skills') return preset.skills !== undefined;
+		if (dimension === 'instructions') return Boolean(preset.instructions);
+		return true;
 	}
 
 	function validSkillNames(skills: string[]): string[] {
@@ -1116,11 +1226,12 @@ export default function presetExtension(pi: ExtensionAPI) {
 		if (p.thinkingLevel && pi.getThinkingLevel() !== p.thinkingLevel) {
 			drift.push('thinking');
 		}
-		// tools 偏离（preset 指定了 tools 白名单，当前启用集不一致）。
-		// 用有效名过滤后比较：白名单全部无效时 applyPreset 不改变工具状态，不判定偏离。
-		if (p.tools && p.tools.length > 0) {
+		// tools 偏离（preset 声明了 tools，当前启用集不一致）。
+		// 用有效名过滤后比较：非空白名单全部无效时 applyPreset 不改变工具状态，不判定偏离；
+		// `[]`（空集，ADR-0071）是真实断言——期望集就是空，必须参与比较。
+		if (p.tools !== undefined) {
 			const expected = validToolNames(p.tools).sort();
-			if (expected.length > 0) {
+			if (p.tools.length === 0 || expected.length > 0) {
 				const active = [...pi.getActiveTools()].sort();
 				if (active.join('\u0000') !== expected.join('\u0000')) {
 					drift.push('tools');
@@ -1194,8 +1305,10 @@ export default function presetExtension(pi: ExtensionAPI) {
 				return true;
 			}
 			case 'tools': {
-				if (!p.tools || p.tools.length === 0) return false;
-				if (validToolNames(p.tools).length === 0) return false;
+				// 三态（ADR-0071）：未声明 = 无事可做；`[]` 是真实断言（回滚到空集）；
+				// 非空白名单但全部未注册 = 无法判定，跳过。
+				if (p.tools === undefined) return false;
+				if (p.tools.length > 0 && validToolNames(p.tools).length === 0) return false;
 				const api = (globalThis as { __toolsApi?: { setOverlay?: (t: string[]) => void } })
 					.__toolsApi;
 				if (!api?.setOverlay) return false;
@@ -1248,9 +1361,26 @@ export default function presetExtension(pi: ExtensionAPI) {
 		if (activePresetName) {
 			const drift = detectDrift(ctx);
 			const suffix = drift.length > 0 ? ` (已偏离:${drift.join('/')})` : '';
+			// 来源标记（ADR-0072 D7）：策略链下的「项目默认」与手动切换必须可区分，
+			// 否则用户以为切走了、下次启动又被拉回来。
+			const sourceLabel =
+				activeSource === 'cwd-chain'
+					? '(项目文件)'
+					: activeSource === 'flag'
+						? '(flag)'
+						: '';
+			// 空集标记（ADR-0071 D4「必须能一眼看出」）：`tools: []` 激活后工具全消失、
+			// `/tools` 也救不回，状态栏若只有名字，现场表现就像「坏了」。
+			const emptyTools = activePreset?.tools?.length === 0 ? '(工具:空集)' : '';
+			// 展示名（状态栏只放给人看的名字）：链 = 链文件里的 `name` 或最近一层目录名，
+			// 具名 preset = 名字本身；身份 `activePresetName` 不出现在这里（见 CHAIN_PRESET_ID）。
+			const shownName = activeLabel ?? activePresetName;
 			ctx.ui.setStatus(
 				'preset',
-				ctx.ui.theme.fg('accent', `| 预设:${activePresetName}${suffix}`),
+				ctx.ui.theme.fg(
+					'accent',
+					`| 预设:${shownName}${sourceLabel}${emptyTools}${suffix}`,
+				),
 			);
 		} else {
 			ctx.ui.setStatus('preset', undefined);
@@ -1353,15 +1483,240 @@ export default function presetExtension(pi: ExtensionAPI) {
 			};
 		}
 	).__presetGuard = {
+		// 按维度锁定（ADR-0049 「激活即锁定」的修正）：只锁 preset **真正声明了**的维度。
+		// 未声明的维度不锁定——否则「不约束却锁死」：例如 implement 不声明 tools，
+		// 却仍禁止 /tools 写操作，用户会得到一个自己不该被限制的面板。
 		canModify: (dimension: string) => {
 			if (!activePreset) return { allowed: true };
+			if (!isDimensionDeclared(activePreset, dimension)) return { allowed: true };
 			const label = DIMENSION_LABEL[dimension] ?? dimension;
 			return {
 				allowed: false,
-				reason: `preset「${activePresetName ?? ''}」已激活，${label} 修改不被允许（请先编辑或清除预设）`,
+				reason: `preset「${activeLabel ?? activePresetName ?? ''}」已激活，${label} 修改不被允许（请先编辑或清除预设）`,
 			};
 		},
 	};
+
+	// ── 目录级策略链（ADR-0072）──────────────────────────────────────────────
+	const CHAIN_WIDGET_KEY = 'preset-chain';
+	/** 启动横幅是否已挂上（首个 turn_start 时清除，避免长期占屏）。 */
+	let chainBannerVisible = false;
+	/**
+	 * 链在 `session_start` 解析时拿不到技能基线（清单要到首次 `before_agent_start`，ADR-0065），
+	 * 故把这次解析挂起，等基线可用时补算 `skills` 修饰项、校验技能名（见 `replayChainSkills`）。
+	 */
+	let pendingChainSkills: { files: PolicyFileResult[]; chain: ChainResult } | undefined;
+
+	/**
+	 * 链解析的基线。工具基线来自 `tools.ts` 的「默认工具选择」；技能基线用 `knownSkillNames()`
+	 * （`undefined` = 未知/未就绪，见 `ResolveChainOptions.baseSkills`）。
+	 */
+	function chainResolveOptions(): ResolveChainOptions {
+		const toolsApi = (globalThis as { __toolsApi?: { getDefaultSelection?: () => string[] } })
+			.__toolsApi;
+		const baseTools = toolsApi?.getDefaultSelection?.();
+		if (!baseTools) {
+			// __toolsApi 由本扩展的 tools.ts 先注册，正常不可达。真到了这里说明装配坏了：
+			// 用活动集当基线是**近似**（会话恢复后活动集可能已被旧限制影响），必须留痕，
+			// 否则策略链的 `+/-` 修饰项会静默少算条目。
+			log.warn(
+				'preset-chain: __toolsApi.getDefaultSelection 不可用，工具基线退化为当前活动集（+/- 可能少算）',
+			);
+		}
+		// 技能清单要到首次 `before_agent_start` 才就绪（ADR-0065）：未就绪时必须传 undefined，
+		// 不能传 `[]`——空集会把链文件里的 `-x` 反转成「全禁」、`+x` 反转成「只留 x」。
+		const skills = knownSkillNames();
+		return {
+			baseTools: baseTools ?? pi.getActiveTools(),
+			baseSkills: skills.trustworthy ? skills.known : undefined,
+		};
+	}
+
+	/**
+	 * 模型解析不到时把 (provider, model) 整对摘掉（ADR-0072 D6：该对不生效，不阻塞启动）。
+	 * 返回给横幅展示的说明。
+	 */
+	function dropUnresolvedModel(chain: ChainResult, ctx: ExtensionContext): string | undefined {
+		const { provider, model } = chain.policy;
+		if (!provider || !model) return undefined;
+		if (ctx.modelRegistry.find(provider, model)) return undefined;
+		delete chain.policy.provider;
+		delete chain.policy.model;
+		return `模型 ${provider}/${model} 本机未配置（该对不生效，沿用当前模型）`;
+	}
+
+	/**
+	 * 未注册的工具/技能（ADR-0072 D6：忽略但必须可见；技能清单未就绪时不判定）。
+	 * 返回两类：`notes` = 真需要处理的（warn），`infoNotes` = 正常流程的中间态（info）。
+	 */
+	function chainUnknownNotes(chain: ChainResult): { notes: string[]; infoNotes: string[] } {
+		const notes: string[] = [];
+		const infoNotes: string[] = [];
+		const knownTools = new Set(pi.getAllTools().map((t) => t.name));
+		const unregistered = (chain.policy.tools ?? []).filter((t) => !knownTools.has(t));
+		if (unregistered.length > 0) {
+			notes.push(`未注册工具（稍后注册则生效）: ${unregistered.join(', ')}`);
+		}
+		// 技能清单要等首次 before_agent_start 才就绪（ADR-0065）：未就绪时判定会把
+		// 声明的技能全部误报为「不存在」。
+		const { known, trustworthy } = knownSkillNames();
+		if (trustworthy) {
+			const knownSet = new Set(known);
+			const unknown = (chain.policy.skills ?? []).filter((s) => !knownSet.has(s));
+			if (unknown.length > 0) notes.push(`不存在的技能: ${unknown.join(', ')}`);
+		}
+		if (chain.skillsDeferred.length > 0) {
+			// 正常流程（首个回合即补算），不是需要处理的问题：走 info，避免 warn 级日志每次冷启动都出现。
+			infoNotes.push(
+				`技能清单尚未加载，以下层的 skills +/- 修饰项推迟到本会话首个回合补算: ${chain.skillsDeferred.join(', ')}`,
+			);
+		}
+		return { notes, infoNotes };
+	}
+
+	/**
+	 * 本机技能名（权威来源）：`pi.getCommands()` 直读资源加载器清单，**不受**
+	 * `event.systemPromptOptions.skills` 的就地裁剪影响（AGENTS.md §16 / ADR-0066）。
+	 * 用事件里的数组会把「被上游裁掉的真实技能」误报成「不存在的技能」，也会让 `+/-`
+	 * 以「可见集」而不是「全量」为基线。
+	 */
+	function knownSkillNames(): { known: string[]; trustworthy: boolean } {
+		const known = pi
+			.getCommands()
+			.filter((c) => c.source === 'skill')
+			.map((c) => c.name);
+		// 空清单既可能是「本机真没有技能」也可能是「清单还没到位」——按后者处理（保持挂起）。
+		return { known, trustworthy: known.length > 0 };
+	}
+
+	/**
+	 * 补算链里依赖技能基线的部分（ADR-0072 D5/D6）。
+	 *
+	 * 两件事只能等技能清单就绪再做：① 只写 `+/-` 修饰项的层在启动时没有基线（
+	 * `ChainResult.skillsDeferred`），② 「技能名不存在」的校验（ADR-0072 D6「忽略 + 可见」）。
+	 * 冷启动时 `chainUnknownNotes` 只能跳过 ②，而拼错的 `{"skills":["e2e-tst"]}` 在封闭集下
+	 * 会让**全部**技能失效，所以必须补报。
+	 *
+	 * 只补算技能轴：工具基线在 `session_start` 就已知，重算工具会与用户随后的 `/tools` 改动冲突。
+	 */
+	function replayChainSkills(ctx: ExtensionContext): void {
+		const pending = pendingChainSkills;
+		if (!pending) return;
+		if (activeSource !== 'cwd-chain') {
+			// 用户已切走/清除：链不再是本次策略源，不能再拿它改 overlay。
+			pendingChainSkills = undefined;
+			return;
+		}
+		const { known, trustworthy } = knownSkillNames();
+		if (!trustworthy) return; // 清单仍未到位：保持挂起，下次再算
+
+		pendingChainSkills = undefined;
+		const deferred = pending.chain.skillsDeferred;
+		if (deferred.length === 0 && (pending.chain.policy.skills?.length ?? 0) === 0) return;
+
+		const replayed = resolveChain(pending.files, {
+			baseTools: chainResolveOptions().baseTools,
+			baseSkills: known,
+		});
+		if (replayed.policy.skills !== undefined) {
+			applySkillsOverlay(replayed.policy.skills);
+			if (activePreset) activePreset = { ...activePreset, skills: replayed.policy.skills };
+		}
+		const unknown = (replayed.policy.skills ?? []).filter((s) => !known.includes(s));
+		if (unknown.length > 0) {
+			log.warn('preset-chain: 不存在的技能（本次被忽略）: %s', unknown.join(', '));
+		}
+		if (deferred.length > 0) {
+			log.info('preset-chain: 技能清单已就绪，已补算 %d 层的 skills 修饰项', deferred.length);
+			updateStatus(ctx);
+		}
+	}
+
+	/** 策略链报告文本（每层一行 + 净效果一行）。 */
+	function formatChainReport(
+		chain: ChainResult,
+		notes: string[],
+		infoNotes: string[] = [],
+	): string[] {
+		const ok = chain.layers.filter((l) => !l.error).length;
+		const lines = [`预设策略链（${ok}/${chain.layers.length} 个文件生效）`];
+		for (const layer of chain.layers) {
+			if (layer.error) {
+				lines.push(`  ${layer.display}  解析失败: ${layer.error}`);
+			} else {
+				const summary = layer.summary.length > 0 ? layer.summary.join(' ') : '(空策略)';
+				lines.push(`  ${layer.display}  ${summary}`);
+			}
+			if (layer.unknownKeys.length > 0) {
+				lines.push(`    未知字段: ${layer.unknownKeys.join(', ')}`);
+			}
+			if (layer.invalidKeys.length > 0) {
+				lines.push(`    取值非法: ${layer.invalidKeys.join(', ')}`);
+			}
+		}
+		for (const note of notes) lines.push(`  ${note}`);
+		for (const note of infoNotes) lines.push(`  ${note}`);
+		const p = chain.policy;
+		let skills = '不限制';
+		if (p.skills !== undefined) skills = p.skills.length === 0 ? '(全禁)' : p.skills.join(', ');
+		const net = [
+			`工具: ${formatToolsField(p.tools)}`,
+			`技能: ${skills}`,
+			p.provider && p.model ? `模型: ${p.provider}/${p.model}` : null,
+			p.thinkingLevel ? `thinking: ${p.thinkingLevel}` : null,
+		].filter((v): v is string => Boolean(v));
+		lines.push(`  净效果  ${net.join(' · ')}`);
+		return lines;
+	}
+
+	/**
+	 * 报告策略链：恒写日志（含 `-p` 模式）；TUI 且未 quietStartup 时挂启动横幅。
+	 *
+	 * 日志分级（Q6「忽略 + 可见 + warn」）：层级摘要走 info；未知项/未解析模型/坏文件走
+	 * **warn**——用户把 `preset` 级别调到 warn 过滤噪声时，恰恰要留下这些真需要处理的行。
+	 */
+	function reportChain(
+		chain: ChainResult,
+		ctx: ExtensionContext,
+		options: { notes: string[]; infoNotes?: string[]; overriddenByFlag: boolean },
+	): void {
+		const infoNotes = options.infoNotes ?? [];
+		const lines = formatChainReport(chain, options.notes, infoNotes);
+		if (options.overriddenByFlag) {
+			// 横幅照常展示链的净效果；不点明「未施加」的话，用户会以为链已生效
+			// （状态栏的 `(flag)` 是唯一其他线索）。
+			lines.unshift('本次被 --preset 覆盖，策略链未施加（以下为链的净效果）');
+		}
+		for (const line of lines) log.info('preset-chain %s', line);
+		for (const layer of chain.layers) {
+			if (layer.error) log.warn('preset-chain: %s 解析失败: %s', layer.display, layer.error);
+			if (layer.unknownKeys.length > 0) {
+				log.warn(
+					'preset-chain: %s 未知字段: %s',
+					layer.display,
+					layer.unknownKeys.join(', '),
+				);
+			}
+			if (layer.invalidKeys.length > 0) {
+				log.warn(
+					'preset-chain: %s 取值非法: %s',
+					layer.display,
+					layer.invalidKeys.join(', '),
+				);
+			}
+		}
+		for (const note of options.notes) log.warn('preset-chain: %s', note);
+		// 正常流程的中间态（如 skills 修饰项推迟到首个回合补算）走 info：它不是需要处理的问题。
+		for (const note of infoNotes) log.info('preset-chain: %s', note);
+		if (options.overriddenByFlag) log.info('preset-chain: 本次被 --preset 覆盖，未施加');
+		if (ctx.mode !== 'tui') return;
+		// quietStartup: "header" 同样隐藏 loaded-resource listing（pi docs/settings.md），
+		// 启动横幅属于同一类信息，一并抑制。
+		const quiet = pi.getSettings().quietStartup;
+		if (quiet === true || quiet === 'header') return;
+		ctx.ui.setWidget(CHAIN_WIDGET_KEY, lines);
+		chainBannerVisible = true;
+	}
 
 	// Initialize on session start
 	pi.on('session_start', async (_event, ctx) => {
@@ -1389,7 +1744,7 @@ export default function presetExtension(pi: ExtensionAPI) {
 			presetStore.cleanupExpired();
 			const stored = presetStore.get();
 			for (const [name, preset] of Object.entries(stored.presets)) {
-				sessionPresets.set(name, preset as Preset);
+				sessionPresets.set(name, normalizePresetDimensions(preset as Preset));
 			}
 			restoredActiveName = stored.activeName ?? null;
 		}
@@ -1399,6 +1754,8 @@ export default function presetExtension(pi: ExtensionAPI) {
 
 		// Check for --preset flag
 		const presetFlag = pi.getFlag('preset');
+		/** --preset 是否**真正施加**了（给了未知名字不算：那时回落到策略链）。 */
+		let flagApplied = false;
 		if (typeof presetFlag === 'string' && presetFlag) {
 			const scoped = resolveScopedPreset(presetFlag);
 			if (scoped) {
@@ -1421,7 +1778,8 @@ export default function presetExtension(pi: ExtensionAPI) {
 						}
 					}
 				}
-				await applyPreset(presetFlag, scoped.preset, ctx);
+				await applyPreset(presetFlag, scoped.preset, ctx, 'flag');
+				flagApplied = true;
 				ctx.ui.notify(`预设 "${presetFlag}" 已激活`, 'info');
 			} else {
 				const available =
@@ -1432,6 +1790,36 @@ export default function presetExtension(pi: ExtensionAPI) {
 			}
 		}
 
+		// ── 目录级策略链（ADR-0072 D4）：项目默认 ──
+		// 优先级：--preset（一次性覆盖）> 策略链 > 会话记忆。链存在时**压过会话记忆**，
+		// 否则 `pi -c` 续会话会静默脱离项目策略（ADR-0072 D4 的唯一实质差别）。
+		const chainFiles = readChain(ctx.cwd);
+		if (chainFiles.length > 0) {
+			const options = chainResolveOptions();
+			const chain = resolveChain(chainFiles, options);
+			const modelNote = dropUnresolvedModel(chain, ctx);
+			const { notes: unknownNotes, infoNotes } = chainUnknownNotes(chain);
+			const chainNotes = [...(modelNote ? [modelNote] : []), ...unknownNotes];
+			reportChain(chain, ctx, {
+				notes: chainNotes,
+				infoNotes,
+				overriddenByFlag: flagApplied,
+			});
+			if (chain.active && !flagApplied) {
+				// 技能基线未就绪（冷启动）时挂起：清单到位后补算 skills 修饰项 + 校验技能名
+				// （见 `replayChainSkills`）。已就绪（同进程 /new、/reload）则上面已判定完，不再挂起。
+				if (options.baseSkills === undefined) {
+					pendingChainSkills = { files: chainFiles, chain };
+				}
+				// 身份 = 固定 `CHAIN_PRESET_ID`（会话状态 / 面板比对 / 恢复查找键），展示名走
+				// 第 5 参（链文件的 `name` 或最近一层目录名）——两者混用会让链与具名 preset
+				// 共享命名空间（面板误标 active、链文件删除后按同名真实 preset 静默恢复）。
+				await applyPreset(CHAIN_PRESET_ID, chain.policy, ctx, 'cwd-chain', chain.name);
+				updateStatus(ctx);
+				return;
+			}
+		}
+
 		// Restore preset from session state
 		const entries = ctx.sessionManager.getEntries();
 		const presetEntry = entries
@@ -1439,7 +1827,7 @@ export default function presetExtension(pi: ExtensionAPI) {
 				(e: { type: string; customType?: string }) =>
 					e.type === 'custom' && e.customType === 'preset-state',
 			)
-			.pop() as { data?: { name: string } } | undefined;
+			.pop() as { data?: { name: string; source?: PresetSource } } | undefined;
 
 		// 恢复选中状态：--preset flag 已由 applyPreset 设置 activePresetName；
 		// 否则以 session 层 activeName 为准（存在落盘状态时，null = 已清除，不回落到旧 entry）；
@@ -1456,6 +1844,13 @@ export default function presetExtension(pi: ExtensionAPI) {
 			if (scoped) {
 				activePresetName = restoreName;
 				activePreset = scoped.preset;
+				// 恢复的总是具名 preset（链已在上面 return），故展示名 = 身份。
+				activeLabel = restoreName;
+				// `source` 只描述**本进程**是谁施加的（ADR-0072 D4/D7）：`flag` 与 `cwd-chain`
+				// 都是本次启动的一次性事实。从旧 transcript 恢复时它们早就不成立（`pi --preset plan`
+				// 之后 `pi -c` 根本没传 flag；链这次若仍生效会提前 return，走到这说明它没施加），
+				// 照抄会让状态栏长期显示过期的 `(flag)` / `(项目文件)`。故恢复一律按 manual。
+				activeSource = 'manual';
 				_startUsage(restoreName);
 				// 三轴 overlay 一致重建（ADR-0049 决策 5 / 修 N4）：tools 封闭集 + skills
 				// overlay；instructions 由 activePreset 经 prompt 组件生效。
@@ -1464,7 +1859,8 @@ export default function presetExtension(pi: ExtensionAPI) {
 				const validTools = (declaredTools ?? []).filter((t) =>
 					pi.getAllTools().some((tt) => tt.name === t),
 				);
-				applyToolsOverlay(declaredTools && declaredTools.length > 0 ? declaredTools : null);
+				// 三态（ADR-0071）：未声明 → 撤回；`[]` → 空集；非空 → 白名单
+				applyToolsOverlay(declaredTools ?? null);
 				applySkillsOverlay(scoped.preset.skills);
 				resetPresetInstructionsOverride();
 				log.info('preset restored — overlays re-applied', {
@@ -1473,10 +1869,18 @@ export default function presetExtension(pi: ExtensionAPI) {
 					skills: scoped.preset.skills ?? null,
 				});
 			} else {
-				// activeName 指向已不存在的 preset（如会话级 preset 被删），清空并落盘
+				// activeName 指向已不存在的 preset（如会话级 preset 被删，或策略链文件已删除），
+				// 清空并落盘；**同时复位三轴 overlay**——否则 pi 从会话记录恢复的受限装载清单
+				// 会留在「无 preset」状态里（ADR-0065 的同一类问题）。
+				// 链的身份是固定值 `cwd-chain`（ADR-0072 D4）：链文件消失时必然走到这里。
 				activePresetName = undefined;
 				activePreset = undefined;
+				activeSource = undefined;
+				activeLabel = undefined;
 				persistSessionState();
+				applyToolsOverlay(null);
+				applySkillsOverlay(undefined);
+				resetPresetInstructionsOverride();
 			}
 		} else if (hasStoredState && restoredActiveName === null) {
 			// 已清除的预设：会话层状态是权威判据（ADR-0049 决策 2），工具轴据此复位。
@@ -1523,6 +1927,10 @@ export default function presetExtension(pi: ExtensionAPI) {
 
 	// Persist preset state
 	pi.on('turn_start', async (_event, ctx) => {
+		if (chainBannerVisible && ctx.mode === 'tui') {
+			chainBannerVisible = false;
+			ctx.ui.setWidget(CHAIN_WIDGET_KEY, undefined);
+		}
 		log.debug('event: turn_start');
 		latestCtx = ctx;
 		// 状态稳定边界：兜底回滚锁定 preset 的偏离维度（tools/skills/instructions 无修改事件，
@@ -1879,7 +2287,7 @@ export class PresetPanelComponent implements Component {
 				case 'thinkingLevel':
 					return p.thinkingLevel ?? '未设置';
 				case 'tools':
-					return p.tools && p.tools.length > 0 ? p.tools.join(', ') : '未设置';
+					return formatToolsField(p.tools);
 				case 'skills':
 					if (p.skills === undefined) return '不限制';
 					if (p.skills.length === 0) return '全部禁止';
@@ -2041,7 +2449,7 @@ export class PresetPanelComponent implements Component {
 
 		lines.push(field('Model', p.provider && p.model ? `${p.provider}/${p.model}` : '未设置'));
 		lines.push(field('Thinking', p.thinkingLevel ?? '未设置'));
-		lines.push(field('Tools', p.tools && p.tools.length > 0 ? p.tools.join(', ') : '未设置'));
+		lines.push(field('Tools', formatToolsField(p.tools)));
 		lines.push('');
 		lines.push('Instructions');
 		if (p.instructions) {

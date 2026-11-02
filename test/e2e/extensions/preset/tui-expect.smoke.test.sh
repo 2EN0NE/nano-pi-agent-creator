@@ -415,3 +415,44 @@ JSON
   tui_cleanup
   exit $F
 TEST
+
+test_it "expect: 策略链启动横幅 + 状态栏来源标记（ADR-0072 D7）" <<'TEST'
+  # 沙箱根放一份策略文件 → tui 沙箱（其子目录）启动时能扫到祖先层。
+  # 用 TUI_SANDBOX_ROOT 把沙箱钉在自己的临时目录内：既让祖先链可达，又不污染全局 tmp。
+  local chain_root="$ROOT_DIR/.pi/tmp/preset-chain-tui-$$"
+  rm -rf "$chain_root"
+  mkdir -p "$chain_root/.agents"
+  printf '{ "name": "repo", "tools": ["-bash", "-write"] }\n' > "$chain_root/.agents/preset.jsonc"
+
+  export TUI_SANDBOX_ROOT="$chain_root"
+  tui_expect_test "pi-logger,preset" '
+    sleep 2
+  ' 45 100
+  unset TUI_SANDBOX_ROOT
+
+  local F=0
+  if [[ "$TUI_EXIT_CODE" -eq 0 ]] || [[ "$TUI_EXIT_CODE" -eq 124 ]]; then
+    echo "PASS: pi exit code $TUI_EXIT_CODE"
+  else
+    echo "FAIL: unexpected exit code $TUI_EXIT_CODE"
+    F=$((F + 1))
+  fi
+  tui_assert_contains "预设策略链" "启动横幅应展示策略链标题" || F=$((F + 1))
+  tui_assert_contains "净效果" "横幅应展示净效果" || F=$((F + 1))
+  tui_assert_contains ".agents/preset.jsonc" "横幅应点名生效文件" || F=$((F + 1))
+  # 只断言**本层贡献**，不断言净效果的工具集：链扫到文件系统根，开发机的
+  # `~/.agents/preset.jsonc`（本特性的推荐用法）也会参与合并，净效果因此不可预知。
+  # 净效果的语义断言在 smoke.test.sh 的 tools-probe 用例里（那里有祖先目录检查）。
+  tui_assert_contains "tools: -bash -write" "本层贡献应为 -bash -write" || F=$((F + 1))
+  tui_assert_contains "(项目文件)" "状态栏应标记来源为项目文件" || F=$((F + 1))
+  # 展示名来自链文件（`"name": "repo"`），**不是**内部身份 `cwd-chain`（ADR-0072 D4）
+  tui_assert_contains "预设:repo" "状态栏应显示链的展示名而非内部身份" || F=$((F + 1))
+  if ! tui_assert_not_contains "预设:cwd-chain" "状态栏不应暴露内部身份 cwd-chain"; then
+    echo "FAIL: 状态栏暴露了内部身份 cwd-chain"
+    F=$((F + 1))
+  fi
+
+  rm -rf "$chain_root"
+  tui_cleanup
+  exit $F
+TEST
