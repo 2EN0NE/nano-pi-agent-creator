@@ -55,7 +55,6 @@ import {
 	type UserMessage,
 	type TextContent,
 } from '@earendil-works/pi-ai/compat';
-import { StringEnum } from '@earendil-works/pi-ai/compat';
 import { Box, Container, Markdown, Spacer, Text } from '@earendil-works/pi-tui';
 import { Type } from 'typebox';
 import { promises as fs } from 'node:fs';
@@ -1253,7 +1252,8 @@ CLI 桥接（用于 shell 脚本/后台任务）：
 			sessionId: Type.Optional(Type.String({ description: '目标会话 ID (UUID)' })),
 			sessionName: Type.Optional(Type.String({ description: '目标会话名称（别名）' })),
 			action: Type.Optional(
-				StringEnum(['send', 'get_message', 'get_summary', 'clear'] as const, {
+				Type.Enum(['send', 'get_message', 'get_summary', 'clear'] as const, {
+					type: 'string',
 					description: '执行的操作（默认: send）',
 					default: 'send',
 				}),
@@ -1264,13 +1264,15 @@ CLI 桥接（用于 shell 脚本/后台任务）：
 				}),
 			),
 			mode: Type.Optional(
-				StringEnum(['steer', 'follow_up'] as const, {
+				Type.Enum(['steer', 'follow_up'] as const, {
+					type: 'string',
 					description: '发送模式：steer（立即处理）或 follow_up（当前任务完成后）',
 					default: 'steer',
 				}),
 			),
 			wait_until: Type.Optional(
-				StringEnum(['turn_end', 'message_processed'] as const, {
+				Type.Enum(['turn_end', 'message_processed'] as const, {
+					type: 'string',
 					description: '发送操作的等待行为',
 				}),
 			),

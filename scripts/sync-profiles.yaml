@@ -226,4 +226,7 @@ retired:
     - mode-switcher # ADR-0031：preset 吸收，/mode 已并入 /preset
     - test-analysis # 并入 review（目录插件）
     - session-breakdown # 并入 session-analytics
+    - git-checkpoint # ADR-0038：由 pi-rewind 取代
+    - qna # 由 questionnaire 取代
+    - input-transform-streaming # 已改名 DEMO:input-transform-streaming（旧名副本会按第三方资产保留）
 # pi-lens-ignore: YAML:0

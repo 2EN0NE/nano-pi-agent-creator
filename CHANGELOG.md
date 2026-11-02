@@ -14,6 +14,16 @@ All notable changes to mitsupi are documented here.
   `extensions/accuracy/uv/shims/`（`uv` 由单文件型变目录型）。此前离线安装后运行时路径解析到不存在的
   `~/.pi/intercepted-commands`，pip/python 拦截**静默失效**。
 
+### 基座与兼容（pi 1.5.0）
+
+- **基座提升 1.4.0 → 1.5.0**（ADR-0075）：类型基座与运行基座同批抬升；工具参数校验改由 `@earendil-works/pi-schema`
+  执行（本仓工具 schema 全是标准 JSON Schema，无 `Type.Refine/Codec/BigInt/Undefined/Void/Format.Set`，无需改写）。
+- **修 `pi-thinking-steps` 启动即崩**（`TypeError: isStreaming is not a function`）：该扩展 monkey-patch 宿主
+  `AssistantMessageComponent` 时按 1.4 的老签名传布尔值，而 1.5.0 把它改成了 getter（每次 render 现读流式状态）。
+  已按新签名（含 `messageId`/`timestamp`）打本地补丁，并在 ADR-0075 记录重装后如何重施；上游适配后应卸载。
+- 工具参数里的 `StringEnum` 一律改用 TypeBox 原生 `Type.Enum(values, { type: 'string' })`（1.5.0 的 `StringEnum`
+  改为返回 pi-schema `Schema`，嵌进 TypeBox `Type.Object` 会让参数类型退化为 `{}`）：`todos` / `goal` / `control`。
+
 ### 修复
 
 - **离线升级不再永久删除目标机既有依赖**（ADR-0073）：`install.sh` 把既有 `~/.pi/agent/{node_modules,npm,git}`
@@ -21,6 +31,10 @@ All notable changes to mitsupi are documented here.
   而不是 `rm -rf`。目标机此前用官方 pi 装的第三方插件不再静默消失。
 - **扩展形态变更清理同名残留（ADR-0074 D4）**：装目录型扩展时删除同名 `.ts/.js/.mjs`，装单文件型时删除同名目录，
   避免 `uv.ts` 与 `uv/` 并存被加载两次。
+- **同步时清理改名/下架留下的旧扩展副本**（`sync-profiles.yaml` 的 `retired` 补 `git-checkpoint` / `qna` /
+  `input-transform-streaming`）：这些旧副本按「第三方资产」保留，却 import 已被 ADR-0074 退役的 `src/tui/*`，
+  使 pi 在该目录**启动即退出**（`Failed to load extension … Cannot find module '../../src/tui/helpers.js'`）。
+  实测本项目 `.pi/extensions` 命中 3 个，`--profile project` 全量同步后清除。
 - **加载探针新增静态资源断言**：`probe.mjs` 检查每个扩展的私有资源目录（`dirname(import.meta.url)` + 字面量
   子路径）与它 `import` 的 `@zenone/*` 是否已链接，失败计入 `extensionFailures` 并被隔离——修复前
   "扩展加载成功但功能静默失效"无法被发现。
@@ -38,6 +52,12 @@ All notable changes to mitsupi are documented here.
 - `offline/e2e.sh` 再补 3 组负例：入口变目录 + 悬空软链时探针必须报"遍历源码失败"（不再静默跳过）、
   `du` 不可用时安装必须以"记录依赖备份清单失败"中止（不再静默写空清单）。
 - `uv.test.ts` 改为断言 PATH 指向前置于**扩展目录内的 `shims/`**（且不跨出扩展目录）。
+- 基座 1.5.0 回归：`npm run typecheck` 通过、`npm test` 191 文件 / 2992 例全过、**全量 e2e 310 PASS / 4 FAIL
+  （361 例，4 个 FAIL 全是下述既存红）**；`todos` 的展开提示在 1.5.0 下改用 render context 注入的 `keyHint`
+  （直接 import 会读不到宿主键位）。
+- 登记 3 类**既存**e2e 红（1.4.0 基座复跑同样红，与本轮无关）：`--ext tools` 的 TUI 用例只拷了
+  `preset/tools.ts` 单文件（缺 `./chain.js`），且其 smoke 例被宿主 `~/.agents/preset.jsonc` 策略链污染；
+  `--ext quit` 的 `tui-integration.test.exp` 是 fullscreen 之前的旧基建用例。
 - 新增 `extension-import-boundaries.test.ts`：扫描 `extensions/` 下所有相对 import（`from` / 裸 `import` /
   `import()` / `require`，匹配前剥注释），越出目录型扩展的自身目录（单文件型放宽为所属分类目录）即失败
   （ADR-0074 D1 的第一个自动化门禁），

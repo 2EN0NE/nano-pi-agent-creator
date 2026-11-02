@@ -1,5 +1,4 @@
 import { Type } from 'typebox';
-import { StringEnum } from '@earendil-works/pi-ai/compat';
 
 export const TODO_ID_PREFIX = 'TODO-';
 export const TODO_ID_PATTERN = /^[a-f0-9]{8}$/i;
@@ -63,17 +62,20 @@ export const DEFAULT_PLUGIN_CONFIG: TodoPluginConfig = {
 export const PLUGIN_NAME = 'todos';
 
 export const TodoParams = Type.Object({
-	action: StringEnum([
-		'list',
-		'list-all',
-		'get',
-		'create',
-		'update',
-		'append',
-		'delete',
-		'claim',
-		'release',
-	] as const),
+	action: Type.Enum(
+		[
+			'list',
+			'list-all',
+			'get',
+			'create',
+			'update',
+			'append',
+			'delete',
+			'claim',
+			'release',
+		] as const,
+		{ type: 'string' },
+	),
 	id: Type.Optional(Type.String({ description: '待办 id（TODO-<hex> 或原始 hex 文件名）' })),
 	title: Type.Optional(Type.String({ description: '列表显示的简短摘要' })),
 	status: Type.Optional(Type.String({ description: '待办状态' })),
@@ -85,7 +87,8 @@ export const TodoParams = Type.Object({
 	),
 	force: Type.Optional(Type.Boolean({ description: '覆盖其他会话的分配' })),
 	scope: Type.Optional(
-		StringEnum(['session', 'project', 'global'] as const, {
+		Type.Enum(['session', 'project', 'global'] as const, {
+			type: 'string',
 			description: '列表作用域："session"（默认）、"project" 或 "global"',
 		}),
 	),

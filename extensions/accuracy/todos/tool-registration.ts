@@ -1,7 +1,7 @@
 import type { ExtensionAPI, Theme } from '@earendil-works/pi-coding-agent';
 import { existsSync } from 'node:fs';
 import { createLogger } from '@zenone/pi-logger';
-import { keyHint } from '@earendil-works/pi-coding-agent';
+import { keyHint as fallbackKeyHint } from '@earendil-works/pi-coding-agent';
 import { Text } from '@earendil-works/pi-tui';
 import type { TodoAction, TodoRecord, TodoFrontMatter, TodoToolDetails } from './types.js';
 import { TodoParams } from './types.js';
@@ -407,7 +407,12 @@ export function registerTool(pi: ExtensionAPI): void {
 			return new Text(text, 0, 0);
 		},
 
-		renderResult(result: any, { expanded, isPartial }: any, theme: Theme) {
+		renderResult(
+			result: any,
+			{ expanded, isPartial }: any,
+			theme: Theme,
+			context?: KeyHintContext,
+		) {
 			const details = result.details as TodoToolDetails | undefined;
 			if (isPartial) {
 				return new Text(theme.fg('warning', '处理中...'), 0, 0);
@@ -459,7 +464,7 @@ export function registerTool(pi: ExtensionAPI): void {
 				finalText = lines.join('\n');
 			}
 			if (!expanded) {
-				finalText = appendExpandHint(theme, finalText);
+				finalText = appendExpandHint(theme, finalText, context);
 			}
 			return new Text(finalText, 0, 0);
 		},
@@ -547,6 +552,16 @@ function renderTodoDetail(theme: Theme, todo: TodoRecord, expanded: boolean): st
 	return lines.join('\n');
 }
 
-function appendExpandHint(theme: Theme, text: string): string {
-	return `${text}\n${theme.fg('dim', `(${keyHint('app.tools.expand', '展开')})`)}`;
+/**
+ * pi 1.5.0 起 render context 注入 `keyHint`（能读到宿主真实键位）；
+ * 直接 import 的 `keyHint` 可能解析到扩展自带的那份 pi-coding-agent，读不到键位（返回空）。
+ * `ToolRenderContext` 未从包入口导出，这里用结构化的最小子集。
+ */
+type KeyHintContext = { keyHint?: (keybinding: string, description: string) => string };
+
+function appendExpandHint(theme: Theme, text: string, context?: KeyHintContext): string {
+	const hint = context?.keyHint
+		? context.keyHint('app.tools.expand', '展开')
+		: fallbackKeyHint('app.tools.expand', '展开');
+	return `${text}\n${theme.fg('dim', `(${hint})`)}`;
 }

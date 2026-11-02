@@ -4,7 +4,7 @@ import type {
 	ExtensionContext,
 } from '@earendil-works/pi-coding-agent';
 import { DynamicBorder } from '@earendil-works/pi-coding-agent';
-import { Type } from '@earendil-works/pi-ai/compat';
+import { Type } from 'typebox';
 import { execSync } from 'node:child_process';
 import { createLogger } from '@zenone/pi-logger';
 import { createConfigStore } from '@zenone/pi-config';
