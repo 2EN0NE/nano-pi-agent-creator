@@ -6,6 +6,9 @@
 
 test_describe "preset extension (expect TUI mode)"
 
+# 祖先策略文件守卫（策略链扫到 `/`）：共享实现见 test/e2e/helpers/preset-ancestor-guard.sh
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")/../../helpers" && pwd)/preset-ancestor-guard.sh"
+
 test_it "expect: /preset command triggers without crash" <<'TEST'
   tui_expect_test "pi-logger,preset" '
     send "/preset\r"
@@ -209,6 +212,7 @@ test_it "expect: /mode opens model selector without adapter contract error [REVI
 TEST
 
 test_it "expect: 激活带 tools 的 preset → /tools 视图 == 白名单（ADR-0049 语义）" <<'TEST'
+  chain_require_clean_ancestors "$ROOT_DIR"
   # 预置 user 级 plan preset（tools 白名单 = ['read']），激活后 /tools 应显示 1/N 且锁定
   local preset_home="$ROOT_DIR/.pi/tmp/preset-e2e-home-$$"
   mkdir -p "$preset_home/.pi/agent/extensions-data/preset"
@@ -333,6 +337,9 @@ JSON
 TEST
 
 test_it "expect: /reload 后已清除的 preset 不复活（ADR-0049 契约3）" <<'TEST'
+  # 策略链若声明了 tools，它本身就是"锁定"状态：`/preset` 清除只清具名 preset，
+  # /reload 时链会重新施加（ADR-0072 D4 链压过会话记忆）→ "无锁定" 断言不成立。
+  chain_require_clean_ancestors "$ROOT_DIR"
   local preset_home="$ROOT_DIR/.pi/tmp/preset-e2e-home-$$"
   mkdir -p "$preset_home/.pi/agent/extensions-data/preset"
   cat > "$preset_home/.pi/agent/extensions-data/preset/config.json" <<'JSON'
@@ -439,6 +446,8 @@ test_it "expect: 策略链启动横幅 + 状态栏来源标记（ADR-0072 D7）"
   fi
   tui_assert_contains "预设策略链" "启动横幅应展示策略链标题" || F=$((F + 1))
   tui_assert_contains "净效果" "横幅应展示净效果" || F=$((F + 1))
+  # 「净效果之外还要看见被拿掉了什么」（用户诉求：相对无 preset 管控的排除项）
+  tui_assert_contains "排除(相对无管控)" "横幅应展示被规则排除的条目" || F=$((F + 1))
   tui_assert_contains ".agents/preset.jsonc" "横幅应点名生效文件" || F=$((F + 1))
   # 只断言**本层贡献**，不断言净效果的工具集：链扫到文件系统根，开发机的
   # `~/.agents/preset.jsonc`（本特性的推荐用法）也会参与合并，净效果因此不可预知。

@@ -9,6 +9,9 @@
 
 test_describe "preset extension"
 
+# 祖先策略文件守卫（策略链扫到 `/`）：共享实现见 test/e2e/helpers/preset-ancestor-guard.sh
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")/../../helpers" && pwd)/preset-ancestor-guard.sh"
+
 # ── 用例 1：加载无报错 ──
 test_it "loads without errors" <<'TEST'
   run_pi_and_check \
@@ -92,6 +95,7 @@ TEST
 test_it "resume：已清除的 preset 不复活工具限制，仍激活则保持白名单（ADR-0065）" <<'TEST'
   local slug="e2e-preset-resume-$$"
   local test_home="$ROOT_DIR/.pi/tmp/$slug"
+  chain_require_clean_ancestors "$test_home"
   rm -rf "$test_home"
   mkdir -p "$test_home/home/.pi/agent/extensions" "$test_home/.pi/extensions" \
     "$test_home/.pi/extensions-data/preset" "$test_home/src"
@@ -359,25 +363,6 @@ chain_log_has() {
   grep -rq --include='preset_*.log' "$pattern" "$sandbox" 2>/dev/null
 }
 
-# 策略链会扫到 `/`：本仓或开发机 home 里若真有 `.agents/preset.jsonc`（正是该特性的推荐
-# 用法），沙箱的工具集会被祖先层影响，绝对断言与「无策略文件」对照组都不再可控。
-# 命中即**可见地**跳过，避免环境差异变成假红。
-chain_require_clean_ancestors() {
-  local dir="$1"
-  local found=()
-  while :; do
-    dir="$(dirname "$dir")"
-    if [[ -f "$dir/.agents/preset.jsonc" ]]; then
-      found+=("$dir/.agents/preset.jsonc")
-    fi
-    [[ "$dir" == "/" ]] && break
-  done
-  if [[ ${#found[@]} -gt 0 ]]; then
-    echo "SKIP: 祖先目录存在策略文件，沙箱工具集会受其影响: ${found[*]}"
-    exit 0
-  fi
-}
-
 # ── 用例：多层继承 + 逐层合并（D5）──
 # 期望：read,bash,edit,write 起步 → -write → -bash → +grep → +find
 test_it "chain：多层继承按「远→近」逐层合并，落到真实工具集（ADR-0072 D5）" <<'TEST'
@@ -423,6 +408,7 @@ JSONC
   chain_log_has "$test_home" 'preset-chain' || {
     echo "FAIL: 日志缺 preset-chain 报告"; exit 1; }
   chain_log_has "$test_home" '净效果' || { echo "FAIL: 日志缺净效果行"; exit 1; }
+  chain_log_has "$test_home" '排除(相对无管控)' || { echo "FAIL: 日志缺排除行"; exit 1; }
   echo "PASS: 启动日志含分层报告与净效果"
 
   rm -rf "$test_home"

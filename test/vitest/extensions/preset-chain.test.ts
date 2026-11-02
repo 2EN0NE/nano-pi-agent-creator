@@ -40,6 +40,7 @@ import presetExtension, {
 import { visibleWidth } from '@earendil-works/pi-tui';
 import {
 	applyToolEntries,
+	diffAgainstBaseline,
 	displayPolicyPath,
 	findPolicyFiles,
 	isAbsentStatError,
@@ -491,9 +492,11 @@ function makeFakePi(opts: FakeOpts = {}) {
 		},
 		getSettings: () => ({ quietStartup: opts.quietStartup ?? false }),
 		// 技能清单的权威来源（ADR-0066）：直读资源加载器，不受 systemPromptOptions 就地裁剪影响。
+		// ⚠ 形态必须与真 pi 一致：技能命令注册为 `skill:<name>`（只过滤 source，不去前缀）。
+		// 这里若直接回裸名，`-name`/`+name` 修饰项的真实失败模式（匹配不上）就测不出来。
 		getCommands: () =>
 			(opts.skillNames ?? []).map((name) => ({
-				name,
+				name: `skill:${name}`,
 				source: 'skill' as const,
 				description: '',
 			})),
@@ -820,6 +823,63 @@ describe('接线：启动优先级（D2a）', () => {
 		expect(warned.join(' ')).toContain('e2e-tst');
 	});
 
+	it('横幅「排除」行：补算后按补算过的链重算，且在 turn_start 清理之后重画', async () => {
+		isolatedHome();
+		const proj = makeTree({});
+		writePolicy(proj, '.agents/preset.jsonc', '{ "skills": ["-alpha"] }');
+		// 冷启动：技能清单还没就绪（真机 pi 的清单在 before_agent_start 前才齐）→ 修饰项推迟
+		const skills: string[] = [];
+		const { ctx, handlers, widgets } = setup(proj, { mode: 'tui', skillNames: skills });
+
+		await fire(handlers, 'session_start', ctx);
+		const startup = widgets.at(-1)?.content?.join('\n') ?? '';
+		expect(startup).toContain('排除(相对无管控)');
+		expect(startup).toContain('待首轮补算');
+
+		// 清单就绪 → 补算（overlay 变成 [beta]）
+		skills.push('alpha', 'beta');
+		await fire(handlers, 'before_agent_start', ctx, {
+			systemPromptOptions: { skills: [{ name: 'beta' }] },
+			systemPrompt: '',
+		});
+		// before_agent_start 里**不画**：紧随的 turn_start 会清掉横幅，画了也看不见
+		expect(widgets.at(-1)?.content?.join('\n') ?? '').toContain('待首轮补算');
+
+		await fire(handlers, 'turn_start', ctx);
+		const repainted = widgets.at(-1)?.content?.join('\n') ?? '';
+		expect(repainted).toContain('排除(相对无管控)');
+		expect(repainted).toContain('技能: alpha'); // 具体名单，不是「待补算」
+		expect(repainted).toContain('净效果  工具: 不限制 · 技能: beta');
+		expect(repainted).not.toContain('待首轮补算');
+		// 提示行随链一起重算：冷启动那条「推迟到首个回合补算」不该再出现
+		expect(repainted).not.toContain('推迟到本会话首个回合补算');
+	});
+
+	it('skills: [] 全禁：排除行同样要补算，不能停在「待首轮补算」', async () => {
+		isolatedHome();
+		const proj = makeTree({});
+		writePolicy(proj, '.agents/preset.jsonc', '{ "skills": [] }');
+		const skills: string[] = [];
+		const { ctx, handlers, widgets } = setup(proj, { mode: 'tui', skillNames: skills });
+
+		await fire(handlers, 'session_start', ctx);
+		const startup = widgets.at(-1)?.content?.join('\n') ?? '';
+		expect(startup).toContain('(全禁)');
+		expect(startup).toContain('待首轮补算');
+
+		skills.push('alpha', 'beta');
+		await fire(handlers, 'before_agent_start', ctx, {
+			systemPromptOptions: { skills: [] },
+			systemPrompt: '',
+		});
+		await fire(handlers, 'turn_start', ctx);
+		const repainted = widgets.at(-1)?.content?.join('\n') ?? '';
+		// 空集的排除项 = 基线全量，不再是「待补算」
+		expect(repainted).toContain('排除(相对无管控)');
+		expect(repainted).not.toContain('待首轮补算');
+		expect(repainted).toContain('alpha');
+	});
+
 	it('技能基线取 pi.getCommands()：上游裁剪 systemPromptOptions.skills 不误报、不改基线', async () => {
 		isolatedHome();
 		const proj = makeTree({});
@@ -864,5 +924,51 @@ describe('tools 字段三态展示（ADR-0071）', () => {
 		expect(formatToolsField(null)).toBe('不限制');
 		expect(formatToolsField([])).toBe('(空集: 无工具可用)');
 		expect(formatToolsField(['read', 'grep'])).toBe('read, grep');
+	});
+});
+
+describe('净效果 vs 无管控的差集（横幅「排除」行）', () => {
+	/** 造一个最小 ChainResult（只填 diff 关心的字段）。 */
+	function chainOf(policy: Record<string, unknown>, deferred: string[] = []) {
+		return {
+			active: true,
+			policy,
+			layers: [],
+			skillsDeferred: deferred,
+		} as unknown as Parameters<typeof diffAgainstBaseline>[0];
+	}
+
+	it('tools 白名单：排除 = 基线 − 白名单', () => {
+		const chain = chainOf({ tools: ['read', 'grep'] });
+		expect(diffAgainstBaseline(chain, { baseTools: ['read', 'bash', 'edit', 'grep'] })).toEqual(
+			{
+				tools: ['bash', 'edit'],
+				skills: [],
+			},
+		);
+	});
+
+	it('tools 不表态（无排除）', () => {
+		const chain = chainOf({});
+		expect(diffAgainstBaseline(chain, { baseTools: ['read', 'bash'] }).tools).toEqual([]);
+	});
+
+	it('skills 修饰项被推迟 → 技能排除未知（待首轮补算）', () => {
+		const chain = chainOf({}, ['~/.agents/preset.jsonc']);
+		expect(
+			diffAgainstBaseline(chain, { baseTools: ['read'], baseSkills: ['a', 'b'] }).skills,
+		).toBe(undefined);
+	});
+
+	it('skills 名单：差集正确，`+` 补回的不算排除', () => {
+		const chain = chainOf({ skills: ['a', 'b'] }, ['~/.agents/preset.jsonc']);
+		expect(
+			diffAgainstBaseline(chain, { baseTools: [], baseSkills: ['a', 'b', 'c'] }).skills,
+		).toEqual(['c']);
+	});
+
+	it('整条链不声明 skills 且无推迟层 → 该维度无排除（不显示「待补算」）', () => {
+		const chain = chainOf({ tools: ['read'] });
+		expect(diffAgainstBaseline(chain, { baseTools: ['read', 'bash'] }).skills).toEqual([]);
 	});
 });

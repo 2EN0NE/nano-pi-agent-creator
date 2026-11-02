@@ -43,6 +43,7 @@ import {
 	type PolicyFileResult,
 	type PresetPolicy,
 	type ResolveChainOptions,
+	diffAgainstBaseline,
 	readChain,
 	resolveChain,
 } from './chain.js';
@@ -1506,6 +1507,23 @@ export default function presetExtension(pi: ExtensionAPI) {
 	 * 故把这次解析挂起，等基线可用时补算 `skills` 修饰项、校验技能名（见 `replayChainSkills`）。
 	 */
 	let pendingChainSkills: { files: PolicyFileResult[]; chain: ChainResult } | undefined;
+	/**
+	 * 启动横幅的绘制输入。
+	 *
+	 * 需要留着：冷启动时技能基线还没就绪，「排除(相对无管控)」里的技能一栏算不出来，
+	 * 首轮补算（`replayChainSkills`）后要用**补算过的链**重新绘制同一块横幅
+	 * （提示行由链现算，见 `chainReportNotes`，不保留冷启动时的快照）。
+	 */
+	let chainBannerState:
+		{ chain: ChainResult; modelNote?: string; overriddenByFlag: boolean } | undefined;
+	/**
+	 * 首轮补算后需要重画横幅。
+	 *
+	 * **不能在 `before_agent_start` 里直接画**：紧随其后的 `turn_start` 会把启动横幅清掉
+	 * （避免长期占屏），画了也看不见。故这里只记标记，由 `turn_start` 在清理**之后**补画——
+	 * 横幅因此多留一个回合，但那是「补算结果真的可见」的唯一时机。
+	 */
+	let chainBannerNeedsRepaint = false;
 
 	/**
 	 * 链解析的基线。工具基线来自 `tools.ts` 的「默认工具选择」；技能基线用 `knownSkillNames()`
@@ -1584,7 +1602,11 @@ export default function presetExtension(pi: ExtensionAPI) {
 		const known = pi
 			.getCommands()
 			.filter((c) => c.source === 'skill')
-			.map((c) => c.name);
+			// pi 把技能命令注册为 `skill:<name>`（`/skill:<name>` 调用），而策略文件、
+			// `systemPromptOptions.skills[].name`、`/skills` 面板用的都是**裸名**。
+			// 不去掉前缀的话修饰项全部匹配不上：`-x` 静默无效，`+x` 会把裸名推到
+			// 前缀名集合里，结果是「白名单里只剩被 + 的那几个」（2026-11 实测踩到）。
+			.map((c) => c.name.replace(/^skill:/, ''));
 		// 空清单既可能是「本机真没有技能」也可能是「清单还没到位」——按后者处理（保持挂起）。
 		return { known, trustworthy: known.length > 0 };
 	}
@@ -1612,7 +1634,12 @@ export default function presetExtension(pi: ExtensionAPI) {
 
 		pendingChainSkills = undefined;
 		const deferred = pending.chain.skillsDeferred;
-		if (deferred.length === 0 && (pending.chain.policy.skills?.length ?? 0) === 0) return;
+		const declared = pending.chain.policy.skills;
+		// 链对技能**完全不表态**（没有 `skills` 字段、也没有层被推迟）→ 无需重算：
+		// 排除行的技能一栏此时本来就能算出「无」（见 `diffAgainstBaseline`）。
+		// ⚠ 不能用 `declared?.length === 0` 判：`[]`（全禁）是可确定施加的空集，
+		// 但它的**排除项**仍要基线才**能算**，跳过会让横幅同时出现「(全禁)」与「待首轮补算」。
+		if (deferred.length === 0 && declared === undefined) return;
 
 		const replayed = resolveChain(pending.files, {
 			baseTools: chainResolveOptions().baseTools,
@@ -1626,17 +1653,45 @@ export default function presetExtension(pi: ExtensionAPI) {
 		if (unknown.length > 0) {
 			log.warn('preset-chain: 不存在的技能（本次被忽略）: %s', unknown.join(', '));
 		}
+		// 把补算结果写回绘制输入：横幅的「排除」行必须按**补算后**的链算差集，
+		// 否则技能一栏会永远停在「待首轮补算」（冷启动时 `policy.skills` 是 undefined）。
+		// 重新摘一次本机解析不到的模型对，避免重算出的新对象又把它们带回来。
+		if (chainBannerState) {
+			const modelNote = dropUnresolvedModel(replayed, ctx);
+			chainBannerState = { ...chainBannerState, chain: replayed, modelNote };
+		}
 		if (deferred.length > 0) {
 			log.info('preset-chain: 技能清单已就绪，已补算 %d 层的 skills 修饰项', deferred.length);
 			updateStatus(ctx);
 		}
+		// 这里**不画**：紧随的 `turn_start` 会清掉启动横幅（见 `chainBannerNeedsRepaint`）。
+		chainBannerNeedsRepaint = true;
 	}
 
-	/** 策略链报告文本（每层一行 + 净效果一行）。 */
+	/** 排除项列表的最大展示条数（超出只报数量，避免横幅长到盖住输入区）。 */
+	const EXCLUDE_LIST_MAX = 8;
+
+	/** 名字列表的紧凑展示：`a, b, …(+n)`；空集显示「无」。 */
+	function formatNameList(names: readonly string[]): string {
+		if (names.length === 0) return '无';
+		const head = names.slice(0, EXCLUDE_LIST_MAX).join(', ');
+		const rest = names.length - EXCLUDE_LIST_MAX;
+		return rest > 0 ? `${head} …(+${rest})` : head;
+	}
+
+	/** 排除行：净效果之外，**被规则拿掉的**东西（相对无 preset 管控）。 */
+	function formatExclusions(chain: ChainResult, baseline: ResolveChainOptions): string {
+		const diff = diffAgainstBaseline(chain, baseline);
+		const skills = diff.skills === undefined ? '待首轮补算' : formatNameList(diff.skills);
+		return `工具: ${formatNameList(diff.tools)} · 技能: ${skills}`;
+	}
+
+	/** 策略链报告文本（每层一行 + 净效果一行 + 排除一行）。 */
 	function formatChainReport(
 		chain: ChainResult,
 		notes: string[],
 		infoNotes: string[] = [],
+		baseline?: ResolveChainOptions,
 	): string[] {
 		const ok = chain.layers.filter((l) => !l.error).length;
 		const lines = [`预设策略链（${ok}/${chain.layers.length} 个文件生效）`];
@@ -1657,16 +1712,72 @@ export default function presetExtension(pi: ExtensionAPI) {
 		for (const note of notes) lines.push(`  ${note}`);
 		for (const note of infoNotes) lines.push(`  ${note}`);
 		const p = chain.policy;
+		// 净效果与排除行同一口径：名单超过 EXCLUDE_LIST_MAX 就折叠成 `…(+n)`。
+		// 策略链一旦收成封闭集，名单动辄 50+ 项，原文铺开会把启动横幅顶穿视口。
 		let skills = '不限制';
-		if (p.skills !== undefined) skills = p.skills.length === 0 ? '(全禁)' : p.skills.join(', ');
+		if (p.skills !== undefined)
+			skills = p.skills.length === 0 ? '(全禁)' : formatNameList(p.skills);
+		const tools =
+			p.tools === undefined
+				? '不限制'
+				: p.tools.length === 0
+					? '(空集: 无工具可用)'
+					: formatNameList(p.tools);
 		const net = [
-			`工具: ${formatToolsField(p.tools)}`,
+			`工具: ${tools}`,
 			`技能: ${skills}`,
 			p.provider && p.model ? `模型: ${p.provider}/${p.model}` : null,
 			p.thinkingLevel ? `thinking: ${p.thinkingLevel}` : null,
 		].filter((v): v is string => Boolean(v));
 		lines.push(`  净效果  ${net.join(' · ')}`);
+		if (baseline) lines.push(`  排除(相对无管控)  ${formatExclusions(chain, baseline)}`);
 		return lines;
+	}
+
+	/**
+	 * 横幅/日志共用的提示行：模型未解析（`dropUnresolvedModel` 的产物，由调用方传入）
+	 * + 未注册工具/技能（由链**现算**——不存快照，否则首轮补算后仍会残留
+	 * 「推迟到首回合补算」这条已过期的提示）。
+	 */
+	function chainReportNotes(state: { chain: ChainResult; modelNote?: string }): {
+		notes: string[];
+		infoNotes: string[];
+	} {
+		const { notes, infoNotes } = chainUnknownNotes(state.chain);
+		return { notes: state.modelNote ? [state.modelNote, ...notes] : notes, infoNotes };
+	}
+
+	/** 横幅全文（含 `--preset` 覆盖提示）；日志与 widget 共用同一份文本。 */
+	function chainReportLines(
+		state: { chain: ChainResult; modelNote?: string; overriddenByFlag: boolean },
+		baseline: ResolveChainOptions,
+	): string[] {
+		const { notes, infoNotes } = chainReportNotes(state);
+		const lines = formatChainReport(state.chain, notes, infoNotes, baseline);
+		if (state.overriddenByFlag) {
+			// 横幅照常展示链的净效果；不点明「未施加」的话，用户会以为链已生效
+			// （状态栏的 `(flag)` 是唯一其他线索）。
+			lines.unshift('本次被 --preset 覆盖，策略链未施加（以下为链的净效果）');
+		}
+		return lines;
+	}
+
+	/**
+	 * 画（或重画）链横幅。
+	 *
+	 * 重画时机：首轮技能清单就绪后 `replayChainSkills` 补算了 `skills` 修饰项——
+	 * 此时「排除(相对无管控)」的技能一栏才能从「待首轮补算」变成具体名单。
+	 */
+	function paintChainBanner(ctx: ExtensionContext): void {
+		const state = chainBannerState;
+		if (!state) return;
+		if (ctx.mode !== 'tui') return;
+		// quietStartup: "header" 同样隐藏 loaded-resource listing（pi docs/settings.md），
+		// 启动横幅属于同一类信息，一并抑制。
+		const quiet = pi.getSettings().quietStartup;
+		if (quiet === true || quiet === 'header') return;
+		ctx.ui.setWidget(CHAIN_WIDGET_KEY, chainReportLines(state, chainResolveOptions()));
+		chainBannerVisible = true;
 	}
 
 	/**
@@ -1678,15 +1789,17 @@ export default function presetExtension(pi: ExtensionAPI) {
 	function reportChain(
 		chain: ChainResult,
 		ctx: ExtensionContext,
-		options: { notes: string[]; infoNotes?: string[]; overriddenByFlag: boolean },
+		options: { modelNote?: string; overriddenByFlag: boolean },
 	): void {
-		const infoNotes = options.infoNotes ?? [];
-		const lines = formatChainReport(chain, options.notes, infoNotes);
-		if (options.overriddenByFlag) {
-			// 横幅照常展示链的净效果；不点明「未施加」的话，用户会以为链已生效
-			// （状态栏的 `(flag)` 是唯一其他线索）。
-			lines.unshift('本次被 --preset 覆盖，策略链未施加（以下为链的净效果）');
-		}
+		// 留一份绘制输入：冷启动时技能基线未就绪（排除行的技能一栏会是「待首轮补算」），
+		// 首轮补算后 `replayChainSkills` 会把这里的 `chain` 换成补算过的版本再重画。
+		chainBannerState = {
+			chain,
+			modelNote: options.modelNote,
+			overriddenByFlag: options.overriddenByFlag,
+		};
+		const { notes, infoNotes } = chainReportNotes(chainBannerState);
+		const lines = chainReportLines(chainBannerState, chainResolveOptions());
 		for (const line of lines) log.info('preset-chain %s', line);
 		for (const layer of chain.layers) {
 			if (layer.error) log.warn('preset-chain: %s 解析失败: %s', layer.display, layer.error);
@@ -1705,17 +1818,11 @@ export default function presetExtension(pi: ExtensionAPI) {
 				);
 			}
 		}
-		for (const note of options.notes) log.warn('preset-chain: %s', note);
+		for (const note of notes) log.warn('preset-chain: %s', note);
 		// 正常流程的中间态（如 skills 修饰项推迟到首个回合补算）走 info：它不是需要处理的问题。
 		for (const note of infoNotes) log.info('preset-chain: %s', note);
 		if (options.overriddenByFlag) log.info('preset-chain: 本次被 --preset 覆盖，未施加');
-		if (ctx.mode !== 'tui') return;
-		// quietStartup: "header" 同样隐藏 loaded-resource listing（pi docs/settings.md），
-		// 启动横幅属于同一类信息，一并抑制。
-		const quiet = pi.getSettings().quietStartup;
-		if (quiet === true || quiet === 'header') return;
-		ctx.ui.setWidget(CHAIN_WIDGET_KEY, lines);
-		chainBannerVisible = true;
+		paintChainBanner(ctx);
 	}
 
 	// Initialize on session start
@@ -1798,13 +1905,9 @@ export default function presetExtension(pi: ExtensionAPI) {
 			const options = chainResolveOptions();
 			const chain = resolveChain(chainFiles, options);
 			const modelNote = dropUnresolvedModel(chain, ctx);
-			const { notes: unknownNotes, infoNotes } = chainUnknownNotes(chain);
-			const chainNotes = [...(modelNote ? [modelNote] : []), ...unknownNotes];
-			reportChain(chain, ctx, {
-				notes: chainNotes,
-				infoNotes,
-				overriddenByFlag: flagApplied,
-			});
+			// 提示行（未注册工具/技能、推迟补算）由 `reportChain` 内部按链现算，
+			// 这样补算后重画时它们会跟着新链一起更新，不会残留过期文案。
+			reportChain(chain, ctx, { modelNote, overriddenByFlag: flagApplied });
 			if (chain.active && !flagApplied) {
 				// 技能基线未就绪（冷启动）时挂起：清单到位后补算 skills 修饰项 + 校验技能名
 				// （见 `replayChainSkills`）。已就绪（同进程 /new、/reload）则上面已判定完，不再挂起。
@@ -1930,6 +2033,12 @@ export default function presetExtension(pi: ExtensionAPI) {
 		if (chainBannerVisible && ctx.mode === 'tui') {
 			chainBannerVisible = false;
 			ctx.ui.setWidget(CHAIN_WIDGET_KEY, undefined);
+		}
+		// 首轮补算后的重画必须排在清理**之后**：`before_agent_start` 里画完就会立刻被
+		// 上面这段清掉，用户看不到「排除」行的最终内容（横幅因此多留这一个回合）。
+		if (chainBannerNeedsRepaint) {
+			chainBannerNeedsRepaint = false;
+			paintChainBanner(ctx);
 		}
 		log.debug('event: turn_start');
 		latestCtx = ctx;

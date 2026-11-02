@@ -435,3 +435,37 @@ export function resolveChain(
 	const nearestLabel = nearestDir ? basename(nearestDir) || nearestDir : undefined;
 	return { active, policy, name: name ?? nearestLabel, layers, skillsDeferred };
 }
+
+/** 「相对于无 preset 管控」被排除掉的条目（供启动横幅的第二行）。 */
+export interface ChainExclusions {
+	/** 基线里有、净效果里没有的工具名。 */
+	tools: string[];
+	/**
+	 * 基线里有、净效果里没有的技能名。
+	 * `undefined` = 技能基线未就绪（冷启动），此时无法与「无管控」对比，待首轮补算后再算。
+	 */
+	skills?: string[];
+}
+
+/**
+ * 净效果与「无 preset 管控」的差集（ADR-0072 D6「净效果」的补充：被排除的也要可见）。
+ *
+ * 纯函数：只吃链结果 + 基线，不碰文件系统与 pi 运行时。
+ * 语义：`policy.<维度>` 为 `undefined` = 该维度不表态（无排除）；否则排除 = 基线 − 净效果。
+ */
+export function diffAgainstBaseline(
+	chain: ChainResult,
+	base: ResolveChainOptions,
+): ChainExclusions {
+	const activeTools = chain.policy.tools ?? base.baseTools;
+	const tools = base.baseTools.filter((name) => !activeTools.includes(name));
+
+	const activeSkills = chain.policy.skills;
+	// 整条链都没声明 skills（且没有层因无基线被推迟）→ 这个维度没被管控，谈不上排除。
+	if (activeSkills === undefined && chain.skillsDeferred.length === 0)
+		return { tools, skills: [] };
+	// 冷启动（技能清单尚未收集 / 修饰项被推迟）→ 无法与「无管控」对比，交给调用方显示待补算。
+	if (activeSkills === undefined || base.baseSkills === undefined) return { tools };
+	const kept = new Set(activeSkills);
+	return { tools, skills: base.baseSkills.filter((name) => !kept.has(name)) };
+}
