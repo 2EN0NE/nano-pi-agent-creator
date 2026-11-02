@@ -77,20 +77,8 @@ BRIDGE
       "$test_home/.pi/pi-logger.json"
   fi
 
-  # 建立 node_modules 本地包链接（使 import '@zenone/xxx' 可解析）
-  mkdir -p "$test_home/node_modules/@zenone"
-  for pkg in pi-logger pi-config pi-session-tree; do
-    if [[ ! -e "$test_home/node_modules/@zenone/$pkg" ]]; then
-      ln -sf "$ROOT_DIR/extensions/meta/$pkg" \
-        "$test_home/node_modules/@zenone/$pkg"
-    fi
-  done
-
-  # 拷贝共享 TUI 辅助模块（src/tui/）
-  if [[ -d "$ROOT_DIR/src/tui" ]]; then
-    mkdir -p "$test_home/src"
-    cp -r "$ROOT_DIR/src/tui" "$test_home/src/tui"
-  fi
+  # 建立 node_modules 本地包链接（清单见 test/e2e/helpers/zenone-links.sh）
+  zenone_link_packages "$test_home"
 
   # 初始化 git（某些扩展需要 git 工作目录）
   if ! git -C "$test_home" rev-parse --git-dir &>/dev/null; then

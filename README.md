@@ -323,9 +323,9 @@ Pi Coding Agent 的扩展在 [extensions](extensions) 目录中，按功能分�
 | [`bash-timeout.ts`](extensions/accuracy/bash-timeout.ts)           | bash 工具默认超时兜底（mac 无 GNU timeout，默认 300s 可配） |        |
 | [`edit/`](extensions/accuracy/edit/)                               | 替换内置 edit，支持批量 multi 和 Codex 风格 patch 及预检验  |        |
 | [`structured-output.ts`](extensions/accuracy/structured-output.ts) | 结构化输出工具，支持 terminate: true                        |        |
-| [`todos.ts`](extensions/accuracy/todos.ts)                         | 基于文件存储的 todo 管理扩展                                |        |
+| [`todos/`](extensions/accuracy/todos/)                             | 基于文件存储的 todo 管理扩展                                |        |
 | [`truncated-tool.ts`](extensions/accuracy/truncated-tool.ts)       | 工具输出截断示例（rg 包装器）                               |        |
-| [`uv.ts`](extensions/accuracy/uv.ts)                               | 面向 uv 的 Python 工作流辅助工具                            |        |
+| [`uv/`](extensions/accuracy/uv/)                                   | 面向 uv 的 Python 工作流辅助工具                            |        |
 
 #### ✅ [verification/](extensions/verification) — 验证与评估
 

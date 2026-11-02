@@ -17,7 +17,7 @@ import type {
 } from '@earendil-works/pi-coding-agent';
 import { getSettingsListTheme, DynamicBorder } from '@earendil-works/pi-coding-agent';
 import { Container, type SettingItem, SettingsList, Text } from '@earendil-works/pi-tui';
-import { TitleBar } from '../../../src/tui/helpers.js';
+import { TitleBar } from '@zenone/pi-tui-helpers';
 import { createLogger } from '@zenone/pi-logger';
 
 const log = createLogger('commands');

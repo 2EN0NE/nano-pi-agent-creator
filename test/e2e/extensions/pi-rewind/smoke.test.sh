@@ -82,16 +82,8 @@ run_trigger_case() {
   mkdir -p "$test_home/.pi/extensions/mock-llm"
   cp "$ROOT_DIR/test/e2e/helpers/mock-llm.ts" "$test_home/.pi/extensions/mock-llm/index.ts"
 
-  # ── src/tui 共享模块（pi-logger import ../../../src/tui/helpers.js，3 层上溯到 $test_home/src/tui）──
-  if [[ -d "$ROOT_DIR/src/tui" ]]; then
-    mkdir -p "$test_home/src"
-    cp -r "$ROOT_DIR/src/tui" "$test_home/src/tui"
-  fi
-
-  # ── @zenone 链接（pi-rewind/pi-logger import @zenone/pi-*，双保险不依赖外层 node_modules）──
-  mkdir -p "$test_home/node_modules/@zenone"
-  ln -sfn "$ROOT_DIR/extensions/meta/pi-logger" "$test_home/node_modules/@zenone/pi-logger"
-  ln -sfn "$ROOT_DIR/extensions/meta/pi-config" "$test_home/node_modules/@zenone/pi-config"
+  # ── @zenone 链接（清单见 test/e2e/helpers/zenone-links.sh）──
+  zenone_link_packages "$test_home"
 
   # ── pi-logger 配置（cwd 项目级 + 隔离 HOME 用户级）──
   cp "$ROOT_DIR/extensions/meta/pi-logger/pi-logger.json" "$test_home/.pi/pi-logger.json"

@@ -219,6 +219,10 @@ assert_eq "$(node -e "const r=require('$AGENT/load-report.json');process.stdout.
 assert_eq "$(grep -c '# >>> pi-offline >>>' "$HOME_DIR/.bashrc")" "1" "~/.bashrc 标记块出现 1 次"
 assert_eq "$(readlink "$AGENT/node_modules/@zenone/pi-logger" 2>/dev/null | grep -c 'extensions/pi-logger')" "1" "@zenone/pi-logger 链接指向安装目录（而非源机绝对路径）"
 assert_file "$AGENT/extensions/pi-state/package.json" "纯库包 @zenone/pi-state 已随包安装（不被 profile 列出也不能漏）"
+assert_file "$AGENT/extensions/pi-tui-helpers/package.json" "共享 TUI 辅助作为本地包 @zenone/pi-tui-helpers 随包安装（ADR-0074）"
+assert_no_file "$HOME_DIR/.pi/src/tui" "共享模块不再有 src/tui 落点（不再有 dirname(agentDir)/src/tui 特殊通道）"
+assert_file "$AGENT/extensions/uv/shims/pip" "uv 的私有 shim 随扩展目录安装（不再跨出扩展目录）"
+assert_eq "$(node -e "const r=require('$AGENT/load-report.json');process.stdout.write(String((r.staticResourceFailures||[]).length))")" "0" "探针：私有资源目录 + @zenone 链接断言 0 失败"
 # 只断言"链接指向安装目录"不够：解析失败会被仓库 node_modules 兜住（沙箱现已移到仓库外，
 # 加上这条把"链接可达、且落在安装目录内"钉死，缺包/悬空/链到源机都会 FAIL）
 ZENONE_BAD="$(node -e '
@@ -243,6 +247,55 @@ ZENONE_RC=$?
 [ "$ZENONE_RC" -eq 0 ] || ZENONE_BAD="检查脚本执行失败（exit=${ZENONE_RC}）：@zenone 链接无法校验"
 assert_eq "$ZENONE_BAD" "" "@zenone/* 链接全部可达且指向安装目录内的本地包（无仓库上溯 / 无源机路径）"
 assert_eq "$(node -p "require('$AGENT/installed-bundle.json').bundleVersion")" "$(manifest_field bundleVersion)" "包身份清单版本一致"
+
+# ── 1b. 探针必须能发现「私有资源缺失」（修复前是静默的）──────────
+step "探针负例：私有资源缺失必须报失败"
+PREFIX_INSTALL="$HOME_DIR/.local/share/pi-offline"
+UV_SHIMS="$AGENT/extensions/uv/shims"
+mv "$UV_SHIMS" "$UV_SHIMS.bak"
+node "$PREFIX_INSTALL/probe.mjs" --agent-dir "$AGENT" --runtime "$PREFIX_INSTALL/runtime" \
+	--report "$WORK/probe-neg.json" --skip-tools >/dev/null 2>&1 || true
+assert_eq "$(node -e "const r=require('$WORK/probe-neg.json');process.stdout.write(String((r.extensionFailures||[]).some(f=>f.name==='uv')&&/(shims|私有资源)/.test(JSON.stringify(r.extensionFailures))))" 2>/dev/null)" "true" "探针：删掉 uv/shims 后判定 uv 资源缺失（而非静默通过）"
+mv "$UV_SHIMS.bak" "$UV_SHIMS"
+
+# ── 1c. 探针必须能发现「源码遍历失败」（修复前是 continue，静默通过）──
+step "探针负例：源码遍历失败必须报失败"
+UV_INDEX="$AGENT/extensions/uv/index.ts"
+mv "$UV_INDEX" "$WORK/uv-index.ts.bak"
+# 入口变成目录 → 探针进入 walkSourceFiles；里面放一个悬空软链 → statSync 失败
+mkdir -p "$UV_INDEX"
+ln -s "$WORK/never-created.ts" "$UV_INDEX/zz-dangling.ts"
+node "$PREFIX_INSTALL/probe.mjs" --agent-dir "$AGENT" --runtime "$PREFIX_INSTALL/runtime" \
+	--report "$WORK/probe-walk.json" --skip-tools >/dev/null 2>&1 || true
+assert_eq "$(node -e "const r=require('$WORK/probe-walk.json');const f=(r.extensionFailures||[]).filter(x=>x.name==='uv');process.stdout.write(String(f.some(x=>/遍历源码失败/.test(x.error||''))))" 2>/dev/null)" "true" "探针：扩展源码读不到时报失败（不静默跳过）"
+rm -rf "$UV_INDEX"
+mv "$WORK/uv-index.ts.bak" "$UV_INDEX"
+
+# ── 1d. 依赖备份清单记录失败必须中止安装（修复前静默写空清单）──
+step "安装负例：deps-backup 记录失败必须中止"
+FAKEBIN="$WORK/fakebin"
+mkdir -p "$FAKEBIN"
+cat >"$FAKEBIN/du" <<'SH'
+#!/bin/sh
+# 模拟 du 不可用/损坏：任何参数都失败
+echo "du: simulated failure" >&2
+exit 1
+SH
+chmod 755 "$FAKEBIN/du"
+NEG_HOME="$WORK/neg-home"
+# 既要重建依赖目录（触发 replace_dir），又要在记录清单时让 du 失败
+mkdir -p "$NEG_HOME/.pi/agent/node_modules/legacy-pkg"
+printf '{"name":"legacy-pkg"}\n' >"$NEG_HOME/.pi/agent/node_modules/legacy-pkg/package.json"
+if (cd "$WORK" && HOME="$NEG_HOME" PATH="$FAKEBIN:$PATH" bash "$INSTALL_SH" "$BUNDLE") >"$WORK/install-neg.log" 2>&1; then
+	bad "du 失败时安装中止（非零退出）" "安装竟然成功：见 $WORK/install-neg.log"
+else
+	ok "du 失败时安装中止（非零退出）"
+fi
+if grep -q "du -sk 失败" "$WORK/install-neg.log"; then
+	ok "中止信息带上下文（du -sk 失败）"
+else
+	bad "中止信息带上下文（du -sk 失败）" "见 $WORK/install-neg.log"
+fi
 
 # ── 2. 模拟离线机被使用过：改配置 / 写历史 ─────────────────────────
 step "模拟离线机使用痕迹"
@@ -343,6 +396,31 @@ else
 fi
 if grep -q "sha256 不匹配" "$WORK/tamper.log"; then ok "失败原因是 sha256 不匹配"; else bad "失败原因是 sha256 不匹配"; fi
 assert_no_file "$TAMPER_HOME/.local/bin/pi" "sha256 不匹配时没有写启动器"
+
+# ── 3f. deps-backup 与形态冲突清理（升级路径，ADR-0073 / ADR-0074 D4）──
+step "依赖备份与形态冲突清理"
+SHAPE_HOME="$WORK/shape-home"
+rm -rf "$SHAPE_HOME"
+mkdir -p "$SHAPE_HOME/.pi/agent/extensions" "$SHAPE_HOME/.pi/agent/node_modules" \
+	"$SHAPE_HOME/.pi/agent/npm/node_modules" "$SHAPE_HOME/.pi/agent/git"
+echo "old-nm" >"$SHAPE_HOME/.pi/agent/node_modules/legacy-nm-marker.txt"
+echo "old-plugin" >"$SHAPE_HOME/.pi/agent/npm/node_modules/legacy-plugin-marker.txt"
+echo "old-git" >"$SHAPE_HOME/.pi/agent/git/legacy-git-marker.txt"
+# 旧的单文件型 uv（本包已改为目录型）：形态冲突样本
+echo 'export default () => {}' >"$SHAPE_HOME/.pi/agent/extensions/uv.ts"
+if run_install_home "$SHAPE_HOME" "$WORK/shape-install.log"; then ok "形态/备份安装退出码 0"; else
+	bad "形态/备份安装退出码 0" "见 $WORK/shape-install.log"
+fi
+SAGENT="$SHAPE_HOME/.pi/agent"
+DEPS_BACKUP="$(ls -d "$SAGENT"/.deps-backup-* 2>/dev/null | sort | tail -1)"
+if [ -n "$DEPS_BACKUP" ]; then ok "既有依赖目录已进 deps-backup"; else bad "既有依赖目录已进 deps-backup" "未找到 .deps-backup-*"; fi
+assert_file "$DEPS_BACKUP/node_modules/legacy-nm-marker.txt" "既有 node_modules 被保留在 deps-backup（未删除）"
+assert_file "$DEPS_BACKUP/npm/node_modules/legacy-plugin-marker.txt" "既有 npm 插件被保留在 deps-backup（未删除）"
+assert_file "$DEPS_BACKUP/git/legacy-git-marker.txt" "既有 git 插件被保留在 deps-backup（未删除）"
+assert_file "$DEPS_BACKUP/manifest.json" "deps-backup 内含清单（含字节数与包名，可追溯）"
+assert_eq "$(node -p "require('$SAGENT/installed-bundle.json').depsBackup.entries.length" 2>/dev/null)" "3" "installed-bundle.json 记录 3 个被替换的依赖目录"
+assert_no_file "$SAGENT/extensions/uv.ts" "旧单文件 uv.ts 已被形态清理删除"
+assert_file "$SAGENT/extensions/uv/index.ts" "uv 已安装为目录型（shims 随之就位）"
 
 # ── 3e. 迁移：旧 restore 布局（0.7x 老机器）────────────────────────
 step "迁移安装（旧 restore 布局）"

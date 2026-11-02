@@ -26,8 +26,8 @@ import type {
 } from '@earendil-works/pi-coding-agent';
 import { createLogger } from '@zenone/pi-logger';
 import { DynamicBorder, BorderedLoader } from '@earendil-works/pi-coding-agent';
-import { TitleBar } from '../../../src/tui/helpers.js';
-import { selectPanel } from '../../../src/tui/select-panel.js';
+import { TitleBar } from '@zenone/pi-tui-helpers';
+import { selectPanel } from '@zenone/pi-tui-helpers';
 import {
 	Container,
 	fuzzyFilter,

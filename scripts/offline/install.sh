@@ -564,8 +564,51 @@ WRAPPER
 chmod 755 "$BIN_DIR/pi"
 say "启动器 → $BIN_DIR/pi"
 
-# ── 依赖快照（代码类：整体替换） ────────────────────────────────────
+# ── 依赖快照（代码类：整体替换；旧内容移入 deps-backup 而非删除，ADR-0073） ──
 step "安装依赖快照"
+DEPS_BACKUP_DIR="$AGENT_DIR/.deps-backup-$TS"
+DEPS_BACKUP_JSON="$STAGE/.deps-backup.json"
+printf '[]\n' >"$DEPS_BACKUP_JSON"
+
+# 记录被替换目录：字节数 + 顶层包名清单。npm/ 与 git/ 是目标机既有第三方插件的
+# 所在地，整体替换会让它们永久消失且不在配置备份里——必须留下可回滚证据。
+record_deps_backup() {
+	# record_deps_backup <label> <original-path> <backup-path>
+	local label="$1" orig="$2" bak="$3"
+	node -e '
+const fs=require("fs"),path=require("path"),cp=require("child_process");
+const [file,label,orig,bak]=process.argv.slice(1);
+let bytes=0;
+try{bytes=Number(cp.execFileSync("du",["-sk",bak],{encoding:"utf8"}).split("\t")[0])*1024}
+catch(err){throw new Error(`du -sk 失败（${bak}）：${err.message}`)}
+if(!Number.isFinite(bytes)) throw new Error(`du -sk 输出不可解析（${bak}）`);
+const pkgs=new Set();
+const readTop=(base)=>{
+  let entries=[];
+  try{entries=fs.readdirSync(base,{withFileTypes:true})}
+  catch(err){throw new Error(`列包名失败（${base}）：${err.message}`)}
+  for(const e of entries){
+    if(!e.isDirectory())continue;
+    if(e.name.startsWith("@")){
+      let subs=[];
+      try{subs=fs.readdirSync(path.join(base,e.name))}
+      catch(err){throw new Error(`列 scope 包名失败（${path.join(base,e.name)}）：${err.message}`)}
+      for(const s of subs) pkgs.add(e.name+"/"+s);
+    } else pkgs.add(e.name);
+  }
+};
+// node_modules 目录直接列包；npm/git 先下潜一层 node_modules、再列包
+const nm=path.join(bak,"node_modules");
+readTop(fs.existsSync(nm)?nm:bak);
+let list=JSON.parse(fs.readFileSync(file,"utf8"));
+if(!Array.isArray(list)) throw new Error(`依赖备份清单不是数组（${file}）`);
+list.push({label,originalPath:orig,backupPath:bak,bytes,packages:[...pkgs].sort()});
+const text=JSON.stringify(list,null,2)+"\n";
+fs.writeFileSync(file,text);
+fs.writeFileSync(path.join(path.dirname(bak),"manifest.json"),text);
+' "$DEPS_BACKUP_JSON" "$label" "$orig" "$bak" || die "记录依赖备份清单失败"
+}
+
 replace_dir() {
 	# replace_dir <src> <dst> <label>
 	local src="$1" dst="$2" label="$3"
@@ -573,11 +616,16 @@ replace_dir() {
 		warn "bundle 里没有 ${label}，跳过"
 		return 0
 	fi
-	rm -rf "$dst.old"
-	[ -d "$dst" ] && mv "$dst" "$dst.old"
 	mkdir -p "$(dirname "$dst")"
+	if [ -e "$dst" ]; then
+		local base="$(basename "$dst")"
+		mkdir -p "$DEPS_BACKUP_DIR"
+		rm -rf "$DEPS_BACKUP_DIR/$base"
+		mv "$dst" "$DEPS_BACKUP_DIR/$base" || die "备份既有 ${label} 失败（${dst}）"
+		record_deps_backup "$label" "$dst" "$DEPS_BACKUP_DIR/$base"
+		say "既有 ${label} → $DEPS_BACKUP_DIR/${base}（保留，可回滚）"
+	fi
 	mv "$src" "$dst" || die "$label 安装失败"
-	rm -rf "$dst.old"
 	say "$label → $dst"
 }
 replace_dir "$PAYLOAD/deps/node_modules" "$AGENT_DIR/node_modules" "共享依赖 node_modules"
@@ -610,14 +658,9 @@ if [ -f "$PAYLOAD/config/settings.json" ]; then
 	say "settings.json 已安装"
 fi
 
-# ── 共享模块（扩展用相对路径 import 它们，位置必须是 agent 目录的同级） ──
-if [ -d "$PAYLOAD/source/src/tui" ]; then
-	SHARED_PARENT="$(dirname "$AGENT_DIR")"
-	mkdir -p "$SHARED_PARENT/src"
-	rm -rf "$SHARED_PARENT/src/tui"
-	cp -a "$PAYLOAD/source/src/tui" "$SHARED_PARENT/src/tui"
-	say "共享模块 src/tui → $SHARED_PARENT/src/tui"
-fi
+# ── 共享代码 ──
+# 扩展共享的 TUI 辅助等一律是 @zenone/* 本地包（ADR-0074），随 extensions/ 安装、
+# 由下面的「重建本地包链接」段落位。这里不再有 src/tui 特殊通道。
 # ── 扩展：源码安装 + 剪枝本工具管理过的旧条目 ────────────────────────
 step "安装扩展（源码）"
 EXT_DIR="$AGENT_DIR/extensions"
@@ -707,10 +750,22 @@ while IFS="$TAB" read -r name src kind _entry; do
 	[ -n "$name" ] || continue
 	case "$kind" in
 	dir)
+		# 形态冲突清理（ADR-0074 D4）：同名的单文件扩展会与目录并存，pi 会加载两次
+		for stale in "$EXT_DIR/$name.ts" "$EXT_DIR/$name.js" "$EXT_DIR/$name.mjs"; do
+			if [ -e "$stale" ]; then
+				rm -f "$stale"
+				say "  形态清理：删除旧单文件扩展 ${stale}（本包为目录型）"
+			fi
+		done
 		rm -rf "$EXT_DIR/$name"
 		cp -a "$PAYLOAD/source/$src" "$EXT_DIR/$name" || die "扩展安装失败：$name"
 		;;
 	file)
+		# 形态冲突清理（ADR-0074 D4）：反向，目录型残留会与单文件并存
+		if [ -d "$EXT_DIR/$name" ]; then
+			rm -rf "$EXT_DIR/$name"
+			say "  形态清理：删除旧目录扩展 $EXT_DIR/${name}（本包为单文件型）"
+		fi
 		case "$src" in
 		*.ts) cp "$PAYLOAD/source/$src" "$EXT_DIR/$name.ts" ;;
 		*.js) cp "$PAYLOAD/source/$src" "$EXT_DIR/$name.js" ;;
@@ -1018,7 +1073,7 @@ fi
 step "记录安装身份"
 node -e '
 const fs=require("fs");
-const [manifestPath,outPath,installedAt,prefix,agentDir,binDir,backupDir,bundleSha,prevBundle,migratedFrom,legacyRuntime]=process.argv.slice(1);
+const [manifestPath,outPath,installedAt,prefix,agentDir,binDir,backupDir,bundleSha,prevBundle,migratedFrom,legacyRuntime,depsBackupDir,depsBackupFile]=process.argv.slice(1);
 const m=JSON.parse(fs.readFileSync(manifestPath,"utf8"));
 const rec={
   bundleVersion:m.bundleVersion,
@@ -1033,6 +1088,14 @@ const rec={
   installedAt,
   prefix, agentDir, binDir,
   backupDir: backupDir||null,
+  // 升级时被替换掉的目标机既有依赖目录（ADR-0073）：保留在 depsBackup.dir，不参与运行
+  depsBackup: (()=>{
+    let entries;
+    try{ entries=JSON.parse(fs.readFileSync(depsBackupFile,"utf8")); }
+    catch(err){ throw new Error(`依赖备份清单不可解析（${depsBackupFile}）：${err.message}`); }
+    if(!Array.isArray(entries)) throw new Error(`依赖备份清单不是数组（${depsBackupFile}）`);
+    return entries.length?{dir:depsBackupDir,entries}:null;
+  })(),
   replacedBundle: prevBundle||null,
   migratedFrom: migratedFrom||null,
   legacyRuntime: legacyRuntime||null,
@@ -1045,7 +1108,8 @@ fs.writeFileSync(outPath,JSON.stringify(rec,null,2)+"\n");
 ' "$PAYLOAD/manifest.json" "$AGENT_DIR/installed-bundle.json" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
 	"$PREFIX" "$AGENT_DIR" "$BIN_DIR" "$BACKUP_DIR" "$BUNDLE_SHA" "$PREV_BUNDLE" \
 	"$(if [ -z "$PREV_BUNDLE" ] && [ "$EXISTING_CONFIG" -eq 1 ]; then echo legacy/manual; fi)" \
-	"$(if [ "$LEGACY_PRESENT" -eq 1 ]; then echo "$LEGACY_RUNTIME"; fi)" || die "写 installed-bundle.json 失败"
+	"$(if [ "$LEGACY_PRESENT" -eq 1 ]; then echo "$LEGACY_RUNTIME"; fi)" \
+	"$DEPS_BACKUP_DIR" "$DEPS_BACKUP_JSON" || die "写 installed-bundle.json 失败：运行时/依赖/扩展此刻已替换完成，但安装身份没更新（下次安装会按旧版布局推断，并跳过一轮受管剪枝）。用同一 bundle 重跑安装即可补齐。"
 say "已记录 $AGENT_DIR/installed-bundle.json"
 
 # ── 验收自检 ────────────────────────────────────────────────────────

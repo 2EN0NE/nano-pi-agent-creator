@@ -217,11 +217,15 @@ export function createSandbox(options: SandboxOptions = {}): string {
 		}
 	}
 
-	// 拷贝共享 TUI 辅助模块（src/tui/），供 import '<root>/src/tui/helpers.js' 的扩展在沙箱内解析
-	//（沙箱扩展目录是 .pi/extensions/<name>，相对路径 ../../../src/tui 即沙箱根/src/tui）。
-	const srcTuiSrc = resolve(ROOT_DIR, 'src/tui');
-	if (existsSync(srcTuiSrc)) {
-		cpSync(srcTuiSrc, resolve(testHome, 'src/tui'), { recursive: true });
+	// 共享 TUI 辅助模块：@zenone/pi-tui-helpers 本地包（ADR-0074）。
+	// 扩展用包名 import，沙箱内通过 node_modules/@zenone 解析——不再有 src/tui 落点。
+	const piTuiHelpersTarget = resolve(testHome, 'node_modules/@zenone/pi-tui-helpers');
+	if (!existsSync(piTuiHelpersTarget)) {
+		const piTuiHelpersSrc = resolve(ROOT_DIR, 'extensions/meta/pi-tui-helpers');
+		if (existsSync(piTuiHelpersSrc)) {
+			mkdirSync(dirname(piTuiHelpersTarget), { recursive: true });
+			cpSync(piTuiHelpersSrc, piTuiHelpersTarget, { recursive: true });
+		}
 	}
 
 	const piLoggerCfg = resolve(ROOT_DIR, 'extensions/meta/pi-logger/pi-logger.json');

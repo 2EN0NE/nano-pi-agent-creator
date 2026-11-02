@@ -24,7 +24,7 @@ bash scripts/offline.sh pack --arch x64
 打包做了什么：
 
 1. 复制 **pi 运行时**（版本钉仓库 `package.json` 的 devDependency；源机版本不一致会 fail-fast）
-2. 复制 **仓库源码**（`extensions/` `skills/` `themes/` `prompts/` `src/tui/`），
+2. 复制 **仓库源码**（`extensions/` `skills/` `themes/` `prompts/`），
    并为 npm 包形态扩展补 `index.ts` 桥接（离线机不需要 `tsc`）；
    同时按扩展源码的 `@zenone/*` import 闭包补齐**纯库包**（如 `@zenone/pi-state`：不注册为扩展、只被
    `pi-config` / `permission-gate` import），否则目标机上 `@zenone` 链接会解析失败并级联拖垮安全栈
@@ -70,13 +70,13 @@ pi               # 正常启动
 
 安装到这些位置（全部在 `$HOME` 下）：
 
-| 路径                                 | 内容                                                                            |
-| ------------------------------------ | ------------------------------------------------------------------------------- |
-| `~/.local/share/pi-offline/runtime/` | pi 运行时（每次升级整体替换）                                                   |
-| `~/.local/bin/pi`                    | 启动器（自动注入 `PI_OFFLINE=1` 与 `PI_CODING_AGENT_DIR`＝安装时的 agent 目录） |
-| `~/.pi/agent/`                       | agent 目录（扩展、技能、主题、配置、依赖）                                      |
-| `~/.pi/src/tui/`                     | 扩展共享模块（相对 import 的落点，与同步工具同一约定）                          |
-| `~/.bashrc`                          | 带 `# >>> pi-offline >>>` 标记的 PATH 块                                        |
+| 路径                                 | 内容                                                                               |
+| ------------------------------------ | ---------------------------------------------------------------------------------- |
+| `~/.local/share/pi-offline/runtime/` | pi 运行时（每次升级整体替换）                                                      |
+| `~/.local/bin/pi`                    | 启动器（自动注入 `PI_OFFLINE=1` 与 `PI_CODING_AGENT_DIR`＝安装时的 agent 目录）    |
+| `~/.pi/agent/`                       | agent 目录（扩展、技能、主题、配置、依赖）                                         |
+| `~/.pi/agent/.deps-backup-<ts>/`     | 升级时被替换掉的既有依赖目录（`node_modules`/`npm`/`git`），保留可回滚，不参与运行 |
+| `~/.bashrc`                          | 带 `# >>> pi-offline >>>` 标记的 PATH 块                                           |
 
 ### 安装器做了什么（按顺序）
 
@@ -222,18 +222,25 @@ bash install.sh pi-offline-<版本>-x64.tar.gz --prune-unknown-extensions --remo
 
 ## 7. 排障
 
-| 现象                                    | 原因                                             | 处理                                                               |
-| --------------------------------------- | ------------------------------------------------ | ------------------------------------------------------------------ |
-| `sha256 不匹配`                         | 传输损坏 / 不是同一批产物                        | 重新拷贝 tar.gz 与 `.sha256`                                       |
-| `node 版本过低`                         | 目标机 node < 22.19                              | 升级 node；或打包时 `--with-node` + 安装加 `--use-bundled-node`    |
-| `bundle 架构 x64 与本机 arm64 不一致`   | 打错架构                                         | 用 `--arch <本机>` 重打                                            |
-| `command not found: pi`                 | PATH 没生效                                      | 新开终端，或 `source ~/.bashrc`；标记块在 `~/.bashrc`              |
-| `Failed to load extension` 在 pi 日志里 | 该扩展已被隔离但仍被引用                         | 看 `load-report.json` 的 `disabled` 与 `reason`                    |
-| 某个插件功能缺失                        | 原生包 glibc 不兼容                              | 看安装时的兼容性表 / `nativeFailures`                              |
-| 安装过程中断                            | 磁盘不足（解包峰值 ~2.5G）                       | 清理后重跑；`--prefix` 指向更大分区                                |
-| 安装日志提示"旧运行时目录仍在"          | 机器此前用旧版 restore 装过                      | 确认不再需要后加 `--remove-legacy-runtime`（顺带摘掉指向它的软链） |
-| 安装日志列出"不属本包提供的扩展"        | 旧版本遗留的扩展名                               | 看 `load-report.json`；确认不要了加 `--prune-unknown-extensions`   |
-| `node` 能找到但执行报错                 | `~/.local/bin/node` 是指向已删旧运行时的悬空软链 | `rm ~/.local/bin/node`，或重跑安装加 `--remove-legacy-runtime`     |
+| 现象                                    | 原因                                             | 处理                                                                                                       |
+| --------------------------------------- | ------------------------------------------------ | ---------------------------------------------------------------------------------------------------------- |
+| `sha256 不匹配`                         | 传输损坏 / 不是同一批产物                        | 重新拷贝 tar.gz 与 `.sha256`                                                                               |
+| `node 版本过低`                         | 目标机 node < 22.19                              | 升级 node；或打包时 `--with-node` + 安装加 `--use-bundled-node`                                            |
+| `bundle 架构 x64 与本机 arm64 不一致`   | 打错架构                                         | 用 `--arch <本机>` 重打                                                                                    |
+| `command not found: pi`                 | PATH 没生效                                      | 新开终端，或 `source ~/.bashrc`；标记块在 `~/.bashrc`                                                      |
+| `Failed to load extension` 在 pi 日志里 | 该扩展已被隔离但仍被引用                         | 看 `load-report.json` 的 `disabled` 与 `reason`                                                            |
+| 某个插件功能缺失                        | 原生包 glibc 不兼容                              | 看安装时的兼容性表 / `nativeFailures`                                                                      |
+| 安装过程中断                            | 磁盘不足（解包峰值 ~2.5G）                       | 清理后重跑；`--prefix` 指向更大分区                                                                        |
+| 安装日志提示"旧运行时目录仍在"          | 机器此前用旧版 restore 装过                      | 确认不再需要后加 `--remove-legacy-runtime`（顺带摘掉指向它的软链）                                         |
+| 安装日志列出"不属本包提供的扩展"        | 旧版本遗留的扩展名                               | 看 `load-report.json`；确认不要了加 `--prune-unknown-extensions`                                           |
+| `node` 能找到但执行报错                 | `~/.local/bin/node` 是指向已删旧运行时的悬空软链 | `rm ~/.local/bin/node`，或重跑安装加 `--remove-legacy-runtime`                                             |
+| 目标机原有的第三方插件"不见了"          | 它们的旧目录已整体换成 bundle 快照               | 到 `~/.pi/agent/.deps-backup-<ts>/` 里找回（`manifest.json` 列了包名清单）；确认无需回滚后 `rm -rf` 该目录 |
+| 某扩展加载正常但功能不生效              | 私有资源缺失（如 uv 的 `shims/`）                | `load-report.json` 的 `staticResourceFailures` 会点名；重跑安装修好                                        |
+
+**依赖备份（`.deps-backup-<ts>/`）**：升级时目标机既有的 `node_modules` / `npm` / `git` 会被整体替换，
+旧内容**移入**该目录而不是删除（ADR-0073），并在其 `manifest.json` 与 `installed-bundle.json` 的
+`depsBackup` 字段留下"原路径 + 字节数 + 顶层包名清单"。它不参与运行、不自动清理——确认不需要回滚后
+可以 `rm -rf ~/.pi/agent/.deps-backup-*`。
 
 所有安装动作都留痕：
 

@@ -50,9 +50,8 @@ setup_org_sandbox() {
 	# 技能随扩展目录分发（pi.skills 已移除，改由 resources_discover 仅在岗贡献）
 	cp -R "$R/extensions/auto/org/skills" "$SB/home/.pi/agent/extensions/org/" 2>/dev/null || true
 	cp "$R/test/e2e/helpers/mock-llm.ts" "$SB/home/.pi/agent/extensions/mock-llm/index.ts" 2>/dev/null || true
-	ln -sfn "$R/extensions/meta/pi-logger" "$SB/home/.pi/agent/node_modules/@zenone/pi-logger"
-	# 界面偏好走 @zenone/pi-config（用户级；ADR-0048）→ 沙箱必须链接该本地包
-	ln -sfn "$R/extensions/meta/pi-config" "$SB/home/.pi/agent/node_modules/@zenone/pi-config"
+	# 本地包链接（清单见 test/e2e/helpers/zenone-links.sh；界面偏好走 @zenone/pi-config，ADR-0048）
+	zenone_link_packages "$SB/home/.pi/agent"
 	ln -sfn "$R/node_modules/typebox" "$SB/home/.pi/agent/node_modules/typebox"
 	# agent 身份
 	echo '{ "name": "chief-1", "role": "chief" }' >"$SB/chief/pi.agent.json"
@@ -984,12 +983,8 @@ test_it "跨扩展防护（preset × org）：preset 应用工具集后 org 工�
 	cp "$R"/extensions/auto/control/*.ts "$SB/home/.pi/agent/extensions/control/"
 	cp "$R"/extensions/auto/control/package.json "$SB/home/.pi/agent/extensions/control/" 2>/dev/null || true
 	cp "$R"/extensions/meta/preset/*.ts "$SB/home/.pi/agent/extensions/preset/"
-	# preset 依赖仓库内本地包（@zenone/pi-state 等）+ 仓库内相对模块 src/
-	for pkg in "$R"/node_modules/@zenone/*/; do
-		ln -sfn "$pkg" "$SB/home/.pi/agent/node_modules/@zenone/$(basename "$pkg")"
-	done
-	mkdir -p "$SB/home/.pi/src"
-	cp -R "$R/src/." "$SB/home/.pi/src/"
+	# preset 依赖仓库内本地包（@zenone/pi-state、@zenone/pi-tui-helpers 等，ADR-0074 后不再有 src/ 相对模块）
+	zenone_link_packages "$SB/home/.pi/agent"
 	cp "$R/test/e2e/helpers/llm-surface-dump.ts" "$SB/home/.pi/agent/extensions/llm-surface-dump/index.ts"
 	# 日志扩展：本用例要断言"唤醒/派活决策留痕"（ADR-0048 D7），无它则沙箱不写日志
 	cp -R "$R/extensions/meta/pi-logger" "$SB/home/.pi/agent/extensions/pi-logger"
@@ -1109,8 +1104,8 @@ test_it "成员启动参数：join 写初值 → 真实唤醒后进程存活且�
 
 	# ② 让沙箱"认识"这两个参数——它们都由**扩展**注册，不是 pi 内置：
 	#    · --session-control 由 control 注册（成员要建控制 socket，本就得有它）
-	#    · --no-permission-gate 由 permission-gate 注册；真插件会 import 仓库内的 src/tui
-	#      （搬进沙箱就加载不起来），故这里放一个**只注册同名 flag 的桩**。
+	#    · --no-permission-gate 由 permission-gate 注册；真插件依赖 @zenone/* 本地包
+	#      （沙箱里没建链接就加载不起来），故这里放一个**只注册同名 flag 的桩**。
 	#      本用例测的是"参数被识别 → 进程带着它活着"，不是插件内部行为。
 	mkdir -p "$SB/home/.pi/agent/extensions/control" "$SB/home/.pi/agent/extensions/flag-stub"
 	cp "$R"/extensions/auto/control/*.ts "$SB/home/.pi/agent/extensions/control/"

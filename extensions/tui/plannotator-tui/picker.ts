@@ -19,7 +19,7 @@ import {
 	Text,
 	type SelectItem,
 } from '@earendil-works/pi-tui';
-import { TitleBar } from '../../../src/tui/helpers.js';
+import { TitleBar } from '@zenone/pi-tui-helpers';
 import type { FileCandidate } from './git.js';
 
 /** 一级列表滚动上限，对齐仓库其他选择面板（ADR-0023 / TUI 规范）。 */

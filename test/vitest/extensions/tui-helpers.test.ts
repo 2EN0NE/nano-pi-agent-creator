@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { visibleWidth } from '@earendil-works/pi-tui';
-import { colLayout, topBorder } from '../../../src/tui/helpers.js';
+import { colLayout, topBorder } from '@zenone/pi-tui-helpers';
 
 // 计算一行里分隔符 │ 前的可见列宽（含行首 2 空格前缀）
 function sepCol(line: string): number {

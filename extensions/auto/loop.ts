@@ -8,13 +8,16 @@
 
 import { Type } from 'typebox';
 import { complete, type Api, type Model, type UserMessage } from '@earendil-works/pi-ai/compat';
-import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent';
-import { compact } from '@earendil-works/pi-coding-agent';
+import {
+	compact,
+	DynamicBorder,
+	type ExtensionAPI,
+	type ExtensionContext,
+} from '@earendil-works/pi-coding-agent';
 import { Container, type SelectItem, SelectList, Text } from '@earendil-works/pi-tui';
-import { DynamicBorder } from '@earendil-works/pi-coding-agent';
-import { TitleBar } from '../../src/tui/helpers.js';
 import { createLogger } from '@zenone/pi-logger';
 import { isAttended } from '@zenone/pi-selector';
+import { TitleBar } from '@zenone/pi-tui-helpers';
 
 const log = createLogger('loop');
 

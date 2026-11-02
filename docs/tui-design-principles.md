@@ -368,10 +368,10 @@ bottomBorder = '─'.repeat(填满);
 
 ### 7.2 顶边框：TitleBar（标题嵌入边框）
 
-Container 型面板的顶边框用 `TitleBar`（`src/tui/helpers.ts`），把标题嵌入顶边框 `── 标题 ──...`，替代旧范式「`DynamicBorder`(纯横线) + `Text`(独立标题)」：
+Container 型面板的顶边框用 `TitleBar`（`@zenone/pi-tui-helpers` 本地包，源码在 `extensions/meta/pi-tui-helpers/helpers.ts`），把标题嵌入顶边框 `── 标题 ──...`，替代旧范式「`DynamicBorder`(纯横线) + `Text`(独立标题)」：
 
 ```typescript
-import { TitleBar } from '../src/tui/helpers.js';
+import { TitleBar } from '@zenone/pi-tui-helpers';
 container.addChild(
 	new TitleBar('Permission Gate Control Panel', (s) => theme.fg('accent', theme.bold(s))),
 );
@@ -423,7 +423,7 @@ if (matchesKey(data, Key.enter) || matchesKey(data, Key.return)) confirm();
 
 ### 7.4 公共 TUI 辅助模块（建议参考，非强制）
 
-项目提供 `src/tui/helpers.ts` 供 TUI 面板**参考**，包含：
+项目提供 `@zenone/pi-tui-helpers` 本地包（`extensions/meta/pi-tui-helpers/`）供 TUI 面板**参考**，一律以包名 import（扩展不得引用自身目录之外的仓库路径，见 ADR-0074），包含：
 
 | 导出                              | 用途                                                    |
 | --------------------------------- | ------------------------------------------------------- |
@@ -602,5 +602,5 @@ TEST
 | `extensions/tui/quit.ts`                               | 简单 TUI          | 基础命令注册                                              |
 | `extensions/auto/cloud-sessions/src/index.ts`          | 表单配置面板      | ctx.ui.custom() 表单编辑、字段聚焦、输入验证              |
 | `extensions/tui/btw.ts`                                | 侧边会话覆盖层    | 自定义 Focusable Container 组件                           |
-| `src/tui/helpers.ts`                                   | 公共工具          | TitleBar / topBorder / bottomBorder / colLayout / divider |
+| `extensions/meta/pi-tui-helpers/helpers.ts`            | 公共工具          | TitleBar / topBorder / bottomBorder / colLayout / divider |
 | `docs/tui-helpers.md`                                  | 文档              | 公共 TUI 辅助模块 API 说明与示例                          |

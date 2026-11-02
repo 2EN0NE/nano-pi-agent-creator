@@ -5,7 +5,7 @@ import {
 	rawKeyHint,
 } from '@earendil-works/pi-coding-agent';
 import { Input, parseKey, truncateToWidth, type Component } from '@earendil-works/pi-tui';
-import { topBorder, bottomBorder } from '../../../../src/tui/helpers.js';
+import { topBorder, bottomBorder } from '@zenone/pi-tui-helpers';
 import { TabBar } from './tab-bar.js';
 import { SettingsPanel } from './settings.js';
 import { TodoActionMenuComponent, TodoDeleteConfirmComponent } from './actions.js';

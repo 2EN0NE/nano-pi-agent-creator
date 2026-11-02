@@ -220,6 +220,120 @@ function collectExtensions(agentDir) {
 	return out;
 }
 
+/** 递归列出扩展源码（跳过 node_modules / dist / 隐藏目录）；遍历失败记入 errors，不静默 */
+function walkSourceFiles(target, out = [], errors = []) {
+	let st;
+	try {
+		st = fs.statSync(target);
+	} catch (err) {
+		errors.push({ path: target, error: `statSync 失败：${err.message}` });
+		return out;
+	}
+	if (st.isFile()) {
+		if (/\.(ts|mts|cts|js|mjs|cjs)$/.test(target)) out.push(target);
+		return out;
+	}
+	let entries;
+	try {
+		entries = fs.readdirSync(target, { withFileTypes: true });
+	} catch (err) {
+		errors.push({ path: target, error: `readdirSync 失败：${err.message}` });
+		return out;
+	}
+	for (const e of entries) {
+		if (e.name === 'node_modules' || e.name === 'dist' || e.name.startsWith('.')) continue;
+		walkSourceFiles(path.join(target, e.name), out, errors);
+	}
+	return out;
+}
+
+/**
+ * 静态资源断言（ADR-0074 D5）：扩展在运行时按 `dirname(import.meta.url)` 拼出来的
+ * 私有资源目录必须真实存在，它 import 的 `@zenone/*` 本地包必须可解析。
+ *
+ * 为什么必须单独查：这类断裂**不影响扩展加载**——`import` 检查照常通过，只有当用户
+ * 触发具体功能时才静默失效（uv 的 pip/python 拦截就因为 `~/.pi/intercepted-commands`
+ * 不存在而全部失效，而探针当时报 0 失败）。
+ *
+ * 只识别"绑定到 import.meta 目录的标识符 + 字面量子路径"这一种确定形态，避免误报：
+ *   const __dirname = dirname(fileURLToPath(import.meta.url));
+ *   const shimsPath = join(__dirname, 'shims');
+ */
+function staticResourceFailures(agentDir, extensions) {
+	const out = [];
+	for (const ext of extensions) {
+		if (ext.skip || !ext.entry) continue;
+		let isFile;
+		try {
+			isFile = fs.statSync(ext.entry).isFile();
+		} catch (err) {
+			out.push({
+				name: ext.name,
+				entry: ext.entry,
+				error: `入口 statSync 失败：${err.message}`,
+			});
+			continue;
+		}
+		const extDir = isFile ? path.dirname(ext.entry) : ext.entry;
+		const walkErrors = [];
+		const files = isFile ? [ext.entry] : walkSourceFiles(extDir, [], walkErrors);
+		// 读不到源码 = 该扩展的静态资源断言无法判定，必须报失败，不能说“0 失败”。
+		for (const w of walkErrors)
+			out.push({ name: ext.name, entry: w.path, error: `遍历源码失败：${w.error}` });
+		const missing = new Set();
+		const unlinked = new Set();
+		const unreadable = [];
+		for (const file of files) {
+			let text;
+			try {
+				text = fs.readFileSync(file, 'utf8');
+			} catch (err) {
+				unreadable.push(`${file}（${err.message}）`);
+				continue;
+			}
+			// 剥掉块注释与整行行注释：注释里的示例（join(__dirname,'shims')、@zenone/xxx）
+			// 不是真实引用，误判会导致扩展被错隔离。
+			text = text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
+			const idents = new Set();
+			for (const m of text.matchAll(
+				/(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:path\.)?dirname\(\s*fileURLToPath\(\s*import\.meta\.url\s*\)\s*\)/g,
+			)) {
+				idents.add(m[1]);
+			}
+			for (const m of text.matchAll(
+				/(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:import\.meta\.dirname|dirname\(\s*import\.meta\.filename\s*\))/g,
+			)) {
+				idents.add(m[1]);
+			}
+			for (const id of idents) {
+				const escaped = id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+				const re = new RegExp(
+					`(?:join|resolve)\\(\\s*${escaped}\\s*,\\s*['"]([^'"]+)['"]`,
+					'g',
+				);
+				for (const m of text.matchAll(re)) {
+					const rel = m[1];
+					if (!rel || rel.startsWith('.') || path.isAbsolute(rel)) continue;
+					if (!fs.existsSync(path.resolve(extDir, rel))) missing.add(rel);
+				}
+			}
+			for (const m of text.matchAll(
+				/(?:from\s*|import\(\s*|require\(\s*)['"](@zenone\/[a-z0-9][a-z0-9._-]*)(?:\/[^'"]*)?['"]/g,
+			)) {
+				const dir = path.join(agentDir, 'node_modules', ...m[1].split('/'));
+				if (!fs.existsSync(dir)) unlinked.add(m[1]);
+			}
+		}
+		if (missing.size === 0 && unlinked.size === 0 && unreadable.length === 0) continue;
+		const parts = [];
+		if (unreadable.length > 0) parts.push(`源码不可读：${unreadable.join(', ')}`);
+		if (missing.size > 0) parts.push(`私有资源目录缺失：${[...missing].join(', ')}`);
+		if (unlinked.size > 0) parts.push(`本地包未链接：${[...unlinked].join(', ')}`);
+		out.push({ name: ext.name, entry: ext.entry, error: parts.join('；') });
+	}
+	return out;
+}
+
 function runChild(childArgs, timeout) {
 	const res = spawnSync(process.execPath, [SELF, ...childArgs], {
 		encoding: 'utf8',
@@ -330,6 +444,10 @@ async function main() {
 	const extensionFailures = [];
 	const extensionOk = [];
 	const extensionSkipped = [];
+	// 静态资源/本地包断言先跑：它的失败与"能否 import"正交，且更常被静默忽略
+	const resourceFailures = staticResourceFailures(agentDir, extensions);
+	const resourceFailed = new Map(resourceFailures.map((f) => [f.name, f]));
+	extensionFailures.push(...resourceFailures);
 	for (const ext of extensions) {
 		if (ext.skip) {
 			extensionSkipped.push(ext.name);
@@ -339,6 +457,8 @@ async function main() {
 			extensionFailures.push({ name: ext.name, entry: null, error: ext.error });
 			continue;
 		}
+		// 资源已断的扩展不再重复跑 import 检查（一条失败原因足够，避免重复隔离）
+		if (resourceFailed.has(ext.name)) continue;
 		const child = runChild(['--one', ext.entry, '--runtime', runtime], timeout);
 		if (child.ok) extensionOk.push(ext.name);
 		else extensionFailures.push({ name: ext.name, entry: ext.entry, error: child.error });
@@ -371,6 +491,7 @@ async function main() {
 		nativeOk,
 		extensionOk,
 		extensionSkipped,
+		staticResourceFailures: resourceFailures,
 	};
 	const json = `${JSON.stringify(report, null, 2)}\n`;
 	if (args.report) fs.writeFileSync(args.report, json);

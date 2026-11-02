@@ -1,0 +1,20 @@
+{
+	"name": "@zenone/pi-tui-helpers",
+	"version": "0.1.0",
+	"description": "Shared TUI helpers for pi extensions — borders (TitleBar/topBorder/bottomBorder), colLayout, theme colors and the unified selectPanel. Pure library: not an extension, resolved as a local package (@zenone/pi-tui-helpers).",
+	"type": "module",
+	"exports": {
+		".": {
+			"import": "./api.ts",
+			"default": "./api.ts"
+		}
+	},
+	"main": "./api.ts",
+	"keywords": [
+		"pi-extension",
+		"tui",
+		"helpers",
+		"select-panel"
+	],
+	"private": true
+}

@@ -98,7 +98,7 @@ test_it "resume：已清除的 preset 不复活工具限制，仍激活则保持
   chain_require_clean_ancestors "$test_home"
   rm -rf "$test_home"
   mkdir -p "$test_home/home/.pi/agent/extensions" "$test_home/.pi/extensions" \
-    "$test_home/.pi/extensions-data/preset" "$test_home/src"
+    "$test_home/.pi/extensions-data/preset"
 
   # 依赖：preset + 日志/配置/状态/选择器 + mock-llm + 工具探针
   preset_install_deps "$test_home" probe
@@ -161,7 +161,7 @@ test_it "skills：白名单裁剪真正落到 system prompt（渲染层）" <<'T
   local test_home="$ROOT_DIR/.pi/tmp/$slug"
   rm -rf "$test_home"
   mkdir -p "$test_home/home/.pi/agent/extensions" "$test_home/.pi/extensions" \
-    "$test_home/.pi/extensions-data/preset" "$test_home/src" \
+    "$test_home/.pi/extensions-data/preset" \
     "$test_home/home/.pi/agent/skills/alpha" "$test_home/home/.pi/agent/skills/beta"
 
   for s in alpha beta; do
@@ -221,7 +221,7 @@ test_it "skills：更早的 force 之后白名单仍生效（顺序无关兜底�
   local forcer_ext="$test_home/cli-ext/aaa-forcer"
   rm -rf "$test_home"
   mkdir -p "$test_home/home/.pi/agent/extensions" "$test_home/.pi/extensions" \
-    "$test_home/.pi/extensions-data/preset" "$test_home/src" "$forcer_ext" \
+    "$test_home/.pi/extensions-data/preset" "$forcer_ext" \
     "$test_home/home/.pi/agent/skills/alpha" "$test_home/home/.pi/agent/skills/beta"
 
   for s in alpha beta; do
@@ -287,7 +287,7 @@ TEST
 # ══════════════════════════════════════════════════════════════════════════════
 
 # 安装 preset e2e 的公共依赖：preset + 日志/配置/状态/选择器 + mock-llm + `@zenone/*` 软链
-# + `src/tui` + 日志配置 + git init。沙箱目录（含各用例自有目录）需先 mkdir。
+# + 日志配置 + git init。沙箱目录（含各用例自有目录）需先 mkdir。
 #
 # 第 2 参数传 "probe" = 额外装 tools-probe（语义级工具断言用）。
 # 为什么共用：这些依赖一旦漂移，症状是「扩展加载失败」而不是断言失败，极难定位——
@@ -309,12 +309,8 @@ preset_install_deps() {
       "$test_home/.pi/extensions/tools-probe/index.ts"
   fi
 
-  mkdir -p "$test_home/node_modules/@zenone"
-  ln -sf "$ROOT_DIR/extensions/meta/pi-logger" "$test_home/node_modules/@zenone/pi-logger"
-  ln -sf "$ROOT_DIR/extensions/meta/pi-config" "$test_home/node_modules/@zenone/pi-config"
-  ln -sf "$ROOT_DIR/extensions/meta/pi-state" "$test_home/node_modules/@zenone/pi-state"
-  ln -sf "$ROOT_DIR/extensions/meta/selector" "$test_home/node_modules/@zenone/pi-selector"
-  cp -r "$ROOT_DIR/src/tui" "$test_home/src/tui"
+  # 本地包链接（清单见 test/e2e/helpers/zenone-links.sh，缺一个就 fail-fast）
+  zenone_link_packages "$test_home"
   # 装配失败必须可见：源文件缺失时若静默跳过，症状是 `chain_log_has` 断言莫名失败（见本函数头注释）
   if ! cp "$ROOT_DIR/extensions/meta/pi-logger/pi-logger.json" \
     "$test_home/.pi/pi-logger.json"; then
@@ -331,7 +327,7 @@ preset_chain_sandbox() {
   local test_home="$ROOT_DIR/.pi/tmp/$slug"
   rm -rf "$test_home"
   mkdir -p "$test_home/home/.pi/agent/extensions" "$test_home/.pi/extensions" \
-    "$test_home/.pi/extensions-data/preset" "$test_home/src"
+    "$test_home/.pi/extensions-data/preset"
 
   preset_install_deps "$test_home" probe
 
@@ -340,15 +336,15 @@ preset_chain_sandbox() {
 
 # 建一个可用作 pi cwd 的子目录。
 #
-# 为什么要把 `.pi` / `src` / `node_modules` 都软链进去：pi 从 **cwd** 发现项目扩展，
-# 而扩展源码用相对路径 import `../../../src/tui/helpers.js`、`@zenone/*` —— jiti 按
+# 为什么要把 `.pi` / `node_modules` 都软链进去：pi 从 **cwd** 发现项目扩展，
+# 而扩展源码用 `@zenone/*` 解析本地包 —— jiti 按
 # **请求路径**（软链位置）解析，所以这三样必须在同一相对深度上齐备，否则扩展加载失败。
 chain_subdir() {
   local test_home="$1"
   local rel="$2"
   mkdir -p "$test_home/$rel"
   local entry
-  for entry in .pi src node_modules; do
+  for entry in .pi node_modules; do
     if [[ -e "$test_home/$entry" && ! -e "$test_home/$rel/$entry" ]]; then
       ln -s "$test_home/$entry" "$test_home/$rel/$entry"
     fi

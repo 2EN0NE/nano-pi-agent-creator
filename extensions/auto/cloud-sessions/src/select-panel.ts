@@ -1,8 +1,8 @@
 /**
  * selectPanel — cloud-sessions 内联副本。
  *
- * cloud-sessions 有独立 tsconfig（rootDir=src），不能 import src/tui/select-panel.js，
- * 故内联等价实现。与 src/tui/select-panel.ts 保持一致，交互行为一致
+ * cloud-sessions 有独立 tsconfig（rootDir=src），不便跨包 import @zenone/pi-tui-helpers，
+ * 故内联等价实现。与 extensions/meta/pi-tui-helpers/select-panel.ts 保持一致，交互行为一致
  * （↑↓ 导航 / Enter 选择 / Esc 取消 / 滚动上限 / 顶边框 `── title ──` 嵌名）。
  */
 import type { Component } from '@earendil-works/pi-tui';

@@ -1,5 +1,5 @@
 /**
- * ./src/tui/ 公共 TUI 辅助
+ * @zenone/pi-tui-helpers — 公共 TUI 辅助（本地包，见 ADR-0074）
  *
  * pi-tui 无原生 Grid/Table 组件。本模块提供：
  *   - colLayout    — 两列布局描述（左/右宽度计算 + 行渲染）

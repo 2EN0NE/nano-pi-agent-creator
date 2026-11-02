@@ -21,7 +21,7 @@
 import type { ExtensionAPI, ExtensionContext, ToolInfo } from '@earendil-works/pi-coding-agent';
 import { getSettingsListTheme, DynamicBorder } from '@earendil-works/pi-coding-agent';
 import { Container, type SettingItem, SettingsList } from '@earendil-works/pi-tui';
-import { topBorder } from '../../../src/tui/helpers.js';
+import { topBorder } from '@zenone/pi-tui-helpers';
 import { createLogger } from '@zenone/pi-logger';
 import { applyToolEntries } from './chain.js';
 import { loadLayeredConfig } from '@zenone/pi-config';

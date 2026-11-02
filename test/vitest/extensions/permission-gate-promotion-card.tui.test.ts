@@ -5,7 +5,7 @@
  */
 import { describe, it, expect } from 'vitest';
 import { assertWithinWidth, stripAnsi } from '../../../src/tui-testing/index.js';
-import { makeThemeColors } from '../../../src/tui/helpers.js';
+import { makeThemeColors } from '@zenone/pi-tui-helpers';
 import {
 	PromotionCard,
 	type PromotionCardResult,

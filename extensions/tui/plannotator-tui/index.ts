@@ -17,7 +17,7 @@ import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import type { ExtensionAPI, ExtensionCommandContext } from '@earendil-works/pi-coding-agent';
 import { createLogger } from '@zenone/pi-logger';
-import { selectPanel } from '../../../src/tui/select-panel.js';
+import { selectPanel } from '@zenone/pi-tui-helpers';
 import {
 	collectDirectories,
 	listChangedFiles,

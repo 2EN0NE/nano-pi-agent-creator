@@ -23,6 +23,7 @@ async function getTikTokenModule(): Promise<typeof tikTokenMod> {
 	loadAttempted = true;
 	try {
 		const mod = await import('js-tiktoken');
+		// SAFETY: js-tiktoken 是可选依赖，动态 import 的返回值与静态 import 的类型形状一致
 		tikTokenMod = mod as unknown as typeof tikTokenMod;
 		logger.info('token-counter: loaded js-tiktoken for accurate token counting');
 		return tikTokenMod;

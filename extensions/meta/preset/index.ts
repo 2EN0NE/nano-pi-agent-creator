@@ -61,7 +61,7 @@ import {
 	TitleBar,
 	topBorder,
 	type StyleFn,
-} from '../../../src/tui/helpers.js';
+} from '@zenone/pi-tui-helpers';
 import { createLogger } from '@zenone/pi-logger';
 import {
 	type Component,

@@ -26,8 +26,8 @@ import {
 	type OverlayHandle,
 	type TUI,
 } from '@earendil-works/pi-tui';
-import { bottomBorder, topBorder } from '../../src/tui/helpers.js';
-import { selectPanel } from '../../src/tui/select-panel.js';
+import { bottomBorder, topBorder } from '@zenone/pi-tui-helpers';
+import { selectPanel } from '@zenone/pi-tui-helpers';
 
 const BTW_ENTRY_TYPE = 'btw-thread-entry';
 const BTW_RESET_TYPE = 'btw-thread-reset';

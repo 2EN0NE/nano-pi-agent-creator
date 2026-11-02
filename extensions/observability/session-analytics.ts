@@ -25,7 +25,7 @@ import {
 	truncateToWidth,
 	visibleWidth,
 } from '@earendil-works/pi-tui';
-import { topBorder } from '../../src/tui/helpers.js';
+import { topBorder } from '@zenone/pi-tui-helpers';
 import os from 'node:os';
 import path from 'node:path';
 import fs from 'node:fs/promises';

@@ -50,7 +50,7 @@ import {
 	type ProfileFieldView,
 } from './settings-ui.js';
 import { getAllAdapters } from './mechanisms/index.js';
-import { selectPanel } from '../../../src/tui/select-panel.js';
+import { selectPanel } from '@zenone/pi-tui-helpers';
 
 // ── Profile 字段编辑器（原生对话框） ────────────────────────────
 

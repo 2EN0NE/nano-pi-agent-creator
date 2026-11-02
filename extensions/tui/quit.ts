@@ -23,7 +23,7 @@ import type {
 import type { Usage } from '@earendil-works/pi-ai';
 import { createLogger } from '@zenone/pi-logger';
 import { truncateToWidth, visibleWidth } from '@earendil-works/pi-tui';
-import { bottomBorder, topBorder } from '../../src/tui/helpers.js';
+import { bottomBorder, topBorder } from '@zenone/pi-tui-helpers';
 
 const log = createLogger('quit');
 

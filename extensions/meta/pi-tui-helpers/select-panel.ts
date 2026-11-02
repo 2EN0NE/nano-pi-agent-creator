@@ -6,7 +6,7 @@
  * ctx.ui.custom + TitleBar + SelectList 重新实现，接口对齐 ctx.ui.select，
  * 交互行为统一（↑↓ 导航 / Enter 选择 / Esc 取消 / 过滤 / 滚动上限）。
  *
- * 独立于 helpers.ts（用户要求），供所有插件 import。
+ * 与 helpers.ts 同属 @zenone/pi-tui-helpers 本地包（ADR-0074），扩展以包名 import。
  */
 import type { Component } from '@earendil-works/pi-tui';
 import { Container, SelectList, Text, type SelectItem } from '@earendil-works/pi-tui';

@@ -30,12 +30,6 @@ setup_test_home() {
   cp -r "$ROOT_DIR/extensions/meta/pi-logger" "$test_home/.pi/extensions/pi-logger"
   cp "$ROOT_DIR/pi-logger.json" "$test_home/pi-logger.json" 2>/dev/null || true
 
-  # 拷贝共享 TUI 辅助模块（src/tui/），供 import '.../src/tui/helpers.js' 的扩展在沙箱内解析
-  if [[ -d "$ROOT_DIR/src/tui" ]]; then
-    mkdir -p "$test_home/src"
-    cp -r "$ROOT_DIR/src/tui" "$test_home/src/tui"
-  fi
-
   for name in "$@"; do
     case "$name" in
     tools)
@@ -62,6 +56,9 @@ OBSERVER
       ;;
     esac
   done
+
+  # node_modules 本地包链接（清单见 test/e2e/helpers/zenone-links.sh）
+  zenone_link_packages "$test_home"
 }
 
 # ====================================================================

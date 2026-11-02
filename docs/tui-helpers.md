@@ -1,7 +1,7 @@
-# src/tui/ — 公共 TUI 辅助模块
+# @zenone/pi-tui-helpers — 公共 TUI 辅助模块
 
-> 位置：`src/tui/helpers.ts`  
-> 维护者：nano-pi-agent-creator  
+> 位置：`extensions/meta/pi-tui-helpers/helpers.ts`（以 `@zenone/pi-tui-helpers` 包名引用，禁止相对路径跨出扩展目录，见 ADR-0074）
+> 维护者：nano-pi-agent-creator
 > 最后更新：2025-07-30
 
 pi-tui（`@earendil-works/pi-tui`）不提供原生的 Grid / Table / 两列布局组件，所有布局通过 `Container` 垂直堆叠 + 手动行渲染实现。本模块沉淀项目内已验证的布局与检测模式，供各 TUI 面板复用。
@@ -17,7 +17,7 @@ pi-tui（`@earendil-works/pi-tui`）不提供原生的 Grid / Table / 两列布�
 ### 接口
 
 ```typescript
-import { colLayout, type ColLayout } from '../../src/tui/helpers.js';
+import { colLayout, type ColLayout } from '@zenone/pi-tui-helpers';
 
 const layout: ColLayout = colLayout({
 	width: currentWidth - 2, // 可用宽度（通常减去左边距）
@@ -72,7 +72,7 @@ for (let i = 0; i < maxRows; i++) {
 ### 函数
 
 ```typescript
-import { divider, dimDivider, type StyleFn } from '../../src/tui/helpers.js';
+import { divider, dimDivider, type StyleFn } from '@zenone/pi-tui-helpers';
 
 // accent 色分隔线
 container.addChild(divider(currentWidth, (s) => theme.fg('accent', s)));
@@ -95,7 +95,7 @@ container.addChild(dimDivider(currentWidth, (s) => theme.fg('dim', s)));
 ### 接口
 
 ```typescript
-import { checkAlignment, type AlignmentResult } from '../../src/tui/helpers.js';
+import { checkAlignment, type AlignmentResult } from '@zenone/pi-tui-helpers';
 
 const result: AlignmentResult = checkAlignment(visibleLines, '│', 1);
 // result.ok === true → 所有竖线在 tolerance 内对齐

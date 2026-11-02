@@ -35,6 +35,51 @@ need_cmd() {
 	command -v "$1" >/dev/null 2>&1 || die "缺少命令：$1"
 }
 
+# ── 进度与心跳 ──────────────────────────────────────────────────────
+# 打包里有几段“纯沉默”的重活（拷运行时/依赖、下载、压缩），几分钟没输出时
+# 无法区分“在干活”和“卡住”。约定：
+#   phase "标题"           → 阶段序号 + 累计耗时
+#   run_slow "描述" 命令   → 运行期间每 HEARTBEAT_SECS 秒打一次心跳，结束打耗时
+START_TS=$(date +%s)
+STEP_NO=0
+HEARTBEAT_SECS=10
+elapsed_s() { printf '%ss' "$(( $(date +%s) - START_TS ))"; }
+phase() {
+	STEP_NO=$((STEP_NO + 1))
+	say "== [${STEP_NO}] $* ==（累计 $(elapsed_s)）"
+}
+
+# 慢命令心跳：后台跑、主 shell 轮询打印。退出码原样返回（由调用方的 `|| die`
+# 决定是否中止），不吞错也不改语义。
+run_slow() {
+	# run_slow <描述> <命令...>
+	local desc="$1"
+	shift
+	local t0="$(date +%s)"
+	local pid last now rc cost
+	"$@" &
+	pid=$!
+	last="$t0"
+	while kill -0 "$pid" 2>/dev/null; do
+		sleep 1
+		kill -0 "$pid" 2>/dev/null || break
+		now=$(date +%s)
+		if [ "$((now - t0))" -ge "$HEARTBEAT_SECS" ] && [ "$((now - last))" -ge "$HEARTBEAT_SECS" ]; then
+			say "  ... ${desc} 进行中（$((now - t0))s）"
+			last="$now"
+		fi
+	done
+	rc=0
+	wait "$pid" || rc=$?
+	cost=$(( $(date +%s) - t0 ))
+	if [ "$rc" -eq 0 ]; then
+		say "  ok ${desc} — ${cost}s"
+	else
+		warn "  fail ${desc} — ${cost}s（rc=${rc}）"
+	fi
+	return "$rc"
+}
+
 usage() {
 	# 只取文件头的注释块（第 15 行是 `set -euo pipefail`，不能进帮助）
 	sed -n '2,14p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
@@ -119,6 +164,7 @@ x64 | arm64 | local) ;;
 esac
 
 # ── 0. 源机预检 ─────────────────────────────────────────────────────
+say "开始打包：arch=${ARCH}，输出目录 ${OUT_DIR}"
 need_cmd node
 need_cmd npm
 need_cmd tar
@@ -210,11 +256,20 @@ fetch_first() {
 	# fetch_first <dest> <url...>
 	local dest="$1"
 	shift
+	local n=0 total=$#
 	local cand
 	for cand in "$@"; do
-		if curl -fsSL --max-time 900 "$cand" -o "$dest" 2>/dev/null && [ -s "$dest" ]; then
-			return 0
+		n=$((n + 1))
+		# 镜像链回退时用户要知道“现在在试哪个源”，否则长时间停顿无处归因
+		say "  下载（${n}/${total}）：${cand}"
+		if [ -t 2 ]; then
+			# 交互终端给进度条；日志/CI 里只留首尾行
+			curl -fL --progress-bar --max-time 900 "$cand" -o "$dest" || true
+		else
+			curl -fsSL --max-time 900 "$cand" -o "$dest" 2>/dev/null || true
 		fi
+		if [ -s "$dest" ]; then return 0; fi
+		warn "  该来源不可用（或返回空内容），换下一个"
 	done
 	return 1
 }
@@ -273,14 +328,14 @@ node_expected_sha() {
 }
 
 # ── 3. 运行时 ───────────────────────────────────────────────────────
-say "复制 pi 运行时 $PI_VERSION ..."
-copy_tree "$PI_RUNTIME_DIR" "$PAYLOAD/runtime" \
+phase "复制 pi 运行时 ${PI_VERSION}（约 $(size_of "$PI_RUNTIME_DIR")）"
+run_slow "复制运行时" copy_tree "$PI_RUNTIME_DIR" "$PAYLOAD/runtime" \
 	"node_modules/.cache" "*.log" "node_modules/.package-lock.json"
 
 # ── 4. 仓库源码（安装源） ───────────────────────────────────────────
-say "复制仓库源码（extensions / skills / themes / prompts）..."
+phase "复制仓库源码（extensions / skills / themes / prompts）"
 mkdir -p "$PAYLOAD/source"
-copy_tree "$REPO_ROOT/extensions" "$PAYLOAD/source/extensions" \
+run_slow "复制 extensions" copy_tree "$REPO_ROOT/extensions" "$PAYLOAD/source/extensions" \
 	"node_modules" "*.tsbuildinfo" "test" "*.log"
 if [ -d "$REPO_ROOT/skills" ]; then
 	copy_tree "$REPO_ROOT/skills" "$PAYLOAD/source/skills" "node_modules" "*.log"
@@ -289,30 +344,29 @@ if [ -d "$REPO_ROOT/themes" ]; then
 	copy_tree "$REPO_ROOT/themes" "$PAYLOAD/source/themes"
 fi
 mkdir -p "$PAYLOAD/source/prompts"
-# 共享模块：扩展用相对路径 import 仓库根的 src/tui/*.js，安装后需落在 dirname(agentDir)/src/tui
-if [ -d "$REPO_ROOT/src/tui" ]; then
-	mkdir -p "$PAYLOAD/source/src"
-	copy_tree "$REPO_ROOT/src/tui" "$PAYLOAD/source/src/tui"
-fi
+# 共享代码一律是本地包（extensions/meta/pi-*）：随 extensions/ 一起进包，
+# 由 collect.mjs 的 @zenone/* import 闭包 + install.sh 的链接重建解析（ADR-0074）。
+# 不再有"共享模块落点 dirname(agentDir)/src/tui"这条特殊通道。
 
 # ── 5. 依赖快照 + 配置 ──────────────────────────────────────────────
 AGENT_DIR="${PI_AGENT_DIR:-$HOME/.pi/agent}"
 [ -d "$AGENT_DIR" ] || die "找不到 agent 目录：$AGENT_DIR"
-say "复制依赖快照（node_modules / npm / git）..."
+phase "复制依赖快照（node_modules / npm / git）"
 mkdir -p "$PAYLOAD/deps"
 if [ -d "$AGENT_DIR/node_modules" ]; then
-	copy_tree "$AGENT_DIR/node_modules" "$PAYLOAD/deps/node_modules" \
+	run_slow "复制 node_modules（约 $(size_of "$AGENT_DIR/node_modules")）" \
+		copy_tree "$AGENT_DIR/node_modules" "$PAYLOAD/deps/node_modules" \
 		"@zenone" ".cache" "*.log"
 fi
 if [ -d "$AGENT_DIR/npm" ]; then
-	copy_tree "$AGENT_DIR/npm" "$PAYLOAD/deps/npm" \
+	run_slow "复制 npm 插件目录" copy_tree "$AGENT_DIR/npm" "$PAYLOAD/deps/npm" \
 		"node_modules/.cache" ".cache" "*.log"
 fi
 if [ -d "$AGENT_DIR/git" ]; then
 	copy_tree "$AGENT_DIR/git" "$PAYLOAD/deps/git" ".cache" "*.log"
 fi
 
-say "复制配置（settings.json / extensions-data / 内嵌技能）..."
+phase "复制配置（settings.json / extensions-data / 内嵌技能）"
 mkdir -p "$PAYLOAD/config"
 for f in settings.json; do
 	[ -f "$AGENT_DIR/$f" ] && cp "$AGENT_DIR/$f" "$PAYLOAD/config/$f"
@@ -325,7 +379,7 @@ done
 [ -f "$AGENT_DIR/models.json" ] || warn "源机没有 models.json（目标机会写入占位模板）"
 
 # ── 6. 清单（profile 是唯一事实来源） ───────────────────────────────
-say "构建 manifest 骨架（解析 sync-profiles.yaml）..."
+phase "构建 manifest 骨架（解析 sync-profiles.yaml）"
 MANIFEST_RAW="$WORK/manifest-collect.json"
 node "$SCRIPT_DIR/collect.mjs" --arch "$ARCH" --agent-dir "$AGENT_DIR" --out "$MANIFEST_RAW" \
 	>/dev/null || die "collect.mjs 失败（见上方错误）"
@@ -372,8 +426,8 @@ else
 		arm64) RUST_TARGET="aarch64-unknown-linux-musl" ;;
 		esac
 		mkdir -p "$PAYLOAD/tools/$ARCH"
-		say "下载 rg / fd（${RUST_TARGET}）..."
-
+		phase "下载 rg / fd（${RUST_TARGET}）"
+		say "  查询上游最新版本（rg / fd tag）..."
 		RG_TAG="$(curl -fsSI -o /dev/null -w '%{redirect_url}' https://github.com/BurntSushi/ripgrep/releases/latest 2>/dev/null | sed 's#.*/tag/##' || true)"
 		[ -n "$RG_TAG" ] || RG_TAG="14.1.1"
 		FD_TAG="$(curl -fsSI -o /dev/null -w '%{redirect_url}' https://github.com/sharkdp/fd/releases/latest 2>/dev/null | sed 's#.*/tag/##' || true)"
@@ -383,9 +437,11 @@ else
 		FD_TMP="$WORK/fd.tgz"
 		RG_URL="https://github.com/BurntSushi/ripgrep/releases/download/$RG_TAG/ripgrep-$RG_TAG-$RUST_TARGET.tar.gz"
 		FD_URL="https://github.com/sharkdp/fd/releases/download/$FD_TAG/fd-$FD_TAG-$RUST_TARGET.tar.gz"
-		fetch_first "$RG_TMP" "https://ghproxy.net/$RG_URL" "https://ghfast.top/$RG_URL" "$RG_URL" ||
+		run_slow "下载 ripgrep $RG_TAG" fetch_first "$RG_TMP" \
+			"https://ghproxy.net/$RG_URL" "https://ghfast.top/$RG_URL" "$RG_URL" ||
 			die "ripgrep 下载失败（$RG_TAG/${RUST_TARGET}），镜像与直连都不可用"
-		fetch_first "$FD_TMP" "https://ghproxy.net/$FD_URL" "https://ghfast.top/$FD_URL" "$FD_URL" ||
+		run_slow "下载 fd $FD_TAG" fetch_first "$FD_TMP" \
+			"https://ghproxy.net/$FD_URL" "https://ghfast.top/$FD_URL" "$FD_URL" ||
 			die "fd 下载失败（$FD_TAG/${RUST_TARGET}），镜像与直连都不可用"
 		# 来源校验：ripgrep 发布 <asset>.sha256；fd 上游没有 per-asset sha256（实测 10.5.0 无），
 		# 只能记录实测值 + 查 ELF 头。镜像链下"下载成功"不等于"内容可信"。
@@ -415,12 +471,17 @@ else
 	# ── 8. 原生包换血：按已装 darwin 版本下载 linux 变体 ──
 	if [ "$SKIP_NATIVE" -eq 0 ]; then
 		mkdir -p "$PAYLOAD/tools/$ARCH/native"
+		phase "原生包换血（npm pack linux 变体）"
 		node -e '
 const fs=require("fs"),path=require("path"),{execFileSync}=require("child_process");
 const manifest=JSON.parse(fs.readFileSync(process.argv[1],"utf8"));
 const dest=process.argv[2];
 const out=[];
-for (const p of manifest.nativePackages||[]) {
+const list=manifest.nativePackages||[];
+let idx=0;
+for (const p of list) {
+  idx++;
+  process.stderr.write(`  [${idx}/${list.length}] ${p.name}@${p.version} → ${p.linuxName||p.strategy}\n`);
   if (p.strategy!=="npm-pack"||!p.linuxName) { out.push({...p,status:p.strategy==="remove-only"?"remove-only":"expected-degraded"}); continue; }
   const spec=`${p.linuxName}@${p.version}`;
   try {
@@ -442,7 +503,7 @@ const ok=n.filter(x=>x.status==="ok");console.error(`[offline/pack] 原生包换
 ' "$WORK/native.json"
 
 		say "测量原生包/工具的 glibc 下限（决定老机器上哪些功能会降级）..."
-		if node "$SCRIPT_DIR/native-audit.mjs" "$WORK/native.json" "$PAYLOAD/tools/$ARCH/native" "$TOOLS_JSON" >"$WORK/glibc.txt" 2>&1; then
+		if run_slow "测量 glibc 下限" node "$SCRIPT_DIR/native-audit.mjs" "$WORK/native.json" "$PAYLOAD/tools/$ARCH/native" "$TOOLS_JSON" >"$WORK/glibc.txt" 2>&1; then
 			while IFS= read -r line; do say "  $line"; done <"$WORK/glibc.txt"
 		else
 			warn "glibc 下限测量失败（不影响打包，安装时由探针兜底）"
@@ -456,7 +517,7 @@ const ok=n.filter(x=>x.status==="ok");console.error(`[offline/pack] 原生包换
 				copy_tree "$AGENT_DIR/npm/node_modules/node-pty" "$WORK/node-pty"
 				mkdir -p "$WORK/node-pty/node_modules"
 				[ -d "$AGENT_DIR/npm/node_modules/node-addon-api" ] && copy_tree "$AGENT_DIR/npm/node_modules/node-addon-api" "$WORK/node-pty/node_modules/node-addon-api"
-				if docker run --rm -v "$WORK/node-pty:/src" -w /src node:22-bookworm-slim \
+				if run_slow "容器内编译 node-pty" docker run --rm -v "$WORK/node-pty:/src" -w /src node:22-bookworm-slim \
 					bash -lc 'npm config set nodedir /usr/local >/dev/null 2>&1; npx --yes node-gyp@10 rebuild >/tmp/build.log 2>&1 || { tail -20 /tmp/build.log; exit 1; }; ls build/Release/pty.node' \
 					>/dev/null 2>&1; then
 					mkdir -p "$PAYLOAD/tools/$ARCH/compiled/node-pty/prebuilds/linux-$ARCH"
@@ -477,7 +538,7 @@ const ok=n.filter(x=>x.status==="ok");console.error(`[offline/pack] 原生包换
 	# ── 9. 可选：自带 node 运行时 ──
 	if [ "$WITH_NODE" -eq 1 ]; then
 		if [ -z "$NODE_VERSION" ]; then
-			fetch_first "$WORK/node-index.json" \
+			run_slow "下载 node 版本索引" fetch_first "$WORK/node-index.json" \
 				"https://npmmirror.com/mirrors/node/index.json" \
 				"https://nodejs.org/dist/index.json" || die "下载 node 版本索引失败（镜像与直连都不可用）"
 			NODE_VERSION="$(node -e '
@@ -493,7 +554,7 @@ process.stdout.write(pick.version);
 		NODE_TARBALL="node-$NODE_VERSION-linux-$ARCH.tar.gz"
 		say "下载 node ${NODE_VERSION}（${ARCH}，.tar.gz 以兼容无 xz 的老机器）..."
 		mkdir -p "$PAYLOAD/tools/$ARCH"
-		fetch_first "$PAYLOAD/tools/$ARCH/$NODE_TARBALL" \
+		run_slow "下载 node ${NODE_VERSION}" fetch_first "$PAYLOAD/tools/$ARCH/$NODE_TARBALL" \
 			"https://npmmirror.com/mirrors/node/$NODE_VERSION/$NODE_TARBALL" \
 			"https://nodejs.org/dist/$NODE_VERSION/$NODE_TARBALL" ||
 			die "node 下载失败：$NODE_TARBALL"
@@ -523,7 +584,7 @@ chmod 755 "$PAYLOAD/install.sh"
 mkdir -p "$PAYLOAD/tools"
 
 # ── 11. 合并最终 manifest ───────────────────────────────────────────
-say "生成 manifest.json ..."
+phase "生成 manifest.json"
 node -e '
 const fs=require("fs");
 const read=(p,d)=>{try{return JSON.parse(fs.readFileSync(p,"utf8"))}catch{return d}};
@@ -585,11 +646,8 @@ EOF
 
 # ── 12. 打包 ────────────────────────────────────────────────────────
 TARBALL="pi-offline-$BUNDLE_VERSION-$ARCH.tar.gz"
-say "打包 $TARBALL ..."
-(
-	cd "$PAYLOAD"
-	COPYFILE_DISABLE=1 tar -czf "$OUT_DIR/$TARBALL" .
-)
+say "压缩 ${TARBALL} ..."
+run_slow "压缩 bundle" env COPYFILE_DISABLE=1 tar -czf "$OUT_DIR/$TARBALL" -C "$PAYLOAD" .
 SHA="$(shasum -a 256 "$OUT_DIR/$TARBALL" | awk '{print $1}')"
 printf '%s  %s\n' "$SHA" "$TARBALL" >"$OUT_DIR/$TARBALL.sha256"
 
@@ -601,7 +659,7 @@ chmod 755 "$OUT_DIR/install.sh"
 cp "$PAYLOAD/README-安装说明.txt" "$OUT_DIR/README-安装说明.txt"
 
 # ── 13. 汇总 ────────────────────────────────────────────────────────
-say "完成。"
+say "完成（总耗时 $(elapsed_s)）。"
 printf '\n'
 printf '  bundle 版本 : %s\n' "$BUNDLE_VERSION"
 printf '  pi 运行时   : %s (%s)\n' "$PI_VERSION" "$(size_of "$PAYLOAD/runtime")"

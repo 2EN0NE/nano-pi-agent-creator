@@ -62,20 +62,8 @@ setup_sandbox() {
       "$test_home/.pi/pi-logger.json"
   fi
 
-  # node_modules 本地包链接（pi-logger / pi-config / pi-state / pi-selector）
-  mkdir -p "$test_home/node_modules/@zenone"
-  for pkg in pi-logger pi-config pi-state; do
-    local src_dir="$ROOT_DIR/extensions/meta/$pkg"
-    if [[ -d "$src_dir" ]] && [[ ! -e "$test_home/node_modules/@zenone/$pkg" ]]; then
-      ln -sf "$src_dir" "$test_home/node_modules/@zenone/$pkg"
-    fi
-  done
-  # pi-selector 目录名是 selector（包名 pi-selector）
-  if [[ -d "$ROOT_DIR/extensions/meta/selector" ]] &&
-    [[ ! -e "$test_home/node_modules/@zenone/pi-selector" ]]; then
-    ln -sf "$ROOT_DIR/extensions/meta/selector" \
-      "$test_home/node_modules/@zenone/pi-selector"
-  fi
+  # node_modules 本地包链接（清单见 test/e2e/helpers/zenone-links.sh）
+  zenone_link_packages "$test_home"
 
   # tree-sitter npm 依赖（bash-parser 动态 import + WASM 解析）
   for pkg in web-tree-sitter tree-sitter-bash; do
@@ -83,12 +71,6 @@ setup_sandbox() {
       ln -sf "$ROOT_DIR/node_modules/$pkg" "$test_home/node_modules/$pkg"
     fi
   done
-
-  # 拷贝共享 TUI 辅助模块（src/tui/），供 import '../../../src/tui/helpers.js' 的扩展在沙箱内解析
-  if [[ -d "$ROOT_DIR/src/tui" ]]; then
-    mkdir -p "$test_home/src"
-    cp -r "$ROOT_DIR/src/tui" "$test_home/src/tui"
-  fi
 
   # 初始化 git
   if ! git -C "$test_home" rev-parse --git-dir &>/dev/null; then

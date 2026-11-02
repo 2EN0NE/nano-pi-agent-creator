@@ -17,7 +17,7 @@
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 
-const SCAN_DIRS = ['extensions', 'src/tui'];
+const SCAN_DIRS = ['extensions']; // 共享 TUI 辅助已迁入 extensions/meta/pi-tui-helpers（ADR-0074）
 const EXEMPT_FILES = new Set([
 	'extensions/tui/DEMO:catch-the-fox', // 像素网格渲染，直接输出 ANSI 转义
 	'extensions/auto/pi-tmux-status', // tmux 状态栏 emoji，非 Pi TUI 渲染路径

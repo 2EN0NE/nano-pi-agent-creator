@@ -36,8 +36,10 @@ export function saveConfig(config: Partial<TodoPluginConfig>): void {
 export function updateConfig(key: keyof TodoPluginConfig, value: unknown): void {
 	const store = getConfigStore();
 	const current = { ...store.get() };
+	// SAFETY: store.get() 已返回 TodoPluginConfig，此处按 unknown 字典逐键改写是唯一可靠的动态写入方式
 	const dict = current as unknown as Record<string, unknown>;
 	dict[key] = value;
+	// SAFETY: 只写入了 keyof TodoPluginConfig 范围内的键，对象形状不变，断言回原类型成立
 	store.save(dict as unknown as TodoPluginConfig, 'user');
 }
 

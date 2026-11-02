@@ -2,6 +2,57 @@
 
 All notable changes to mitsupi are documented here.
 
+## Unreleased
+
+### 破坏性变更与语义调整
+
+- **跨扩展共享一律走本地包（ADR-0074）**：扩展不得引用自身目录之外的仓库路径。仓库根 `src/tui/` 退役，
+  `helpers` / `select-panel` 收为 `@zenone/pi-tui-helpers` 本地包，31 处 `../../src/tui/*.js` 相对引用改为包名；
+  `manifest.shared`、pack 的 `src/tui` 复制段、`install.sh` 的 shared 段一并删除。离线安装不再产生
+  `~/.pi/src/tui`，也不再需要目标机手工补共享模块。
+- **uv 的 shim 内聚到扩展目录（ADR-0074 D3）**：仓库根 `intercepted-commands/` 迁为
+  `extensions/accuracy/uv/shims/`（`uv` 由单文件型变目录型）。此前离线安装后运行时路径解析到不存在的
+  `~/.pi/intercepted-commands`，pip/python 拦截**静默失效**。
+
+### 修复
+
+- **离线升级不再永久删除目标机既有依赖**（ADR-0073）：`install.sh` 把既有 `~/.pi/agent/{node_modules,npm,git}`
+  移入 `.deps-backup-<ts>/`（含字节数与包名清单，写入 `installed-bundle.json` 的 `depsBackup`），
+  而不是 `rm -rf`。目标机此前用官方 pi 装的第三方插件不再静默消失。
+- **扩展形态变更清理同名残留（ADR-0074 D4）**：装目录型扩展时删除同名 `.ts/.js/.mjs`，装单文件型时删除同名目录，
+  避免 `uv.ts` 与 `uv/` 并存被加载两次。
+- **加载探针新增静态资源断言**：`probe.mjs` 检查每个扩展的私有资源目录（`dirname(import.meta.url)` + 字面量
+  子路径）与它 `import` 的 `@zenone/*` 是否已链接，失败计入 `extensionFailures` 并被隔离——修复前
+  "扩展加载成功但功能静默失效"无法被发现。
+- **探针与依赖备份清单不再静默降级**：`probe.mjs` 读不到源码/遍历失败改为报失败（此前 `continue`，
+  "反静默失效"的检查自己会静默通过）；`install.sh` 的 `record_deps_backup` 与 `installed-bundle.json`
+  的 `depsBackup` 对坏 JSON / `du` 失败改为带上下文抛错（`|| die` 中止），不再把备份清单重置为空。
+- **打包器不再长时间无输出**：`offline.sh` 增加阶段行（序号 + 累计耗时）与慢命令心跳——拷贝运行时/依赖、
+  下载、容器编译、压缩期间每 10s 打印一次"进行中（已用 Ns）"，下载回退链会显示"正在试第几个源"。
+  此前静默数分钟，容易被当成卡死。
+
+### 测试
+
+- `offline/e2e.sh` 新增 4 组断言：共享模块通道退役、探针负例（删 `uv/shims` 必须报失败）、
+  `deps-backup` 保留既有依赖、file→dir 形态清理。
+- `offline/e2e.sh` 再补 3 组负例：入口变目录 + 悬空软链时探针必须报"遍历源码失败"（不再静默跳过）、
+  `du` 不可用时安装必须以"记录依赖备份清单失败"中止（不再静默写空清单）。
+- `uv.test.ts` 改为断言 PATH 指向前置于**扩展目录内的 `shims/`**（且不跨出扩展目录）。
+- 新增 `extension-import-boundaries.test.ts`：扫描 `extensions/` 下所有相对 import（`from` / 裸 `import` /
+  `import()` / `require`，匹配前剥注释），越出目录型扩展的自身目录（单文件型放宽为所属分类目录）即失败
+  （ADR-0074 D1 的第一个自动化门禁），
+  并对提取规则本身有回归用例（裸 side-effect import 曾整条漏检）。
+- **e2e 沙箱的 `@zenone/*` 链接收敛为单一清单**（`test/e2e/helpers/zenone-links.sh`）：审计发现通用
+  `run_pi_and_check` 沙箱漏 `pi-state`、pi-lab 沙箱漏 `pi-selector`/`pi-state`，另有 5 个模块 smoke
+  各自手写清单、各缺 1~3 个包——全部被仓库根 `node_modules` 上溯兜住，测试长期假绿。
+  现由 `zenone_link_packages <沙箱>` 一处定义、13 处沙箱调用，链接后立即 `zenone_assert_links`
+  fail-fast：缺链接 = 沙箱初始化失败，而不是"能借到就算过"。
+- 新增 `e2e-zenone-links.test.ts` 守住三条不变量：清单 ↔ 根 `package.json` 的 `file:` 依赖一一对应、
+  `extensions/` 里 import 的 `@zenone/*` 都在清单里、e2e 脚本不得再手写 `ln -s … @zenone/…`。
+  另删除 7 个 smoke 里残留的 `src/tui` 拷贝。
+  遗留（未做）：`@zenone/*` 仍以软链指向仓库目录，其**传递依赖**依旧经仓库路径解析；彻底隔离需按
+  AGENTS 第 20 条把沙箱移出仓库。
+
 ## v0.3.0 (2026-10-20)
 
 ### 破坏性变更与语义调整

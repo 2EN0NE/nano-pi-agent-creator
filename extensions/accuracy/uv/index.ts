@@ -1,7 +1,7 @@
 /**
  * UV Extension - Redirects Python tooling to uv equivalents
  *
- * This extension wraps the bash tool to prepend intercepted-commands to PATH,
+ * This extension wraps the bash tool to prepend its own shims/ to PATH,
  * which contains shim scripts that intercept common Python tooling commands
  * and redirect agents to use uv instead.
  *
@@ -12,7 +12,7 @@
  *   with special handling to block `python -m pip`, `python -m venv`, and
  *   `python -m py_compile`
  *
- * The shim scripts are located in the intercepted-commands directory and
+ * The shim scripts are located in the shims/ directory (inside this extension) and
  * provide helpful error messages with the equivalent uv commands.
  *
  * Note: PATH shims are bypassable via explicit interpreter paths
@@ -30,7 +30,9 @@ const log = createLogger('uv');
 log.debug('Extension loaded');
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
-const interceptedCommandsPath = join(__dirname, '..', '..', 'intercepted-commands');
+// 私有运行时资源放在扩展目录内（ADR-0074 D3）：shims/ 随扩展一起安装，
+// 不再用 dirname(import.meta.url) + '../..' 跨出扩展目录（离线安装后会解析到不存在的路径）。
+const shimsPath = join(__dirname, 'shims');
 
 function getBlockedCommandMessage(command: string): string | null {
 	// Match commands at the start of a shell segment (start/newline/; /&& /|| /|)
@@ -112,7 +114,7 @@ function getBlockedCommandMessage(command: string): string | null {
 
 export default function (pi: ExtensionAPI) {
 	// Instead of registering a competing bash tool, hook into tool_call to
-	// prepend the intercepted-commands PATH and block disallowed commands.
+	// prepend the shims PATH and block disallowed commands.
 	// This avoids conflicts with other extensions (e.g. sandbox) that also
 	// register or replace the bash tool.
 	pi.on('tool_call', (event, _ctx) => {
@@ -120,8 +122,8 @@ export default function (pi: ExtensionAPI) {
 
 		const input = event.input as { command: string; timeout?: number };
 
-		// Prepend intercepted-commands directory to PATH
-		input.command = `export PATH="${interceptedCommandsPath}:$PATH"\n${input.command}`;
+		// Prepend this extension's shims directory to PATH
+		input.command = `export PATH="${shimsPath}:$PATH"\n${input.command}`;
 
 		// Block disallowed commands
 		const blockedMessage = getBlockedCommandMessage(input.command);

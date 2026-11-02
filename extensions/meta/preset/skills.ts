@@ -23,7 +23,7 @@ import {
 	Text,
 	truncateToWidth,
 } from '@earendil-works/pi-tui';
-import { TitleBar } from '../../../src/tui/helpers.js';
+import { TitleBar } from '@zenone/pi-tui-helpers';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { createLogger } from '@zenone/pi-logger';

@@ -42,12 +42,6 @@ setup_sandbox() {
   cp -r "$ROOT_DIR/extensions/meta/pi-logger" \
     "$test_home/.pi/extensions/pi-logger"
 
-  # 拷贝共享 TUI 辅助模块（src/tui/），供 import '.../src/tui/helpers.js' 的扩展在沙箱内解析
-  if [[ -d "$ROOT_DIR/src/tui" ]]; then
-    mkdir -p "$test_home/src"
-    cp -r "$ROOT_DIR/src/tui" "$test_home/src/tui"
-  fi
-
   # mock-llm：默认共享版本，可传参替换为专用版本
   mkdir -p "$test_home/.pi/extensions/mock-llm"
   cp "$mock_llm_src" \
@@ -59,12 +53,8 @@ setup_sandbox() {
       "$test_home/.pi/pi-logger.json"
   }
 
-  # node_modules 本地包链接（@zenone/pi-logger）
-  mkdir -p "$test_home/node_modules/@zenone"
-  [[ ! -e "$test_home/node_modules/@zenone/pi-logger" ]] && {
-    ln -sf "$ROOT_DIR/extensions/meta/pi-logger" \
-      "$test_home/node_modules/@zenone/pi-logger"
-  }
+  # node_modules 本地包链接（清单见 test/e2e/helpers/zenone-links.sh）
+  zenone_link_packages "$test_home"
 
   # 初始化 git（某些事件需要 git 目录）
   git -C "$test_home" init --initial-branch main &>/dev/null || true

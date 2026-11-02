@@ -167,34 +167,16 @@ tui_setup_sandbox_home() {
 	fi
 
 	# node_modules 本地包链接（扩展 import '@zenone/...' 需要能找到本地包）
-	# 映射格式：目录名:包名 —— selector 目录导出 @zenone/pi-selector（目录名≠包名）。
-	mkdir -p "$test_home/node_modules"
-	for entry in "pi-logger:pi-logger" "selector:pi-selector" "pi-config:pi-config" "pi-state:pi-state" "pi-session-tree:pi-session-tree"; do
-		local pkg="${entry%%:*}" pkg_name="${entry##*:}"
-		local pkg_src="$ROOT_DIR/extensions/meta/$pkg"
-		local pkg_dir="$test_home/node_modules/@zenone/$pkg_name"
-		if [[ -d "$pkg_src" && ! -e "$pkg_dir" ]]; then
-			mkdir -p "$(dirname "$pkg_dir")"
-			ln -sf "$pkg_src" "$pkg_dir"
-		fi
-	done
+	# 清单见 test/e2e/helpers/zenone-links.sh（唯一事实来源）
+	zenone_link_packages "$test_home"
 
 	# HOME 隔离
 	mkdir -p "$test_home/home/.pi/agent"
 	export HOME="$test_home/home"
 	[[ -f "$test_home/.pi/pi-logger.json" ]] && cp "$test_home/.pi/pi-logger.json" "$HOME/.pi/agent/"
 
-	# 拷贝共享 TUI 辅助模块（src/tui/），供 import '<root>/src/tui/helpers.js' 的扩展在沙箱内解析。
-	# sync 会把目录扩展扁平化到 $HOME/.pi/agent/extensions/<name>，相对 import 的解析基准随
-	# 源文件深度变化，需在两个位置各放一份：
-	#   - extensions/tui/*.ts        → ../../src/tui    = $HOME/.pi/src/tui
-	#   - extensions/*/*/*.ts        → ../../../src/tui = $HOME/src/tui
-	if [[ -d "$ROOT_DIR/src/tui" ]]; then
-		mkdir -p "$HOME/.pi/src"
-		cp -r "$ROOT_DIR/src/tui" "$HOME/.pi/src/tui"
-		mkdir -p "$HOME/src"
-		cp -r "$ROOT_DIR/src/tui" "$HOME/src/tui"
-	fi
+	# 共享 TUI 辅助：@zenone/pi-tui-helpers 本地包（ADR-0074）。
+	# 扩展用包名 import，由下面 $HOME/node_modules/@zenone 链接解析，不再需要 src/tui 复制。
 
 	# 关键：扩展复制到用户级目录 + node_modules 链接。
 	# pi 可能在沙箱外目录启动（cwd 参数），此时项目级 .pi/extensions 不可达；
@@ -204,15 +186,8 @@ tui_setup_sandbox_home() {
 		cp -r "$test_home/.pi/extensions/." "$HOME/.pi/agent/extensions/"
 		rm -rf "$test_home/.pi/extensions"
 	fi
-	if [[ -d "$test_home/node_modules/@zenone" ]]; then
-		mkdir -p "$HOME/node_modules/@zenone"
-		for entry in "pi-logger:pi-logger" "selector:pi-selector" "pi-config:pi-config" "pi-state:pi-state" "pi-session-tree:pi-session-tree"; do
-			local pkg_name="${entry##*:}"
-			if [[ -d "$test_home/node_modules/@zenone/$pkg_name" && ! -e "$HOME/node_modules/@zenone/$pkg_name" ]]; then
-				ln -sf "$test_home/node_modules/@zenone/$pkg_name" "$HOME/node_modules/@zenone/$pkg_name"
-			fi
-		done
-	fi
+	# 用户级目录也要能解析同一批本地包（pi 可能从沙箱外 cwd 启动）
+	zenone_link_packages "$HOME"
 	# 顶层 npm 依赖（tree-sitter 等动态 import）也链接到 HOME 侧
 	for pkg in web-tree-sitter tree-sitter-bash; do
 		if [[ -d "$test_home/node_modules/$pkg" && ! -e "$HOME/node_modules/$pkg" ]]; then

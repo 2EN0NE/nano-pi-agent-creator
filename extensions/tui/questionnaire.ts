@@ -24,7 +24,7 @@ import {
 	wrapTextWithAnsi,
 	visibleWidth,
 } from '@earendil-works/pi-tui';
-import { topBorder } from '../../src/tui/helpers.js';
+import { topBorder } from '@zenone/pi-tui-helpers';
 import { Type } from 'typebox';
 import { createLogger } from '@zenone/pi-logger';
 

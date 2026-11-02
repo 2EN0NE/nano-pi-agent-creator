@@ -21,7 +21,7 @@ import {
 	visibleWidth,
 	type Component,
 } from '@earendil-works/pi-tui';
-import { bottomBorder, makeThemeColors, topBorder } from '../../../src/tui/helpers.js';
+import { bottomBorder, makeThemeColors, topBorder } from '@zenone/pi-tui-helpers';
 import type { Theme } from '@earendil-works/pi-coding-agent';
 
 /** 配置层（纯字面量联合，保持渲染组件无 config 依赖） */

@@ -7,30 +7,25 @@
 # 「注册 + 结算」链路。故实验用例走手动沙箱模式（参考 pi-rate-limiter）。
 #
 # 用法：
-#   setup_lab_sandbox <test_home>      # 拷贝 pi-lab + 依赖 + mock-llm + src/tui
+#   setup_lab_sandbox <test_home>      # 拷贝 pi-lab + 依赖 + mock-llm + @zenone 链接
 #   # 之后由调用方自行拷贝目标扩展 + 写入 extensions-data 配置
 # ──────────────────────────────────────────────────────────────────────────────
 
 # 拷贝 pi-lab 实验基础设施（pi-lab + pi-logger + pi-config + pi-session-tree
-# + mock-llm + node_modules/@zenone 链接 + src/tui）。
+# + mock-llm + node_modules/@zenone 链接（含 @zenone/pi-tui-helpers））。
 setup_lab_sandbox() {
 	local test_home="$1"
 	mkdir -p \
 		"$test_home/home/.pi/agent/extensions" \
 		"$test_home/.pi/extensions" \
-		"$test_home/.pi/logs" \
-		"$test_home/src"
+		"$test_home/.pi/logs"
 	cp -r "$ROOT_DIR/extensions/meta/pi-logger" "$test_home/.pi/extensions/pi-logger"
 	cp -r "$ROOT_DIR/extensions/meta/pi-lab" "$test_home/.pi/extensions/pi-lab"
 	cp -r "$ROOT_DIR/extensions/meta/pi-config" "$test_home/.pi/extensions/pi-config"
 	cp -r "$ROOT_DIR/extensions/meta/pi-session-tree" "$test_home/.pi/extensions/pi-session-tree"
 	mkdir -p "$test_home/.pi/extensions/mock-llm"
 	cp "$ROOT_DIR/test/e2e/helpers/mock-llm.ts" "$test_home/.pi/extensions/mock-llm/index.ts"
-	mkdir -p "$test_home/node_modules/@zenone"
-	for pkg in pi-logger pi-config pi-session-tree; do
-		ln -sf "$ROOT_DIR/extensions/meta/$pkg" "$test_home/node_modules/@zenone/$pkg"
-	done
-	cp -r "$ROOT_DIR/src/tui" "$test_home/src/tui"
+	zenone_link_packages "$test_home"
 	cp "$ROOT_DIR/extensions/meta/pi-logger/pi-logger.json" "$test_home/.pi/pi-logger.json" 2>/dev/null
 }
 

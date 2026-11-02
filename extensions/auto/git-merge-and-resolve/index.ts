@@ -21,7 +21,7 @@ import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { Container, SelectList, Text, type SelectItem } from '@earendil-works/pi-tui';
 import { DynamicBorder } from '@earendil-works/pi-coding-agent';
-import { TitleBar } from '../../../src/tui/helpers.js';
+import { TitleBar } from '@zenone/pi-tui-helpers';
 import type {
 	ExtensionAPI,
 	ExtensionCommandContext,

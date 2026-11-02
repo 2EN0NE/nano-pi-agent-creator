@@ -72,27 +72,8 @@ setup_completion_sandbox() {
       "$home_dir/.pi/pi-logger.json"
   fi
 
-  # Link @zenone/pi-logger for todos import
-  mkdir -p "$test_home/node_modules/@zenone"
-  if [[ ! -e "$test_home/node_modules/@zenone/pi-logger" ]]; then
-    ln -sf "$ROOT_DIR/extensions/meta/pi-logger" \
-      "$test_home/node_modules/@zenone/pi-logger"
-  fi
-
-  # Link @zenone/pi-config for todos config
-  if [[ -d "$ROOT_DIR/extensions/meta/pi-config" ]]; then
-    if [[ ! -e "$test_home/node_modules/@zenone/pi-config" ]]; then
-      ln -sf "$ROOT_DIR/extensions/meta/pi-config" \
-        "$test_home/node_modules/@zenone/pi-config"
-    fi
-  fi
-
-  # Copy shared TUI helpers (src/tui/) for todos' relative imports
-  # (extensions at $home_dir/.pi/extensions/todos/, ../../../../src/tui = $home_dir/src/tui)
-  if [[ -d "$ROOT_DIR/src/tui" ]]; then
-    mkdir -p "$home_dir/src"
-    cp -r "$ROOT_DIR/src/tui" "$home_dir/src/tui"
-  fi
+  # 本地包链接（清单见 test/e2e/helpers/zenone-links.sh）
+  zenone_link_packages "$test_home"
 
   # Init git (todos uses cwd)
   if ! git -C "$test_home" rev-parse --git-dir &>/dev/null; then

@@ -4,11 +4,11 @@
  * 验证 uv.ts 的 bash 工具拦截：
  *   - pip / pip3 / poetry / python -m pip / python -m venv / python -m py_compile 被 block
  *   - 非 bash 工具不拦截、普通命令不拦截
- *   - PATH prepend 指向真实存在的 intercepted-commands 目录（回归：路径修正 .. → ../..）
+ *   - PATH prepend 指向扩展目录内真实存在的 shims 目录（ADR-0074：私有资源内聚，不再跨出扩展目录）
  */
 import { describe, it, expect } from 'vitest';
 import { existsSync } from 'node:fs';
-import uvExtension from '../../../extensions/accuracy/uv.js';
+import uvExtension from '../../../extensions/accuracy/uv/index.js';
 
 interface ToolCallEvent {
 	toolName: string;
@@ -91,13 +91,19 @@ describe('uv 扩展 — 拦截规则', () => {
 	});
 });
 
-describe('uv 扩展 — PATH prepend 指向真实目录（回归：.. → ../.. 修正）', () => {
-	it('prepend 的 intercepted-commands 路径真实存在', () => {
+describe('uv 扩展 — PATH prepend 指向扩展目录内的 shims（ADR-0074）', () => {
+	it('prepend 的 shims 路径真实存在，且不再跨出扩展目录', () => {
 		const { handler } = makeFakePi();
 		const { event } = runToolCall(handler, 'bash', 'echo hi');
 		const m = event.input.command.match(/export PATH="([^"]+):\$PATH"/);
 		expect(m).toBeTruthy();
-		expect(m![1]).toContain('intercepted-commands');
-		expect(existsSync(m![1])).toBe(true);
+		const dir = m![1];
+		expect(dir.endsWith('/uv/shims')).toBe(true);
+		expect(dir).not.toContain('intercepted-commands');
+		expect(existsSync(dir)).toBe(true);
+		// 5 个 shim 必须齐备，否则拦截静默失效
+		for (const shim of ['pip', 'pip3', 'python', 'python3', 'poetry']) {
+			expect(existsSync(`${dir}/${shim}`)).toBe(true);
+		}
 	});
 });

@@ -91,7 +91,8 @@ profiles:
 | themes     | `themes/`                                                                                           | `<target>/themes/`     |                                                        |
 | prompts    | `prompts/`                                                                                          | `<target>/prompts/`    |                                                        |
 
-> `intercepted-commands/` 目录不同步，保留原名用于独立用途。
+> uv 的 `intercepted-commands/` 已迁入扩展目录（`extensions/accuracy/uv/shims/`，ADR-0074），
+> 不再作为仓库根独立目录同步或独立用途。
 
 > **扩展分类说明**：`extensions/` 下现有 7 个分类子目录，同步脚本的 `--ext <name>` 模式会自动递归搜索，用户无需关心扩展在哪个子目录下。详情见 [AGENTS.md](../AGENTS.md#扩展分类体系)。
 

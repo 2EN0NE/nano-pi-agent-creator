@@ -17,10 +17,10 @@ import {
 	visibleWidth,
 	Key,
 } from '@earendil-works/pi-tui';
-import { topBorder } from '../../../src/tui/helpers.js';
 import type { ExtensionCommandContext } from '@earendil-works/pi-coding-agent';
-import { showSelect } from '@zenone/pi-selector';
 import { createLogger } from '@zenone/pi-logger';
+import { showSelect } from '@zenone/pi-selector';
+import { topBorder } from '@zenone/pi-tui-helpers';
 import { getProjectKey } from './records.js';
 import {
 	makeCommandKey,

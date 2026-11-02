@@ -1131,6 +1131,28 @@ bash scripts/offline/e2e.sh
 14. **探针必须复刻 pi 加载器的 jiti 别名**（`probe.mjs` 的 `piAliases`）：映射写死了 pi 的 `dist` 布局，
     布局一变（升版）→ 扩展一律解析失败。pack 前 `probe.mjs --preflight` 自检（源机就失败）；安装期探针
     以**退出码 2** 上报 `runtimeError`，安装器 `die` 而不是把扩展隔离掉（ADR-0069 D6）。
-15. **e2e 沙箱必须在仓库之外**：Node 解析裸模块会逐级上溯，沙箱在仓库内时缺失链接会被 `$REPO_ROOT/node_modules`
+15. **跨扩展共享代码一律是本地包，不是裸目录**（ADR-0074）：扩展**不得**引用自身目录之外的仓库路径。
+    历史上共享 TUI 辅助放在仓库根 `src/tui/`，靠 `../../src/tui/helpers.js` 相对路径引用——它只在
+    "源树与安装树深度恰好相等"时成立，离线安装/项目级安装下会 `Cannot find module '../../src/tui/helpers.js'`
+    并要求目标机手工补 `~/.pi/src/tui`（"目标机改写"）。现已收为 `@zenone/pi-tui-helpers` 本地包；
+    `manifest.shared`、pack 的 `src/tui` 复制段、install.sh 的 shared 段**全部删除**。新增共享单元时：
+    建 `extensions/meta/<pkg>/package.json`（`name: @zenone/<pkg>` + `exports`，**不写 `pi.extensions`**，
+    否则会被当扩展加载），根 `package.json` 加 `file:` 依赖、`tsconfig.json` 加 paths——离线包的
+    `@zenone/*` import 闭包会自动把它收进 bundle。
+16. **扩展私有运行时资源留在扩展目录内**（ADR-0074 D3）：需要随扩展分发的脚本/模板（如 uv 的
+    `shims/pip|pip3|python|python3|poetry`）放在扩展目录下，用 `dirname(import.meta.url)` + 子目录定位；
+    **禁止** `dirname + '../..'` 跨出扩展目录——离线安装后该路径不存在，功能会静默失效而扩展照样加载成功。
+17. **升级替换依赖目录时移入 deps-backup，不删除**（ADR-0073）：`install.sh` 的 `replace_dir` 对既有
+    `~/.pi/agent/{node_modules,npm,git}` 执行 `mv` 到 `.deps-backup-<ts>/`（同盘 rename，零拷贝），
+    并把字节数与顶层包名清单写进 `.deps-backup-<ts>/manifest.json` 与 `installed-bundle.json` 的
+    `depsBackup` 字段。原因：目标机此前用官方 pi 装的第三方插件整体替换后会**永久消失**，且不在
+    `CONFIG_ITEMS` 备份通道里。不要把 `npm`/`git` 塞进配置备份（代码 vs 配置两条通道不要混）。
+18. **file ↔ dir 形态变更必须清理同名残留**（ADR-0074 D4）：`install.sh` 装目录型扩展时删除同名
+    `.ts/.js/.mjs`，装单文件型时删除同名目录。否则 `uv.ts` 与 `uv/` 并存 → pi 加载同名扩展两次。
+19. **探针必须能发现"私有资源缺失"**（`probe.mjs` 的 `staticResourceFailures`）：扩展加载成功不等于
+    它能工作。探针对每个扩展静态检查 ① `dirname(import.meta.url)` + 字面量子路径是否真实存在
+    ② 它 import 的 `@zenone/*` 是否已链接，失败即计入 `extensionFailures` 并被隔离。uv 的 shims
+    曾经就是在"加载成功"的情况下静默失效的——加静态断言前探针报 0 失败。
+20. **e2e 沙箱必须在仓库之外**：Node 解析裸模块会逐级上溯，沙箱在仓库内时缺失链接会被 `$REPO_ROOT/node_modules`
     掩盖（曾让 `@zenone/pi-state` 未打包一路 PASS）。空间不足用 `PI_OFFLINE_E2E_WORK` 指到大盘；
     脚本对 `/`、`$HOME`、仓库根及其祖先目录 fail-fast（它会 `rm -rf` 该目录）。

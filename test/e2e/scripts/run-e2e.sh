@@ -616,6 +616,10 @@ run_pi_and_check() {
 		cp "$ROOT_DIR/extensions/meta/pi-logger/pi-logger.json" "$test_home/.pi/pi-logger.json" 2>/dev/null || true
 	fi
 
+	# node_modules 本地包链接（清单见 test/e2e/helpers/zenone-links.sh）。
+	# 这里曾经一条都不建，全靠沙箱位于仓库内、由仓库根 node_modules 上溯兜住 —— 缺包不可见。
+	zenone_link_packages "$test_home"
+
 	# ── HOME 隔离：避免全局扩展（~/.pi/agent/extensions/）与沙箱扩展冲突 ──
 	local isolated_home="$test_home/home"
 	mkdir -p "$isolated_home/.pi/agent"
@@ -655,18 +659,8 @@ run_pi_and_check() {
 		fi
 	fi
 
-	# 拷贝共享 TUI 辅助模块（src/tui/），供 import '<root>/src/tui/helpers.js' 的扩展在沙箱内解析
-	#（print 路径扩展在 $test_home/.pi/extensions/<name>，相对路径 ../../src/tui 即 $test_home/src/tui；
-	#  与 TUI 路径 tui_setup_sandbox_home 的 $HOME/.pi/src/tui 对应）。
-	if [[ -d "$ROOT_DIR/src/tui" ]]; then
-		# 2 层 import（extensions/tui/*.ts → ../../src/tui）解析到 $test_home/src/tui
-		mkdir -p "$test_home/src"
-		cp -r "$ROOT_DIR/src/tui" "$test_home/src/tui"
-		# 3 层 import（extensions/*/*/*.ts → ../../../src/tui）扁平化后解析到
-		# $test_home/../src/tui（= $ROOT_DIR/.pi/tmp/src/tui，所有 print 沙箱共享）
-		mkdir -p "$test_home/../src"
-		cp -r "$ROOT_DIR/src/tui" "$test_home/../src/tui" 2>/dev/null || true
-	fi
+	# 共享 TUI 辅助：@zenone/pi-tui-helpers 本地包（ADR-0074），由上面的
+	# zenone_link_packages 链接解析，不再需要 src/tui 复制。
 
 	local padded
 	padded=$(printf '%03d' "$CASE_INDEX")
@@ -733,6 +727,13 @@ LAB_SANDBOX_HELPERS="$ROOT_DIR/test/e2e/helpers/lab-sandbox.sh"
 if [[ -f "$LAB_SANDBOX_HELPERS" ]]; then
 	# shellcheck disable=SC1090,SC1091
 	source "$LAB_SANDBOX_HELPERS"
+fi
+
+# ── @zenone/* 本地包链接（唯一清单，所有沙箱共用） ──
+ZENONE_LINK_HELPERS="$ROOT_DIR/test/e2e/helpers/zenone-links.sh"
+if [[ -f "$ZENONE_LINK_HELPERS" ]]; then
+	# shellcheck disable=SC1090,SC1091
+	source "$ZENONE_LINK_HELPERS"
 fi
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -1090,18 +1091,8 @@ run_exp_file() {
 		cp "$ROOT_DIR/extensions/meta/pi-logger/pi-logger.json" "$test_home/.pi/pi-logger.json" 2>/dev/null || true
 	fi
 
-	# node_modules 链接
-	# 映射格式：目录名:包名 —— selector 目录导出 @zenone/pi-selector（目录名≠包名）。
-	mkdir -p "$test_home/node_modules"
-	for entry in "pi-logger:pi-logger" "selector:pi-selector" "pi-config:pi-config" "pi-session-tree:pi-session-tree"; do
-		local pkg="${entry%%:*}" pkg_name="${entry##*:}"
-		local pkg_src="$ROOT_DIR/extensions/meta/$pkg"
-		local pkg_dir="$test_home/node_modules/@zenone/$pkg_name"
-		if [[ -d "$pkg_src" && ! -e "$pkg_dir" ]]; then
-			mkdir -p "$(dirname "$pkg_dir")"
-			ln -sf "$pkg_src" "$pkg_dir"
-		fi
-	done
+	# node_modules 链接（清单见 test/e2e/helpers/zenone-links.sh，缺一个就 fail-fast）
+	zenone_link_packages "$test_home"
 
 	# HOME 隔离 + 模型配置
 	mkdir -p "$test_home/home/.pi/agent"

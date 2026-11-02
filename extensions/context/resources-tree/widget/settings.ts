@@ -1,7 +1,7 @@
 import type { ExtensionContext } from '@earendil-works/pi-coding-agent';
 import { getSettingsListTheme, DynamicBorder } from '@earendil-works/pi-coding-agent';
 import { Container, type SettingItem, SettingsList } from '@earendil-works/pi-tui';
-import { topBorder } from '../../../../src/tui/helpers.js';
+import { topBorder } from '@zenone/pi-tui-helpers';
 import { state } from '../state.js';
 import { showWidget, hideWidget, updateWidget } from './core.js';
 

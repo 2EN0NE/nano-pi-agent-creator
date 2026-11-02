@@ -31,12 +31,14 @@ import {
 	createDefaultProfile,
 	type CompactionProfile,
 } from '../../../extensions/context/custom-compaction/types.js';
-import { selectPanel } from '../../../src/tui/select-panel.js';
+import { selectPanel } from '@zenone/pi-tui-helpers';
 import type { ExtensionCommandContext } from '@earendil-works/pi-coding-agent';
 
-vi.mock('../../../src/tui/select-panel.js', () => ({
-	selectPanel: vi.fn(),
-}));
+vi.mock('@zenone/pi-tui-helpers', async (importOriginal) => {
+	const actual = await importOriginal<typeof import('@zenone/pi-tui-helpers')>();
+	// 只替 selectPanel（本测试的被测交互），其余 helpers 导出保持真实实现
+	return { ...actual, selectPanel: vi.fn() };
+});
 
 function makeProfile(overrides: Partial<CompactionProfile> = {}): CompactionProfile {
 	return {

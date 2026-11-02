@@ -20,7 +20,7 @@ import {
 	visibleWidth,
 	wrapTextWithAnsi,
 } from '@earendil-works/pi-tui';
-import { topBorder } from '../../../src/tui/helpers.js';
+import { topBorder } from '@zenone/pi-tui-helpers';
 import type { DangerTier } from './config.js';
 import { parseBashCommand } from './bash-parser.js';
 import type { TierHit } from './tiering.js';

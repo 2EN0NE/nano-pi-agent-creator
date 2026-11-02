@@ -9,7 +9,7 @@ import {
 	type SelectItem,
 } from '@earendil-works/pi-tui';
 import { matchesKey, Key } from '@earendil-works/pi-tui';
-import { bottomBorder, topBorder } from '../../../../src/tui/helpers.js';
+import { bottomBorder, topBorder } from '@zenone/pi-tui-helpers';
 import type { TodoRecord, TodoMenuAction, TodoOverlayAction } from '../types.js';
 import { formatTodoId, isTodoDone, isTodoClosed, todoStatusLabel } from '../storage.js';
 

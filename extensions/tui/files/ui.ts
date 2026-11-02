@@ -6,7 +6,7 @@
 
 import type { ExtensionContext } from '@earendil-works/pi-coding-agent';
 import { DynamicBorder } from '@earendil-works/pi-coding-agent';
-import { TitleBar } from '../../../src/tui/helpers.js';
+import { TitleBar } from '@zenone/pi-tui-helpers';
 import {
 	Container,
 	fuzzyFilter,

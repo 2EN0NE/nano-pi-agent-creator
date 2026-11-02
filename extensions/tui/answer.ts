@@ -39,7 +39,7 @@ import {
 	visibleWidth,
 	wrapTextWithAnsi,
 } from '@earendil-works/pi-tui';
-import { bottomBorder, makeThemeColors, topBorder } from '../../src/tui/helpers.js';
+import { bottomBorder, makeThemeColors, topBorder } from '@zenone/pi-tui-helpers';
 
 // Structured output format for question extraction
 interface ExtractedQuestion {

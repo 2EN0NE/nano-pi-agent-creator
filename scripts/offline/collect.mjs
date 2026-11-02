@@ -388,12 +388,9 @@ if (fs.existsSync(nodePtyPath)) {
 	});
 }
 
-// 共享模块：扩展用相对路径 import '<root>/src/tui/*.js'，安装后必须落在
-// dirname(agentDir)/src/tui（sync 工具同一约定，见 scripts/sync-to-local-pi.ts）。
-const shared = [];
-if (fs.existsSync(path.join(REPO_ROOT, 'src', 'tui'))) {
-	shared.push({ name: 'src/tui', source: 'src/tui', installTo: 'sibling-of-agent' });
-}
+// 共享代码不再走"裸目录 + 相对路径"（ADR-0074）：一切跨扩展共享都是
+// extensions/ 下的 @zenone/* 本地包，由上面 4b 的 import 闭包收进 extensions 列表，
+// 由 zenoneLinks 在目标机重建链接。manifest 因此没有 shared 字段。
 
 const manifest = {
 	schemaVersion: 1,
@@ -407,7 +404,6 @@ const manifest = {
 	skills,
 	themes,
 	prompts: [],
-	shared,
 	zenoneLinks: extensions
 		.filter((e) => e.packageName && e.packageName.startsWith('@zenone/'))
 		.map((e) => ({ name: e.packageName, dir: e.name })),

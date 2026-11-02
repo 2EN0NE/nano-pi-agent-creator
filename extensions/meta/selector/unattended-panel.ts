@@ -12,7 +12,7 @@
  */
 import type { Component, Focusable } from '@earendil-works/pi-tui';
 import { Key, matchesKey, truncateToWidth, visibleWidth } from '@earendil-works/pi-tui';
-import { bottomBorder, makeThemeColors, topBorder } from '../../../src/tui/helpers.js';
+import { bottomBorder, makeThemeColors, topBorder } from '@zenone/pi-tui-helpers';
 import {
 	UNATTENDED_ACTIONS,
 	ownerLabel,

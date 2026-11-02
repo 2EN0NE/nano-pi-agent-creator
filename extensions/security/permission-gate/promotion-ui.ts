@@ -13,7 +13,7 @@
 import { showSelect } from '@zenone/pi-selector';
 import { createLogger } from '@zenone/pi-logger';
 import type { ExtensionCommandContext, ExtensionContext } from '@earendil-works/pi-coding-agent';
-import { makeThemeColors } from '../../../src/tui/helpers.js';
+import { makeThemeColors } from '@zenone/pi-tui-helpers';
 import { getPromotionTracker, type PromotionCandidate } from './promotion.js';
 import {
 	adoptPromotion,

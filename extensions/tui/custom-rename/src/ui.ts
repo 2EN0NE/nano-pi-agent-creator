@@ -24,7 +24,7 @@ import {
 	type SettingItem,
 } from '@earendil-works/pi-tui';
 import type { TUI } from '@earendil-works/pi-tui';
-import { topBorder } from '../../../../src/tui/helpers.js';
+import { topBorder } from '@zenone/pi-tui-helpers';
 import {
 	loadFileRenameConfig,
 	loadRenameConfig,

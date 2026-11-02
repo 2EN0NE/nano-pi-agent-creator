@@ -28,7 +28,7 @@ import type {
 	BuildSystemPromptOptions,
 } from '@earendil-works/pi-coding-agent';
 import { parseKey, truncateToWidth } from '@earendil-works/pi-tui';
-import { bottomBorder, topBorder } from '../../../src/tui/helpers.js';
+import { bottomBorder, topBorder } from '@zenone/pi-tui-helpers';
 import { createLogger } from '@zenone/pi-logger';
 
 const log = createLogger('prompt-editor');

@@ -13,7 +13,7 @@
 
 import type { Component } from '@earendil-works/pi-tui';
 import { truncateToWidth, visibleWidth } from '@earendil-works/pi-tui';
-import { bottomBorder, topBorder, type ThemeColors } from '../../../src/tui/helpers.js';
+import { bottomBorder, topBorder, type ThemeColors } from '@zenone/pi-tui-helpers';
 import type { PromotionCandidate } from './promotion.js';
 import type { PromotionLevel } from './promotion-adopt.js';
 
