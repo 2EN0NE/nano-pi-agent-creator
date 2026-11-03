@@ -63,7 +63,10 @@ export default function ctxSimulator(pi: ExtensionAPI) {
 	});
 
 	// Tool 2: registers after a delay (simulating late MCP connect)
-	setTimeout(() => {
+	// ⚠ 计时器必须随会话结束取消：pi 关闭会话后 runtime 即 stale，此时再 registerTool 会抛
+	// 「This extension ctx is stale after session replacement or reload」→ uncaughtException 退出。
+	// 短会话（脚本化 mock 几秒跑完）里这个窗口是确定会命中的，不是偶发。
+	const lateTimer = setTimeout(() => {
 		pi.registerTool({
 			name: 'ctx_execute',
 			label: 'CTX Execute',
@@ -102,4 +105,6 @@ export default function ctxSimulator(pi: ExtensionAPI) {
 		});
 		log.info('ctx_execute registered (simulating late connect)');
 	}, 2000);
+
+	pi.on('session_shutdown', () => clearTimeout(lateTimer));
 }

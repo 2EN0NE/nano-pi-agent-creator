@@ -96,7 +96,7 @@ SMOKE_ARMS_CSV=$(
 # mock-llm 测试替身：经 BENCH_MOCK_LLM 注入公共基座（不再是 config 臂）。
 # 用与 run-cell 同一份解析规则，避免路径写死。
 MOCK_LLM_PATH=$(bash "$BENCH/find-extension.sh" mock-llm) || {
-  echo "找不到 mock-llm 测试替身（test/helpers/mock-llm.ts）" >&2
+  echo "找不到 mock-llm 测试替身（test/e2e/helpers/mock-llm.ts）" >&2
   exit 2
 }
 

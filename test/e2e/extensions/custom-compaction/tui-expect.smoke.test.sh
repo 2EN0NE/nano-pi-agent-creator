@@ -26,37 +26,71 @@ test_it "expect: loads extension in TUI mode without crash" <<'TEST'
   tui_cleanup
 TEST
 
-test_it "expect: settings panel renders pure-horizontal border [REVIEW]" <<'TEST'
+test_it "expect: 设置面板渲染纯横线边框（ADR-0023）" <<'TEST'
   tui_expect_test "custom-compaction" '
     send "/custom-compaction-setting\r"
-    sleep 3
-  ' 15
+    wait_for {── custom-compaction}
+    sleep 1
+    drain_pty 40
+  ' 25
 
-  # PTY 无法可靠还原 overlay，纯横线边框（── custom-compaction）只能人工确认
-  mark_for_review "检查设置面板：顶边框为纯横线 '── custom-compaction'，无圆角字符（╭╮）、无竖线（│）"
+  if [[ "$TUI_EXIT_CODE" -ne 0 && "$TUI_EXIT_CODE" -ne 124 ]]; then
+    echo "FAIL: TUI exited with code $TUI_EXIT_CODE"; exit 1
+  fi
+  tui_assert_contains "── custom-compaction" "面板顶边框" || exit 1
+  # 逐字符 `grep -F`（非字符类）：多字节字符类在 LC_ALL=C 下按字节比较，`─` 会被误判成方角
+  if strip_ansi <"$TUI_OUTPUT_FILE" | grep -qF -e '╭' -e '╮' -e '╰' -e '╯' -e '┌' -e '┐' -e '└' -e '┘' -e '│'; then
+    echo "FAIL: 出现圆角/方角/竖线边框（违反 ADR-0023）"
+    strip_ansi <"$TUI_OUTPUT_FILE" | grep -nF -e '╭' -e '╮' -e '╰' -e '╯' -e '┌' -e '┐' -e '└' -e '┘' -e '│' | head -5
+    exit 1
+  fi
+  echo "PASS: 设置面板为纯横线边框"
+
   tui_cleanup
 TEST
 
-test_it "expect: settings panel produces pi-logger output [REVIEW]" <<'TEST'
+test_it "expect: Esc 关闭设置面板后输入路径可用，日志无 ERROR" <<'TEST'
+  # wait_for 的标记必须是**覆盖层独有**的（顶边框 `── custom-compaction`）：
+  # 用裸 `custom-compaction` 会命中启动横幅 `[Extensions] custom-compaction, mock-llm`，
+  # 于是「第二次打开」在面板从未重开时也会通过（空断言）。
+  # expect 的 `expect` 是**增量读流**，标记被消费后不会重复命中 → 每次 send 后仍能等到标记
+  # 就等于「这次 send 之后确实新画了一帧面板」。
   tui_expect_test "custom-compaction" '
     send "/custom-compaction-setting\r"
-    sleep 3
-    send "\x1b"
+    wait_for {── custom-compaction}
     sleep 1
-  ' 15
+    send "\033"
+    sleep 1
+    drain_pty 20
+    send "/custom-compaction-setting\r"
+    wait_for {── custom-compaction}
+    sleep 1
+    send "\033"
+    sleep 1
+  ' 30
 
-  local padded
-  padded=$(printf '%03d' "$CASE_INDEX")
-  local log_dir="$CASE_DIR/${padded}-logs"
-  if [[ -d "$log_dir" ]]; then
-    echo "PASS: Log files found:"
-    find "$log_dir" -name "*.log" -type f 2>/dev/null | sed 's/^/  /'
-  else
-    echo "WARN: No logs directory captured"
+  # 124：面板/会话未在收尾窗口内退出（本用例只验开关与输入路径，与其它 TUI 用例同口径）
+  if [[ "$TUI_EXIT_CODE" -ne 0 && "$TUI_EXIT_CODE" -ne 124 ]]; then
+    echo "FAIL: TUI exited with code $TUI_EXIT_CODE"; exit 1
+  fi
+  # 二次打开成功 → 覆盖层确实关闭、主输入未被吞。
+  # 只数**覆盖层独有**标记；`── custom-compaction` 在面板关闭时不出现在主视图里。
+  # 必须用 `grep -o | wc -l`（数**出现次数**）：fullscreen 的帧之间没有换行（靠 CUP 光标定位），
+  # 两次打开会落在同一「行」上，`grep -c` 只会数出 1。
+  local hits=$(strip_ansi <"$TUI_OUTPUT_FILE" | grep -o "── custom-compaction" | wc -l | tr -d ' ')
+  if [[ "$hits" -lt 2 ]]; then
+    echo "FAIL: 面板未能二次打开（覆盖层标记出现 $hits 次）"; exit 1
   fi
 
+  local padded log_dir
+  padded=$(printf '%03d' "$CASE_INDEX")
+  log_dir="$CASE_DIR/${padded}-logs"
+  if grep -rqs "\[ERROR\]" "$log_dir"; then
+    echo "FAIL: 日志出现 ERROR"; grep -rh "\[ERROR\]" "$log_dir" | head -5; exit 1
+  fi
+  echo "PASS: 面板可反复开关，且日志无 ERROR"
+
   tui_cleanup
-  mark_for_review "检查日志文件，确认 custom-compaction 面板打开/关闭被正确记录"
 TEST
 
 # ── Test 4: Invisible continue 完整链路（P0）──────────────────
@@ -73,8 +107,7 @@ TEST
 # 切分点落在中间，才有可摘要的历史。
 test_it "expect: invisible continue full chain (marker filtered, zero text)" <<'TEST'
   export MOCK_LLM_RECORD_CONTEXT=1
-  local TH
-  TH=$(mktemp -d /tmp/cc-inv-XXXXXX)
+  local TH=$(mktemp -d /tmp/cc-inv-XXXXXX)
 
   # 手动搭沙箱（复用 tui 辅助，避免 tui_expect_test 在 spawn 前无法注入 config）
   tui_copy_extensions "$TH/.pi/extensions" "custom-compaction,pi-logger,mock-llm"
@@ -144,8 +177,7 @@ test_it "expect: invisible continue full chain (marker filtered, zero text)" <<'
   set -e
 
   # 日志落点与 smoke 的 find_cc_log 一致：cwd($TH) 与隔离 HOME 两个位置
-  local ext_log
-  ext_log=$(ls -t "$TH"/.pi/logs/custom-compaction_*.log "$HOME"/.pi/logs/custom-compaction_*.log 2>/dev/null | grep -vE '_lab_|_config_' | head -1)
+  local ext_log=$(ls -t "$TH"/.pi/logs/custom-compaction_*.log "$HOME"/.pi/logs/custom-compaction_*.log 2>/dev/null | grep -vE '_lab_|_config_' | head -1)
   echo "=== Log: $ext_log ==="
   [ -n "$ext_log" ] && grep -E "Compaction completed|Auto-continue|invisible marker" "$ext_log" || echo "(no ext log)"
 
@@ -163,8 +195,7 @@ test_it "expect: invisible continue full chain (marker filtered, zero text)" <<'
     P=$((P+1)); echo "[PASS] LLM context contains no invisible marker leak"
   fi
   # 3. 新 turn 恢复（mock-llm 被多次调用：用户 prompts + 压缩摘要 + 继续 turn）
-  local calls
-  calls=$(grep -ac "mock-llm-context" "$TH/tui.log" 2>/dev/null || echo 0)
+  local calls=$(grep -ac "mock-llm-context" "$TH/tui.log" 2>/dev/null || echo 0)
   echo "[INFO] mock-llm call count=$calls"
   if [ "$calls" -ge 5 ] 2>/dev/null; then
     P=$((P+1)); echo "[PASS] multiple turns observed (>=5 calls)"

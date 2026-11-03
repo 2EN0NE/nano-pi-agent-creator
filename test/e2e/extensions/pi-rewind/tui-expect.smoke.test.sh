@@ -131,9 +131,8 @@ test_it "expect: /rewind 真实回退文件到旧 checkpoint 状态" <<'TEST'
 
   local rc=0
 
-  # 把 pi 实际 cwd（$proj）下的扩展日志纳入报告，便于诊断
-  local padded_diag
-  padded_diag=$(printf '%03d' "$CASE_INDEX")
+  # 把 pi 实际 cwd（${proj}）下的扩展日志纳入报告，便于诊断
+  local padded_diag=$(printf '%03d' "$CASE_INDEX")
   if [[ -d "$proj/.pi/logs" ]]; then
     mkdir -p "$CASE_DIR/${padded_diag}-proj-logs"
     cp -r "$proj/.pi/logs/." "$CASE_DIR/${padded_diag}-proj-logs/" 2>/dev/null || true
@@ -149,7 +148,7 @@ test_it "expect: /rewind 真实回退文件到旧 checkpoint 状态" <<'TEST'
   fi
 
   # ② checkpoint 快照真的捕获了文件变更（files>=1）
-  # 注意：pi-logger 的 file appender 路径 `./.pi/logs` 相对 pi 的 cwd（本用例 = $proj），
+  # 注意：pi-logger 的 file appender 路径 `./.pi/logs` 相对 pi 的 cwd（本用例 = ${proj}），
   # 因此日志落在 $proj/.pi/logs，而非 harness 收集的 $test_home/.pi/logs。
   local padded logf logtext
   padded=$(printf '%03d' "$CASE_INDEX")
@@ -165,8 +164,7 @@ test_it "expect: /rewind 真实回退文件到旧 checkpoint 状态" <<'TEST'
   fi
 
   # ③ 回退后文件内容必须回到 v1
-  local actual
-  actual=$(cat "$proj/target.txt" 2>/dev/null || echo "<missing>")
+  local actual=$(cat "$proj/target.txt" 2>/dev/null || echo "<missing>")
   echo "  (target.txt after /rewind: '$actual')"
   if [[ "$actual" == "v1" ]]; then
     echo "PASS: /rewind restored target.txt to v1"

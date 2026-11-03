@@ -10,7 +10,7 @@
  *   run_pi_and_check --extensions "mock-llm,目标扩展" --prompt "hi"
  *
  * 通过在依赖列表中列出 "mock-llm" 即可自动纳入沙箱。
- * （run_pi_and_check 会从 test/helpers/ 搜索扩展文件）。
+ * （run_pi_and_check 会从 test/e2e/helpers/ 搜索扩展文件）。
  *
  * 架构说明：
  *   registerFauxProvider() 在 pi-ai 层注册了 stream/streamSimple 函数，

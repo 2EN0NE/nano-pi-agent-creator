@@ -20,8 +20,7 @@ test/
 │   ├── extensions/                       # 每个扩展的 bash 测试
 │   │   ├── pi-logger/
 │   │   │   ├── smoke.test.sh            # print 模式
-│   │   │   ├── tui-expect.smoke.test.sh # TUI 模式（expect，推荐）
-│   │   │   └── tui-integration.test.exp # TUI 模式（独立 expect 脚本）
+│   │   │   └── tui-expect.smoke.test.sh # TUI 模式（expect，唯一推荐形态）
 │   │   └── ...
 │   ├── skills/                           # 每个技能的 bash 测试
 │   │   └── e2e-test/
@@ -76,10 +75,25 @@ test/e2e/     — 集成端到端测试（真实 Pi 进程）
 | 超时定位           | 用例 TUI 日志里最后一条 `[tui-stage]`（`expect-start` / `pi-ready-raw` / `pi-ready` / `commands-done`）                                             |
 | 合并用例的步骤轨迹 | `STEP_BEGIN` / `STEP_OK` / `FAIL_MARKER step=<id> reason=<...>`                                                                                     |
 | 结果统计           | 文件驱动 `.results/<type>__<name>.tsv` → 主流程 `aggregate_results()`（**不得**依赖跨子 shell 内存变量）                                            |
+| 链用例沙箱根       | `PI_E2E_CHAIN_WORK=<目录>` 覆写 `preset` 策略链用例的沙箱父目录（默认 `${TMPDIR:-/tmp}`）；见下方「链用例沙箱」                                     |
 
 > **两条最容易踩的坑**（都表现为"每用例白等几十秒"，已修）：
 > ① 就绪检测不要依赖状态栏正则（`expect <file>` 路径不匹配 → 白等 `timeout_seconds`）；
 > ② 收尾前要关覆盖层（`ESC`），否则 `/quit` 被吞 → 白等收尾超时。
+
+### 链用例沙箱（`preset` 策略链，ADR-0072）
+
+链用例（`test/e2e/extensions/preset/` 的 `chain：*` 与对应 TUI 用例）要把 cwd 放在**仓库外**，
+因为策略链会从 cwd 一路扫到 `/`：仓库在 `~/Projects` 之下，开发机真实存在的
+`~/.agents/preset.jsonc` 会作为祖先层渗进用例，让「净效果 = 本用例那几层」的绝对断言不可控。
+
+| 项         | 说明                                                                                                                                                                       |
+| ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 沙箱根     | `${PI_E2E_CHAIN_WORK:-${TMPDIR:-/tmp}}/mitsupi-e2e-preset-chain/<slug>`                                                                                                    |
+| 覆写       | `PI_E2E_CHAIN_WORK=<目录>`（换到更大的盘，或让 `$TMPDIR` 少攒垃圾）                                                                                                        |
+| 危险根护栏 | `test/e2e/helpers/preset-ancestor-guard.sh` 的 `chain_guard_work_root` 在 **source 期** fail-fast：`/`、`$HOME`、仓库根及其祖先、仓库内路径一律拒绝（该目录下会 `rm -rf`） |
+| 清理       | **不自动清理**：只用例启动时 `rm -rf` 同名 slug，`$TMPDIR` 会累积；需要时手工删 `mitsupi-e2e-preset-chain/`                                                                |
+| 祖先洁净性 | 根仍被宿主策略文件污染时，`chain_require_clean_ancestors` 会**可见地 SKIP**（而非假红）                                                                                    |
 
 ## 使用方法
 
@@ -228,10 +242,18 @@ TEST
 
 ### 两种测试模式
 
-| 模式 | 函数              | 适用场景                          | 文件                       |
-| ---- | ----------------- | --------------------------------- | -------------------------- |
-| bash | `tui_expect_test` | expect 驱动 bash 测试（推荐）     | `tui-expect.smoke.test.sh` |
-| 独立 | 独立 `.exp` 脚本  | 复杂交互（多轮 expect/send 闭环） | `tui-integration.test.exp` |
+| 模式 | 函数              | 适用场景                      | 文件                       |
+| ---- | ----------------- | ----------------------------- | -------------------------- |
+| bash | `tui_expect_test` | 所有 TUI 交互（含多轮按键块） | `tui-expect.smoke.test.sh` |
+
+> 独立 `.exp` 脚本**不再作为新测试的形态**：脱离 `tui_expect_test` 就拿不到沙箱、就绪门与两段式收尾，
+> pi 1.0 起 fullscreen 场景下长期假失败（`quit/tui-integration.test.exp` 已删除）。
+> **已登记的唯一例外：`extensions/sync-tool/tui-integration.test.exp`**（被 runner 执行并通过）。
+> 它测的是 `scripts/sync-to-local-pi.ts` 的 raw-mode 多选**命令行提示**（不经 pi TUI、不涉 fullscreen，
+> 自建 `mktemp` 沙箱并直接驱动 `tsx`），因此不受上面那条 fullscreen 假失败的影响；改成
+> `tui-expect.smoke.test.sh` 反而要额外起一个 pi 会话。
+> 该例外由 `test/vitest/scripts/e2e-exp-allowlist.test.ts` 固定：新增 `.exp` 必须在白名单里登记理由，
+> 否则 `npm test` 失败。
 
 > **`tui_run_pi_test` 已废弃**：原 script+heredoc 函数保留但不再用于新测试。所有 TUI 测试已迁移至 expect。
 

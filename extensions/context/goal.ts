@@ -71,6 +71,8 @@ const CreateGoalParams = Type.Object({
 });
 
 const UpdateGoalParams = Type.Object({
+	// 显式 `{ type: 'string' }` 是必需的：pi 1.5.0 起 `StringEnum` 改为返回 pi-schema `Schema`，
+	// 嵌进 TypeBox 的 `Type.Object` 后 `Static<>` 退化为 `{}`，工具参数类型随之丢失（ADR-0075 决策 2 #1）。
 	status: Type.Enum(['complete', 'blocked'] as const, { type: 'string' }),
 });
 

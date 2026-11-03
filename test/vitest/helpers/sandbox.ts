@@ -354,6 +354,10 @@ export function runPi(testHome: string, prompt: string, timeoutMs = 60_000): PiR
 		...process.env,
 		HOME: isolatedHome,
 		PATH: cleanPath,
+		// 沙箱在仓库内、仓库在 `~/Projects` 之下：目录级策略链会扫到宿主真实的
+		// `~/.agents/preset.jsonc`（ADR-0072），让「无 preset / 工具未受限」的基线不可控。
+		// 与 e2e 的 guard shim 同一口径（需要测链的用例自行设 on）。
+		PI_PRESET_CHAIN: process.env.PI_PRESET_CHAIN ?? 'off',
 	};
 
 	try {

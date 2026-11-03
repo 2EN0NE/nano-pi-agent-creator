@@ -52,8 +52,7 @@ test_it "expect: divider fills full terminal width on first render" <<'TEST'
     sleep 3
   ' 15 $WIDTH
 
-  local divider_line
-  divider_line=$(extract_visible_text "$TUI_OUTPUT_FILE" | grep -E '─{3,}' | head -1)
+  local divider_line=$(extract_visible_text "$TUI_OUTPUT_FILE" | grep -E '─{3,}' | head -1)
 
   if [[ -z "$divider_line" ]]; then
     echo "FAIL: No divider line found in output"
@@ -63,8 +62,7 @@ test_it "expect: divider fills full terminal width on first render" <<'TEST'
     exit 1
   fi
 
-  local dash_count
-  dash_count=$(echo "$divider_line" | sed 's/[^─]//g' | wc -c | tr -d ' ')
+  local dash_count=$(echo "$divider_line" | sed 's/[^─]//g' | wc -c | tr -d ' ')
   dash_count=$((dash_count - 1))
 
   echo "Divider line: ${#divider_line} chars width, $dash_count dashes"

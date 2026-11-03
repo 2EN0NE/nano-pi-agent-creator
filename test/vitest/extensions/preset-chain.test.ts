@@ -40,6 +40,7 @@ import presetExtension, {
 import { visibleWidth } from '@earendil-works/pi-tui';
 import {
 	applyToolEntries,
+	chainDisabledByEnv,
 	diffAgainstBaseline,
 	displayPolicyPath,
 	findPolicyFiles,
@@ -92,6 +93,7 @@ afterEach(() => {
 	delete (globalThis as Record<string, unknown>).__skillsApi;
 	delete (globalThis as Record<string, unknown>).__presetGuard;
 	delete (globalThis as Record<string, unknown>).__presetApi;
+	delete process.env.PI_PRESET_CHAIN;
 });
 
 // ──────────────────────────────────────────────────────────────────────────────
@@ -420,6 +422,20 @@ describe('resolveChain', () => {
 	});
 });
 
+describe('chainDisabledByEnv（测试沙箱隔离开关）', () => {
+	it('off / 0 / false / no（大小写、空白无关）→ 关闭', () => {
+		for (const v of ['off', 'OFF', ' off ', '0', 'false', 'No']) {
+			expect(chainDisabledByEnv(v)).toBe(true);
+		}
+	});
+
+	it('未设置 / 其他值 → 保持启用（生产默认）', () => {
+		for (const v of [undefined, '', 'on', '1', 'true', 'auto']) {
+			expect(chainDisabledByEnv(v)).toBe(false);
+		}
+	});
+});
+
 describe('displayPolicyPath', () => {
 	it('$HOME 下用 ~ 显示', () => {
 		expect(displayPolicyPath('/home/u/.agents/preset.jsonc', '/home/u')).toBe(
@@ -687,6 +703,44 @@ describe('接线：启动优先级（D2a）', () => {
 		const { rec, ctx, handlers } = setup(proj);
 		await fire(handlers, 'session_start', ctx);
 		expect(rec.setActiveToolsCalls.at(-1)).toEqual(['read']);
+	});
+
+	it('PI_PRESET_CHAIN=off → 存在的策略文件被忽略，且以 warn 点名被丢掉的链文件', async () => {
+		isolatedHome();
+		const proj = makeTree({});
+		writePolicy(proj, '.agents/preset.jsonc', '{ "tools": ["read"] }');
+		process.env.PI_PRESET_CHAIN = 'off';
+		const { rec, ctx, handlers, statuses } = setup(proj);
+		await fire(handlers, 'session_start', ctx);
+
+		// 不施加上限：既不写活动集，也不落 cwd-chain 身份，状态栏也没有项目文件标记
+		expect(rec.setActiveToolsCalls).toEqual([]);
+		expect(rec.appendEntryCalls.some((e) => e.data?.name === CHAIN_PRESET_ID)).toBe(false);
+		expect(statuses.some((s) => (s.text ?? '').includes('项目文件'))).toBe(false);
+		// 关掉是**可见**的，且真有链文件被丢弃时必须是 warn（不是 info）：
+		// 「本来就没有链文件」与「有链文件却被丢弃」不能共用一条日志，后者才是策略静默失效。
+		const disabledWarns = warnSpy.mock.calls.filter((c) =>
+			String(c[0]).includes('disabled by PI_PRESET_CHAIN'),
+		);
+		expect(disabledWarns.length).toBeGreaterThan(0);
+		expect(String(disabledWarns[0][0])).toContain(join('.agents', 'preset.jsonc'));
+	});
+
+	it('PI_PRESET_CHAIN=off 但当前 cwd 无链文件 → 只留 info（没有策略被丢弃）', async () => {
+		isolatedHome();
+		const proj = makeTree({});
+		process.env.PI_PRESET_CHAIN = 'off';
+		const { rec, ctx, handlers } = setup(proj);
+		// spy 是模块级共享的，不清就看不到「本用例有没有新 warn」。
+		infoSpy.mockClear();
+		warnSpy.mockClear();
+		await fire(handlers, 'session_start', ctx);
+
+		expect(rec.setActiveToolsCalls).toEqual([]);
+		expect(
+			warnSpy.mock.calls.filter((c) => String(c[0]).includes('disabled by PI_PRESET_CHAIN')),
+		).toEqual([]);
+		expect(infoSpy).toHaveBeenCalledWith(expect.stringContaining('当前 cwd 无链文件'));
 	});
 
 	it('无策略文件 → 不干预（不会调 setActiveTools 施加链）', async () => {

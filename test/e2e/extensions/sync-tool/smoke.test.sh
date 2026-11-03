@@ -100,15 +100,39 @@ test_it "inline mode without --ext/--skill/--theme/--prompt reports error" <<'TE
   [[ "$output" == *"Error:"* ]] || { echo "Missing error for empty resources"; exit 1; }
 TEST
 
-# ── 用例 10：日志文件生成 [REVIEW] ──
-test_it "sync generates log file [REVIEW]" <<'TEST'
+# ── 用例 10：日志文件生成 ──
+test_it "sync generates log file" <<'TEST'
   clean_test_dir
   npx tsx "$SYNC_SCRIPT" --ext pi-logger --target ./.pi/test 2>&1
   [[ -f "$ROOT_DIR/scripts/sync-to-local-pi.log" ]] || { echo "Log file not found"; exit 1; }
-  log_line=$(grep "pi-logger" "$ROOT_DIR/scripts/sync-to-local-pi.log" | tail -1)
-  echo "Log line: $log_line"
+  # 日志必须带「动作标记 + 目标路径」，这是排查"同步到底做了什么"的唯一依据。
+  # 标记只有三种：`[NEW]`（目标不存在）/`[UPDATE]`（源更新）/`SKIP`（不写日志）。
+  # 注意别写成 `[UPDATED]`/`[SKIPPED]`——它们在本仓库 **不存在**（scripts/sync-to-local-pi.ts 的 SyncAction）。
+  if ! grep -qE '\[NEW\] extensions:pi-logger → ' "$ROOT_DIR/scripts/sync-to-local-pi.log"; then
+    echo "FAIL: 首次同步日志缺 [NEW] extensions:pi-logger → <目标路径> 记录"
+    grep "pi-logger" "$ROOT_DIR/scripts/sync-to-local-pi.log" | tail -5
+    exit 1
+  fi
+  # 行首必须带 ISO 时间戳（YYYY-MM-DDTHH:MM:SS），否则无法做时间线归因
+  if ! grep -qE '^\[[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}' "$ROOT_DIR/scripts/sync-to-local-pi.log"; then
+    echo "FAIL: 日志行缺 ISO 时间戳"
+    head -3 "$ROOT_DIR/scripts/sync-to-local-pi.log"
+    exit 1
+  fi
+  # update 路径（目标已存在且更旧 → [UPDATE]，不是 [NEW]）：把目标 mtime 调旧，
+  # 触发 needsUpdate() 的 `srcMtime > tgtMtime` 分支。
+  find .pi/test/extensions/pi-logger -exec touch -t 200001010000 {} +
+  local before
+  before=$(wc -l <"$ROOT_DIR/scripts/sync-to-local-pi.log")
+  npx tsx "$SYNC_SCRIPT" --ext pi-logger --target ./.pi/test 2>&1
+  if ! tail -n +$((before + 1)) "$ROOT_DIR/scripts/sync-to-local-pi.log" | grep -qE '\[UPDATE\] extensions:pi-logger → '; then
+    echo "FAIL: 目标已存在且更旧时未记录 [UPDATE] extensions:pi-logger → <目标路径>"
+    tail -n +$((before + 1)) "$ROOT_DIR/scripts/sync-to-local-pi.log" | grep "pi-logger" | tail -5
+    exit 1
+  fi
+  echo "PASS: 日志含 [NEW]/[UPDATE] 动作标记、目标路径与 ISO 时间戳"
   clean_test_dir
-  mark_for_review "验证日志是否包含 [NEW] 或 [UPDATE] 标记及正确的时间戳格式"
+  exit 0
 TEST
 
 # ── 用例 11：profile 模式 --all 列出所有 profile ──

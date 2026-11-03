@@ -19,19 +19,30 @@ BASH_BIN="$(command -v bash)"
 # 物理路径的临时目录：macOS 的 /var → /private/var 软链接会让路径字符串比对失败，
 # 而 find-extension.sh 内部用 `cd && pwd` 取物理路径。
 _tmpdir() {
-  local d
-  d=$(mktemp -d)
+  local d=$(mktemp -d)
   (cd "$d" && pwd)
 }
 
 # 隔离 PATH 的 bin 目录：只放 preflight 真正会执行/探测的命令 + pi/git stub。
 # 这样「缺 go」等工具链断言与宿主是否装了 go 无关，也让测试不依赖真实 pi 安装。
+# 取一个**真解释器**，绕开 PATH 上的 shim：仓库装了 uv 扩展后 `command -v python3` 会解析到
+# `~/.pi/agent/extensions/uv/shims/python3`，该 shim 依赖完整 PATH，放进只含 $dir 的隔离 PATH 里
+# 会直接失败 → preflight 的模型库分类退化成「读取或解析失败」（用例假红）。
+_real_python3() {
+  local cand
+  for cand in /usr/bin/python3 /opt/homebrew/bin/python3 /usr/local/bin/python3; do
+    [ -x "$cand" ] && { echo "$cand"; return 0; }
+  done
+  command -v python3 2>/dev/null
+}
+
 _mk_isolated_bin() {
   local dir="$1" c p
   mkdir -p "$dir"
-  for c in bash python3 dirname sed head; do
+  for c in bash dirname sed head; do
     p=$(command -v "$c" 2>/dev/null) && ln -s "$p" "$dir/$c"
   done
+  p=$(_real_python3) && [ -n "$p" ] && ln -s "$p" "$dir/python3"
   for c in pi git; do
     printf '#!/bin/sh\nexit 0\n' >"$dir/$c"
     chmod +x "$dir/$c"
@@ -90,13 +101,13 @@ _run_preflight() {
 test_it "find-extension resolves the 4 levels with correct precedence" <<'TEST'
   root=$(_tmpdir)
   mkdir -p "$root/bench" "$root/extensions/cat/dir-ext" "$root/extensions/cat/dup" \
-    "$root/test/helpers" "$root/home/.pi/agent/npm/node_modules/npmpkg"
+    "$root/test/e2e/helpers" "$root/home/.pi/agent/npm/node_modules/npmpkg"
   cp "$BENCH_SRC/find-extension.sh" "$root/bench/find-extension.sh"
   : >"$root/extensions/cat/dir-ext/index.ts"
   : >"$root/extensions/cat/file-ext.ts"
   : >"$root/extensions/cat/dup.ts"          # 同名单文件
   : >"$root/extensions/cat/dup/index.ts"    # 与目录式同名 → 目录式优先
-  : >"$root/test/helpers/helper-ext.ts"
+  : >"$root/test/e2e/helpers/helper-ext.ts"
   printf '{"pi": {"extensions": ["./main.js"]}}\n' \
     >"$root/home/.pi/agent/npm/node_modules/npmpkg/package.json"
   : >"$root/home/.pi/agent/npm/node_modules/npmpkg/main.js"
@@ -110,7 +121,7 @@ test_it "find-extension resolves the 4 levels with correct precedence" <<'TEST'
   got=$(HOME="$root/home" "$BASH_BIN" "$root/bench/find-extension.sh" dup 2>/dev/null)
   [ "$got" = "$root/extensions/cat/dup" ] || fail="$fail precedence(dir>file)"
   got=$(HOME="$root/home" "$BASH_BIN" "$root/bench/find-extension.sh" helper-ext 2>/dev/null)
-  [ "$got" = "$root/test/helpers/helper-ext.ts" ] || fail="$fail level3(test-helper)"
+  [ "$got" = "$root/test/e2e/helpers/helper-ext.ts" ] || fail="$fail level3(test-helper)"
   got=$(HOME="$root/home" "$BASH_BIN" "$root/bench/find-extension.sh" npmpkg 2>/dev/null)
   [ "$got" = "$root/home/.pi/agent/npm/node_modules/npmpkg/main.js" ] || fail="$fail level4(npm)"
   HOME="$root/home" "$BASH_BIN" "$root/bench/find-extension.sh" nope-xyz >/dev/null 2>&1
@@ -269,8 +280,7 @@ TEST
 
 # ── 用例 8：run-matrix.sh --pilot 先导门（stub 驱动，断言调用集合 / 不跑 analyze / resume）──
 _pilot_root() {
-  local root
-  root=$(_tmpdir)
+  local root=$(_tmpdir)
   mkdir -p "$root/bench/tasks/t1" "$root/bench/tasks/t2"
   cp "$BENCH_SRC/run-matrix.sh" "$root/bench/run-matrix.sh"
   cp "$BENCH_SRC/progress.py" "$root/bench/progress.py"

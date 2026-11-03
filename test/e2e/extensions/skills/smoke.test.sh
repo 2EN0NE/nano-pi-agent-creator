@@ -38,37 +38,28 @@ test_it "logs 'Skills: session started' on startup" <<'TEST'
   fi
 TEST
 
-# ── 用例 3：enabled 数量日志（print + --no-session 下 systemSkills 为空，需人工衡量）──
-test_it "logs skills enabled count on initialization [REVIEW]" <<'TEST'
+# 说明：`Skills: initialized, N skills enabled` / `/skills` 面板这类**需要一次真实回合与 TUI**
+# 的行为，已由 test/e2e/extensions/skills/tui-expect.smoke.test.sh 的「面板渲染 + 开关 + 落日志」
+# 用例硬断言（那里预置了 demo-skill，enabled 计数与 `Skills: enabled/disabled <name>` 都可复算）。
+# 原来的「print 模式下 /skills 响应」用例没有可观测产物（notify 在 -p 下不进 stdout），已删除。
+
+# ── 用例 4：日志不包含 ERROR ──
+test_it "no ERROR in skills log" <<'TEST'
   run_pi_and_check \
     --extensions "pi-logger,skills" \
     --prompt "hi" \
-    --save-output || true
-  mark_for_review "验证 'Skills: initialized' 日志：print + --no-session 下 before_agent_start 的 systemSkills 为空，该日志不触发；需在真实 TUI 会话中验证 enabled 数量输出"
-TEST
+    --save-output
 
-# ── 用例 4：/skills 交互界面可触发（需 AI 衡量） ──
-test_it "/skills command responds [REVIEW]" <<'TEST'
-  run_pi_and_check \
-    --extensions "pi-logger,skills" \
-    --prompt "try using /skills" \
-    --save-output || true
-  mark_for_review "验证 pi 对 /skills 命令的响应是否正常"
-TEST
-
-# ── 用例 5：日志不包含 ERROR（需 AI 衡量） ──
-test_it "no ERROR in skills log [REVIEW]" <<'TEST'
-  run_pi_and_check \
-    --extensions "pi-logger,skills" \
-    --prompt "hi" \
-    --save-output || true
-  # 检查是否存在 ERROR
-  if ls "$PI_LOG_DIR"/skills_*.log &>/dev/null; then
-    if grep -q "ERROR" "$PI_LOG_DIR"/skills_*.log; then
-      echo "Found ERROR in skills log:"
-      grep "ERROR" "$PI_LOG_DIR"/skills_*.log
-      exit 1
-    fi
+  # 日志文件必须存在：不存在就"没有 ERROR"是假绿
+  local skills_log=$(ls "$PI_LOG_DIR"/skills_*.log 2>/dev/null | head -1)
+  if [[ -z "$skills_log" ]]; then
+    echo "FAIL: 未生成 skills 日志（${PI_LOG_DIR}）"; ls -la "$PI_LOG_DIR" 2>/dev/null; exit 1
   fi
-  mark_for_review "验证 skills 运行全过程中 pi-logger 无 ERROR 级别日志"
+  if grep -q "ERROR" "$skills_log"; then
+    echo "FAIL: skills 日志出现 ERROR"
+    grep "ERROR" "$skills_log" | head -5
+    exit 1
+  fi
+  echo "PASS: skills 日志无 ERROR（${skills_log}）"
+  exit 0
 TEST

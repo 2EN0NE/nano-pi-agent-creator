@@ -95,7 +95,8 @@ TEST
 test_it "resume：已清除的 preset 不复活工具限制，仍激活则保持白名单（ADR-0065）" <<'TEST'
   local slug="e2e-preset-resume-$$"
   local test_home="$ROOT_DIR/.pi/tmp/$slug"
-  chain_require_clean_ancestors "$test_home"
+  # 这里不调 chain_require_clean_ancestors：harness 已默认 PI_PRESET_CHAIN=off，
+  # 本用例的确定性来自「无链」，不来自「祖先目录洁净」（ADR-0072 修订）。
   rm -rf "$test_home"
   mkdir -p "$test_home/home/.pi/agent/extensions" "$test_home/.pi/extensions" \
     "$test_home/.pi/extensions-data/preset"
@@ -140,8 +141,7 @@ test_it "resume：已清除的 preset 不复活工具限制，仍激活则保持
   HOME="$test_home/home" pi -a -p "third" -c >"$test_home/run3.log" 2>&1
   set -e
   cd "$ROOT_DIR"
-  local last_probe
-  last_probe=$(grep -o '\[tools-probe\] active=.*' "$test_home/run3.log" | tail -1)
+  local last_probe=$(grep -o '\[tools-probe\] active=.*' "$test_home/run3.log" | tail -1)
   if [[ "$last_probe" != *'"read"'* || "$last_probe" == *'"bash"'* ]]; then
     echo "FAIL: preset 仍激活时 resume 应仍受限为白名单，实际：$last_probe"; exit 1
   fi
@@ -188,8 +188,7 @@ EOF
   set -e
   cd "$ROOT_DIR"
 
-  local surfaced
-  surfaced=$(grep -o '\[mock-llm-skills\].*' "$test_home/run.log" | tail -1)
+  local surfaced=$(grep -o '\[mock-llm-skills\].*' "$test_home/run.log" | tail -1)
   if [[ -z "$surfaced" ]]; then
     echo "FAIL: mock-llm 没有导出模型可见技能面（[mock-llm-skills] 缺失）"
     tail -40 "$test_home/run.log"; exit 1
@@ -259,8 +258,7 @@ TS
   set -e
   cd "$ROOT_DIR"
 
-  local surfaced
-  surfaced=$(grep -o '\[mock-llm-skills\].*' "$test_home/run.log" | tail -1)
+  local surfaced=$(grep -o '\[mock-llm-skills\].*' "$test_home/run.log" | tail -1)
   if [[ -z "$surfaced" ]]; then
     echo "FAIL: mock-llm 没有导出模型可见技能面（[mock-llm-skills] 缺失）"
     tail -40 "$test_home/run.log"; exit 1
@@ -322,9 +320,14 @@ preset_install_deps() {
 
 # 复用 resume 用例的装配（preset + 依赖 + mock-llm + tools-probe + git init）。
 # 输出：「<sandbox>」一行，供调用方捕获。
+# 沙箱根**必须在仓库外**：策略链从 cwd 扫到 `/`，而仓库在 `~/Projects` 之下 ——
+# 开发机真实存在的 `~/.agents/preset.jsonc` 会作为祖先层渗进用例，让「净效果 = 本用例三层」
+# 的绝对断言不可控。`$TMPDIR`（macOS 上是 `/var/folders/...`）的祖先一般洁净，
+# 万一仍不洁净由 `chain_require_clean_ancestors` 可见地 SKIP。
 preset_chain_sandbox() {
   local slug="$1"
-  local test_home="$ROOT_DIR/.pi/tmp/$slug"
+  local work="${PI_E2E_CHAIN_WORK:-${TMPDIR:-/tmp}}/mitsupi-e2e-preset-chain"
+  local test_home="$work/$slug"
   rm -rf "$test_home"
   mkdir -p "$test_home/home/.pi/agent/extensions" "$test_home/.pi/extensions" \
     "$test_home/.pi/extensions-data/preset"
@@ -332,6 +335,20 @@ preset_chain_sandbox() {
   preset_install_deps "$test_home" probe
 
   echo "$test_home"
+}
+
+# 链用例专用的 pi 调用：显式打开目录级策略链（harness 默认 `PI_PRESET_CHAIN=off`，见
+# test/e2e/helpers/pi-home-guard.sh —— 否则宿主 `~/.agents/preset.jsonc` 会渗进普通用例）。
+#
+# 签名 `chain_pi <test_home> <pi 参数…>`：HOME 在函数内部用 `env` 传给 pi 进程。
+# 为什么不用调用点前缀赋值（`HOME=… chain_pi …`）：对**命令**的前缀赋值只作用于该进程，
+# 对**函数调用**的前缀赋值在 bash ≥4（Linux CI）会留在当前 shell、bash 3.2（macOS）不保留 ——
+# 泄漏后同模块后续用例的 `pi-home-guard.sh` 会误判 `HOME != E2E_REAL_HOME`，跳过
+# `PI_CODING_AGENT_DIR` 注入（跨 shell 语义不一致的陷阱）。
+chain_pi() {
+  local test_home="$1"
+  shift
+  env HOME="$test_home/home" PI_PRESET_CHAIN=on pi "$@"
 }
 
 # 建一个可用作 pi cwd 的子目录。
@@ -382,14 +399,13 @@ JSONC
 
   cd "$rundir"
   set +e
-  HOME="$test_home/home" pi -a --no-session -p "hi" >"$test_home/run.log" 2>&1
+  chain_pi "$test_home" -a --no-session -p "hi" >"$test_home/run.log" 2>&1
   local rc=$?
   set -e
   cd "$ROOT_DIR"
   [[ $rc -eq 0 ]] || { echo "FAIL: pi 启动失败 rc=$rc"; tail -40 "$test_home/run.log"; exit 1; }
 
-  local probe
-  probe=$(grep -o '\[tools-probe\] active=.*' "$test_home/run.log" | tail -1)
+  local probe=$(grep -o '\[tools-probe\] active=.*' "$test_home/run.log" | tail -1)
   [[ -n "$probe" ]] || { echo "FAIL: 未见 tools-probe 输出"; tail -40 "$test_home/run.log"; exit 1; }
 
   local t
@@ -421,7 +437,7 @@ test_it "chain：D2a 优先级——续会话仍按链，--preset 一次性覆�
 
   cd "$test_home"
   set +e
-  HOME="$test_home/home" pi -a -p "hi" --session-id chain-prio >"$test_home/run1.log" 2>&1
+  chain_pi "$test_home" -a -p "hi" --session-id chain-prio >"$test_home/run1.log" 2>&1
   set -e
   cd "$ROOT_DIR"
   grep -q '\[tools-probe\] active=\["read"\]' "$test_home/run1.log" || {
@@ -430,22 +446,20 @@ test_it "chain：D2a 优先级——续会话仍按链，--preset 一次性覆�
 
   cd "$test_home"
   set +e
-  HOME="$test_home/home" pi -a -c -p "again" >"$test_home/run2.log" 2>&1
+  chain_pi "$test_home" -a -c -p "again" >"$test_home/run2.log" 2>&1
   set -e
   cd "$ROOT_DIR"
-  local probe2
-  probe2=$(grep -o '\[tools-probe\] active=.*' "$test_home/run2.log" | tail -1)
+  local probe2=$(grep -o '\[tools-probe\] active=.*' "$test_home/run2.log" | tail -1)
   [[ "$probe2" == *'["read"]'* ]] || {
     echo "FAIL: 续会话未按链（期望仅 read）：$probe2"; exit 1; }
   echo "PASS: 续会话仍按链限制"
 
   cd "$test_home"
   set +e
-  HOME="$test_home/home" pi -a --no-session -p "hi" --preset raw >"$test_home/run3.log" 2>&1
+  chain_pi "$test_home" -a --no-session -p "hi" --preset raw >"$test_home/run3.log" 2>&1
   set -e
   cd "$ROOT_DIR"
-  local probe3
-  probe3=$(grep -o '\[tools-probe\] active=.*' "$test_home/run3.log" | tail -1)
+  local probe3=$(grep -o '\[tools-probe\] active=.*' "$test_home/run3.log" | tail -1)
   [[ "$probe3" == *'"bash"'* && "$probe3" == *'"write"'* ]] || {
     echo "FAIL: --preset raw 未覆盖链：$probe3"; exit 1; }
   chain_log_has "$test_home" '被 --preset 覆盖' || {
@@ -480,14 +494,13 @@ JSONC
 
   cd "$test_home"
   set +e
-  HOME="$test_home/home" pi -a --no-session -p "hi" >"$test_home/run.log" 2>&1
+  chain_pi "$test_home" -a --no-session -p "hi" >"$test_home/run.log" 2>&1
   local rc=$?
   set -e
   cd "$ROOT_DIR"
   [[ $rc -eq 0 ]] || { echo "FAIL: 未知项导致启动失败 rc=$rc"; tail -40 "$test_home/run.log"; exit 1; }
 
-  local probe
-  probe=$(grep -o '\[tools-probe\] active=.*' "$test_home/run.log" | tail -1)
+  local probe=$(grep -o '\[tools-probe\] active=.*' "$test_home/run.log" | tail -1)
   [[ "$probe" == *'"read"'* ]] || { echo "FAIL: 有效工具未生效：$probe"; exit 1; }
   echo "PASS: 未知工具被忽略，其余字段照常生效"
 
@@ -517,14 +530,13 @@ test_it "chain：策略文件语法错误不阻塞启动，其余层照常生效
 
   cd "$rundir"
   set +e
-  HOME="$test_home/home" pi -a --no-session -p "hi" >"$test_home/run.log" 2>&1
+  chain_pi "$test_home" -a --no-session -p "hi" >"$test_home/run.log" 2>&1
   local rc=$?
   set -e
   cd "$ROOT_DIR"
   [[ $rc -eq 0 ]] || { echo "FAIL: 解析失败导致启动失败 rc=$rc"; tail -40 "$test_home/run.log"; exit 1; }
 
-  local probe
-  probe=$(grep -o '\[tools-probe\] active=.*' "$test_home/run.log" | tail -1)
+  local probe=$(grep -o '\[tools-probe\] active=.*' "$test_home/run.log" | tail -1)
   [[ "$probe" == *'"read"'* ]] || { echo "FAIL: 有效层未生效：$probe"; exit 1; }
   chain_log_has "$test_home" '解析失败' || { echo "FAIL: 未报告解析失败"; exit 1; }
   echo "PASS: 坏文件被跳过且点名，好文件照常生效"
@@ -543,14 +555,13 @@ test_it "chain：tools 空数组是空集，不是「不限制」（ADR-0071）"
 
   cd "$test_home"
   set +e
-  HOME="$test_home/home" pi -a --no-session -p "hi" >"$test_home/run.log" 2>&1
+  chain_pi "$test_home" -a --no-session -p "hi" >"$test_home/run.log" 2>&1
   local rc=$?
   set -e
   cd "$ROOT_DIR"
   [[ $rc -eq 0 ]] || { echo "FAIL: rc=$rc"; tail -40 "$test_home/run.log"; exit 1; }
 
-  local probe
-  probe=$(grep -o '\[tools-probe\] active=.*' "$test_home/run.log" | tail -1)
+  local probe=$(grep -o '\[tools-probe\] active=.*' "$test_home/run.log" | tail -1)
   [[ "$probe" == *'active=[]'* ]] || { echo "FAIL: tools: [] 未变成空集：$probe"; exit 1; }
   echo "PASS: 空数组 = 无任何工具可用"
 
@@ -566,14 +577,13 @@ test_it "chain：无策略文件时行为不变（对照组）" <<'TEST'
 
   cd "$test_home"
   set +e
-  HOME="$test_home/home" pi -a --no-session -p "hi" >"$test_home/run.log" 2>&1
+  chain_pi "$test_home" -a --no-session -p "hi" >"$test_home/run.log" 2>&1
   local rc=$?
   set -e
   cd "$ROOT_DIR"
   [[ $rc -eq 0 ]] || { echo "FAIL: rc=$rc"; tail -40 "$test_home/run.log"; exit 1; }
 
-  local probe
-  probe=$(grep -o '\[tools-probe\] active=.*' "$test_home/run.log" | tail -1)
+  local probe=$(grep -o '\[tools-probe\] active=.*' "$test_home/run.log" | tail -1)
   [[ "$probe" == *'"bash"'* && "$probe" == *'"write"'* ]] || {
     echo "FAIL: 无策略文件时不应受限：$probe"; exit 1; }
   if chain_log_has "$test_home" 'preset-chain'; then

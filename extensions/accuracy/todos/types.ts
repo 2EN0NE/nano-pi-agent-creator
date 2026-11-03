@@ -62,6 +62,8 @@ export const DEFAULT_PLUGIN_CONFIG: TodoPluginConfig = {
 export const PLUGIN_NAME = 'todos';
 
 export const TodoParams = Type.Object({
+	// 显式 `{ type: 'string' }` 是必需的：pi 1.5.0 起 `StringEnum` 改为返回 pi-schema `Schema`，
+	// 嵌进 TypeBox 的 `Type.Object` 后 `Static<>` 退化为 `{}`（ADR-0075 决策 2 #1）。
 	action: Type.Enum(
 		[
 			'list',

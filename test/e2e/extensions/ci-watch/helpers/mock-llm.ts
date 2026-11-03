@@ -1,7 +1,7 @@
 /**
  * Mock LLM Provider — ci-watch 自动监控 e2e 专用
  *
- * 在共享版（test/helpers/mock-llm.ts）基础上，支持通过环境变量
+ * 在共享版（test/e2e/helpers/mock-llm.ts）基础上，支持通过环境变量
  * `MOCK_LLM_BASH_OUTPUT` 让 mock 模型先返回一个 bash tool call，
  * 使 agent 真实执行 bash 工具并产生 `tool_result` 事件——
  * ci-watch 的自动监控（tool_result → push 检测 → 轮询）由此走真实路径

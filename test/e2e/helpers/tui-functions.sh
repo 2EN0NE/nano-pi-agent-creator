@@ -120,8 +120,7 @@ tui_copy_extensions() {
 	local -a DEPS
 	IFS=',' read -ra DEPS <<<"$extensions"
 	for dep in "${DEPS[@]}"; do
-		local dn
-		dn=$(echo "$dep" | xargs)
+		local dn=$(echo "$dep" | xargs)
 		[[ -z "$dn" ]] && continue
 
 		if [[ -d "$ROOT_DIR/extensions/$dn" ]]; then
@@ -147,7 +146,7 @@ tui_copy_extensions() {
 					cp "$found" "$ext_dir/$dn.ts"
 				fi
 			else
-				echo "WARNING: dependency '$dn' not found in extensions/ (including subdirectories) or test/helpers/"
+				echo "WARNING: dependency '$dn' not found in extensions/ (including subdirectories) or test/e2e/helpers/"
 			fi
 		fi
 	done
@@ -197,8 +196,7 @@ tui_setup_sandbox_home() {
 
 	# 模型配置：CI 模式写 mock-llm providers（models.json 的 providers 结构让 pi 启动即识别模型，
 	# 仅 models-store.json 时启动显示 "No models available"）；非 CI 复制真实配置。
-	local real_home
-	real_home=$(eval echo ~)
+	local real_home=$(eval echo ~)
 	if [[ "${CI:-false}" == "true" ]]; then
 		cat >"$HOME/.pi/agent/models-store.json" <<-CIEOF
 			{
@@ -329,8 +327,7 @@ tui_run_pi_test() {
 			continue
 		fi
 		# 转义：\x1b (ESC) → \033 (expect 语法)
-		local escaped
-		escaped=$(printf '%s' "$line" | sed 's/\x1b/\\033/g')
+		local escaped=$(printf '%s' "$line" | sed 's/\x1b/\\033/g')
 		cat >>"$exp_file" <<-SENDLINE
 			send "${escaped}\\r"
 			sleep 0.2
@@ -373,14 +370,12 @@ tui_run_pi_test() {
 	# 收集日志
 	local logs_dir="$test_home/.pi/logs"
 	if [[ -d "$logs_dir" ]]; then
-		local padded
-		padded=$(printf '%03d' "$CASE_INDEX")
+		local padded=$(printf '%03d' "$CASE_INDEX")
 		cp -r "$logs_dir" "$CASE_DIR/${padded}-logs" 2>/dev/null || true
 	fi
 
 	# 复制输出到 cases 目录做持久化
-	local padded
-	padded=$(printf '%03d' "$CASE_INDEX")
+	local padded=$(printf '%03d' "$CASE_INDEX")
 	cp "$output_file" "$CASE_DIR/${padded}-tui-output.log" 2>/dev/null || true
 
 	# 导出供调用方使用
@@ -741,14 +736,12 @@ tui_expect_test() {
 	# ── 收集日志 ──
 	local logs_dir="$test_home/.pi/logs"
 	if [[ -d "$logs_dir" ]]; then
-		local padded
-		padded=$(printf '%03d' "$CASE_INDEX")
+		local padded=$(printf '%03d' "$CASE_INDEX")
 		cp -r "$logs_dir" "$CASE_DIR/${padded}-logs" 2>/dev/null || true
 	fi
 
 	# 复制输出
-	local padded
-	padded=$(printf '%03d' "$CASE_INDEX")
+	local padded=$(printf '%03d' "$CASE_INDEX")
 	cp "$output_file" "$CASE_DIR/${padded}-tui-output.log" 2>/dev/null || true
 
 	# 导出

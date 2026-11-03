@@ -26,6 +26,18 @@ All notable changes to mitsupi are documented here.
 
 ### 修复
 
+- **目录级策略链加测试隔离开关 `PI_PRESET_CHAIN`**（ADR-0072「修订」）：`off|0|false|no` 时整条链不生效
+  （语义等价「该 cwd 没有链文件」，照旧走会话记忆）。链从 cwd 扫到 `/`，而沙箱在仓库内 → 开发机真实的
+  `~/.agents/preset.jsonc` 会渗进 e2e/vitest，让「无 preset / 工具未受限」这类基线不可复算。harness 默认
+  `off`（`pi-home-guard.sh`、`sandbox.ts`、`tui-runner.ts`），需要真链的用例显式 `on` 且沙箱放仓库外；
+  关闭时仍先扫一次链：**确有链文件被丢弃 → `log.warn`（点名路径）**，一个都没有 → `log.info`。
+  生产环境设置它等于让项目策略静默失效，AGENTS.md 已写明约束。
+- `chain_require_clean_ancestors` 改为只查**祖先**（不再把用例自己要施加的那层算作污染），
+  `preset` 的 9 个链用例因此从 SKIP 转为 PASS，并升到「净效果」断言。
+- `ci-watch` 的 e2e 沙箱**每次都重建 dist**（原先只在 `dist/` 缺失时构建）：源码换了 import 而陈旧 dist
+  仍指向 1.5.0 已删除的导出时，用例曾照样绿。
+- `todos` 工具展开提示删掉 1.4 兼容回退（基座单点钉 1.5.0，ADR-0063）：拿不到注入的 `keyHint` 就不渲染提示行，
+  而不是渲染一条没有键名的 `(展开)`。
 - **离线升级不再永久删除目标机既有依赖**（ADR-0073）：`install.sh` 把既有 `~/.pi/agent/{node_modules,npm,git}`
   移入 `.deps-backup-<ts>/`（含字节数与包名清单，写入 `installed-bundle.json` 的 `depsBackup`），
   而不是 `rm -rf`。目标机此前用官方 pi 装的第三方插件不再静默消失。
@@ -52,12 +64,15 @@ All notable changes to mitsupi are documented here.
 - `offline/e2e.sh` 再补 3 组负例：入口变目录 + 悬空软链时探针必须报"遍历源码失败"（不再静默跳过）、
   `du` 不可用时安装必须以"记录依赖备份清单失败"中止（不再静默写空清单）。
 - `uv.test.ts` 改为断言 PATH 指向前置于**扩展目录内的 `shims/`**（且不跨出扩展目录）。
-- 基座 1.5.0 回归：`npm run typecheck` 通过、`npm test` 191 文件 / 2992 例全过、**全量 e2e 310 PASS / 4 FAIL
-  （361 例，4 个 FAIL 全是下述既存红）**；`todos` 的展开提示在 1.5.0 下改用 render context 注入的 `keyHint`
-  （直接 import 会读不到宿主键位）。
-- 登记 3 类**既存**e2e 红（1.4.0 基座复跑同样红，与本轮无关）：`--ext tools` 的 TUI 用例只拷了
-  `preset/tools.ts` 单文件（缺 `./chain.js`），且其 smoke 例被宿主 `~/.agents/preset.jsonc` 策略链污染；
-  `--ext quit` 的 `tui-integration.test.exp` 是 fullscreen 之前的旧基建用例。
+- 基座 1.5.0 回归（锚定本次实测，不用历史中间数）：`npm run typecheck` 通过、`npm test`
+  **196 文件 / 3017 例全过**（2026-11-03 12:51 UTC+8）；**全量 e2e 344 PASS / 0 FAIL / 12 REVIEW / 1 SKIP
+  （357 例，`test/results/2026-11-03T13-41-03`，全部插件在预算内）**——残留 12 REVIEW + 1 SKIP
+  只在 `cloud-sessions` / `pi-lab` / `review` 三个本轮未触及的模块；`todos` 的展开提示在 1.5.0 下改用
+  render context 注入的 `keyHint`（直接 import 会读不到宿主键位）。
+- 测试层改造（原 4 个既存红 + 30 个空断言 `[REVIEW]` 全部换成硬断言）：`tools` 的 TUI 用例改用扩展名
+  `preset`（旧写法只拷 `preset/tools.ts` 片段、缺 `./chain.js`）；`quit` 的旧 `.exp` 删除并改断言总结卡片内容；
+  `pi-rate-limiter` 的沙箱从旧路径拷不到扩展（假绿）已修；`bench-run` 的隔离 PATH 改用真解释器
+  （uv 扩展的 `shims/python3` 在只有 `$dir` 的 PATH 下会失败，导致模型库分类误判）。
 - 新增 `extension-import-boundaries.test.ts`：扫描 `extensions/` 下所有相对 import（`from` / 裸 `import` /
   `import()` / `require`，匹配前剥注释），越出目录型扩展的自身目录（单文件型放宽为所属分类目录）即失败
   （ADR-0074 D1 的第一个自动化门禁），
@@ -72,6 +87,25 @@ All notable changes to mitsupi are documented here.
   另删除 7 个 smoke 里残留的 `src/tui` 拷贝。
   遗留（未做）：`@zenone/*` 仍以软链指向仓库目录，其**传递依赖**依旧经仓库路径解析；彻底隔离需按
   AGENTS 第 20 条把沙箱移出仓库。
+- **模块级失败不再静默消失**（`run-e2e.sh`）：`test_it` 的 `|` 守卫、`preset` 沙箱根守卫都在 source 期
+  `exit 1`，而调用点用 `|| true` 吞掉退出码、聚合又只统计 `.results`/`.cases`——模块在跑任何用例前死掉时
+  整块从汇总里消失且退出码 0（实测 `Total: 0 cases` + `EXIT=0`）。现改为 `|| rc=$?` 取码，
+  非零（≠124 超时）调 `record_module_failure` 落 `.module-failures/` + 一条合成用例行，聚合阶段计 FAIL；
+  池化的 slot 补充循环与收尾等待都经 `reap_worker` 对账（早先那里直接丢弃已退出的 pid）。
+  新增 `e2e-runner-exit-accounting.test.ts` 挡回退。
+- **`chain_guard_work_root` 改 fail-closed**：相对路径（首跑时目录不存在）会按**用例 cwd** 解析、
+  `pwd` 的逻辑路径让指向仓库/`$HOME` 的软链绕过比对——两者都能通过旧守卫，而其守护的是 `rm -rf`。
+  现在先要求绝对路径，再 `mkdir -p` + `pwd -P` 取物理路径后比对；新增 8 例
+  `e2e-preset-chain-guard.test.ts`（相对/已存在相对/仓库内/软链→仓库/软链→$HOME/`/`/祖先）。
+- **纯横线边框断言改逐字符 `grep -F`**：`btw` / `pi-shortcuts` / `custom-compaction` 的
+  `grep -E '[┌┐└┘│]'` 在 `LC_ALL=C` 下按字节比较——`─`(E2 94 80) 与 `┌`(E2 94 8C) 共享前缀 E2 94，
+  合法纯横线边框会被判成方角（非 UTF-8 locale 假红）。
+- **独立 `.exp` 例外显式登记**：`test/README.md` / ADR-0004 曾写「`.exp` 已废弃」，
+  而 `sync-tool/tui-integration.test.exp` 仍在并被 runner 执行通过。现登记为唯一例外（它驱动 sync 脚本的
+  raw-mode 提示，不经 pi TUI），并由 `e2e-exp-allowlist.test.ts` 固定：新增 `.exp` 不登记即失败。
+- **删除 `test/helpers/` 遗留副本**（`mock-llm.ts` / `tui-functions.sh`）：`ci-watch` 的默认 mock 曾指向
+  这份没有 `MOCK_LLM_TOOL_SCRIPT` 能力的旧版（与 `test/e2e/helpers/` 必然漂移）。现全仓只认
+  `test/e2e/helpers/`：`ci-watch` 默认路径、`bench/find-extension.sh` 与 bench smoke 夹具、各处注释一并对齐。
 
 ## v0.3.0 (2026-10-20)
 

@@ -29,7 +29,7 @@ setup_sandbox() {
 	shift
 	# 沙箱目录结构：
 	#   test_home/
-	#   ├── home/            ← 用作 $HOME（隔离全局扩展）
+	#   ├── home/            ← 用作 ${HOME}（隔离全局扩展）
 	#   │   └── .pi/agent/   ← pi 配置文件目录
 	#   ├── .pi/
 	#   │   ├── extensions/  ← 测试用的扩展
@@ -48,8 +48,15 @@ setup_sandbox() {
 	for name in "$@"; do
 		case "$name" in
 		pi-rate-limiter)
-			cp -r "$ROOT_DIR/extensions/meta/pi-rate-limiter" \
-				"$test_home/.pi/extensions/pi-rate-limiter"
+			# 扩展按分类体系归到 extensions/auto/。路径写死（而非 find 搜索）：目录缺失时
+			# 立刻失败，也避开 `| head -1` 被 SIGPIPE 打断的坑（AGENTS.md 已登记）。
+			# 历史：旧路径拷贝失败却继续跑 → 沙箱里没有被测扩展的假绿。
+			local src="$ROOT_DIR/extensions/auto/pi-rate-limiter"
+			if [[ ! -d "$src" ]]; then
+				echo "FAIL: 找不到 pi-rate-limiter 扩展目录（$src）" >&2
+				return 1
+			fi
+			cp -r "$src" "$test_home/.pi/extensions/pi-rate-limiter"
 			;;
 		mock-llm)
 			mkdir -p "$test_home/.pi/extensions/mock-llm"
@@ -183,7 +190,7 @@ TEST
 # ====================================================================
 # 场景 2：pi-rate-limiter 的事件监听器正常绑定
 # ====================================================================
-test_it "pi-rate-limiter: lifecycle event handlers bind and fire [REVIEW]" <<'TEST'
+test_it "pi-rate-limiter: lifecycle event handlers bind and fire" <<'TEST'
   local slug="e2e-rl-s2-$$"
   local test_home="$ROOT_DIR/.pi/tmp/$slug"
   setup_sandbox "$test_home" pi-rate-limiter mock-llm
@@ -191,17 +198,44 @@ test_it "pi-rate-limiter: lifecycle event handlers bind and fire [REVIEW]" <<'TE
   run_pi "$test_home" "hi"
   local ec=$?
 
-  # 验证 exit code
   if [[ "$ec" -ne 0 && "$ec" -ne 124 ]]; then
 	echo "FAIL: unexpected exit code $ec"
+	dump_logs "$test_home"
 	exit 1
   fi
 
-  dump_logs "$test_home"
+  # 1) pi 生命周期全链路（session → agent → msg → turn → agent 收尾 → session 关闭）
+  local lifecycle=$(ls "$test_home/.pi/logs"/__lifecycle__*.log 2>/dev/null | head -1)
+  if [[ -z "$lifecycle" ]]; then
+	echo "FAIL: 未生成 lifecycle 日志"; dump_logs "$test_home"; exit 1
+  fi
+  local marker
+  for marker in "\[session\] →" "\[agent\] →" "\[msg\] ← assistant" "\[turn\] ←" "\[agent\] ←" "\[session\] ←"; do
+	if ! grep -q "$marker" "$lifecycle"; then
+	  echo "FAIL: lifecycle 缺阶段 ${marker}"; tail -10 "$lifecycle"; exit 1
+	fi
+  done
+
+  # 2) 扩展自己的 file logger（路径由 @zenone/pi-config 决定：extensions-data/<plugin>/）
+  local rl_log="$test_home/home/.pi/agent/extensions-data/pi-rate-limiter/extension.log"
+  if [[ ! -f "$rl_log" ]]; then
+	echo "FAIL: 未生成 pi-rate-limiter 的 extension.log（$rl_log）"
+	find "$test_home/home/.pi/agent" -name "extension.log" 2>/dev/null | head -3
+	exit 1
+  fi
+  local needle
+  for needle in "factory invoked" "session_start" "loadConfig"; do
+	if ! grep -q "$needle" "$rl_log"; then
+	  echo "FAIL: extension.log 缺 '${needle}'"; tail -10 "$rl_log"; exit 1
+	fi
+  done
+  if grep -q "\[ERROR\]" "$rl_log"; then
+	echo "FAIL: extension.log 出现 ERROR"; grep "\[ERROR\]" "$rl_log" | head -5; exit 1
+  fi
+  echo "PASS: lifecycle 全链路完整，扩展日志含 factory/session_start/loadConfig 且无 ERROR"
 
   rm -rf "$test_home" "$ROOT_DIR/.pi/tmp/${slug}"*
-
-  mark_for_review "Verify rate limiter event bindings:"$'\n'"1. Exit code is 0 (no crash in rate limiter startup)"$'\n'"2. Lifecycle log shows: session_start → agent → msg → turn → agent_end → session_shutdown"$'\n'"3. pi-rate-limiter's custom extension.log shows factory invoked + session_start + loadConfig + session_shutdown"$'\n'"4. loadConfig shows correct defaults (maxReq=10, maxTok=256000, adaptiveRateLimit='off')"$'\n'"   ('off' because no YAML config file was provided to test sandbox)"$'\n'"5. No error-level logs"
+  exit 0
 TEST
 
 # ====================================================================
@@ -228,16 +262,31 @@ YAML
 
   dump_logs "$test_home"
 
-  # 检查 pi-rate-limiter 日志中有 deep cooldown 证据
-  local rl_log="$test_home/home/.pi/agent/rate-limiter/extension.log"
-  if [[ -f "$rl_log" ]]; then
-	echo "=== RATE-LIMITER LOG (relevant lines) ==="
-	grep -i "consecutive429Count\|deep cooldown\|enterDeepCooldown\|cooldown\|fork" "$rl_log" || echo "(no matching lines)"
-  else
-	echo "(no rate-limiter log)"
+  # 检查 pi-rate-limiter 日志中有 deep cooldown 证据（logger 路径：extensions-data/<plugin>/）
+  local rl_log="$test_home/home/.pi/agent/extensions-data/pi-rate-limiter/extension.log"
+  if [[ ! -f "$rl_log" ]]; then
+	echo "FAIL: 未生成 extension.log"
+	find "$test_home/home/.pi/agent" -name "extension.log" 2>/dev/null | head -3
+	exit 1
   fi
+  echo "=== RATE-LIMITER LOG (relevant lines) ==="
+  grep -iE "consecutive429Count|deep cooldown|enterDeepCooldown|cooldown" "$rl_log" | tail -20 || true
+
+  # 连续 3 次 429 必须触发连续计数与 deep cooldown 进入
+  if ! grep -qiE "consecutive429Count" "$rl_log"; then
+	echo "FAIL: 日志缺 consecutive429Count"; tail -20 "$rl_log"; exit 1
+  fi
+  if ! grep -qiE "enterDeepCooldown|deep cooldown" "$rl_log"; then
+	echo "FAIL: 日志缺 deep cooldown 证据"; tail -20 "$rl_log"; exit 1
+  fi
+  if ! grep -qiE "consecutive429Count\":\s*3|counter: 3|reached 3" "$rl_log"; then
+	echo "WARN: 未见「恰好 3 次」的计数细节，仅断言了计数存在"
+  fi
+  if [[ "$ec" -ne 0 && "$ec" -ne 124 ]]; then
+	echo "FAIL: pi 异常退出 rc=$ec"; exit 1
+  fi
+  echo "PASS: 连续 429 触发 deep cooldown（计数与进入均有日志）"
 
   rm -rf "$test_home" "$ROOT_DIR/.pi/tmp/${slug}"*
 
-  mark_for_review "Verify consecutive 429 deep cooldown behavior:"$'\n'"1. pi-rate-limiter log shows consecutive429Count incrementing (1, 2, 3)"$'\n'"2. Log shows 'enterDeepCooldown' after 3rd consecutive 429"$'\n'"3. Log shows 'in deep cooldown, skipping 432 handling' for any subsequent 429"$'\n'"4. The auto-resume timer is cancelled (no more 'sending auto-resume message' after cooldown)"$'\n'"5. Exit code 0 (no crash)"
 TEST

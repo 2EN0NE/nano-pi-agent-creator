@@ -25,13 +25,25 @@ test_it "expect: loads extension in TUI mode without crash" <<'TEST'
   tui_cleanup
 TEST
 
-test_it "expect: /shortcuts opens editor [REVIEW]" <<'TEST'
+test_it "expect: /shortcuts 打开配置面板且边框合规（ADR-0023）" <<'TEST'
   tui_expect_test "pi-logger,pi-config,pi-shortcuts" '
     send "/shortcuts\r"
     sleep 3
-  ' 15
+    drain_pty 40
+  ' 25
 
-  tui_assert_contains "shortcuts" "/shortcuts command should appear in TUI output"
+  if [[ "$TUI_EXIT_CODE" -ne 0 && "$TUI_EXIT_CODE" -ne 124 ]]; then
+    echo "FAIL: TUI exited with code $TUI_EXIT_CODE"; exit 1
+  fi
+  # 面板/编辑器必须真的打开：SettingsList 的底栏提示或配置项标题
+  tui_assert_contains "快捷键" "面板应出现快捷键相关文案" || exit 1
+  # 逐字符 `grep -F`（非字符类）：多字节字符类在 LC_ALL=C 下按字节比较，`─` 会被误判成 `┌`
+  if strip_ansi <"$TUI_OUTPUT_FILE" | grep -qF -e '┌' -e '┐' -e '└' -e '┘'; then
+    echo "FAIL: 面板出现方角边框（违反 ADR-0023 纯横线范式）"
+    strip_ansi <"$TUI_OUTPUT_FILE" | grep -nF -e '┌' -e '┐' -e '└' -e '┘' | head -5
+    exit 1
+  fi
+  echo "PASS: /shortcuts 面板打开且无方角边框"
+
   tui_cleanup
-  mark_for_review "检查快捷键编辑器：顶边框为纯横线 '── 快捷键设置'，无方角（┌┐└┘）、无竖线（│）"
 TEST

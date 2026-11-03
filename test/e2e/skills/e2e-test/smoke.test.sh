@@ -52,9 +52,21 @@ test_it "run-e2e.sh --help prints usage" <<'TEST'
 TEST
 
 # ── 用例 5：AGENTS.md 引用了 e2e-test skill（需 AI 衡量） ──
-test_it "AGENTS.md references e2e-test skill [REVIEW]" <<'TEST'
-  run_pi_and_check \
-    --prompt "show me the content of AGENTS.md" \
-    --save-output || true
-  mark_for_review "验证 AGENTS.md 中是否包含对 e2e-test 技能或 test/ 目录的引用说明"
+test_it "AGENTS.md 引用 e2e-test 技能与 test/ 目录" <<'TEST'
+  # 纯文件断言：不要靠模型「把 AGENTS.md 读出来」再人工看（既慢又不可复算）
+  local agents="$ROOT_DIR/AGENTS.md"
+  if [[ ! -f "$agents" ]]; then
+    echo "FAIL: 缺少 AGENTS.md"; exit 1
+  fi
+  if ! grep -q "skills/e2e-test/SKILL.md" "$agents"; then
+    echo "FAIL: AGENTS.md 未引用 e2e-test 技能"; exit 1
+  fi
+  if ! grep -q "test/" "$agents"; then
+    echo "FAIL: AGENTS.md 未引用 test/ 测试目录"; exit 1
+  fi
+  if ! grep -q "test/vitest" "$agents" || ! grep -q "test/e2e" "$agents"; then
+    echo "FAIL: AGENTS.md 未区分 vitest / e2e 两层测试"; exit 1
+  fi
+  echo "PASS: AGENTS.md 引用了 e2e-test 技能与两层测试目录"
+  exit 0
 TEST

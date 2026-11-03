@@ -2,7 +2,7 @@
 # ──────────────────────────────────────────────────────────────────────────────
 # ci-watch 扩展 e2e 测试（使用 mock LLM）
 #
-# 使用 mock-llm（共享版本 test/helpers/mock-llm.ts）模拟 LLM 回复，
+# 使用 mock-llm（共享版本 test/e2e/helpers/mock-llm.ts）模拟 LLM 回复，
 # 无需真实 API Key，让 pi 完整启动、加载扩展、处理会话。
 #
 # 运行：bash test/e2e/scripts/run-e2e.sh --ext ci-watch
@@ -16,7 +16,7 @@ test_describe "ci-watch extension"
 setup_sandbox() {
   local test_home="$1"
   # mock-llm 源：默认共享版；传参可指定专用版（如 ci-watch 自动监控场景）
-  local mock_llm_src="${2:-$ROOT_DIR/test/helpers/mock-llm.ts}"
+  local mock_llm_src="${2:-$ROOT_DIR/test/e2e/helpers/mock-llm.ts}"
 
   local home_dir="$test_home/home"
   mkdir -p "$home_dir/.pi/agent/extensions" \
@@ -24,14 +24,13 @@ setup_sandbox() {
     "$test_home/.pi/logs"
 
   # ci-watch：带 dist 的目录扩展（pi 靠 package.json 的 pi.extensions 发现入口）
-  # CI 中 dist 不提交（gitignore），缺失时自动构建
-  if [[ ! -d "$ROOT_DIR/extensions/verification/ci-watch/dist" ]]; then
-    echo "Building ci-watch dist (missing in source)..."
-    (cd "$ROOT_DIR/extensions/verification/ci-watch" && npx tsc) || {
-      echo "FAIL: ci-watch build failed"
-      exit 1
-    }
-  fi
+  # dist 被 gitignore，**每次都重建**：只在「目录不存在」时构建会让源码改了、dist 陈旧时
+  # 被测的是旧编译产物（实测 `src` 已换 import 而 `dist` 仍指向 1.5.0 已删除的导出，用例却照样绿）。
+  echo "Building ci-watch dist (always, to keep dist in sync with src)..."
+  (cd "$ROOT_DIR/extensions/verification/ci-watch" && npx tsc) || {
+    echo "FAIL: ci-watch build failed"
+    exit 1
+  }
   mkdir -p "$test_home/.pi/extensions/ci-watch"
   cp "$ROOT_DIR/extensions/verification/ci-watch/package.json" \
     "$test_home/.pi/extensions/ci-watch/package.json"

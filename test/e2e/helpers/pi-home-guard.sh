@@ -75,4 +75,11 @@ if [ -z "${PI_CODING_AGENT_DIR:-}" ] && { [ -z "${HOME:-}" ] || [ "$HOME_NORM" =
 	export PI_CODING_AGENT_DIR
 fi
 
+# 目录级策略链默认关闭（ADR-0072 的 `PI_PRESET_CHAIN=off`）：链从 cwd 扫到 `/`，而沙箱目录在
+# 仓库内、仓库又在 `~/Projects` 之下 —— 开发机上真实的 `~/.agents/preset.jsonc` 会渗进用例，
+# 让「无 preset」「/tools 未锁定」这类基线不可控（实测让 tools 的契约用例整例失败）。
+# 用例确实要测链时显式 `PI_PRESET_CHAIN=on`（见 preset smoke 的 chain 用例）。
+: "${PI_PRESET_CHAIN:=off}"
+export PI_PRESET_CHAIN
+
 exec "$E2E_REAL_PI" "$@"

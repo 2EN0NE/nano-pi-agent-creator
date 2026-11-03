@@ -92,7 +92,7 @@ test_it "救援：armed 下面板可打开并解除（不被自身闸门跳过�
   if grep -q "disarmAll" "$logs_dir"/unattended_*.log 2>/dev/null; then
     echo "PASS: 日志记录了 disarmAll"
   else
-    echo "FAIL: 未找到 disarmAll 日志（$logs_dir）"
+    echo "FAIL: 未找到 disarmAll 日志（${logs_dir}）"
     tail -20 "$logs_dir"/unattended_*.log 2>/dev/null
     tui_cleanup
     exit 1

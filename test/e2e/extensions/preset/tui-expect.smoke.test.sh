@@ -212,7 +212,6 @@ test_it "expect: /mode opens model selector without adapter contract error [REVI
 TEST
 
 test_it "expect: 激活带 tools 的 preset → /tools 视图 == 白名单（ADR-0049 语义）" <<'TEST'
-  chain_require_clean_ancestors "$ROOT_DIR"
   # 预置 user 级 plan preset（tools 白名单 = ['read']），激活后 /tools 应显示 1/N 且锁定
   local preset_home="$ROOT_DIR/.pi/tmp/preset-e2e-home-$$"
   mkdir -p "$preset_home/.pi/agent/extensions-data/preset"
@@ -339,7 +338,6 @@ TEST
 test_it "expect: /reload 后已清除的 preset 不复活（ADR-0049 契约3）" <<'TEST'
   # 策略链若声明了 tools，它本身就是"锁定"状态：`/preset` 清除只清具名 preset，
   # /reload 时链会重新施加（ADR-0072 D4 链压过会话记忆）→ "无锁定" 断言不成立。
-  chain_require_clean_ancestors "$ROOT_DIR"
   local preset_home="$ROOT_DIR/.pi/tmp/preset-e2e-home-$$"
   mkdir -p "$preset_home/.pi/agent/extensions-data/preset"
   cat > "$preset_home/.pi/agent/extensions-data/preset/config.json" <<'JSON'
@@ -425,17 +423,21 @@ TEST
 
 test_it "expect: 策略链启动横幅 + 状态栏来源标记（ADR-0072 D7）" <<'TEST'
   # 沙箱根放一份策略文件 → tui 沙箱（其子目录）启动时能扫到祖先层。
-  # 用 TUI_SANDBOX_ROOT 把沙箱钉在自己的临时目录内：既让祖先链可达，又不污染全局 tmp。
-  local chain_root="$ROOT_DIR/.pi/tmp/preset-chain-tui-$$"
+  # 根放在仓库外（`$TMPDIR`）：链扫到 `/`，仓库在 `~/Projects` 之下会带上宿主真实策略文件，
+  # 净效果就不可复算。同时显式打开链（harness 默认 `PI_PRESET_CHAIN=off`，见 guard shim）。
+  local chain_root="${PI_E2E_CHAIN_WORK:-${TMPDIR:-/tmp}}/mitsupi-e2e-preset-chain/tui-$$"
   rm -rf "$chain_root"
   mkdir -p "$chain_root/.agents"
   printf '{ "name": "repo", "tools": ["-bash", "-write"] }\n' > "$chain_root/.agents/preset.jsonc"
+  chain_require_clean_ancestors "$chain_root"
 
   export TUI_SANDBOX_ROOT="$chain_root"
+  export PI_PRESET_CHAIN=on
   tui_expect_test "pi-logger,preset" '
     sleep 2
   ' 45 100
   unset TUI_SANDBOX_ROOT
+  unset PI_PRESET_CHAIN
 
   local F=0
   if [[ "$TUI_EXIT_CODE" -eq 0 ]] || [[ "$TUI_EXIT_CODE" -eq 124 ]]; then
@@ -449,10 +451,9 @@ test_it "expect: 策略链启动横幅 + 状态栏来源标记（ADR-0072 D7）"
   # 「净效果之外还要看见被拿掉了什么」（用户诉求：相对无 preset 管控的排除项）
   tui_assert_contains "排除(相对无管控)" "横幅应展示被规则排除的条目" || F=$((F + 1))
   tui_assert_contains ".agents/preset.jsonc" "横幅应点名生效文件" || F=$((F + 1))
-  # 只断言**本层贡献**，不断言净效果的工具集：链扫到文件系统根，开发机的
-  # `~/.agents/preset.jsonc`（本特性的推荐用法）也会参与合并，净效果因此不可预知。
-  # 净效果的语义断言在 smoke.test.sh 的 tools-probe 用例里（那里有祖先目录检查）。
   tui_assert_contains "tools: -bash -write" "本层贡献应为 -bash -write" || F=$((F + 1))
+  # 净效果可复算（沙箱在仓库外 + 链显式开启）：两层内置工具被本层规则排除，必须在「排除」行点名
+  tui_assert_contains "工具: bash, write" "排除行应点名 bash/write" || F=$((F + 1))
   tui_assert_contains "(项目文件)" "状态栏应标记来源为项目文件" || F=$((F + 1))
   # 展示名来自链文件（`"name": "repo"`），**不是**内部身份 `cwd-chain`（ADR-0072 D4）
   tui_assert_contains "预设:repo" "状态栏应显示链的展示名而非内部身份" || F=$((F + 1))

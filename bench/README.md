@@ -81,7 +81,7 @@ cat bench/results/<run-id>/analysis-summary.json
 插件名由 `bench/find-extension.sh` 按序搜索（`run-cell.sh` 与 `preflight.sh` 的臂校验共用同一份，避免两份实现漂移）：
 
 1. `extensions/<分类>/<name>/index.ts`（目录形式）或 `extensions/<分类>/<name>.ts`（单文件）——本仓库自家插件
-2. `test/helpers/<name>.ts`、`test/e2e/helpers/<name>.ts`——测试辅助（mock-llm）
+2. `test/e2e/helpers/<name>.ts`——测试辅助（mock-llm）
 3. `~/.pi/agent/npm/node_modules/<包名>/`——**外部 npm 安装的插件**，读其 `package.json` 的 `pi.extensions` 入口
 
 ### 外部 npm 安装的插件能跑吗 —— 能

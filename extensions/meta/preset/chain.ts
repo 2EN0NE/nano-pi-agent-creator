@@ -348,6 +348,18 @@ function shortenPathMiddle(path: string, max: number): string {
 }
 
 /**
+ * `PI_PRESET_CHAIN=off|0|false|no` → 关闭目录级策略链。
+ *
+ * 用途只有一个：**测试沙箱的隔离**。链从 cwd 扫到文件系统根，而 e2e/vitest 的沙箱目录在
+ * 仓库内（仓库又在 `~/.Projects` 之下），开发机上真实存在的 `~/.agents/preset.jsonc`
+ * 会渗进用例，使「无 preset」「/tools 未锁定」这类基线不可控。生产环境不要设置它：
+ * 策略链是项目默认策略（ADR-0072 D4），关掉等于让已声明的项目策略静默失效。
+ */
+export function chainDisabledByEnv(raw: string | undefined = process.env.PI_PRESET_CHAIN): boolean {
+	return /^(off|0|false|no)$/i.test((raw ?? '').trim());
+}
+
+/**
  * `$HOME` 相对路径展示（`~/.agents/preset.jsonc`）；过长时从**中间**截断。
  *
  * 中间截断而不是末尾：所有层文件都叫 `.agents/preset.jsonc`，可辨信息在**目录**上，

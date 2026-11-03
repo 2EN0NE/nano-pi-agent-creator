@@ -38,8 +38,7 @@ test_it "pi-logger captures worktree log output" <<'TEST'
     --expect-no-error
 
   # 检查 pi-logger 的输出目录中是否有 worktree 的日志
-  local log_file
-  log_file=$(find "$PI_LOG_DIR" -name 'pi-worktree_*.log' 2>/dev/null | head -1)
+  local log_file=$(find "$PI_LOG_DIR" -name 'pi-worktree_*.log' 2>/dev/null | head -1)
   if [[ -n "$log_file" ]]; then
     echo "PASS: pi-worktree log file found: $(basename "$log_file")"
   else
@@ -91,8 +90,7 @@ test_it "session files created with correct format" <<'TEST'
 SESS
 
   # 验证 header 格式
-  local header
-  header=$(head -1 "$session_dir/worktree-test-wt.jsonl")
+  local header=$(head -1 "$session_dir/worktree-test-wt.jsonl")
   echo "$header" | python3 -c "
 import json,sys
 h=json.loads(sys.stdin.read())

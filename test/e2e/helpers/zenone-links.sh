@@ -39,7 +39,7 @@ zenone_link_packages() {
 		src="$ROOT_DIR/extensions/meta/$dir"
 		dst="$sandbox/node_modules/@zenone/$name"
 		if [ ! -d "$src" ]; then
-			echo "FAIL: 清单里的本地包目录不存在：$src（zenone-links.sh 与仓库不一致）" >&2
+			echo "FAIL: 清单里的本地包目录不存在：${src}（zenone-links.sh 与仓库不一致）" >&2
 			return 1
 		fi
 		[ -e "$dst" ] || ln -sf "$src" "$dst"

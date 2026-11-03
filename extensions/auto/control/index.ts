@@ -1251,6 +1251,8 @@ CLI 桥接（用于 shell 脚本/后台任务）：
 		parameters: Type.Object({
 			sessionId: Type.Optional(Type.String({ description: '目标会话 ID (UUID)' })),
 			sessionName: Type.Optional(Type.String({ description: '目标会话名称（别名）' })),
+			// 下面三个枚举的 `{ type: 'string' }` 是必需的：pi 1.5.0 起 `StringEnum` 改为返回
+			// pi-schema `Schema`，嵌进 TypeBox `Type.Object` 后 `Static<>` 退化为 `{}`（ADR-0075 决策 2 #1）。
 			action: Type.Optional(
 				Type.Enum(['send', 'get_message', 'get_summary', 'clear'] as const, {
 					type: 'string',

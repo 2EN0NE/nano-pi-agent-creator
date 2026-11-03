@@ -1,7 +1,6 @@
 import type { ExtensionAPI, Theme } from '@earendil-works/pi-coding-agent';
 import { existsSync } from 'node:fs';
 import { createLogger } from '@zenone/pi-logger';
-import { keyHint as fallbackKeyHint } from '@earendil-works/pi-coding-agent';
 import { Text } from '@earendil-works/pi-tui';
 import type { TodoAction, TodoRecord, TodoFrontMatter, TodoToolDetails } from './types.js';
 import { TodoParams } from './types.js';
@@ -553,15 +552,13 @@ function renderTodoDetail(theme: Theme, todo: TodoRecord, expanded: boolean): st
 }
 
 /**
- * pi 1.5.0 起 render context 注入 `keyHint`（能读到宿主真实键位）；
- * 直接 import 的 `keyHint` 可能解析到扩展自带的那份 pi-coding-agent，读不到键位（返回空）。
- * `ToolRenderContext` 未从包入口导出，这里用结构化的最小子集。
+ * 键位提示只取 render context 注入的 `keyHint`（pi ≥1.5.0 的 `ToolRenderContext`）：直接 import 的
+ * `keyHint` 可能解析到扩展自带的那份 pi-coding-agent，读不到宿主键位（渲染成 `(展开)` 这样没有键名的空提示）。
+ * `ToolRenderContext` 未从包入口导出，这里用结构化的最小子集；拿不到就不渲染提示行。
  */
 type KeyHintContext = { keyHint?: (keybinding: string, description: string) => string };
 
 function appendExpandHint(theme: Theme, text: string, context?: KeyHintContext): string {
-	const hint = context?.keyHint
-		? context.keyHint('app.tools.expand', '展开')
-		: fallbackKeyHint('app.tools.expand', '展开');
-	return `${text}\n${theme.fg('dim', `(${hint})`)}`;
+	const hint = context?.keyHint?.('app.tools.expand', '展开');
+	return hint ? `${text}\n${theme.fg('dim', `(${hint})`)}` : text;
 }

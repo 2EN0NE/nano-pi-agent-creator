@@ -43,6 +43,7 @@ import {
 	type PolicyFileResult,
 	type PresetPolicy,
 	type ResolveChainOptions,
+	chainDisabledByEnv,
 	diffAgainstBaseline,
 	readChain,
 	resolveChain,
@@ -1900,7 +1901,21 @@ export default function presetExtension(pi: ExtensionAPI) {
 		// ── 目录级策略链（ADR-0072 D4）：项目默认 ──
 		// 优先级：--preset（一次性覆盖）> 策略链 > 会话记忆。链存在时**压过会话记忆**，
 		// 否则 `pi -c` 续会话会静默脱离项目策略（ADR-0072 D4 的唯一实质差别）。
-		const chainFiles = readChain(ctx.cwd);
+		const chainDisabled = chainDisabledByEnv();
+		// 关闭时仍扫描一次：只有「确实有链文件被丢弃」才算策略静默失效，那种情况必须可见
+		// （log.warn），不能和「本来就没有链文件」共用一条 info 日志（ADR-0072 的可观测口径）。
+		const scannedChainFiles = readChain(ctx.cwd);
+		if (chainDisabled) {
+			if (scannedChainFiles.length > 0) {
+				log.warn(
+					`preset-chain: disabled by PI_PRESET_CHAIN，忽略 ${scannedChainFiles.length} 个链文件（项目策略不生效）：` +
+						scannedChainFiles.map((f) => f.path).join(', '),
+				);
+			} else {
+				log.info('preset-chain: disabled by PI_PRESET_CHAIN（当前 cwd 无链文件）');
+			}
+		}
+		const chainFiles = chainDisabled ? [] : scannedChainFiles;
 		if (chainFiles.length > 0) {
 			const options = chainResolveOptions();
 			const chain = resolveChain(chainFiles, options);

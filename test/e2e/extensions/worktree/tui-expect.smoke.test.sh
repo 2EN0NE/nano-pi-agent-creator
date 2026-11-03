@@ -381,8 +381,7 @@ test_it "expect: merge failure panel pull leaves repo consistent" <<'TEST'
   fi
   echo "PASS: merge blocked (target dev checked out in another worktree)"
   # 2) 拉取失败后主仓库回切原分支（pullTargetLatest finally 恢复 main）
-  local head_branch
-  head_branch=$(git -C "$test_repo" rev-parse --abbrev-ref HEAD)
+  local head_branch=$(git -C "$test_repo" rev-parse --abbrev-ref HEAD)
   if [[ "$head_branch" == "main" ]]; then
     echo "PASS: repo remains on main after failed pull"
   else
@@ -601,8 +600,7 @@ test_it "expect: create worktree migrates pi session file to worktree" <<'TEST'
   local wt_sess_file=""
   wt_sess_file=$(find "$TUI_TEST_HOME/home/.pi/agent/sessions" -name "worktree-*.jsonl" 2>/dev/null | head -1)
   if [[ -n "$wt_sess_file" ]]; then
-    local header_cwd
-    header_cwd=$(head -1 "$wt_sess_file" | grep -o '"cwd":"[^"]*"' | cut -d'"' -f4)
+    local header_cwd=$(head -1 "$wt_sess_file" | grep -o '"cwd":"[^"]*"' | cut -d'"' -f4)
     if [[ -n "$wt_dir_real" && "$header_cwd" == "$wt_dir_real" ]]; then
       echo "PASS: worktree session header cwd = $header_cwd"
     else
@@ -779,8 +777,7 @@ test_it "expect: group merge lands N commits on local target without touching re
     fi
     sleep 2
   done
-  local now_count
-  now_count=$(git -C "$test_repo" rev-list --count dev)
+  local now_count=$(git -C "$test_repo" rev-list --count dev)
   if [[ "$merged" != "1" ]]; then
     echo "FAIL: dev did not gain 2 squash commits (base=$base_count now=$now_count)"
     git -C "$test_repo" log dev --oneline | head -5
@@ -916,8 +913,7 @@ test_it "expect: group merge conflict stops fail-fast without partial or skipped
   echo "PASS: alpha left in rebase conflict state"
 
   # ③ 后续成员未被处理（禁止跳过失败成员继续）
-  local beta_now
-  beta_now=$(git -C "$test_repo" rev-parse wt/beta)
+  local beta_now=$(git -C "$test_repo" rev-parse wt/beta)
   if [[ "$beta_now" != "$beta_tip" ]]; then
     echo "FAIL: later member beta was processed despite fail-fast ($beta_tip -> $beta_now)"
     exit 1

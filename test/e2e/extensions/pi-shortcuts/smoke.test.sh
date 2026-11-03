@@ -25,8 +25,7 @@ test_it "files registers sub-keys via shortcut hub" <<'TEST'
     --prompt "hi" \
     --save-output
 
-  local sc_log
-  sc_log=$(ls "$PI_LOG_DIR"/pi-shortcuts_*.log 2>/dev/null | head -1)
+  local sc_log=$(ls "$PI_LOG_DIR"/pi-shortcuts_*.log 2>/dev/null | head -1)
   if [[ -n "$sc_log" ]]; then
     echo "=== pi-shortcuts 日志内容 ==="
     cat "$sc_log"
@@ -61,15 +60,25 @@ test_it "no key conflicts among files sub-keys [REVIEW]" <<'TEST'
     --prompt "hi" \
     --save-output
 
-  local sc_log
-  sc_log=$(ls "$PI_LOG_DIR"/pi-shortcuts_*.log 2>/dev/null | head -1)
-  if [[ -n "$sc_log" ]]; then
-    echo "=== pi-shortcuts 日志内容 ==="
-    cat "$sc_log"
-    mark_for_review "验证日志中 files 的 3 个子键（f o / f r / f q）均注册成功，且无 Shortcut conflict 警告"
-  else
-    echo "FAIL: 未找到 pi-shortcuts_*.log"
+  local sc_log=$(ls "$PI_LOG_DIR"/pi-shortcuts_*.log 2>/dev/null | head -1)
+  if [[ -z "$sc_log" ]]; then
+    echo "FAIL: 未找到 pi-shortcuts_*.log"; exit 1
+  fi
+
+  # files 通过 __shortcutsApi 注册 3 个二级子键；注册成功会写 `Shortcut registered: files f o` 等
+  local key
+  for key in "f o" "f r" "f q"; do
+    if ! grep -q "Shortcut registered: files ${key}" "$sc_log"; then
+      echo "FAIL: 子键 '${key}' 未注册成功"
+      grep "Shortcut" "$sc_log" | tail -10
+      exit 1
+    fi
+  done
+  if grep -q "Shortcut conflict" "$sc_log"; then
+    echo "FAIL: 出现快捷键冲突"
+    grep "Shortcut conflict" "$sc_log" | head -5
     exit 1
   fi
+  echo "PASS: f o / f r / f q 均注册成功且无冲突"
   exit 0
 TEST

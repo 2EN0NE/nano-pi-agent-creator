@@ -14,6 +14,14 @@
 
 **根因：headless 测试 mock 了 Pi 核心 API（sessionManager, annotate, keybinding），三个 mock 各自偏离真实 Pi 行为。**
 
+> **注（2026-11-03）**：本 ADR 的目录树里 `tui-integration.test.exp`（独立 `.exp` 脚本形态）**已删除**——
+> 它脱离 `tui_expect_test` 就拿不到沙箱、就绪门与两段式收尾，pi 1.0 起 fullscreen 场景长期假失败。
+> 现行 TUI 测试形态是 `tui-expect.smoke.test.sh`（多轮按键写成 `test_it ... <<'TEST'` 的命令块）；
+> **已登记的唯一 `.exp` 例外**是 `test/e2e/extensions/sync-tool/tui-integration.test.exp`——它驱动的是
+> sync 脚本自身的 raw-mode 多选提示（不经 pi TUI、不涉 fullscreen），因此不适用上面的假失败结论，
+> 由 `test/vitest/scripts/e2e-exp-allowlist.test.ts` 固定；新增 `.exp` 必须登记理由。
+> 树结构保留为**当时的设计记录**，不代表当前文件清单。
+
 ## 决策
 
 将 TUI 相关测试分为两层：

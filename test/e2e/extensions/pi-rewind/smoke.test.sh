@@ -129,8 +129,7 @@ JSON
   fi
 
   # ── 日志断言：找到 pi-rewind 日志 ──
-  local log
-  log=$(find "$test_home" -name 'pi-rewind_*.log' 2>/dev/null | head -1)
+  local log=$(find "$test_home" -name 'pi-rewind_*.log' 2>/dev/null | head -1)
   if [[ -z "$log" ]]; then
     echo "FAIL: no pi-rewind log file"
     find "$test_home" -name '*.log' 2>/dev/null || true

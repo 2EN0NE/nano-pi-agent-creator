@@ -30,13 +30,12 @@ found=$(find "$REPO_ROOT/extensions" -maxdepth 3 -type f -name "$NAME.ts" -print
 	exit 0
 }
 
-# 3. test helpers（mock-llm 等）
-for helper in "$REPO_ROOT/test/helpers/$NAME.ts" "$REPO_ROOT/test/e2e/helpers/$NAME.ts"; do
-	[[ -f "$helper" ]] && {
-		echo "$helper"
-		exit 0
-	}
-done
+# 3. test helpers（mock-llm 等；唯一位置是 test/e2e/helpers/，旧 test/helpers/ 副本已删除）
+helper="$REPO_ROOT/test/e2e/helpers/$NAME.ts"
+[[ -f "$helper" ]] && {
+	echo "$helper"
+	exit 0
+}
 
 # 4. npm 安装的插件（~/.pi/agent/npm/node_modules/<包名>，读 package.json 的 pi.extensions 入口）
 NPM_NM="${HOME}/.pi/agent/npm/node_modules"

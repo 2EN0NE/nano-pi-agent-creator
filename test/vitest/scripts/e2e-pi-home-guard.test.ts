@@ -27,6 +27,7 @@ const GUARD = fileURLToPath(new URL('../../e2e/helpers/pi-home-guard.sh', import
 /** 宿主环境里这些变量会干扰判定：全部从基线里剔除，只由各用例显式提供。 */
 const GUARD_VARS: readonly string[] = [
 	'PI_CODING_AGENT_DIR',
+	'PI_PRESET_CHAIN',
 	'E2E_GUARD_ROOT',
 	'E2E_REAL_PI',
 	'E2E_REAL_HOME',
@@ -48,6 +49,7 @@ function writeStubPi(): string {
 			'#!/bin/sh',
 			'printf "HOME=%s\\n" "${HOME:-<unset>}"',
 			'printf "PI_CODING_AGENT_DIR=%s\\n" "${PI_CODING_AGENT_DIR:-<unset>}"',
+			'printf "PI_PRESET_CHAIN=%s\\n" "${PI_PRESET_CHAIN:-<unset>}"',
 			'printf "ARGV=%s\\n" "$*"',
 			'exit 7',
 			'',
@@ -198,6 +200,28 @@ describe('pi-home-guard', () => {
 			E2E_MODULE_AGENT_DIR: undefined,
 		});
 		expect(r.status).toBe(7);
+	});
+
+	it('未设置 PI_PRESET_CHAIN → 注入 off（沙箱不读开发机真实的 ~/.agents/preset.jsonc）', () => {
+		const r = runGuard({
+			HOME: '/tmp/sandbox/home',
+			E2E_REAL_HOME: '/Users/real-home',
+			E2E_REAL_PI: stubPi,
+			PI_PRESET_CHAIN: undefined,
+		});
+		expect(r.status).toBe(7);
+		expect(r.stdout).toContain('PI_PRESET_CHAIN=off');
+	});
+
+	it('用例显式 PI_PRESET_CHAIN=on → 原样透传（链用例才能测到真实链）', () => {
+		const r = runGuard({
+			HOME: '/tmp/sandbox/home',
+			E2E_REAL_HOME: '/Users/real-home',
+			E2E_REAL_PI: stubPi,
+			PI_PRESET_CHAIN: 'on',
+		});
+		expect(r.status).toBe(7);
+		expect(r.stdout).toContain('PI_PRESET_CHAIN=on');
 	});
 
 	it('注入分支缺 E2E_MODULE_AGENT_DIR → 快速失败（不静默写真实配置）', () => {

@@ -32,12 +32,10 @@ test_it "expect: shows prompt-editor in TUI extension list" <<'TEST'
   tui_assert_contains "pi-logger" "pi-logger should be in extension list"
   tui_assert_contains "prompt-editor" "prompt-editor should be in extension list"
 
-  local padded
-  padded=$(printf '%03d' "$CASE_INDEX")
+  local padded=$(printf '%03d' "$CASE_INDEX")
   local log_dir="$CASE_DIR/${padded}-logs"
   if [[ -d "$log_dir" ]]; then
-    local log_files
-    log_files=$(find "$log_dir" -name "*.log" -type f 2>/dev/null | head -5)
+    local log_files=$(find "$log_dir" -name "*.log" -type f 2>/dev/null | head -5)
     if [[ -n "$log_files" ]]; then
       echo "PASS: Log files exist:"
       echo "$log_files"
@@ -51,15 +49,24 @@ test_it "expect: shows prompt-editor in TUI extension list" <<'TEST'
   tui_cleanup
 TEST
 
-test_it "expect: /prompt shows assembly panel [REVIEW]" <<'TEST'
+test_it "expect: /prompt 打开组装面板并列出组件" <<'TEST'
   tui_expect_test "pi-logger,prompt-editor" '
     send "/prompt\r"
-    sleep 3
-  ' 15
+    wait_for {Prompt Assembly}
+    sleep 1
+    send "\033"
+    sleep 1
+  ' 25
 
-  tui_assert_contains "pi" "TUI should produce output"
+  if [[ "$TUI_EXIT_CODE" -ne 0 ]]; then
+    echo "FAIL: TUI exited with code $TUI_EXIT_CODE"; exit 1
+  fi
+  tui_assert_contains "Prompt Assembly" "面板标题" || exit 1
+  # 组件列表非空：至少要渲染出「详情/预览」之外的已知组件名（AGENTS.md 恒在）
+  tui_assert_contains "AGENTS" "组件列表应列出已加载组件" || exit 1
+  echo "PASS: /prompt 面板渲染标题与组件列表，Esc 可退出"
+
   tui_cleanup
-  mark_for_review "验证 /prompt 在 TUI 模式下触发了 prompt 组装面板："$'\n'"1. 输出中包含'Prompt Assembly'或'prompt'相关文字"$'\n'"2. 面板组件列表正常渲染"$'\n'"3. 可正常退出（Esc/Ctrl+C）"
 TEST
 
 # 注：方向键响应（含应用模式 \x1bOB/\x1bOA 序列）由 headless 测试覆盖：

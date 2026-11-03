@@ -1,7 +1,7 @@
 /**
  * Mock LLM Provider — completion-detection test variant
  *
- * Same as test/helpers/mock-llm.ts but responds with a completion phrase
+ * Same as test/e2e/helpers/mock-llm.ts but responds with a completion phrase
  * to trigger the todos completion detector.
  *
  * 默认回复："All done! The fix is ready for review."

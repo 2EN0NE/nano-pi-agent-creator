@@ -367,6 +367,11 @@ store.reload();
 - **preset 不得污染长期工具状态**（ADR-0065）。preset 不持有任何"基础层"快照；`/tools` 手改直接写 pi 的活动集（由 pi 记录），清除/切换 preset 一律复位到**默认工具选择**。任何扩展**不得**从 `pi.getActiveTools()` 反推禁用集（pi 1.4 的装载清单会在扩展 `session_start` 之前恢复，反推必然把上一次 preset 的限制固化）。
 - **启动优先级：`--preset` > 目录级策略链 > 会话记忆**（ADR-0072 D4）。cwd 及其祖先目录的 `.agents/preset.jsonc` 组成**策略链**（远 → 近逐层合并，扫到 `/`），存在时**压过会话记忆**（`pi -c` 续会话仍按链），`--preset` 一次性覆盖。链文件与 preset 同义：`tools: []` = 空集（ADR-0071），未注册项忽略但必须可见（横幅 + `log.warn`）。
 - **会话恢复只认 preset 状态**。`preset-state` entry 的 `name: null` = 已清除 → 复位到默认工具选择；有 name = 仍激活 → 重放白名单；**无记录 = 不干预** pi（保护 `--no-builtin-tools` / `--tools -name` 等启动修饰）。
+- **测试隔离开关 `PI_PRESET_CHAIN`**（ADR-0072「修订」）：`off|0|false|no` 时目录级策略链整条不生效，语义等于
+  「该 cwd 没有链文件」（照旧走会话记忆）。**只允许测试 harness 设置**（e2e 的 `pi-home-guard.sh` 与
+  vitest 的 `sandbox.ts` / `tui-runner.ts` 已兜默认 `off`）；生产环境设置它等于让已声明的项目策略静默失效
+  （**确有链文件被丢弃 → `log.warn` 点名路径**，无链文件才 `log.info`，见 `extensions/meta/preset/index.ts`
+  的 `chainDisabledByEnv` 分支）。需要真链的用例显式 `PI_PRESET_CHAIN=on` 且沙箱放在仓库外。
 - **限制权只有两个来源：preset 与三个子工具**。其它扩展 / 实验**不得**用 `pi.setActiveTools()` 或写 `disabledTools` 去缩减活动工具集，只能观测/记录；`registerTool` 的动态注册不算限制（属 pi 的基础启用行为，在封闭集 preset 下由 overlay 遮罩）。`tool-range` 实验按 B2：默认只记录，用户显式报名后才按其臂收紧活动集（不落长期状态），preset 激活时退避（ADR-0050 / ADR-0065）。**唯一已登记的例外：org 的自门控**——`/org off` 用 `setActiveTools()` 移出**自己注册的** org 工具（pi 无 `unregisterTool`，这是撤回自有工具的唯一手段；与"限制他人工具"不同型），见 ADR-0065「已知限制」与 ADR-0070 `D11`；该例外与封闭集 preset 叠加时是否真冲突**尚未实测**，降级前必须先补实测。
 - **必须有语义级 e2e 保护**（仅"无报错 / 退出码"不算）：① 激活带 `tools` 的 preset 后 `/tools` 视图 == preset 白名单；② 清除 preset 后工具/技能恢复无限制（`bash` 可调用）；③ `/reload` 后不复活已清除的 preset；④ 动态注册工具在激活的封闭集 preset 下不可用；⑤ **resume 复位**：已清除 → 工具回到默认工具选择；仍激活 → 保持白名单（探针 `test/e2e/helpers/tools-probe.ts`）。
 
@@ -508,7 +513,12 @@ bash test/e2e/scripts/run-e2e.sh --ext quit    # 同时跑 smoke + tui
 - `session_shutdown` 中的输出可能因 PTY 关闭而丢失
 - 退出码 124（timeout）在 LLM 未返回时是预期的
 
-**已有样例：** `test/e2e/extensions/quit/tui-expect.smoke.test.sh` 和 `test/e2e/extensions/quit/tui-integration.test.exp`
+**已有样例：** `test/e2e/extensions/quit/tui-expect.smoke.test.sh`（卡片内容断言）、
+`test/e2e/extensions/tools/tui-expect.smoke.test.sh`（面板 + 开关 + 计数变化）。
+
+> 独立 `.exp` 脚本（如已删除的 `quit/tui-integration.test.exp`）不再是推荐形态：它拿不到
+> `tui_expect_test` 的沙箱/就绪门/收尾兜底，pi 1.0 起 fullscreen 后长期失败。多轮 expect/send 一律写成
+> `test_it ... <<'TEST'` 里的命令块。
 
 完整文档见 [`test/README.md`](test/README.md) 和 [`skills/e2e-test/SKILL.md`](skills/e2e-test/SKILL.md)。
 

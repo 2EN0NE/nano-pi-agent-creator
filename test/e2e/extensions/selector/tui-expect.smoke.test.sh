@@ -39,12 +39,10 @@ test_it "expect: works with pi-logger in TUI mode" <<'TEST'
   tui_assert_contains "pi-logger" "pi-logger should be in extension list"
   tui_assert_contains "selector" "selector should be in extension list"
 
-  local padded
-  padded=$(printf '%03d' "$CASE_INDEX")
+  local padded=$(printf '%03d' "$CASE_INDEX")
   local log_dir="$CASE_DIR/${padded}-logs"
   if [[ -d "$log_dir" ]]; then
-    local log_files
-    log_files=$(find "$log_dir" -name "*.log" -type f 2>/dev/null | head -5)
+    local log_files=$(find "$log_dir" -name "*.log" -type f 2>/dev/null | head -5)
     if [[ -n "$log_files" ]]; then
       echo "PASS: Log files exist:"
       echo "$log_files"

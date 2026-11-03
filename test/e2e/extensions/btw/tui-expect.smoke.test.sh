@@ -25,13 +25,29 @@ test_it "expect: loads extension in TUI mode without crash" <<'TEST'
   tui_cleanup
 TEST
 
-test_it "expect: /btw opens side-chat overlay [REVIEW]" <<'TEST'
+test_it "expect: /btw 打开侧边覆盖层且边框合规（ADR-0023）" <<'TEST'
   tui_expect_test "btw" '
     send "/btw\r"
-    sleep 3
-  ' 15
+    wait_for {── btw}
+    sleep 1
+    send "\033"
+    sleep 1
+  ' 25
 
-  tui_assert_contains "btw" "/btw command should appear in TUI output"
+  # 124 = 覆盖层未在收尾窗口内退出（Esc 只关覆盖层，仍留在会话里），与既有用例同口径
+  if [[ "$TUI_EXIT_CODE" -ne 0 && "$TUI_EXIT_CODE" -ne 124 ]]; then
+    echo "FAIL: TUI exited with code $TUI_EXIT_CODE"; exit 1
+  fi
+  tui_assert_contains "── btw" "覆盖层顶边框" || exit 1
+  # 纯横线范式：面板区域不得出现竖线/方角边框（树形 connector 只出现在列表里，btw 无列表）
+  # 逐字符 `grep -F`：`grep -E '[┌┐└┘│]'` 在 LC_ALL=C 下按**字节**比较，
+  # `─`(E2 94 80) 与 `┌`(E2 94 8C) 共享前缀 E2 94 → 合法纯横线边框会被判成方角（假红）。
+  if strip_ansi <"$TUI_OUTPUT_FILE" | grep -qF -e '┌' -e '┐' -e '└' -e '┘' -e '│'; then
+    echo "FAIL: 覆盖层出现方角/竖线边框（违反 ADR-0023 纯横线范式）"
+    strip_ansi <"$TUI_OUTPUT_FILE" | grep -nF -e '┌' -e '┐' -e '└' -e '┘' -e '│' | head -5
+    exit 1
+  fi
+  echo "PASS: /btw 覆盖层使用纯横线边框，Esc 可退出"
+
   tui_cleanup
-  mark_for_review "检查侧边对话覆盖层：顶边框为纯横线 '── btw'，无竖线（│）、无方角（┌┐└┘）"
 TEST

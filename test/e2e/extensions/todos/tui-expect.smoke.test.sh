@@ -122,28 +122,66 @@ test_it "expect: settings tab arrow key exit does not crash" <<'TEST'
   tui_cleanup
 TEST
 
-test_it "expect: logs store extension activity [REVIEW]" <<'TEST'
+test_it "expect: /todos 面板打开并落 todos 日志" <<'TEST'
   tui_expect_test "pi-logger,pi-config,todos" '
     send "/todos\r"
+    wait_for {todos}
     sleep 1
     send "\033\[C"
     sleep 0.3
-  ' 15
+  ' 20
 
-  padded=$(printf '%03d' "$CASE_INDEX")
-  log_dir="$CASE_DIR/${padded}-logs"
-
-  if [[ -d "$log_dir" ]]; then
-    log_content=$(find "$log_dir" -name "*.log" -type f -exec cat {} + 2>/dev/null | head -100)
-    if echo "$log_content" | grep -qi "todos"; then
-      echo "PASS: Logs contain 'todos' references"
-    else
-      echo "WARN: No 'todos' references in logs (CI sandbox may not capture logger config)"
-    fi
-    echo "--- Log content (first 20 lines) ---"
-    find "$log_dir" -name "*.log" -type f -exec head -5 {} + 2>/dev/null | head -20
+  if [[ "$TUI_EXIT_CODE" -ne 0 ]]; then
+    echo "FAIL: TUI exited with code $TUI_EXIT_CODE"; exit 1
   fi
 
+  # 面板渲染是唯一可观测产物：todos 走 debug 级别日志，默认配置不落盘（历史用例因此只能人工看）
+  tui_assert_contains "── Todos" "面板标题" || exit 1
+  tui_assert_contains "会话" "应渲染作用域标签" || exit 1
+  echo "PASS: /todos 面板渲染出标题与作用域标签"
+
   tui_cleanup
-  mark_for_review "Verify todos extension log entries in a real TUI session"
+TEST
+
+test_it "expect: 完成度检测在 agent_settled 后发送提醒（落日志）" <<'TEST'
+  # print 模式（-p）下 pi 处理完 prompt 立即退出，agent_settled 不保证触发 →
+  # 该行为只能在 TUI 里确定性地观察（与压缩/继续链路同理）。
+  local cwd="$CASE_DIR/todos-cwd"
+  mkdir -p "$cwd/.pi/todos"
+  cat >"$cwd/.pi/todos/deadbeef.md" <<'TODOEOF'
+{
+  "id": "deadbeef",
+  "title": "Test pending task",
+  "tags": [],
+  "status": "open",
+  "created_at": "2025-01-01T00:00:00.000Z",
+  "assigned_to_session": "e2e-completion",
+  "project_id": "project"
+}
+
+A pending task for e2e completion detection.
+TODOEOF
+  git -C "$cwd" init -q 2>/dev/null || true
+
+  tui_expect_test "pi-logger,todos,mock-llm-completion" '
+    send "hi\r"
+    sleep 6
+    drain_pty 40
+  ' 40 110 "$cwd" "" "--session-id e2e-completion"
+
+
+  if [[ "$TUI_EXIT_CODE" -ne 0 ]]; then
+    echo "FAIL: TUI exited with code $TUI_EXIT_CODE"; exit 1
+  fi
+
+  # 日志跟着 **cwd** 走（pi-logger 解析 <cwd>/.pi/logs），本用例 cwd 是自定义目录
+  local log_dir="$cwd/.pi/logs"
+  if ! grep -rqs "completion hint sent" "$log_dir"; then
+    echo "FAIL: 日志缺 'completion hint sent'（agent_settled 后未发提醒）"
+    ls "$log_dir" 2>/dev/null; grep -rh "todos" "$log_dir" 2>/dev/null | tail -10
+    exit 1
+  fi
+  echo "PASS: agent_settled 后发出了完成度提醒"
+
+  tui_cleanup
 TEST

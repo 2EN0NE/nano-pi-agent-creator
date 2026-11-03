@@ -421,6 +421,13 @@ test_describe() { :; }
 
 test_it() {
 	local name="$1"
+	# 用例名不得含 `|`：runner 把 name/body 以 `|` 拼成一个字符串再拆（见下方
+	# `${case_entry%%|*}` / `${case_entry#*|}`）。名字里带 `|` 会让 body 从名字的
+	# 后半段开始 → 执行到 `gate:on）: command not found` 之类的伪命令，用例恒失败。
+	if [[ "$name" == *"|"* ]]; then
+		echo "test_it: 用例名不得包含 '|'（runner 用它分隔 name/body）：$name" >&2
+		exit 1
+	fi
 	local body
 	body=$(cat)
 	TEST_CASES+=("$name|$body")
@@ -578,8 +585,7 @@ run_pi_and_check() {
 		local -a DEPS
 		IFS=',' read -ra DEPS <<<"$extensions"
 		for dep in "${DEPS[@]}"; do
-			local dn
-			dn=$(echo "$dep" | xargs)
+			local dn=$(echo "$dep" | xargs)
 			[[ -z "$dn" ]] && continue
 
 			# Check flat path first (backward compatibility)
@@ -650,8 +656,7 @@ run_pi_and_check() {
 			}
 		CIEOF
 	else
-		local real_home
-		real_home=$(eval echo ~)
+		local real_home=$(eval echo ~)
 		if [[ -f "$real_home/.pi/agent/models-store.json" ]]; then
 			cp "$real_home/.pi/agent/models-store.json" "$isolated_home/.pi/agent/" 2>/dev/null || true
 		elif [[ -f "$real_home/.pi/agent/models.json" ]]; then
@@ -662,8 +667,7 @@ run_pi_and_check() {
 	# 共享 TUI 辅助：@zenone/pi-tui-helpers 本地包（ADR-0074），由上面的
 	# zenone_link_packages 链接解析，不再需要 src/tui 复制。
 
-	local padded
-	padded=$(printf '%03d' "$CASE_INDEX")
+	local padded=$(printf '%03d' "$CASE_INDEX")
 	local pi_stdout_file="$CASE_DIR/${padded}-pi-stdout.log"
 	# pi-logger 日志写到 $HOME/.pi/logs（HOME 相对，非 cwd）；同时兼容旧 cwd 相对路径
 	local pi_logs_dir="$isolated_home/.pi/logs"
@@ -710,8 +714,7 @@ run_pi_and_check() {
 # 用法：mark_for_review "衡量说明"
 mark_for_review() {
 	local reason="$1"
-	local padded
-	padded=$(printf '%03d' "$CASE_INDEX")
+	local padded=$(printf '%03d' "$CASE_INDEX")
 	echo "${padded}|${reason}|$(date -u +%Y-%m-%dT%H:%M:%SZ)" >"$CASE_DIR/${padded}-review-marker"
 }
 
@@ -755,6 +758,25 @@ record_module_timeout() {
 	local module_type="$1" module_name="$2" secs="$3"
 	mkdir -p "$RUN_DIR/.budget-timeouts"
 	echo "$secs" >"$RUN_DIR/.budget-timeouts/${module_type}__${module_name}.timeout"
+}
+
+# 记录模块**非零退出**（source 期守卫 exit 1、用例框架自身 `set -e` 失败等）。
+# 调用点**不得**让非零退出冒泡（set -e 会终止整轮，连全局 summary 都写不出），
+# 而用 `|| rc=$?` 自行取退出码再调这里：不记就等于该模块从 .results/.cases 里彻底消失——
+# aggregate_results 只统计这两处，于是「整块用例消失 + 退出码 0」（实测：test_it 的
+# `|` 守卫就是这么静默假绿的）。超时（124）走 record_module_timeout 通道，不重复记。
+# 同时落一条合成用例行：模块死在 source 期**一个用例都没有**，合成行让模块报告
+# （write_module_summary 读 .cases）仍能生成，不出现断链的 summary.md。
+record_module_failure() {
+	local module_type="$1" module_name="$2" rc="$3" reason="$4"
+	mkdir -p "$RUN_DIR/.module-failures" "$RUN_DIR/.cases"
+	printf '%s\t%s\n' "$rc" "$reason" >"$RUN_DIR/.module-failures/${module_type}__${module_name}.fail"
+	local log_rel="$module_type/$module_name/cases/000-module-failure.log"
+	mkdir -p "$RUN_DIR/$module_type/$module_name/cases"
+	printf 'Module load failure (rc=%s): %s\n' "$rc" "$reason" >"$RUN_DIR/$log_rel"
+	printf '%s\t%s\t%s\t%s\t%s\t%s\n' \
+		"$(basename "${5:-module}")" "000" "[module-failure] $reason" "FAIL" "0" "$log_rel" \
+		>>"$RUN_DIR/.cases/${module_type}__${module_name}__zz-module-failure.tsv"
 }
 
 # ── 模块用例行累积（池化安全）──
@@ -1003,13 +1025,11 @@ run_exp_file() {
 	echo "═══ Testing $module_type: $module_name ═══"
 	echo "  File: $exp_file (expect)"
 
-	local module_start_sec
-	module_start_sec=$(date +%s)
+	local module_start_sec=$(date +%s)
 
 	CASE_INDEX=1
 	local name="$(basename "$exp_file" .test.exp) integration"
-	local padded
-	padded=$(printf '%03d' "$CASE_INDEX")
+	local padded=$(printf '%03d' "$CASE_INDEX")
 
 	local case_log="$CASE_DIR/001-${name}.log"
 	{
@@ -1035,8 +1055,7 @@ run_exp_file() {
 	local extensions="pi-logger,$ext_name"
 	if [[ -f "$TEST_DIR/$module_type/$module_name/smoke.test.sh" ]]; then
 		# 从 smoke.test.sh 的第一行 run_pi_and_check 提取扩展
-		local deps_from_smoke
-		deps_from_smoke=$(grep -m1 "extensions " "$TEST_DIR/$module_type/$module_name/smoke.test.sh" 2>/dev/null | grep -o '"pi-logger,[^"]*"' | tr -d '"' || true)
+		local deps_from_smoke=$(grep -m1 "extensions " "$TEST_DIR/$module_type/$module_name/smoke.test.sh" 2>/dev/null | grep -o '"pi-logger,[^"]*"' | tr -d '"' || true)
 		if [[ -n "$deps_from_smoke" ]]; then
 			extensions="$deps_from_smoke"
 		fi
@@ -1054,8 +1073,7 @@ run_exp_file() {
 		local -a DEPS
 		IFS=',' read -ra DEPS <<<"$extensions"
 		for dep in "${DEPS[@]}"; do
-			local dn
-			dn=$(echo "$dep" | xargs)
+			local dn=$(echo "$dep" | xargs)
 			[[ -z "$dn" ]] && continue
 
 			if [[ -d "$ROOT_DIR/extensions/$dn" ]]; then
@@ -1125,8 +1143,7 @@ run_exp_file() {
 	fi
 
 	# ── 运行 expect 脚本 ──
-	local exp_start_sec
-	exp_start_sec=$(date +%s)
+	local exp_start_sec=$(date +%s)
 	local output_file="$test_home/output.log"
 	local ec_file="$test_home/exitcode"
 
@@ -1207,8 +1224,7 @@ run_test_file() {
 	source "$test_file"
 
 	# 模块计时
-	local module_start_sec
-	module_start_sec=$(date +%s)
+	local module_start_sec=$(date +%s)
 
 	local count=${#TEST_CASES[@]}
 	[[ $count -eq 0 ]] && {
@@ -1246,8 +1262,7 @@ run_test_file() {
 		CASE_INDEX=$((CASE_INDEX + 1))
 		local name="${case_entry%%|*}"
 		local body="${case_entry#*|}"
-		local padded
-		padded=$(printf '%03d' "$CASE_INDEX")
+		local padded=$(printf '%03d' "$CASE_INDEX")
 
 		echo "  [$padded] $name ..."
 
@@ -1277,8 +1292,7 @@ run_test_file() {
 
 		local result="PASS"
 		# 用例级计时（预算超标时用来定位耗时大户）
-		local case_start_sec
-		case_start_sec=$(date +%s)
+		local case_start_sec=$(date +%s)
 		set +e
 		# 捕获用例体 stdout：既写 case_log（SKIP 判定与取证），也回显到控制台
 		local case_out
@@ -1312,8 +1326,7 @@ run_test_file() {
 		local review_reason=""
 		if [[ -f "$review_marker" ]]; then
 			is_review=true
-			local mc
-			mc=$(<"$review_marker")
+			local mc=$(<"$review_marker")
 			review_reason="${mc#*|}"
 			review_reason="${review_reason%|*}"
 		fi
@@ -1374,8 +1387,7 @@ run_test_file() {
 	# ── 模块耗时（本文件）──
 	# 注意：必须先算再写 tsv —— 原先 `local module_elapsed` 声明在 tsv 之后，
 	# 导致 .results 里每个文件的耗时恒为 0（日志不健全）。
-	local module_elapsed
-	module_elapsed=$(($(date +%s) - module_start_sec))
+	local module_elapsed=$(($(date +%s) - module_start_sec))
 
 	# 结果回传：写入 .results（append 一行/测试文件）。
 	# 串行路径经 run_with_timeout 在**子 shell** 中执行本函数，内存变量无法回传；
@@ -1454,12 +1466,17 @@ run_target() {
 		limit="$(worker_limit_for "$task_type" "$task_name")"
 		FOUND_ANY=true
 		# 注意：超时返回 124 已在 run_with_timeout 内部 record_module_timeout 留痕，
-		# 这里必须 || true 中和——否则它会冒泡成脚本退出码，被 set -e 当成致命错误，
-		# 导致整轮直接终止（实测：连全局 summary 都没写出来）。
+		# 其余非零退出必须**自己检查并留痕**（record_module_failure）——既不能冒泡成脚本
+		# 退出码（set -e 会终止整轮，连全局 summary 都写不出来），也不能像早先那样 `|| true`
+		# 一吞了之：那样模块在聚合里完全消失且退出码 0（假绿）。
+		local rc=0
 		if [[ "$task_file" == *.exp ]]; then
-			run_with_timeout "$limit" "$task_name $(basename "$task_file")" "$task_type" "$task_name" run_exp_file "$task_file" "$task_type" "$task_name" || true
+			run_with_timeout "$limit" "$task_name $(basename "$task_file")" "$task_type" "$task_name" run_exp_file "$task_file" "$task_type" "$task_name" || rc=$?
 		else
-			run_with_timeout "$limit" "$task_name $(basename "$task_file")" "$task_type" "$task_name" run_test_file "$task_file" "$task_type" "$task_name" || true
+			run_with_timeout "$limit" "$task_name $(basename "$task_file")" "$task_type" "$task_name" run_test_file "$task_file" "$task_type" "$task_name" || rc=$?
+		fi
+		if ((rc != 0 && rc != 124)); then
+			record_module_failure "$task_type" "$task_name" "$rc" "$(basename "$task_file") 非零退出" "$task_file"
 		fi
 	}
 
@@ -1517,8 +1534,7 @@ run_target() {
 		fi
 	else
 		for d in "$TEST_DIR/$type_dir"/*/; do
-			local bn
-			bn=$(basename "$d")
+			local bn=$(basename "$d")
 			if ! _module_selected "$bn"; then continue; fi
 			local tf="$d/smoke.test.sh"
 			if [[ -f "$tf" ]]; then
@@ -1530,8 +1546,7 @@ run_target() {
 		# (TUI tests supplement smoke tests)
 		if ! $TUI_ONLY && ! $SMOKE_ONLY; then
 			for d in "$TEST_DIR/$type_dir"/*/; do
-				local bn
-				bn=$(basename "$d")
+				local bn=$(basename "$d")
 				if ! _module_selected "$bn"; then continue; fi
 				local tf="$d/tui-expect.smoke.test.sh"
 				if [[ -f "$tf" ]]; then
@@ -1543,8 +1558,7 @@ run_target() {
 		# 发现 .exp 交互测试文件
 		# tui-integration.test.exp 使用 expect 替代 script+heredoc
 		for d in "$TEST_DIR/$type_dir"/*/; do
-			local bn
-			bn=$(basename "$d")
+			local bn=$(basename "$d")
 			if ! _module_selected "$bn"; then continue; fi
 			if $SMOKE_ONLY; then continue; fi
 			local tf="$d/tui-integration.test.exp"
@@ -1555,6 +1569,22 @@ run_target() {
 
 	fi
 	unset -f add_task 2>/dev/null || true
+}
+
+# worker 正常结束后的对账：显式 wait 取退出码，非零即记模块失败。
+# 必须在**每一处**「发现 worker 已消失」的地方调用：池化的 slot 补充循环会先做一次
+# 「清理已完成 worker」，早先那里直接丢弃 pid（不 wait、不看 rc）——模块在 source 期
+# 就死掉的 worker 正是在这一轮被静默丢掉的（实测 --ext a,b 池化下守卫失效、
+# 汇总里 1 pass 0 fail 且退出码 0）。
+# 被我们超时 kill 的 worker 不走这里（已由 record_module_timeout 留痕且未 wait）。
+reap_worker() { # $1=pid $2="type/name"
+	local pid="$1" wname="$2" wrc=0
+	[[ -n "$pid" ]] || return 0
+	wait "$pid" 2>/dev/null || wrc=$?
+	if ((wrc != 0)); then
+		record_module_failure "${wname%%/*}" "${wname#*/}" "$wrc" "worker 非零退出"
+	fi
+	return 0
 }
 
 # ── 池化并行执行器 ──
@@ -1589,6 +1619,9 @@ run_pool() {
 				active_times+=("${worker_times[$idx]}")
 				active_names+=("${worker_names[$idx]}")
 				active_limits+=("${worker_limits[$idx]}")
+			elif [[ -n "$pid" ]]; then
+				# 已结束的 worker 必须在这里对被丢弃前先对账（见 reap_worker 注释）
+				reap_worker "$pid" "${worker_names[$idx]}"
 			fi
 		done
 		worker_pids=("${active_pids[@]+"${active_pids[@]}"}")
@@ -1638,8 +1671,7 @@ run_pool() {
 	WORKER_TIMEOUT_SEC="$worker_timeout"
 	local remaining=${#worker_pids[@]}
 	while ((remaining > 0)); do
-		local now
-		now=$(date +%s)
+		local now=$(date +%s)
 		local i
 		for ((i = 0; i < ${#worker_pids[@]}; i++)); do
 			local wpid="${worker_pids[$i]}"
@@ -1664,6 +1696,8 @@ run_pool() {
 					remaining=$((remaining - 1))
 				fi
 			else
+				# worker 已结束：对账后释放 slot（非零退出必须留痕，否则模块从聚合里消失）
+				reap_worker "$wpid" "${worker_names[$i]}"
 				worker_pids[$i]=""
 				remaining=$((remaining - 1))
 			fi
@@ -1776,6 +1810,9 @@ aggregate_results() {
 		IFS='|' read -r t0 n0 _rest0 <<<"$mr0"
 		seen_keys="$seen_keys $t0|$n0"
 	done
+	# 快照：此时只含「有 .results 条目」的模块。下面的 .cases 兜底会往里加键，
+	# 而模块失败对账要区分「模块已有部分结果」与「模块只活在 .cases 里」。
+	local results_keys="$seen_keys"
 
 	local cf ckey ckey_raw
 	for cf in "$RUN_DIR/.cases"/*.tsv; do
@@ -1810,7 +1847,39 @@ aggregate_results() {
 		TOTAL_SKIP=$((TOTAL_SKIP + s2))
 		TOTAL_CASES=$((TOTAL_CASES + t2))
 		MODULE_RESULTS+=("$type2|$name2|$p2|$f2|$r2|$s2|$t2")
-		echo "  $type2/$name2: $p2 pass, $f2 fail, $r2 review, $s2 skip (worker 被超时终止；用例来自 .cases 增量落盘)"
+		echo "  $type2/$name2: $p2 pass, $f2 fail, $r2 review, $s2 skip (无 .results 条目：worker 被超时终止或模块非零退出；用例来自 .cases 增量落盘)"
+	done
+
+	# 兜底 3：模块**非零退出**（record_module_failure 留痕）。这类模块可能死在 source 期、
+	# 一个用例都没跑，.results/.cases 里都是空的 → 不补进来就整块消失且退出码 0（假绿）。
+	# · 模块已有 .results 条目（另一个测试文件跑完过）→ 该失败在报告里额外计 1 FAIL；
+	# · 模块只在 .cases 里（合成用例行）→ 上面的兜底已计入，这里只打印原因。
+	local ff fkey_raw fkey frc freason
+	for ff in "$RUN_DIR/.module-failures"/*.fail; do
+		[[ -f "$ff" ]] || continue
+		fkey_raw="$(basename "$ff" .fail)"
+		fkey="${fkey_raw%%__*}|${fkey_raw#*__}"
+		frc="$(head -1 "$ff" | cut -f1)"
+		freason="$(head -1 "$ff" | cut -f2-)"
+		case " $results_keys " in
+		*" $fkey "*)
+			local _rec
+			local _newlist=()
+			for _rec in "${MODULE_RESULTS[@]+"${MODULE_RESULTS[@]}"}"; do
+				local _nt _nn _p _f _r _s _t
+				IFS='|' read -r _nt _nn _p _f _r _s _t <<<"$_rec"
+				if [[ "$_nt|$_nn" == "$fkey" ]]; then
+					_rec="$_nt|$_nn|$_p|$((_f + 1))|$_r|$_s|$((_t + 1))"
+					TOTAL_FAIL=$((TOTAL_FAIL + 1))
+					TOTAL_CASES=$((TOTAL_CASES + 1))
+				fi
+				_newlist+=("$_rec")
+			done
+			MODULE_RESULTS=("${_newlist[@]}")
+			;;
+		*) : ;;
+		esac
+		echo "  ⚠️  $fkey: 模块非零退出 (rc=$frc)：$freason"
 	done
 
 	echo "  Total: $TOTAL_CASES cases ($TOTAL_PASS pass, $TOTAL_FAIL fail, $TOTAL_REVIEW review, $TOTAL_SKIP skip)"

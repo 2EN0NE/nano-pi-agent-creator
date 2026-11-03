@@ -19,7 +19,7 @@ set -euo pipefail
 ROOT_DIR="${ROOT_DIR:?must be set by test runner}"
 
 # ====================================================================
-# Helper: copy ctx-simulator to a test home (it's in test/helpers/, not extensions/)
+# Helper: copy ctx-simulator to a test home (it's in test/e2e/extensions/tools/helpers/, not extensions/)
 # ====================================================================
 setup_test_home() {
   local test_home="$1"
@@ -97,58 +97,130 @@ dump_logs() {
 }
 
 # ====================================================================
-# SCENARIO 1: ctx-simulator alone — tools register correctly
+# 脚本化 pi 运行：mock-llm 按 MOCK_LLM_TOOL_SCRIPT 依次发起工具调用
 # ====================================================================
-test_it "ctx-simulator alone registers both tools [REVIEW]" <<'TEST'
+# 为什么必须脚本化：ctx_search / ctx_execute 是否**真的可用**只能靠执行证明。
+# 旧写法只 `cat` 日志再 `mark_for_review`——没人看就等于没测，且 print 模式下
+# 还要真实模型（CI 无 key 时连注册都跑不到）。
+# 用 bash 工具 `sleep 3` 当"节拍器"，给 setTimeout(2000) 的晚注册留确定的时间窗。
+run_scripted_pi() {
+  local test_home="$1"
+  local script="$2"
+  cd "$test_home"
+  set +e
+  MOCK_LLM_TOOL_SCRIPT="$script" HOME="$test_home/home" pi -a --no-session -p "go" \
+    >"$test_home/pi-stdout.log" 2>&1
+  local ec=$?
+  set -e
+  cd "$ROOT_DIR"
+  echo "$ec"
+}
+
+# 断言：沙箱日志里必须出现（/ 不得出现）某个文本。
+assert_log_has() {
+  local test_home="$1" pattern="$2" reason="$3"
+  if grep -rqs -- "$pattern" "$test_home/.pi/logs"; then
+    echo "PASS: $reason"
+  else
+    echo "FAIL: ${reason}（日志缺 \"$pattern\"）"
+    dump_logs "$test_home"
+    exit 1
+  fi
+}
+
+assert_log_lacks() {
+  local test_home="$1" pattern="$2" reason="$3"
+  if grep -rqs -- "$pattern" "$test_home/.pi/logs"; then
+    echo "FAIL: ${reason}（日志出现 \"$pattern\"）"
+    grep -rs -- "$pattern" "$test_home/.pi/logs" | head -5
+    exit 1
+  fi
+  echo "PASS: $reason"
+}
+
+assert_pi_ok() {
+  local ec="$1" test_home="$2"
+  # 只接受 rc=0：本文件的 pi 运行全是 print 模式（`-p`），处理完 prompt 就退出，
+  # 124 只可能来自 worker 超时被 kill —— 那是唯一的总量异常信号，不能当成成功。
+  if [[ "$ec" -ne 0 ]]; then
+    echo "FAIL: pi 异常退出 rc=$ec"
+    cat "$test_home/pi-stdout.log"
+    exit 1
+  fi
+  echo "PASS: pi exit=$ec"
+}
+
+# ====================================================================
+# SCENARIO 1: ctx-simulator 单独加载 —— 早注册与晚注册都真的可用
+# ====================================================================
+test_it "ctx-simulator 早/晚注册的 ctx 工具都能被调用" <<'TEST'
   local slug="e2e-tools-s1-$$"
   local test_home="$ROOT_DIR/.pi/tmp/$slug"
-  setup_test_home "$test_home" ctx-simulator
-  run_pi "$test_home" "$slug" "hi"
+  rm -rf "$test_home"
+  setup_lab_sandbox "$test_home"
+  cp "$ROOT_DIR/test/e2e/extensions/tools/helpers/z-ctx-simulator.ts" \
+    "$test_home/.pi/extensions/z-ctx-simulator.ts"
 
-  echo "=== ctx-simulator log ==="
-  cat "$test_home/.pi/logs/ctx-simulator_"*.log 2>/dev/null || echo "(none)"
-  echo "=== lifecycle (first 20 lines) ==="
-  head -20 "$test_home/.pi/logs/__lifecycle__"*.log 2>/dev/null || echo "(none)"
+  local ec=$(run_scripted_pi "$test_home" '[{"tool":"bash","args":{"command":"sleep 3","timeout":20}},{"tool":"ctx_execute","args":{"language":"js","code":"1+1"}},{"tool":"ctx_search","args":{"queries":["x"]}},{"text":"done"}]')
+
+  assert_pi_ok "$ec" "$test_home"
+  assert_log_has "$test_home" "ctx_search registered (simulating early connect)" "早注册路径执行过"
+  assert_log_has "$test_home" "ctx_execute registered (simulating late connect)" "晚注册路径执行过"
+  assert_log_has "$test_home" "ctx_execute executed" "晚注册的 ctx_execute 可被调用"
+  assert_log_has "$test_home" "ctx_search executed" "ctx_search 可被调用"
 
   rm -rf "$test_home" "$ROOT_DIR/.pi/tmp/${slug}"*
-
-  mark_for_review "Verify ctx-simulator works standalone:"$'\n'"1. ctx-simulator log: 'ctx_search registered (simulating early connect)'"$'\n'"2. ctx-simulator log: 'ctx_execute registered (simulating late connect)'"$'\n'"3. No crash, no error"
+  exit 0
 TEST
 
+# 场景 2/3 共用装配：preset 扩展已加载但**未激活**（config.json 为空对象），外加 ctx-simulator。
+# 契约用例只关心「无激活 preset 时不拦截」，装配细节与具体工具无关。
+setup_preset_inactive_sandbox() {
+  local test_home="$1"
+  setup_lab_sandbox "$test_home"
+  cp -r "$ROOT_DIR/extensions/meta/preset" "$test_home/.pi/extensions/preset"
+  mkdir -p "$test_home/home/.pi/agent/extensions-data/preset"
+  printf '{}' >"$test_home/home/.pi/agent/extensions-data/preset/config.json"
+  cp "$ROOT_DIR/test/e2e/extensions/tools/helpers/z-ctx-simulator.ts" \
+    "$test_home/.pi/extensions/z-ctx-simulator.ts"
+}
+
 # ====================================================================
-# SCENARIO 2: tools + ctx-simulator — ctx_search auto-enabled
+# SCENARIO 2: preset 已加载但无 preset 激活 —— ctx_search 不被拦截
 # ====================================================================
-test_it "tools + ctx-simulator: auto-enables ctx_search on session_start [REVIEW]" <<'TEST'
+test_it "preset 加载但未激活时 ctx_search 不被拦截（ADR-0050 契约1）" <<'TEST'
   local slug="e2e-tools-s2-$$"
   local test_home="$ROOT_DIR/.pi/tmp/$slug"
-  setup_test_home "$test_home" tools ctx-simulator
-  run_pi "$test_home" "$slug" "hi"
+  rm -rf "$test_home"
+  setup_preset_inactive_sandbox "$test_home"
 
-  echo "=== tools log ==="
-  cat "$test_home/.pi/logs/tools_"*.log 2>/dev/null || echo "(none)"
-  echo "=== ctx-simulator log ==="
-  cat "$test_home/.pi/logs/ctx-simulator_"*.log 2>/dev/null || echo "(none)"
+  local ec=$(run_scripted_pi "$test_home" '[{"tool":"ctx_search","args":{"queries":["x"]}},{"text":"done"}]')
+
+  assert_pi_ok "$ec" "$test_home"
+  assert_log_has "$test_home" "ctx_search executed" "ctx_search 被执行（未被拦截）"
+  assert_log_lacks "$test_home" "tool blocked" "无 preset 时 preset 不拦截任何工具"
 
   rm -rf "$test_home" "$ROOT_DIR/.pi/tmp/${slug}"*
-
-  mark_for_review "Verify ctx_search is available at session_start (base layer opt-out, ADR-0049):"$'\n'"1. tools log: 'tools applied' (基础层恢复/应用)"$'\n'"2. 运行时新注册工具默认并入基础层（pi.registerTool 的启用行为）"$'\n'"3. tools log 不出现 'tool blocked' for ctx_search"
+  exit 0
 TEST
 
 # ====================================================================
-# SCENARIO 3: tools + ctx-simulator — ctx_execute auto-enabled on late register
+# SCENARIO 3: 晚注册的 ctx_execute 在无 preset 时同样可用
 # ====================================================================
-test_it "tools + ctx-simulator: auto-enables ctx_execute on late registration [REVIEW]" <<'TEST'
+test_it "晚注册的 ctx_execute 在无 preset 时可直接调用" <<'TEST'
   local slug="e2e-tools-s3-$$"
   local test_home="$ROOT_DIR/.pi/tmp/$slug"
-  setup_test_home "$test_home" tools ctx-simulator
-  run_pi "$test_home" "$slug" "hi"
+  rm -rf "$test_home"
+  setup_preset_inactive_sandbox "$test_home"
 
-  echo "=== tools log ==="
-  cat "$test_home/.pi/logs/tools_"*.log 2>/dev/null || echo "(none)"
+  local ec=$(run_scripted_pi "$test_home" '[{"tool":"bash","args":{"command":"sleep 3","timeout":20}},{"tool":"ctx_execute","args":{"language":"js","code":"2+2"}},{"text":"done"}]')
+
+  assert_pi_ok "$ec" "$test_home"
+  assert_log_has "$test_home" "ctx_execute executed" "晚注册工具被执行（setTimeout 路径无崩溃）"
+  assert_log_lacks "$test_home" "tool blocked" "无 preset 时晚注册工具不被拦截"
 
   rm -rf "$test_home" "$ROOT_DIR/.pi/tmp/${slug}"*
-
-  mark_for_review "Verify late-registered ctx_execute is available:"$'\n'"1. 运行时新注册工具默认并入基础层（无 auto-enable 通知，opt-out 语义）"$'\n'"2. tools log 不出现 'tool blocked' for ctx_execute"$'\n'"3. No crash from the setTimeout handler"
+  exit 0
 TEST
 
 # ====================================================================
@@ -272,8 +344,7 @@ test_it "tool-range 显式报名 → 分配臂并生效（core: 生效集收窄�
   fi
 
   local tools_log="$test_home/.pi/logs/tools_"*.log
-  local assigned_line
-  assigned_line=$(grep -h "tool-range assigned" $tools_log 2>/dev/null | tail -1)
+  local assigned_line=$(grep -h "tool-range assigned" $tools_log 2>/dev/null | tail -1)
   if [[ -z "$assigned_line" ]]; then
     echo "FAIL: tool-range arm not assigned after enrollment"
     cat $tools_log 2>/dev/null || echo "(no tools log)"
@@ -348,8 +419,7 @@ test_it "无 preset：第三方动态注册工具不被限制（ADR-0050 契约1
   local test_home="$ROOT_DIR/.pi/tmp/$slug"
   setup_preset_dynamic_sandbox "$test_home" '{}'
 
-  local ec
-  ec=$(run_dynamic_tool_pi "$test_home" "")
+  local ec=$(run_dynamic_tool_pi "$test_home" "")
   if [[ "$ec" -ne 0 && "$ec" -ne 124 ]]; then
     echo "FAIL: unexpected exit code $ec"; cat "$test_home/pi-stdout.log"; exit 1
   fi

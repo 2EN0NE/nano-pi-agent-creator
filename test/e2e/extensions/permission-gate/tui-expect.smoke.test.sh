@@ -23,61 +23,20 @@ test_it "expect: loads extension in TUI mode without crash" <<'TEST'
   tui_cleanup
 TEST
 
-test_it "expect: TUI mode produces pi-logger output [REVIEW]" <<'TEST'
+test_it "expect: 启动即显示 gate 状态栏（gate:on）" <<'TEST'
   tui_expect_test "pi-logger,permission-gate" '
-    send "/permission-gate\r"
-    sleep 3
-  ' 12
+    sleep 2
+    drain_pty 30
+  ' 20 110
 
-  local padded
-  padded=$(printf '%03d' "$CASE_INDEX")
-  local log_dir="$CASE_DIR/${padded}-logs"
-  if [[ -d "$log_dir" ]]; then
-    local log_files
-    log_files=$(find "$log_dir" -name "*.log" -type f 2>/dev/null)
-    if [[ -n "$log_files" ]]; then
-      echo "PASS: Log files found:"
-      echo "$log_files" | sed 's/^/  /'
-
-      if echo "$log_files" | xargs grep -l "permission-gate\|Config loaded\|Permission Gate" 2>/dev/null | head -1 >/dev/null; then
-        echo "PASS: permission-gate log content found"
-      else
-        echo "WARN: No permission-gate specific content in logs (may be in combined log)"
-        echo "$log_files" | head -3 | xargs head -5 2>/dev/null || true
-      fi
-    else
-      echo "WARN: No log files in $log_dir"
-    fi
-  else
-    echo "WARN: No logs directory captured"
+  if [[ "$TUI_EXIT_CODE" -ne 0 ]]; then
+    echo "FAIL: TUI exited with code $TUI_EXIT_CODE"; exit 1
   fi
+  # 状态栏契约（docs/tui-design-principles §2.1）：key 文本以 `|` 前缀呈现
+  tui_assert_contains "gate:on" "状态栏应显示 gate:on（当前 gate 生效）" || exit 1
+  echo "PASS: 状态栏 gate 状态可见"
 
   tui_cleanup
-  mark_for_review "检查日志文件内容，确认 permission-gate 生命周期事件和 widget 更新被正确记录"
-TEST
-
-test_it "expect: TUI mode captures status bar content [REVIEW]" <<'TEST'
-  tui_expect_test "pi-logger,permission-gate" '
-    send "/permission-gate\r"
-    sleep 3
-  ' 12
-
-  echo "TUI exit code: $TUI_EXIT_CODE"
-  echo "TUI output size: $(wc -c <"$TUI_OUTPUT_FILE") bytes"
-
-  local padded
-  padded=$(printf '%03d' "$CASE_INDEX")
-  local log_dir="$CASE_DIR/${padded}-logs"
-  if [[ -d "$log_dir" ]]; then
-    if grep -r "gate:on\|gate:off\|permission-gate\|setStatus\|widget" "$log_dir" 2>/dev/null | head -5; then
-      echo "PASS: widget/gate references found in logs"
-    else
-      echo "WARN: No widget/gate references in logs"
-    fi
-  fi
-
-  tui_cleanup
-  mark_for_review "审查 PTY 输出和日志文件，确认 permission-gate 状态栏 widget 正确显示"
 TEST
 
 test_it "expect: /permission-gate directly opens panel with 6 tabs (ADR-0030)" <<'TEST'
@@ -168,10 +127,11 @@ test_it "expect: multi-line command root is flattened, no render corruption" <<'
   tui_cleanup
 TEST
 
-test_it "expect: ctrl+shift+O 展开后 enter 仍可放行（展开态视觉人工确认）[REVIEW]" <<'TEST'
-  # 说明：PTY 夹具下非换行按键常与随后的 \r 一并投递，展开帧无法在关闭前稳定捕获
-  # （ADR-0023 层②：e2e 只验证加载与交互链路，overlay 视觉走 [REVIEW]）。
-  # 本例验证展开键路径不破坏放行链路；展开态视觉由 mark_for_review 人工确认。
+test_it "expect: 展开键路径不破坏放行链路" <<'TEST'
+  # 说明：PTY 下「展开帧」无法稳定捕获（按键与随后的 \r 常被合并投递，实测整帧缺失）。
+  # 展开态渲染（多行全貌、`ctrl+shift+O 折叠`/`↑↓ 滚动` 提示、repeat 防抖）由
+  # test/vitest/extensions/confirm-tree.test.ts 用 headless render 硬断言；
+  # 本例只保证 e2e 链路上「按了 ctrl+shift+O 之后 enter 仍能放行」。
   export MOCK_LLM_DANGEROUS_COMMAND="rm -rf ./permission-gate-test-target"
   tui_expect_test "pi-logger,permission-gate" '
     send "clean up the temp directory\r"
@@ -187,7 +147,7 @@ test_it "expect: ctrl+shift+O 展开后 enter 仍可放行（展开态视觉人�
 
   tui_assert_contains "Permission Gate" "展开键路径下阻断框仍渲染"
   tui_assert_contains "User approved" "展开后 enter 仍可放行"
-  mark_for_review "人工确认 ctrl+shift+O 展开态：命令按宽度换行显示全貌、提示行出现 ctrl+shift+O 折叠 / ↑↓ 滚动 / (n-m/total) 位置指示"
+  echo "PASS: 展开键路径不破坏放行链路（展开态渲染由 vitest confirm-tree 覆盖）"
   tui_cleanup
 TEST
 
@@ -219,16 +179,14 @@ test_it "expect: leaf add-as-strategy then same command auto-passes (ADR-0030)" 
   tui_assert_contains "rm -rf" "阻断框子命令 渲染"
 
   # 日志断言：第二次同命令应为 manual strategy 自动放行（无二次阻断框）
-  local padded
-  padded=$(printf '%03d' "$CASE_INDEX")
+  local padded=$(printf '%03d' "$CASE_INDEX")
   local log_dir="$CASE_DIR/${padded}-logs"
-  if [[ -d "$log_dir" ]] && grep -rh "Auto-approved (manual)" "$log_dir"/permission-gate*.log 2>/dev/null | grep -q .; then
-    echo "PASS: manual strategy auto-approval found in permission-gate log"
-  else
-    echo "WARN: no manual strategy auto-approval log (check ${padded}-logs)"
-    grep -rh "manual\|Auto-approved\|Manual strategy" "$log_dir"/permission-gate*.log 2>/dev/null | tail -5 || true
-    mark_for_review "确认第二次同命令是通过 manual strategy 自动放行（日志应有 Auto-approved (manual)），且未再次弹出阻断框"
+  if ! grep -rqs "Auto-approved (manual)" "$log_dir"; then
+    echo "FAIL: 日志缺 'Auto-approved (manual)'（第二次同命令未经 manual strategy 放行）"
+    grep -rh "Auto-approved\|Manual strategy\|User allowed" "$log_dir" 2>/dev/null | tail -10
+    exit 1
   fi
+  echo "PASS: 第二次同命令由 manual strategy 自动放行（Auto-approved (manual)）"
 
   tui_cleanup
 TEST
@@ -265,8 +223,7 @@ test_it "expect: session manual strategy survives /reload (ADR-0033) [REVIEW]" <
   tui_assert_contains "Permission Gate" "首次树状阻断框标题 渲染"
 
   # 日志断言：/reload 后同命令仍 manual strategy 自动放行（跨 /reload 持久化生效）
-  local padded
-  padded=$(printf '%03d' "$CASE_INDEX")
+  local padded=$(printf '%03d' "$CASE_INDEX")
   local log_dir="$CASE_DIR/${padded}-logs"
   if [[ -d "$log_dir" ]] && grep -rh "Auto-approved (manual)" "$log_dir"/permission-gate*.log 2>/dev/null | grep -q .; then
     echo "PASS: manual strategy auto-approval survived /reload (log)"
@@ -295,8 +252,7 @@ test_it "expect: 多命中原因被审计记录 (sudo rm -rf /etc)" <<'TEST'
   tui_assert_contains "sudo rm -rf /etc" "阻断框子命令 渲染"
 
   # 审计日志断言：多命中原因（权限相关 + 系统目录写 + 拦截模式）被记录
-  local audit_file
-  audit_file=$(find "$TUI_TEST_HOME" -path "*permission-gate/audit/*.jsonl" 2>/dev/null | head -1)
+  local audit_file=$(find "$TUI_TEST_HOME" -path "*permission-gate/audit/*.jsonl" 2>/dev/null | head -1)
   if [[ -n "$audit_file" ]]; then
     echo "audit file: $audit_file"
     if grep -q "permission-related" "$audit_file" \
@@ -449,8 +405,7 @@ JSON
 
   # 采纳证据（票 08）：扩展日志里应有「采纳提升：tool:rm」
   # （harness 把 $HOME/.pi/logs 拷进 ${padded}-logs）
-  local padded
-  padded=$(printf '%03d' "$CASE_INDEX")
+  local padded=$(printf '%03d' "$CASE_INDEX")
   local log_dir="$CASE_DIR/${padded}-logs"
   if grep -rhq "采纳提升：tool:rm" "$log_dir" 2>/dev/null; then
     echo "PASS: 采纳已落地（日志 采纳提升：tool:rm）"

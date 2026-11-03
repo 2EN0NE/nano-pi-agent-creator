@@ -30,12 +30,10 @@ test_it "expect: extension logs captured correctly [REVIEW]" <<'TEST'
     sleep 2
   ' 15
 
-  local padded
-  padded=$(printf '%03d' "$CASE_INDEX")
+  local padded=$(printf '%03d' "$CASE_INDEX")
   local log_dir="$CASE_DIR/${padded}-logs"
   if [[ -d "$log_dir" ]]; then
-    local log_files
-    log_files=$(find "$log_dir" -name "*.log" -type f 2>/dev/null)
+    local log_files=$(find "$log_dir" -name "*.log" -type f 2>/dev/null)
     if [[ -n "$log_files" ]]; then
       echo "PASS: Log files found:"
       echo "$log_files" | sed 's/^/  /'

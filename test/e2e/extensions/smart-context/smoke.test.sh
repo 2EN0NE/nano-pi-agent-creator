@@ -288,8 +288,7 @@ JSON
 
   # 反向证明用例有效：custom run 若走旧路径会抛 TypeError（"Cannot read properties of
   # undefined (reading 'slice')"），出现两次路由错误而不是一次。
-  local typeerrors
-  typeerrors=$( (grep -rh "reading 'slice'" "$logs_dir" 2>/dev/null || true) | wc -l | tr -d ' ')
+  local typeerrors=$( (grep -rh "reading 'slice'" "$logs_dir" 2>/dev/null || true) | wc -l | tr -d ' ')
   if [[ "$typeerrors" != "0" ]]; then
     echo "FAIL: custom run hit the old prompt.slice TypeError"
     grep -rh "reading 'slice'" "$logs_dir" 2>/dev/null | head -3
