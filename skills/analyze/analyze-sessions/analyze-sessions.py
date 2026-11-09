@@ -48,8 +48,6 @@ import sys
 from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Optional
-
 
 # ─────────────────────────────────────────────
 #  数据模型
@@ -87,6 +85,8 @@ class SessionAnalysis:
     assistant_msg_count: int = 0
     edits: list[EditCall] = field(default_factory=list)
     tools: list[ToolCall] = field(default_factory=list)
+    bad_lines: int = 0  # 跳过的损坏 JSONL 行数
+    replacement_lines: int = 0  # 含非法 UTF-8 字节（已替换为 U+FFFD）的行数
 
 
 # ─────────────────────────────────────────────
@@ -94,7 +94,7 @@ class SessionAnalysis:
 # ─────────────────────────────────────────────
 
 
-def detect_session_dir() -> Optional[str]:
+def detect_session_dir() -> str | None:
     """根据当前工作目录自动推断 Pi 会话目录。"""
     cwd = os.getcwd()
     # 去掉开头的 /
@@ -107,14 +107,19 @@ def detect_session_dir() -> Optional[str]:
     return None
 
 
+def _list_jsonl(directory: str) -> list[str]:
+    """列出目录下的 .jsonl 文件名。目录不可读时以明确错误退出，不静默返回空。"""
+    try:
+        names = os.listdir(directory)
+    except OSError as e:
+        raise SystemExit(f"错误: 无法读取目录 {directory}: {e}") from e
+    return [n for n in names if n.endswith(".jsonl")]
+
+
 def find_recent_sessions(session_dir: str, count: int) -> list[str]:
     """从会话目录中找到最近的 N 个 .jsonl 文件。"""
     files = sorted(
-        (
-            os.path.join(session_dir, f)
-            for f in os.listdir(session_dir)
-            if f.endswith(".jsonl")
-        ),
+        (os.path.join(session_dir, f) for f in _list_jsonl(session_dir)),
         key=os.path.getmtime,
         reverse=True,
     )
@@ -124,11 +129,7 @@ def find_recent_sessions(session_dir: str, count: int) -> list[str]:
 def find_all_sessions(session_dir: str) -> list[str]:
     """从会话目录中找到所有 .jsonl 文件。"""
     return sorted(
-        (
-            os.path.join(session_dir, f)
-            for f in os.listdir(session_dir)
-            if f.endswith(".jsonl")
-        ),
+        (os.path.join(session_dir, f) for f in _list_jsonl(session_dir)),
         key=os.path.getmtime,
         reverse=True,
     )
@@ -138,17 +139,29 @@ def find_all_project_sessions(
     sessions_root: str, max_per_project: int = 5
 ) -> list[str]:
     """扫描所有项目会话目录，每个取最近 N 个会话。"""
+    try:
+        root_entries = os.listdir(sessions_root)
+    except OSError as e:
+        raise SystemExit(f"错误: 无法读取会话根目录 {sessions_root}: {e}") from e
+
     project_dirs = sorted(
         os.path.join(sessions_root, d)
-        for d in os.listdir(sessions_root)
+        for d in root_entries
         if d.startswith("--")
         and d.endswith("--")
         and os.path.isdir(os.path.join(sessions_root, d))
     )
+
     all_files: list[tuple[float, str]] = []
     for pdir in project_dirs:
+        try:
+            names = _list_jsonl(pdir)
+        except SystemExit as e:
+            # 单个项目目录不可读时大声跳过，不中断全局扫描
+            print(f"  ⚠ {e}", file=sys.stderr)
+            continue
         files = sorted(
-            (os.path.join(pdir, f) for f in os.listdir(pdir) if f.endswith(".jsonl")),
+            (os.path.join(pdir, f) for f in names),
             key=os.path.getmtime,
             reverse=True,
         )
@@ -165,41 +178,65 @@ def find_all_project_sessions(
 
 def base_mode(mode: str) -> str:
     """提取基本模式（去掉 multi 括号内的数字）。"""
-    if mode.startswith("multi(") or mode.startswith("single+multi("):
+    if mode.startswith(("multi(", "single+multi(")):
         return "multi"
     return mode
 
 
 def classify_edit(args: dict) -> tuple[str, list[str]]:
-    """识别一次 Edit 调用的模式，返回 (模式标识, 文件路径列表)。"""
-    has_patch = "patch" in args
-    has_multi = "multi" in args and isinstance(args.get("multi"), list)
-    has_single = "path" in args and "oldText" in args
+    """识别一次 Edit 调用的模式，返回 (模式标识, 文件路径列表)。
 
+    pi 的 edit 工具参数形状换过几次，历史会话里四种都会出现，需同时支持::
+
+      1. 现行      {"path": str, "edits": [{"oldText", "newText", "path"?}, ...]}
+      2. 旧版 single {"path", "oldText", "newText"}
+      3. 旧版 multi  {"path"?, "multi": [{"path", "oldText", "newText"}, ...]}
+      4. 旧版 patch  {"patch": "*** Update File: ..."}
+
+    模式口径：单次调用内编辑 **1 处** 记 single，**多于 1 处** 记 multi(N)。
+    """
     paths: list[str] = []
 
-    if has_patch:
-        patch_text = args["patch"]
-        for line in patch_text.split("\n"):
-            line = line.strip()
+    def add(value: object) -> None:
+        if isinstance(value, str) and value and value not in paths:
+            paths.append(value)
+
+    # 4) patch：路径写在补丁文本里，没有独立字段
+    patch_text = args.get("patch")
+    if isinstance(patch_text, str) and patch_text:
+        for line in patch_text.splitlines():
+            stripped = line.strip()
             for prefix in ("*** Add File: ", "*** Delete File: ", "*** Update File: "):
-                if line.startswith(prefix):
-                    paths.append(line[len(prefix) :])
+                if stripped.startswith(prefix):
+                    add(stripped[len(prefix) :].strip())
         return "patch", paths
 
-    multi_items = args.get("multi", []) if has_multi else []
+    add(args.get("path"))
 
-    if has_single and has_multi:
-        paths.append(args["path"])
-        paths.extend(item.get("path", "") for item in multi_items)
-        return f"single+multi({1 + len(multi_items)})", paths
+    # 1) 现行 edits 数组（一次调用可含多处编辑，元素可自带 path）
+    edits = args.get("edits")
+    if isinstance(edits, list):
+        for item in edits:
+            if isinstance(item, dict):
+                add(item.get("path"))
+        if len(edits) == 1:
+            return "single", paths
+        if len(edits) > 1:
+            return f"multi({len(edits)})", paths
+        return "unknown", paths
 
-    if has_multi:
-        paths.extend(item.get("path", "") for item in multi_items)
-        return f"multi({len(multi_items)})", paths
+    # 3) 旧版 multi 数组
+    multi = args.get("multi")
+    if isinstance(multi, list):
+        for item in multi:
+            if isinstance(item, dict):
+                add(item.get("path"))
+        if "oldText" in args:
+            return f"single+multi({1 + len(multi)})", paths
+        return f"multi({len(multi)})", paths
 
-    if has_single:
-        paths.append(args["path"])
+    # 2) 旧版 single
+    if "oldText" in args:
         return "single", paths
 
     return "unknown", paths
@@ -239,14 +276,32 @@ def analyze_session(filepath: str) -> SessionAnalysis:
 
     entries = []
     try:
-        with open(filepath) as f:
-            for line in f:
+        # errors="replace" 只为容半写文件中的截断多字节序列；由此产生的 U+FFFD 必须计数，
+        # 否则这类行仍能解析成合法 JSON，损坏就彻底无痕了（bad_lines 只盖整行解析失败）。
+        with open(filepath, encoding="utf-8", errors="replace") as handle:
+            for lineno, line in enumerate(handle, 1):
                 line = line.strip()
                 if not line:
                     continue
-                entries.append(json.loads(line))
-    except (json.JSONDecodeError, FileNotFoundError) as e:
-        print(f"  ⚠ 跳过无效文件 {filepath}: {e}", file=sys.stderr)
+                if "\ufffd" in line:
+                    result.replacement_lines += 1
+                    if result.replacement_lines == 1:
+                        print(
+                            f"  ⚠ {os.path.basename(filepath)}:{lineno} 含非法 UTF-8 字节（已替换为 U+FFFD）",
+                            file=sys.stderr,
+                        )
+                try:
+                    entries.append(json.loads(line))
+                except json.JSONDecodeError as e:
+                    # 单行损坏（写到一半被中断）不应让整个会话的统计归零
+                    result.bad_lines += 1
+                    if result.bad_lines == 1:
+                        print(
+                            f"  ⚠ {os.path.basename(filepath)}:{lineno} JSON 损坏，已跳过：{e}",
+                            file=sys.stderr,
+                        )
+    except OSError as e:
+        print(f"  ⚠ 无法读取 {filepath}: {e}", file=sys.stderr)
         return result
 
     result.entry_count = len(entries)
@@ -265,7 +320,13 @@ def analyze_session(filepath: str) -> SessionAnalysis:
             result.user_msg_count += 1
         elif role == "assistant":
             result.assistant_msg_count += 1
-            for c in msg.get("content", []):
+            content = msg.get("content", [])
+            if not isinstance(content, list):
+                # 旧/新格式里 content 均可为纯字符串，此时无 toolCall 片段
+                content = []
+            for c in content:
+                if not isinstance(c, dict):
+                    continue
                 if c.get("type") == "toolCall":
                     tc_id = c.get("id", "")
                     name = c.get("name", "")
@@ -445,6 +506,7 @@ def print_edit_analysis(results: list[SessionAnalysis]):
     mode_calls: Counter[str] = Counter()
     mode_fails: Counter[str] = Counter()
     mode_ext_calls: Counter[tuple[str, str]] = Counter()
+    mode_ext_fails: Counter[tuple[str, str]] = Counter()
     ext_calls: Counter[str] = Counter()
     ext_fails: Counter[str] = Counter()
 
@@ -459,6 +521,7 @@ def print_edit_analysis(results: list[SessionAnalysis]):
             mode_ext_calls[(bm, ext)] += 1
             ext_calls[ext] += 1
             if e.failed:
+                mode_ext_fails[(bm, ext)] += 1
                 ext_fails[ext] += 1
 
     print("\n── 按模式（工具调用次数）──")
@@ -497,14 +560,7 @@ def print_edit_analysis(results: list[SessionAnalysis]):
         row_total_f = 0
         for m in all_modes_sorted:
             v = mode_ext_calls.get((m, ext), 0)
-            # 计算此 (m, ext) 的失败数
-            vf = sum(
-                1
-                for e in all_edits
-                if base_mode(e.mode) == m
-                and ext in {get_ext(f) for f in e.files}
-                and e.failed
-            )
+            vf = mode_ext_fails.get((m, ext), 0)
             row_total += v
             row_total_f += vf
             cell = f"{v}" if vf == 0 else f"{v} ({vf}✗)"
@@ -519,8 +575,8 @@ def print_edit_analysis(results: list[SessionAnalysis]):
     grand = 0
     grand_f = 0
     for m in all_modes_sorted:
-        v = sum(1 for e in all_edits if base_mode(e.mode) == m)
-        vf = sum(1 for e in all_edits if base_mode(e.mode) == m and e.failed)
+        v = mode_calls[m]
+        vf = mode_fails[m]
         grand += v
         grand_f += vf
         cell = f"{v}" if vf == 0 else f"{v} ({vf}✗)"
@@ -529,11 +585,11 @@ def print_edit_analysis(results: list[SessionAnalysis]):
     row += f" {cell:>{col_w}s}"
     print(row)
 
-    # ── 每会话汇总 ──
+    # ── 每会话汇总（只看有 Edit 的会话，否则 --all-projects 会刷两万行空行）──
     print(f"\n{'=' * 60}")
     print("各会话 Edit 调用汇总")
     print(f"{'=' * 60}")
-    print_edit_session_table(results)
+    print_edit_session_table([r for r in results if r.edits])
 
     # ── 失败原因分析 ──
     if total_failed > 0:
@@ -542,16 +598,21 @@ def print_edit_analysis(results: list[SessionAnalysis]):
 
 
 def print_edit_session_table(results: list[SessionAnalysis]):
-    """输出各会话的 Edit 调用汇总表格。"""
+    """输出各会话的 Edit 调用汇总表格（空会话不占行）。"""
+    rows_with_edits = [r for r in results if r.edits]
+    if not rows_with_edits:
+        print("  (无会话包含 Edit 调用)")
+        return
+
     # 收集所有模式
     all_modes_set: set[str] = set()
-    for r in results:
+    for r in rows_with_edits:
         for e in r.edits:
             all_modes_set.add(base_mode(e.mode))
     all_modes_sorted = sorted(all_modes_set)
 
     # 表头
-    name_w = max(40, max(len(r.filename[:37]) for r in results))
+    name_w = max(40, max(len(r.filename[:37]) for r in rows_with_edits))
     col_w = 10
     header = (
         f"  {'会话文件':<{name_w}s}"
@@ -566,7 +627,7 @@ def print_edit_session_table(results: list[SessionAnalysis]):
     total_all = 0
     total_fail_all = 0
 
-    for r in results:
+    for r in rows_with_edits:
         mode_counts = Counter[str]()
         mode_fails = Counter[str]()
         for e in r.edits:
@@ -614,33 +675,19 @@ def print_edit_session_table(results: list[SessionAnalysis]):
 # ─────────────────────────────────────────────
 
 
-# 已知的内置工具（不会被归类为"技能工具"）
+# pi 自带的内置工具（来源：@earendil-works/pi-coding-agent/dist/core/tools/）。
+# 其余一切（todo / questionnaire / structured_output / goals / session_tree_* /
+# ci_watch / web_search / workflow / packages_* / lsp_* / ast_grep_* / replace 等）
+# 均由扩展或 npm 包注册，一律归入「技能工具」。
 BUILTIN_TOOLS = {
     "bash",
-    "ls",
-    "cd",
-    "cat",
-    "read",
-    "write",
     "edit",
-    "Edit",
-    "rg",
     "find",
     "grep",
-    "head",
-    "tail",
-    "echo",
-    "lsp_diagnostics",
-    "lsp_navigation",
-    "ast_grep_search",
-    "ast_grep_replace",
-    "questionnaire",
-    "structured_output",
-    "get_goal",
-    "create_goal",
-    "update_goal",
-    "todo",
-    "signal_loop_success",
+    "ls",
+    "powershell",
+    "read",
+    "write",
 }
 
 
@@ -706,10 +753,15 @@ def print_skill_analysis(results: list[SessionAnalysis]):
 
 
 def print_tool_session_table(results: list[SessionAnalysis], skill_tools: set[str]):
-    """输出各会话工具调用汇总表格。"""
-    # 选取前 10 个工具作为列
+    """输出各会话工具调用汇总表格（无工具调用的会话不占行）。"""
+    rows_with_tools = [r for r in results if r.tools]
+    if not rows_with_tools:
+        print("  (无会话包含工具调用)")
+        return
+
+    # 选取前 12 个工具作为列
     all_tool_counts: Counter[str] = Counter()
-    for r in results:
+    for r in rows_with_tools:
         for t in r.tools:
             all_tool_counts[t.name] += 1
     top_tools = [n for n, _ in all_tool_counts.most_common(12)]
@@ -723,7 +775,7 @@ def print_tool_session_table(results: list[SessionAnalysis], skill_tools: set[st
     )
     columns = skill_top + builtin_top
 
-    name_w = max(40, max(len(r.filename[:37]) for r in results))
+    name_w = max(40, max(len(r.filename[:37]) for r in rows_with_tools))
     col_w = 8
     header = (
         f"  {'会话文件':<{name_w}s}"
@@ -733,7 +785,7 @@ def print_tool_session_table(results: list[SessionAnalysis], skill_tools: set[st
     print(header)
     print(f"  {'-' * (len(header) - 2)}")
 
-    for r in results:
+    for r in rows_with_tools:
         tc = Counter(t.name for t in r.tools)
         session_total = sum(tc.values())
         short_name = r.filename[:name_w]
@@ -805,6 +857,18 @@ def main():
     args = parser.parse_args()
     focus = args.focus
 
+    if args.all_sessions and args.recent is not None:
+        parser.error(
+            "--all-sessions 与 --recent 互斥：前者分析全量，后者只取最近 N 个"
+        )
+
+    if args.all_projects and args.all_sessions:
+        # 两者都想要「全量」，但范围不同：前者遍历所有项目目录，后者只看当前项目。
+        # 不报错的话 --all-sessions 会被无声忽略（走 all_projects 分支）。
+        parser.error(
+            "--all-projects 与 --all-sessions 互斥：前者扫描所有项目，后者只分析当前项目的全部会话"
+        )
+
     # ── 确定会话文件列表 ──
     session_files: list[str] = []
 
@@ -874,6 +938,8 @@ def main():
             s = {
                 "filename": r.filename,
                 "entries": r.entry_count,
+                "bad_lines": r.bad_lines,
+                "replacement_lines": r.replacement_lines,
                 "user_messages": r.user_msg_count,
                 "assistant_messages": r.assistant_msg_count,
                 "edits": [
@@ -898,6 +964,14 @@ def main():
     # ── 结尾 ──
     print(f"\n{'=' * 60}")
     print(f"分析完成。共分析 {len(results)} 个会话。")
+    bad_total = sum(r.bad_lines for r in results)
+    if bad_total:
+        print(f"  ⚠ 共跳过 {bad_total} 行损坏 JSON（不影响其余行统计）")
+    replaced_total = sum(r.replacement_lines for r in results)
+    if replaced_total:
+        print(
+            f"  ⚠ 共 {replaced_total} 行含非法 UTF-8 字节（已替换为 U+FFFD，内容可能失真）"
+        )
     print(f"{'=' * 60}")
 
 
