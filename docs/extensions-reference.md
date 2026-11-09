@@ -13,7 +13,7 @@
 
 **工具**
 
-- `edit` — Edit a file by replacing exact text. The oldText must match exactly (including whitespace). Use this for precise, surgical edits. Supports a `multi` parameter for batch edits across one or more files, and a `patch` parameter for Codex-style patches.
+- `edit` — 通过替换精确文本来编辑文件。oldText 必须完全匹配（包括空白字符）。用于精准、外科手术式的编辑。支持 `multi` 参数跨一个或多个文件批量编辑，以及 `patch` 参数进行 Codex 风格的补丁。
 
 ### todos
 
@@ -21,7 +21,7 @@
 
 **命令**
 
-- `/todos` — Manage todos - interactive panel with Session/Project/Global/Settings tabs
+- `/todos` — 管理待办 - 带会话/项目/全局/设置标签的交互式面板
 
 ### tool-registration
 
@@ -29,7 +29,7 @@
 
 **工具**
 
-- `todo` — Manage file-based todos in … (list, list-all, get, create, update, append, delete, claim, release). Title is the short summary; body is long-form markdown notes (update replaces, append adds). Todo ids are shown as TODO-<hex>; id parameters accept TODO-<hex> or the raw hex filename. Claim tasks before working on them to avoid conflicts, and close them when complete.
+- `todo` — 管理 … 中基于文件的待办（list、list-all、get、create、update、append、delete、claim、release）。标题是简短摘要；正文是长格式 markdown 笔记（update 替换、append 追加）。待办 id 形如 TODO-<hex>；id 参数接受 TODO-<hex> 或原始 hex 文件名。处理前先认领任务以避免冲突，完成后关闭。
 
 ### truncated-tool
 
@@ -37,9 +37,17 @@
 
 **工具**
 
-- `rg` — Search file contents using ripgrep. Output is truncated to … lines or … (whichever is hit first). If truncated, full output is saved to a temp file.
+- `rg` — 使用 ripgrep 搜索文件内容。输出被截断到 … 行或 …（先达到哪个算哪个）。如果被截断，完整输出保存到临时文件。
 
 ## auto/ — 自动化
+
+### checkpoint
+
+路径: `extensions/auto/pi-rewind/commands/checkpoint.ts`
+
+**命令**
+
+- `/checkpoint` — Manage checkpoint storage for the current directory
 
 ### cloud-sessions
 
@@ -47,7 +55,7 @@
 
 **命令**
 
-- `/cloud-sessions` — TUI panel for cloud sessions: sync, configure backend, view status, and edit settings
+- `/cloud-sessions` — 云会话 TUI 面板：同步、配置后端、查看状态和编辑设置
 
 ### continue
 
@@ -55,115 +63,8 @@
 
 **快捷键**
 
-- `c` （子键） — Send "continue" when the agent is stopped
-- `shift+alt+enter` （降级键） — Send "continue" when the agent is stopped
-
-### git-merge-and-resolve
-
-路径: `extensions/auto/git-merge-and-resolve/index.ts`
-
-**命令**
-
-- `/git-merge-and-resolve` — Open Git Merge and Resolve control panel
-
-### loop
-
-路径: `extensions/auto/loop.ts`
-
-**命令**
-
-- `/loop` — Start a follow-up loop until a breakout condition is met
-
-**工具**
-
-- `signal_loop_success` — Stop the active loop when the breakout condition is satisfied. Only call this tool when explicitly instructed to do so by the user, tool or system prompt.
-
-### no-sleep
-
-路径: `extensions/auto/no-sleep.ts`
-
-**命令**
-
-- `/no-sleep` — Show or change macOS sleep-prevention status
-
-## context/ — 上下文组装
-
-### custom-compaction
-
-路径: `extensions/context/custom-compaction/index.ts`
-
-**命令**
-
-- `/custom-compaction-setting` — Open custom compaction settings panel
-- `/custom-compact` — Trigger compaction manually. Usage: /custom-compact [profile-name]. Without a profile name, pick one via selector (Tab for supplementary instructions).
-
-### goal
-
-路径: `extensions/context/goal.ts`
-
-**命令**
-
-- `/goal` — Set or view the goal for a long-running task
-
-**工具**
-
-- `get_goal` — Get the current goal for this thread, including status, budgets, token and elapsed-time usage, and remaining token budget.
-- `create_goal` — Create a goal only when explicitly requested by the user or system/developer instructions; do not infer goals from ordinary tasks. Set token_budget only when an explicit token budget is requested. Fails if an unfinished goal exists; if the previous goal is complete, it is replaced.
-- `update_goal` — Update the existing goal. Use this tool only to mark the goal achieved or genuinely blocked. Set status to complete only when the objective has actually been achieved and no required work remains. Set status to blocked only when the same blocking condition has repeated for at least three consecutive goal turns and the agent is at an impasse. Do not mark a goal complete merely because its budget is nearly exhausted or because you are stopping work.
-
-### resources-tree
-
-路径: `extensions/context/resources-tree/index.ts`
-
-**快捷键**
-
-- `r` （子键） — Toggle resource tree panel expand/collapse
-- `ctrl+shift+z` （降级键） — Toggle resource tree panel expand/collapse
-
-**命令**
-
-- `/resource-tree` — Open resource tree settings panel
-
-### smart-context
-
-路径: `extensions/context/smart-context/src/index.ts`
-
-**命令**
-
-- `/smart-context-toggle` — Enable or disable smart-context model routing
-- `/smart-context` — Show smart-context compression stats and current profile
-- `/smart-context-profile` — List or switch smart-context profiles (balanced, fast, quality, or custom). Usage: /smart-context-profile → list profiles
-  /smart-context-profile balanced → switch to 'balanced'
-
-**工具**
-
-- `recover_context` — Recover the full original content of a message that was compressed/summarized in the conversation context. Pass the id shown in a recover_context("id") hint.
-
-## meta/ — 元插件
-
-### _widget-wrangler
-
-路径: `extensions/meta/_widget-wrangler/src/index.ts`
-
-**快捷键**
-
-- `w` （子键） — 打开小组件管理面板
-
-**命令**
-
-- `/wrangle` — 管理所有小组件和底部状态栏的显示/隐藏
-
-**Flags**
-
-- `widget-wrangler-key` — 打开小组件管理面板的快捷键 (如 ctrl+shift+g, alt+w)。空值禁用快捷键。
-
-### commands
-
-路径: `extensions/meta/commands.ts`
-
-**命令**
-
-- `/commands` — List available slash commands
+- `c` （子键） — agent 停止时继续
+- `shift+alt+enter` （降级键） — agent 停止时继续
 
 ### control
 
@@ -171,6 +72,7 @@
 
 **命令**
 
+- `/control` — 会话控制 socket 开关：热切换本进程是否建 socket（/control [on|off]）。注意：它只管 socket（「可上岗」的必要条件），是否作为 org 成员上岗由 /org on 决定（ADR-0046）
 - `/control-sessions` — 列出可控制的会话（通过 session-control socket）
 
 **工具**
@@ -219,6 +121,152 @@ CLI 桥接（用于 shell 脚本/后台任务）：
 
 - `list_sessions` — 列出暴露控制 socket 的活跃会话（可附带会话名称）。仅用于发现；在 shell/bash 中获取当前会话 ID 请使用 $PI_SESSION_ID。
 
+### git-merge-and-resolve
+
+路径: `extensions/auto/git-merge-and-resolve/index.ts`
+
+**命令**
+
+- `/git-merge-and-resolve` — 打开 Git Merge and Resolve 控制面板
+
+### loop
+
+路径: `extensions/auto/loop.ts`
+
+**命令**
+
+- `/loop` — 启动一个后续循环，直到满足跳出条件
+
+**工具**
+
+- `signal_loop_success` — 当跳出条件满足时停止活动循环。仅当用户、工具或系统提示明确指示时，才调用此工具。
+
+### no-sleep
+
+路径: `extensions/auto/no-sleep.ts`
+
+**命令**
+
+- `/no-sleep` — 显示或更改 macOS 防睡眠状态
+
+### org
+
+路径: `extensions/auto/org/index.ts`
+
+**命令**
+
+- `/org` — agent 组织（目录绑定）：orgs/create/join/leave/delete、wake 显式唤醒、status/tasks/my-tasks 视图、accept/reject/claim/report 处理人操作、approve/return/cancel/reassign 派发人操作
+
+**工具**
+
+- `dispatch_task` — 向 org 成员派发任务（落官方任务记录，可指认）。你是该 org 负责人则单方生效（处理人不可拒）；否则走握手（处理人确认后才形成）。未在岗成员投递 inbox 不丢。可一次派给多个处理人（每人一个子任务）。
+- `org_wake` — 把一个睡眠成员叫起来（在其注册目录启动在岗进程）。幂等、不改组织数据、不产生任务——与派活分离（只需叫醒、不必建任务时用它）。受「自动唤醒」门禁：该组织关闭时会被**明确拒绝**并给出出路（不会静默跳过）。仅该 org 负责人可调用。
+- `org_abort` — 中断某个在岗成员**当前正在跑的这一轮**（相当于在它终端按 ESC）：进程、会话与记忆都保留，随后可以继续派活、重试或换人。不唤醒、不杀进程、不改组织数据。仅该 org 负责人可调用；成员不在岗、或它的控制通道不支持中断（进程版本旧）时会**据实拒绝**并说明原因，绝不假装成功。
+- `org_urgent` — 在成员**正在干活**时把紧急事项推给它：默认只插话（`steer`：当前工具调用结束后、下一次模型调用前插入，不打断它这一轮、不丢进度）；`hard: true` 先中断其当前轮再投递（仅当方向已错、继续跑就是浪费时用）。仅该 org 负责人可调用；不在岗、或进程版本旧不支持中断时**据实回报**。
+- `org_fleet` — 列出指定 org（缺省你所属唯一 org）的成员、角色、在岗/忙闲状态，用于决定派发给谁。
+- `org_my_tasks` — 列出我在各 org 作为处理人（待确认/进行中/待交付/返工）与作为派发人的任务。
+- `org_accept` — 非负责人派发来的任务需你确认后才生效：同意接手一个子任务。
+- `org_reject` — 非负责人派发的任务可拒绝（负责人派发不可拒）。拒绝必须带原因。
+- `org_claim` — 领取指派给你的子任务（负责人派发直接开工；握手任务需先 accept）。
+- `org_report` — 完成子任务后回报交付：结果摘要 + 产出文件（可到具体行，--file 不支持则在描述里给路径）。
+- `org_review` — 派发人验收已交付任务：accepted 通过并关闭（铁终态）；rejected 打回返工（需说明原因）。
+
+### pi-rate-limiter
+
+路径: `extensions/auto/pi-rate-limiter/index.ts`
+
+**命令**
+
+- `/rate-limit` — 配置大模型调用频率限制器
+- `/rate-limit-retry` — 连续 429 限流后创建分支会话重试
+
+### rewind
+
+路径: `extensions/auto/pi-rewind/commands/rewind.ts`
+
+**命令**
+
+- `/rewind` — 回退到之前的检查点
+
+## context/ — 上下文组装
+
+### custom-compaction
+
+路径: `extensions/context/custom-compaction/index.ts`
+
+**命令**
+
+- `/custom-compaction-setting` — 打开自定义压缩设置面板
+- `/custom-compact` — 手动触发压缩。用法：/custom-compact [配置名]。 不带配置名时，通过选择器挑选（Tab 可补充说明）。
+
+### goal
+
+路径: `extensions/context/goal.ts`
+
+**命令**
+
+- `/goal` — 设置或查看长期任务的目标
+
+**工具**
+
+- `get_goal` — 获取当前线程的目标，包括状态、预算、token 与已用时间，以及剩余 token 预算。
+- `create_goal` — 仅当用户或系统/开发者指令明确要求时才创建目标；不要从普通任务推断目标。仅当明确请求 token 预算时才设置 token_budget。若存在未完成目标则失败；若前一个目标已完成则被替换。
+- `update_goal` — 更新现有目标。仅用此工具将目标标记为已达成或确实被阻塞。仅当目标真正达成且没有剩余必需工作时，才将 status 设为 complete。仅当相同的阻塞条件已连续重复至少三个目标轮次且 agent 陷入僵局时，才将 status 设为 blocked。不要仅仅因为预算即将耗尽或你正在停止工作就将目标标记为完成。
+
+### resources-tree
+
+路径: `extensions/context/resources-tree/index.ts`
+
+**快捷键**
+
+- `r` （子键） — 展开/收起资源树面板
+- `ctrl+shift+z` （降级键） — 展开/收起资源树面板
+
+**命令**
+
+- `/resource-tree` — 打开资源树设置面板
+
+### smart-context
+
+路径: `extensions/context/smart-context/src/index.ts`
+
+**命令**
+
+- `/smart-context-toggle` — 启用或禁用 smart-context 模型路由
+- `/smart-context` — 显示 smart-context 压缩统计与当前配置
+- `/smart-context-profile` — 列出或切换 smart-context 配置（balanced、fast、quality 或 custom）。 用法：/smart-context-profile → 列出配置
+  /smart-context-profile balanced → 切换到 'balanced'
+
+**工具**
+
+- `recover_context` — 恢复会话上下文中被压缩/摘要的消息的完整原始内容。传入 recover_context("id") 提示中显示的 id。
+
+## meta/ — 元插件
+
+### _widget-wrangler
+
+路径: `extensions/meta/_widget-wrangler/src/index.ts`
+
+**快捷键**
+
+- `w` （子键） — 打开小组件管理面板
+
+**命令**
+
+- `/wrangle` — 管理所有小组件和底部状态栏的显示/隐藏
+
+**Flags**
+
+- `widget-wrangler-key` — 打开小组件管理面板的快捷键 (如 ctrl+shift+g, alt+w)。空值禁用快捷键。
+
+### commands
+
+路径: `extensions/meta/preset/commands.ts`
+
+**命令**
+
+- `/commands` — 列出可用的斜杠命令
+
 ### pi-config
 
 路径: `extensions/meta/pi-config/index.ts`
@@ -241,20 +289,11 @@ CLI 桥接（用于 shell 脚本/后台任务）：
 
 **命令**
 
-- `/log` — Control the pi-logger system (config, level, tail, path, set-output)
+- `/log` — 控制 pi-logger 系统（config、level、tail、path、set-output）
 
 **Flags**
 
-- `log-level` — Set default log level (trace, debug, info, warn, error, off)
-
-### pi-rate-limiter
-
-路径: `extensions/auto/pi-rate-limiter/index.ts`
-
-**命令**
-
-- `/rate-limit` — 配置大模型调用频率限制器
-- `/rate-limit-retry` — 连续 429 限流后创建分支会话重试
+- `log-level` — 设置默认日志级别（trace、debug、info、warn、error、off）
 
 ### pi-session-tree
 
@@ -262,13 +301,13 @@ CLI 桥接（用于 shell 脚本/后台任务）：
 
 **命令**
 
-- `/tree-stats` — Show session tree structure metrics
-- `/custom-session-tree` — Open session tree inspector TUI panel
+- `/tree-stats` — 显示会话树结构指标
+- `/custom-session-tree` — 打开会话树检查器 TUI 面板
 
 **工具**
 
-- `session_tree_resolve` — Resolve a session tree expression (like "@~3:user" or "m1..@") to node info. Returns the node id, type, role, and summary.
-- `session_tree_query` — Resolve a range expression (like "@~3:user..@" or "m1..@") and return the nodes plus a structured analysis (counts, user questions, tool calls, compactions, branch points).
+- `session_tree_resolve` — 解析会话树表达式（如 "@~3:user" 或 "m1..@"）为节点信息。返回节点 id、类型、角色和摘要。
+- `session_tree_query` — 解析范围表达式（如 "@~3:user..@" 或 "m1..@"）并返回节点及结构化分析（计数、用户问题、工具调用、压缩、分支点）。
 
 ### pi-shortcuts
 
@@ -276,52 +315,61 @@ CLI 桥接（用于 shell 脚本/后台任务）：
 
 **命令**
 
-- `/shortcuts` — 列出所有扩展快捷键
+- `/shortcuts` — 编辑扩展快捷键
 
 ### preset
 
-路径: `extensions/meta/preset.ts`
+路径: `extensions/meta/preset/index.ts`
 
 **快捷键**
 
-- `p` （子键） — Open preset selector panel
-- `ctrl+shift+p` （降级键） — Open preset selector panel
+- `p` （子键） — 打开 preset 选择面板
+- `ctrl+shift+p` （降级键） — 打开 preset 选择面板
 
 **命令**
 
-- `/preset` — Switch preset configuration
+- `/mode` — 临时切换 model+thinking 组合（会话级，不落盘 preset）
+- `/preset` — 切换预设配置
 
 **Flags**
 
-- `preset` — Preset configuration to use
+- `preset` — 要使用的预设配置
 
 ### prompt-editor
 
-路径: `extensions/meta/prompt-editor.ts`
+路径: `extensions/meta/preset/prompt-editor.ts`
 
 **快捷键**
 
-- `e` （子键） — Open prompt assembly panel
+- `e` （子键） — 打开 prompt 组装面板
 
 **命令**
 
-- `/prompt` — Inspect and control prompt assembly
+- `/prompt` — 检查和控制 prompt 组装
 
 ### skills
 
-路径: `extensions/meta/skills.ts`
+路径: `extensions/meta/preset/skills.ts`
 
 **命令**
 
-- `/skills` — Enable/disable skills
+- `/skills` — 启用/禁用技能
 
 ### tools
 
-路径: `extensions/meta/tools.ts`
+路径: `extensions/meta/preset/tools.ts`
 
 **命令**
 
-- `/tools` — Enable/disable tools
+- `/tools` — 启用/禁用工具
+
+### unattended
+
+路径: `extensions/meta/selector/unattended.ts`
+
+**命令**
+
+- `/unattended` — 远端豁免模式：无参打开运维面板；status | arm | disarm
 
 ### worktree
 
@@ -329,7 +377,17 @@ CLI 桥接（用于 shell 脚本/后台任务）：
 
 **命令**
 
-- `/worktree` — Manage git worktrees. Use /worktree for interactive panel.
+- `/worktree` — 管理 git worktree。使用 /worktree 打开交互面板。
+
+## observability/ — observability
+
+### session-analytics
+
+路径: `extensions/observability/session-analytics.ts`
+
+**命令**
+
+- `/session-analytics` — 交互式统计近 7/30/90 天的 ~/.pi 会话用量（会话/消息/token + 按模型成本；并按模型、目录、星期、时段、工具、技能分视图）
 
 ## security/ — 审计与安全
 
@@ -339,11 +397,11 @@ CLI 桥接（用于 shell 脚本/后台任务）：
 
 **命令**
 
-- `/permission-gate` — Open Permission Gate control panel
+- `/permission-gate` — 打开权限门控制面板
 
 **Flags**
 
-- `no-permission-gate` — Disable permission gate entirely
+- `no-permission-gate` — 完全禁用权限门
 
 ### sandbox
 
@@ -351,11 +409,11 @@ CLI 桥接（用于 shell 脚本/后台任务）：
 
 **命令**
 
-- `/sandbox` — Show sandbox configuration
+- `/sandbox` — 显示沙箱配置
 
 **Flags**
 
-- `no-sandbox` — Disable OS-level sandboxing for bash commands
+- `no-sandbox` — 禁用 bash 命令的 OS 级沙箱
 
 ### secret-firewall
 
@@ -363,9 +421,9 @@ CLI 桥接（用于 shell 脚本/后台任务）：
 
 **命令**
 
-- `/secret-firewall` — Show secret-firewall status (protected secrets, redaction count)
-- `/secret-firewall-toggle` — Enable or disable secret-firewall redaction
-- `/secret-firewall-rescan` — Re-scan environment and .env files for secrets
+- `/secret-firewall` — 显示 secret-firewall 状态（受保护的密钥、脱敏次数）
+- `/secret-firewall-toggle` — 启用或禁用 secret-firewall 脱敏
+- `/secret-firewall-rescan` — 重新扫描环境变量和 .env 文件中的密钥
 
 ## tui/ — 交互界面
 
@@ -375,12 +433,12 @@ CLI 桥接（用于 shell 脚本/后台任务）：
 
 **快捷键**
 
-- `a` （子键） — Extract and answer questions
-- `ctrl+.` （降级键） — Extract and answer questions
+- `a` （子键） — 提取并解答最后一条回复的问题
+- `ctrl+.` （降级键） — 提取并解答最后一条回复的问题
 
 **命令**
 
-- `/answer` — Extract questions from last assistant message into interactive Q&A
+- `/answer` — 从最后一条 assistant 消息提取问题到交互式问答
 
 ### btw
 
@@ -388,9 +446,17 @@ CLI 桥接（用于 shell 脚本/后台任务）：
 
 **命令**
 
-- `/btw` — Open a simple BTW side-chat popover. `/btw <text>` asks immediately, `/btw` opens the side thread.
+- `/btw` — 打开一个 BTW 侧聊弹出窗口。`/btw <文本>` 立即提问，`/btw` 打开侧线程。
 
-### catch-the-fox
+### commands
+
+路径: `extensions/tui/custom-rename/src/commands.ts`
+
+**命令**
+
+- `/auto-rename` — 自动重命名设置（TUI 面板：开关 / 模型 / 标题长度 / thinking）
+
+### DEMO:catch-the-fox
 
 路径: `extensions/tui/DEMO:catch-the-fox/src/index.ts`
 
@@ -411,10 +477,10 @@ CLI 桥接（用于 shell 脚本/后台任务）：
 
 - `f` `o` （子键） — 浏览会话中引用的文件
 - `f` `r` （子键） — 在 Finder 中显示最近引用的文件
-- `f` `q` （子键） — Quick Look 最近引用的文件
+- `f` `q` （子键） — 快速预览最近引用的文件
 - `ctrl+shift+o` （降级键） — 浏览会话中引用的文件
 - `ctrl+shift+f` （降级键） — 在 Finder 中显示最近引用的文件
-- `ctrl+shift+r` （降级键） — Quick Look 最近引用的文件
+- `ctrl+shift+r` （降级键） — 快速预览最近引用的文件
 
 **命令**
 
@@ -422,13 +488,21 @@ CLI 桥接（用于 shell 脚本/后台任务）：
 - `/diff` — 打开文件选择器，选中 tracked 文件后直接打开 diff 视图
 - `/changes` — 列出本次会话所有被记录的文件变更。/changes cls 清空记录。
 
+### plannotator-tui
+
+路径: `extensions/tui/plannotator-tui/index.ts`
+
+**命令**
+
+- `/plannotator-tui` — 在 Herdr 面板里评审文档 / 文件夹 / 变更文件 / agent 回复 / 终端输出（不会走网页）
+
 ### questionnaire
 
 路径: `extensions/tui/questionnaire.ts`
 
 **工具**
 
-- `questionnaire` — Ask the user one or more questions. For single questions, shows a simple option list. For multiple questions, shows a tab-based interface with navigation between questions and a submit review step.
+- `questionnaire` — 向用户提出一个或多个问题。单个问题时显示简单选项列表；多个问题时显示带导航与提交确认步骤的标签页界面。
 
 ### recap
 
@@ -436,15 +510,7 @@ CLI 桥接（用于 shell 脚本/后台任务）：
 
 **命令**
 
-- `/recap` — Summarize where you left off in this session
-
-### session-analytics
-
-路径: `extensions/observability/session-analytics.ts`
-
-**命令**
-
-- `/session-analytics` — Interactive analytics of last 7/30/90 days of ~/.pi session usage (sessions/messages/tokens + cost by model)
+- `/recap` — 总结你本次会话进行到哪了
 
 ### session-tree-label
 
@@ -464,7 +530,7 @@ CLI 桥接（用于 shell 脚本/后台任务）：
 
 **命令**
 
-- `/split-fork` — Fork this session into a new pi process in a right-hand Ghostty split. Usage: /split-fork [optional prompt]
+- `/split-fork` — 将会话分叉到右侧 Ghostty 分屏中的新 pi 进程。用法：/split-fork [可选提示词]
 
 ## verification/ — 验证与评估
 
@@ -482,11 +548,9 @@ CLI 桥接（用于 shell 脚本/后台任务）：
 
 ### review
 
-路径: `extensions/verification/review/`（folder 插件，profile 驱动）
+路径: `extensions/verification/review/index.ts`
 
 **命令**
 
-- `/review` — 先选审查方案（代码审查 / 测试覆盖分析），再选目标（PR、未提交、分支、提交或文件夹）
+- `/review` — 审查代码变更 / 分析测试覆盖（PR、未提交、分支、提交或文件夹）
 - `/end-review` — 完成审查并返回原位置
-
-**审查方案（profile）**：`code-review` / `test-analysis`，各绑定 `prompt.md`（提示词）+ `verdict.json`（判定结束条件），`config.json` 为注册表。

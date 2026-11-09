@@ -21,6 +21,7 @@ import { readdirSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { join, relative, basename } from 'node:path';
 import { transform } from 'esbuild';
 import { parse } from 'acorn';
+import { format as formatWithPrettier, resolveConfig } from 'prettier';
 
 // ═══════════════════════════════════════════════════
 //  类型
@@ -370,7 +371,10 @@ async function main(): Promise<void> {
 
 	const md = render(docs);
 	mkdirSync(join(process.cwd(), 'docs'), { recursive: true });
-	writeFileSync(OUT_FILE, md);
+	// 生成后立即用仓库 prettier 配置格式化：否则按文档跑一次生成就会打红 CI 的 format job。
+	const prettierConfig = await resolveConfig(OUT_FILE);
+	const formatted = await formatWithPrettier(md, { ...prettierConfig, parser: 'markdown' });
+	writeFileSync(OUT_FILE, formatted);
 	console.log(`Generated ${OUT_FILE}: ${docs.length} extensions, ${files.length} files scanned`);
 }
 
