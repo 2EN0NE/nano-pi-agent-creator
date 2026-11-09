@@ -1,0 +1,88 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`session-analytics — skill 视图：聚合与渲染 > calls / sess 两口径在 80 与 120 列下的完整渲染入 snapshot 1`] = `
+"### skill / sess / 80
+── Session breakdown ───────────────────────────────────────────────────────────
+   7d [30d] 90d    calls [sess]   model  cwd  dow  tod  tool [skill]
+←/→ range · ↑/↓ view · tab metric · s sort · PgUp/PgDn scroll · q to close
+
+Last 30 days: 3 sessions · $0.0000   (graph: skill sessions/day)
+1 次技能文件读取无法校验（marker-only）
+
+一   ███ ███ ███ ███ ███  Top skills (30d palette):
+    ███ ███ ███ ███ ███   █ commit
+三   ███ ███ ███ ███      █ grilling
+    ███ ███ ███ ███       █ other
+五   ███ ███ ███ ███      
+    ███ ███ ███ ███       
+    ███ ███ ███ ███       
+
+skill        calls    sess  source                 share  first
+--------  --------  ------  --------------------  ------  -----
+commit           2       2  auto                    100%  11-01
+grilling         1       1  extension:index          50%  11-02
+  rows 1-2 of 2 · sort: sess desc · share of 2 skill sessions
+### skill / sess / 120
+── Session breakdown ───────────────────────────────────────────────────────────────────────────────────────────────────
+   7d [30d] 90d    calls [sess]   model  cwd  dow  tod  tool [skill]
+←/→ range · ↑/↓ view · tab metric · s sort · PgUp/PgDn scroll · q to close
+
+Last 30 days: 3 sessions · $0.0000   (graph: skill sessions/day)
+1 次技能文件读取无法校验（marker-only）
+
+一   ███ ███ ███ ███ ███  Top skills (30d palette):
+    ███ ███ ███ ███ ███   █ commit
+三   ███ ███ ███ ███      █ grilling
+    ███ ███ ███ ███       █ other
+五   ███ ███ ███ ███      
+    ███ ███ ███ ███       
+    ███ ███ ███ ███       
+
+skill        calls    sess  source                 share  first
+--------  --------  ------  --------------------  ------  -----
+commit           2       2  auto                    100%  11-01
+grilling         1       1  extension:index          50%  11-02
+  rows 1-2 of 2 · sort: sess desc · share of 2 skill sessions
+### skill / calls / 80
+── Session breakdown ───────────────────────────────────────────────────────────
+   7d [30d] 90d   [calls] sess    model  cwd  dow  tod  tool [skill]
+←/→ range · ↑/↓ view · tab metric · s sort · PgUp/PgDn scroll · q to close
+
+Last 30 days: 3 sessions · 3 skill activations · $0.0000   (graph: skill acti...
+1 次技能文件读取无法校验（marker-only）
+
+一   ███ ███ ███ ███ ███  Top skills (30d palette):
+    ███ ███ ███ ███ ███   █ commit
+三   ███ ███ ███ ███      █ grilling
+    ███ ███ ███ ███       █ other
+五   ███ ███ ███ ███      
+    ███ ███ ███ ███       
+    ███ ███ ███ ███       
+
+skill        calls    sess  source                 share  first
+--------  --------  ------  --------------------  ------  -----
+commit           2       2  auto                     67%  11-01
+grilling         1       1  extension:index          33%  11-02
+  rows 1-2 of 2 · sort: calls desc · share of 3 skill activations
+### skill / calls / 120
+── Session breakdown ───────────────────────────────────────────────────────────────────────────────────────────────────
+   7d [30d] 90d   [calls] sess    model  cwd  dow  tod  tool [skill]
+←/→ range · ↑/↓ view · tab metric · s sort · PgUp/PgDn scroll · q to close
+
+Last 30 days: 3 sessions · 3 skill activations · $0.0000   (graph: skill activations/day)
+1 次技能文件读取无法校验（marker-only）
+
+一   ███ ███ ███ ███ ███  Top skills (30d palette):
+    ███ ███ ███ ███ ███   █ commit
+三   ███ ███ ███ ███      █ grilling
+    ███ ███ ███ ███       █ other
+五   ███ ███ ███ ███      
+    ███ ███ ███ ███       
+    ███ ███ ███ ███       
+
+skill        calls    sess  source                 share  first
+--------  --------  ------  --------------------  ------  -----
+commit           2       2  auto                     67%  11-01
+grilling         1       1  extension:index          33%  11-02
+  rows 1-2 of 2 · sort: calls desc · share of 3 skill activations"
+`;

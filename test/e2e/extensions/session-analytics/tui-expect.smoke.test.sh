@@ -1,0 +1,222 @@
+#!/usr/bin/env bash
+# ──────────────────────────────────────────────────────────────────────────────
+# session-analytics — expect TUI 测试（tool / skill 两个能力视图）
+#
+# 断言口径不看「没崩就行」，而看真实语义：
+#   1. 切到 tool 视图后表格出现真实工具名、err% 列与 top-tools 图例；
+#   2. 切到 skill 视图后出现真实技能名、source 列与 top-skills 图例。
+#
+# 沙箱 $HOME 里没有历史会话，所以用 preset_home_dir（第 6 参数）预置一个带
+# 工具调用 / 技能激活 / 目录清单的最小会话文件 —— 否则只能断言空表头，
+# 那样连「读取路径能否命中目录清单」这类真逻辑都没被覆盖。
+# ──────────────────────────────────────────────────────────────────────────────
+
+test_describe "session-analytics (expect TUI mode)"
+
+test_it "expect: tool 与 skill 视图渲染真实工具/技能数据" <<'TEST'
+  local preset ts sess_dir
+  preset="$(mktemp -d)"
+  ts="$(date -u +%Y-%m-%dT%H-%M-%S-000Z)"
+  sess_dir="$preset/.pi/agent/sessions/--e2e-analytics--"
+  mkdir -p "$sess_dir"
+
+  python3 - "$sess_dir/${ts}_e2e.jsonl" <<'PY'
+import json
+import sys
+
+skill_path = "/home/e2e/.pi/agent/skills/commit/SKILL.md"
+lines = [
+    {"type": "session", "id": "s", "cwd": "/tmp/e2e-analytics"},
+    {
+        "type": "custom",
+        "customType": "skills-cache",
+        "data": {
+            "skills": [
+                {
+                    "name": "commit",
+                    "filePath": skill_path,
+                    "sourceInfo": {"source": "auto", "scope": "user"},
+                }
+            ]
+        },
+    },
+    {
+        "type": "message",
+        "id": "m1",
+        "parentId": None,
+        "message": {
+            "role": "user",
+            "content": [
+                {
+                    "type": "text",
+                    "text": '<skill name="commit" location="' + skill_path + '">body…</skill>',
+                }
+            ],
+        },
+    },
+    {
+        "type": "message",
+        "id": "m2",
+        "parentId": "m1",
+        "message": {
+            "role": "assistant",
+            "content": [
+                {"type": "toolCall", "id": "t1", "name": "bash", "arguments": {"command": "echo hi"}},
+                {"type": "toolCall", "id": "t2", "name": "read", "arguments": {"path": skill_path}},
+            ],
+        },
+    },
+    {
+        "type": "message",
+        "id": "m3",
+        "parentId": "m2",
+        "message": {
+            "role": "toolResult",
+            "toolCallId": "t1",
+            "toolName": "bash",
+            "content": [{"type": "text", "text": "hi"}],
+            "isError": True,
+        },
+    },
+]
+with open(sys.argv[1], "w", encoding="utf-8") as fh:
+    fh.write("\n".join(json.dumps(line) for line in lines) + "\n")
+PY
+
+  # 每一个按键都用 wait_for 等「该视图的独有文案」出现，而不是固定 sleep：
+  # 固定 sleep + drain 会因渲染节流丢键（实测 5 个 j 只有 4 个生效，切不到 skill 视图）。
+  # 因此下面每个 STEP_OK 都意味着该视图真的渲染出来了 —— 既是步骤轨迹也是断言。
+  tui_expect_test "pi-logger,session-analytics" '
+    puts "STEP_BEGIN 01-open /session-analytics 打开面板"
+    send "/session-analytics\r"
+    wait_for {Session breakdown}
+    drain_pty 80
+    puts "STEP_OK 01-open"
+
+    puts "STEP_BEGIN 02-cwd j → cwd 视图"
+    send "j"
+    wait_for {Top directories \(30d palette\):}
+    puts "STEP_OK 02-cwd"
+
+    puts "STEP_BEGIN 03-dow j → dow 视图"
+    send "j"
+    wait_for {share of sessions by weekday}
+    puts "STEP_OK 03-dow"
+
+    puts "STEP_BEGIN 04-tod j → tod 视图"
+    send "j"
+    wait_for {time of day}
+    puts "STEP_OK 04-tod"
+
+    puts "STEP_BEGIN 05-tool j → tool 视图"
+    send "j"
+    wait_for {Top tools \(30d palette\):}
+    puts "STEP_OK 05-tool"
+
+    puts "STEP_BEGIN 06-skill j → skill 视图"
+    send "j"
+    wait_for {Top skills \(30d palette\):}
+    puts "STEP_OK 06-skill"
+
+    puts "STEP_BEGIN 07-calls t → calls 口径"
+    send "t"
+    wait_for {skill activations/day}
+    puts "STEP_OK 07-calls"
+
+    puts "STEP_BEGIN 08-sort s → 倒过来（少到多）"
+    send "s"
+    wait_for {sort: calls asc}
+    puts "STEP_OK 08-sort"
+  ' 60 120 "" "$preset" "--no-session"
+
+  if [[ "$TUI_EXIT_CODE" -ne 0 ]]; then
+    echo "FAIL_MARKER step=expect reason=TUI_EXIT_CODE=$TUI_EXIT_CODE"
+    grep -aE "STEP_BEGIN|STEP_OK|FAIL_MARKER" "$TUI_OUTPUT_FILE" 2>/dev/null | tail -10
+    echo "FAIL: session-analytics TUI exited with code $TUI_EXIT_CODE"; exit 1
+  fi
+
+  local plain
+  plain=$(strip_ansi <"$TUI_OUTPUT_FILE")
+
+  # ── tool 视图 ──────────────────────────────────────────────────────────────
+  # 注意：TUI 输出里残留 OSC-8 超链接序列（`\e]8;;\a`），strip_ansi 不会清掉，
+  # 因此每行行首可能带着非空白前缀 —— 所有断言都不加 `^` 锚点。
+  if ! grep -qF "Top tools (30d palette):" <<<"$plain"; then
+    echo "FAIL_MARKER step=05-tool reason=未见图例"
+    echo "FAIL: 未见 tool 视图的 top-tools 图例"; exit 1
+  fi
+  echo "PASS: tool 视图图例渲染"
+
+  if ! grep -qE "tool[[:space:]]+calls[[:space:]]+sess[[:space:]]+err%[[:space:]]+share[[:space:]]+first" <<<"$plain"; then
+    echo "FAIL_MARKER step=05-tool reason=表头不符"
+    echo "FAIL: tool 表头不是 tool/calls/sess/err%/share/first"; exit 1
+  fi
+  echo "PASS: tool 表头含 calls / sess / err% / share / first"
+
+  # 预置数据：bash 1 次调用且 isError=true → calls=1 sess=1 err%=100%
+  if ! grep -qE "bash[[:space:]]+1[[:space:]]+1[[:space:]]+100%" <<<"$plain"; then
+    echo "FAIL_MARKER step=05-tool reason=bash 行数据不符"
+    echo "FAIL: bash 行与预置数据不符（期望 1 / 1 / 100%）"
+    grep -E "bash[[:space:]]+[0-9]" <<<"$plain" || true
+    exit 1
+  fi
+  echo "PASS: err% 由 isError 正确计入（bash 1/1/100%）"
+
+  # 未失败的 read 必须是 0%，不能把 err% 一律渲染成同一个值
+  if ! grep -qE "read[[:space:]]+1[[:space:]]+1[[:space:]]+0%" <<<"$plain"; then
+    echo "FAIL_MARKER step=05-tool reason=read err% 应为 0%"
+    echo "FAIL: read 行 err% 应为 0%"
+    grep -E "read[[:space:]]+[0-9]" <<<"$plain" || true
+    exit 1
+  fi
+  echo "PASS: 未失败的调用 err% = 0%"
+
+  # ── skill 视图 ─────────────────────────────────────────────────────────────
+  if ! grep -qF "Top skills (30d palette):" <<<"$plain"; then
+    echo "FAIL_MARKER step=06-skill reason=未见图例"
+    echo "FAIL: 未见 skill 视图的 top-skills 图例"; exit 1
+  fi
+  echo "PASS: skill 视图图例渲染"
+
+  if ! grep -qE "skill[[:space:]]+calls[[:space:]]+sess[[:space:]]+source[[:space:]]+share[[:space:]]+first" <<<"$plain"; then
+    echo "FAIL_MARKER step=06-skill reason=表头不符"
+    echo "FAIL: skill 表头不是 skill/calls/sess/source/share/first"; exit 1
+  fi
+  echo "PASS: skill 表头含 source 列"
+
+  # 摘要行必须用技能激活数（1 = marker 与目录校验读取的并集），而不是工具调用总数（2 = bash + read）
+  if ! grep -qF "1 skill activations" <<<"$plain"; then
+    echo "FAIL_MARKER step=07-calls reason=摘要行未用技能激活数"
+    echo "FAIL: skill 视图摘要行应显示技能激活数"
+    grep -F "Last 30 days:" <<<"$plain" || true
+    exit 1
+  fi
+  if ! grep -qF "graph: skill activations/day" <<<"$plain"; then
+    echo "FAIL_MARKER step=07-calls reason=图例仍为 calls/day"
+    echo "FAIL: skill 视图的 graph 描述应为 skill activations/day"
+    exit 1
+  fi
+  echo "PASS: skill 视图摘要行用技能激活数"
+
+  # 同一会话里 marker + 目录校验过的读取是同一次激活 → calls=1 sess=1（并集，不叠加）；来源来自目录清单
+  if ! grep -qE "commit[[:space:]]+1[[:space:]]+1[[:space:]]+auto" <<<"$plain"; then
+    echo "FAIL_MARKER step=06-skill reason=commit 行数据不符"
+    echo "FAIL: commit 行与预置数据不符（期望 calls=1 sess=1 source=auto）"
+    grep -E "commit[[:space:]]+[0-9]" <<<"$plain" || true
+    exit 1
+  fi
+  echo "PASS: 技能激活 = marker ∪ 目录校验读取（commit 1/1/auto）"
+
+  # 能力表表尾：说明当前窗口 / 排序口径与方向。预置数据只有 1 个技能，
+  # 因此不可能有翻页提示（PgUp/PgDn 的存在性由 vitest 的 13 条数据用例覆盖）。
+  if ! grep -qE "rows 1-1 of 1 .*sort: calls asc" <<<"$plain"; then
+    echo "FAIL_MARKER step=08-sort reason=表尾未反映升序"
+    echo "FAIL: 按 s 后表尾应报 rows 1-1 of 1 · sort: calls asc"
+    grep -E "rows [0-9]" <<<"$plain" || true
+    exit 1
+  fi
+  echo "PASS: s 键切排序方向，表尾如实反映"
+
+  rm -rf "$preset"
+  tui_cleanup
+TEST

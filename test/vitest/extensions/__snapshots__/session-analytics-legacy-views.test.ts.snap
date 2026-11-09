@@ -1,0 +1,256 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`session-analytics — 既有 4 视图渲染锁 > 逐步切换时视图与口径的选中态都正确，且渲染输出入 snapshot 1`] = `
+"### model / sess
+── Session breakdown ───────────────────────────────────────────────────────────
+   7d [30d] 90d   [sess] msg  tok   [model] cwd  dow  tod  tool  skill 
+←/→ range · ↑/↓ view · tab metric · q to close
+
+Last 30 days: 2 sessions · $0.100 · avg $0.0500/session   (graph: sessions/day)
+
+一   ███ ███ ███ ███ ███  Top models (30d palette):
+    ███ ███ ███ ███ ███   █ claude-sonnet
+三   ███ ███ ███ ███      █ gpt-4o
+    ███ ███ ███ ███       █ other
+五   ███ ███ ███ ███      
+    ███ ███ ███ ███       
+    ███ ███ ███ ███       
+
+model                    sessions        cost   share
+-----------------------  --------  ----------  ------
+anthropic/claude-sonnet         1     $0.0500     50%
+openai/gpt-4o                   1     $0.0500     50%
+### model / msg
+── Session breakdown ───────────────────────────────────────────────────────────
+   7d [30d] 90d    sess [msg] tok   [model] cwd  dow  tod  tool  skill 
+←/→ range · ↑/↓ view · tab metric · q to close
+
+Last 30 days: 2 sessions · 3 messages · $0.100 · avg $0.0500/session   (graph...
+
+一   ███ ███ ███ ███ ███  Top models (30d palette):
+    ███ ███ ███ ███ ███   █ claude-sonnet
+三   ███ ███ ███ ███      █ gpt-4o
+    ███ ███ ███ ███       █ other
+五   ███ ███ ███ ███      
+    ███ ███ ███ ███       
+    ███ ███ ███ ███       
+
+model                    messages        cost   share
+-----------------------  --------  ----------  ------
+anthropic/claude-sonnet         2     $0.0500     67%
+openai/gpt-4o                   1     $0.0500     33%
+### model / tok
+── Session breakdown ───────────────────────────────────────────────────────────
+   7d [30d] 90d    sess  msg [tok]  [model] cwd  dow  tod  tool  skill 
+←/→ range · ↑/↓ view · tab metric · q to close
+
+Last 30 days: 2 sessions · 1,050 tokens · $0.100 · avg $0.0500/session   (gra...
+
+一   ███ ███ ███ ███ ███  Top models (30d palette):
+    ███ ███ ███ ███ ███   █ claude-sonnet
+三   ███ ███ ███ ███      █ gpt-4o
+    ███ ███ ███ ███       █ other
+五   ███ ███ ███ ███      
+    ███ ███ ███ ███       
+    ███ ███ ███ ███       
+
+model                        tokens        cost   share
+-----------------------  ----------  ----------  ------
+openai/gpt-4o                   600     $0.0500     57%
+anthropic/claude-sonnet         450     $0.0500     43%
+### cwd / sess
+── Session breakdown ───────────────────────────────────────────────────────────
+   7d [30d] 90d   [sess] msg  tok    model [cwd] dow  tod  tool  skill 
+←/→ range · ↑/↓ view · tab metric · q to close
+
+Last 30 days: 2 sessions · $0.100 · avg $0.0500/session   (graph: sessions/day)
+
+一   ███ ███ ███ ███ ███  Top directories (30d palette):
+    ███ ███ ███ ███ ███   █ /proj/alpha
+三   ███ ███ ███ ███      █ /proj/beta
+    ███ ███ ███ ███       █ other
+五   ███ ███ ███ ███      
+    ███ ███ ███ ███       
+    ███ ███ ███ ███       
+
+directory    sessions        cost   share
+-----------  --------  ----------  ------
+/proj/alpha         1     $0.0500     50%
+/proj/beta          1     $0.0500     50%
+### cwd / msg
+── Session breakdown ───────────────────────────────────────────────────────────
+   7d [30d] 90d    sess [msg] tok    model [cwd] dow  tod  tool  skill 
+←/→ range · ↑/↓ view · tab metric · q to close
+
+Last 30 days: 2 sessions · 3 messages · $0.100 · avg $0.0500/session   (graph...
+
+一   ███ ███ ███ ███ ███  Top directories (30d palette):
+    ███ ███ ███ ███ ███   █ /proj/alpha
+三   ███ ███ ███ ███      █ /proj/beta
+    ███ ███ ███ ███       █ other
+五   ███ ███ ███ ███      
+    ███ ███ ███ ███       
+    ███ ███ ███ ███       
+
+directory    messages        cost   share
+-----------  --------  ----------  ------
+/proj/alpha         2     $0.0500     67%
+/proj/beta          1     $0.0500     33%
+### cwd / tok
+── Session breakdown ───────────────────────────────────────────────────────────
+   7d [30d] 90d    sess  msg [tok]   model [cwd] dow  tod  tool  skill 
+←/→ range · ↑/↓ view · tab metric · q to close
+
+Last 30 days: 2 sessions · 1,050 tokens · $0.100 · avg $0.0500/session   (gra...
+
+一   ███ ███ ███ ███ ███  Top directories (30d palette):
+    ███ ███ ███ ███ ███   █ /proj/alpha
+三   ███ ███ ███ ███      █ /proj/beta
+    ███ ███ ███ ███       █ other
+五   ███ ███ ███ ███      
+    ███ ███ ███ ███       
+    ███ ███ ███ ███       
+
+directory        tokens        cost   share
+-----------  ----------  ----------  ------
+/proj/beta          600     $0.0500     57%
+/proj/alpha         450     $0.0500     43%
+### dow / sess
+── Session breakdown ───────────────────────────────────────────────────────────
+   7d [30d] 90d   [sess] msg  tok    model  cwd [dow] tod  tool  skill 
+←/→ range · ↑/↓ view · tab metric · q to close
+
+Last 30 days: 2 sessions · $0.100 · avg $0.0500/session   (graph: share of se...
+
+Mon ██████████████████████████████████████████████████████████████  50%        1
+Tue ██████████████████████████████████████████████████████████████   0%        0
+Wed ██████████████████████████████████████████████████████████████   0%        0
+Thu ██████████████████████████████████████████████████████████████   0%        0
+Fri ██████████████████████████████████████████████████████████████   0%        0
+Sat ██████████████████████████████████████████████████████████████  50%        1
+Sun ██████████████████████████████████████████████████████████████   0%        0
+
+day    sessions        cost   share
+-----  --------  ----------  ------
+Mon           1     $0.0500     50%
+Tue           0     $0.0000      0%
+Wed           0     $0.0000      0%
+Thu           0     $0.0000      0%
+Fri           0     $0.0000      0%
+Sat           1     $0.0500     50%
+Sun           0     $0.0000      0%
+### dow / msg
+── Session breakdown ───────────────────────────────────────────────────────────
+   7d [30d] 90d    sess [msg] tok    model  cwd [dow] tod  tool  skill 
+←/→ range · ↑/↓ view · tab metric · q to close
+
+Last 30 days: 2 sessions · 3 messages · $0.100 · avg $0.0500/session   (graph...
+
+Mon ██████████████████████████████████████████████████████████████  67%        2
+Tue ██████████████████████████████████████████████████████████████   0%        0
+Wed ██████████████████████████████████████████████████████████████   0%        0
+Thu ██████████████████████████████████████████████████████████████   0%        0
+Fri ██████████████████████████████████████████████████████████████   0%        0
+Sat ██████████████████████████████████████████████████████████████  33%        1
+Sun ██████████████████████████████████████████████████████████████   0%        0
+
+day    messages        cost   share
+-----  --------  ----------  ------
+Mon           2     $0.0500     67%
+Tue           0     $0.0000      0%
+Wed           0     $0.0000      0%
+Thu           0     $0.0000      0%
+Fri           0     $0.0000      0%
+Sat           1     $0.0500     33%
+Sun           0     $0.0000      0%
+### dow / tok
+── Session breakdown ───────────────────────────────────────────────────────────
+   7d [30d] 90d    sess  msg [tok]   model  cwd [dow] tod  tool  skill 
+←/→ range · ↑/↓ view · tab metric · q to close
+
+Last 30 days: 2 sessions · 1,050 tokens · $0.100 · avg $0.0500/session   (gra...
+
+Mon ████████████████████████████████████████████████████████████  43%        450
+Tue ████████████████████████████████████████████████████████████   0%          0
+Wed ████████████████████████████████████████████████████████████   0%          0
+Thu ████████████████████████████████████████████████████████████   0%          0
+Fri ████████████████████████████████████████████████████████████   0%          0
+Sat ████████████████████████████████████████████████████████████  57%        600
+Sun ████████████████████████████████████████████████████████████   0%          0
+
+day        tokens        cost   share
+-----  ----------  ----------  ------
+Mon           450     $0.0500     43%
+Tue             0     $0.0000      0%
+Wed             0     $0.0000      0%
+Thu             0     $0.0000      0%
+Fri             0     $0.0000      0%
+Sat           600     $0.0500     57%
+Sun             0     $0.0000      0%
+### tod / sess
+── Session breakdown ───────────────────────────────────────────────────────────
+   7d [30d] 90d   [sess] msg  tok    model  cwd  dow [tod] tool  skill 
+←/→ range · ↑/↓ view · tab metric · q to close
+
+Last 30 days: 2 sessions · $0.100 · avg $0.0500/session   (graph: sessions/day)
+
+一   ███ ███ ███ ███ ███  Time of day:
+    ███ ███ ███ ███ ███   █ 凌晨 (0–5)
+三   ███ ███ ███ ███      █ 上午 (6–11)
+    ███ ███ ███ ███       █ 下午 (12–16)
+五   ███ ███ ███ ███      █ 傍晚 (17–21)
+    ███ ███ ███ ███       █ 夜间 (22–23)
+    ███ ███ ███ ███       
+
+time of day             sessions        cost   share
+----------------------  --------  ----------  ------
+凌晨 (0–5)                       0     $0.0000      0%
+上午 (6–11)                      0     $0.0000      0%
+下午 (12–16)                     2      $0.100    100%
+傍晚 (17–21)                     0     $0.0000      0%
+夜间 (22–23)                     0     $0.0000      0%
+### tod / msg
+── Session breakdown ───────────────────────────────────────────────────────────
+   7d [30d] 90d    sess [msg] tok    model  cwd  dow [tod] tool  skill 
+←/→ range · ↑/↓ view · tab metric · q to close
+
+Last 30 days: 2 sessions · 3 messages · $0.100 · avg $0.0500/session   (graph...
+
+一   ███ ███ ███ ███ ███  Time of day:
+    ███ ███ ███ ███ ███   █ 凌晨 (0–5)
+三   ███ ███ ███ ███      █ 上午 (6–11)
+    ███ ███ ███ ███       █ 下午 (12–16)
+五   ███ ███ ███ ███      █ 傍晚 (17–21)
+    ███ ███ ███ ███       █ 夜间 (22–23)
+    ███ ███ ███ ███       
+
+time of day             messages        cost   share
+----------------------  --------  ----------  ------
+凌晨 (0–5)                       0     $0.0000      0%
+上午 (6–11)                      0     $0.0000      0%
+下午 (12–16)                     3      $0.100    100%
+傍晚 (17–21)                     0     $0.0000      0%
+夜间 (22–23)                     0     $0.0000      0%
+### tod / tok
+── Session breakdown ───────────────────────────────────────────────────────────
+   7d [30d] 90d    sess  msg [tok]   model  cwd  dow [tod] tool  skill 
+←/→ range · ↑/↓ view · tab metric · q to close
+
+Last 30 days: 2 sessions · 1,050 tokens · $0.100 · avg $0.0500/session   (gra...
+
+一   ███ ███ ███ ███ ███  Time of day:
+    ███ ███ ███ ███ ███   █ 凌晨 (0–5)
+三   ███ ███ ███ ███      █ 上午 (6–11)
+    ███ ███ ███ ███       █ 下午 (12–16)
+五   ███ ███ ███ ███      █ 傍晚 (17–21)
+    ███ ███ ███ ███       █ 夜间 (22–23)
+    ███ ███ ███ ███       
+
+time of day                 tokens        cost   share
+----------------------  ----------  ----------  ------
+凌晨 (0–5)                         0     $0.0000      0%
+上午 (6–11)                        0     $0.0000      0%
+下午 (12–16)                   1,050      $0.100    100%
+傍晚 (17–21)                       0     $0.0000      0%
+夜间 (22–23)                       0     $0.0000      0%"
+`;
