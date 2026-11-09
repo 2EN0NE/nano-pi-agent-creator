@@ -1,0 +1,5 @@
+{
+	"//": "编辑器侧 pyright 配置（仓库内没有 CI/devDependency 消费它）。唯一作用：pyright 不读 PEP 723 的内联 requires-python，默认按运行解释器推断版本，会把 `X | None` 误报为需要 3.10+，故在此显式钉到脚本实际要求的版本。刻意不写 include —— 编辑器配置不应缩小检查范围；exclude 只排除生成/缓存产物（bench/results、bench/.cache、node_modules），仓库自身的 .py 全部在检查范围内。",
+	"pythonVersion": "3.12",
+	"exclude": ["**/node_modules", "**/.cache", "bench/results"]
+}
