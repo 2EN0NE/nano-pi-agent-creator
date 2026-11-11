@@ -15,3 +15,4 @@
  */
 export * from './helpers.js';
 export * from './select-panel.js';
+export * from './path-input.js';

@@ -1,0 +1,16 @@
+{
+	"types": [
+		{
+			"id": "technical-article",
+			"label": "技术文章",
+			"description": "技术方案说明类文稿：判事实与论证是否站得住",
+			"reference": "none"
+		},
+		{
+			"id": "digest",
+			"label": "全文提炼",
+			"description": "原文的提炼/摘要：判覆盖与失真；可带原文做抽查",
+			"reference": "optional"
+		}
+	]
+}

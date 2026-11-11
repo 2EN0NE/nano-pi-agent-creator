@@ -126,6 +126,33 @@ ctx.ui.setFooter((tui, theme, footerData) => new MyFooter(/* ... */));
 - 确认项用 `theme.fg('error', ...)` 强调后果
 - 参考：todos 的 delete-confirm、pi-lab 的 reset-confirm
 
+### 3.5 多屏向导（`Esc` = 返回上一级）
+
+由多个屏串起来的命令（如 `/doc-review`：类型 → 目标 → 参照源 → 策略 → 段数 → 模式）统一按这套约定：
+
+- `Esc` **返回上一屏**，不是取消命令；只有**第一屏**的 `Esc` 才是取消（提示 `已取消`）。子输入面板（路径输入等）里的 `Esc` 与所在屏的 `Esc` 同义：都退一屏。
+- 回退只退到**实际访问过**的屏：被命令行参数跳过的屏不参与回退。
+- 上一屏确定的状态要带到下一屏并展示（如路径面板顶部的 `类型：… · 文稿：…`）。
+- 回到某屏时清掉**它之后**各屏的状态（该屏自己的值保留用于预填）；被清掉的命令行参数（如 `--path`）必须重新提问，不能继续沿用。
+- 推进/回退是纯逻辑，必须能脱离 UI 单测（参考 `extensions/verification/doc-review/wizard.ts` 的 `runWizard` + `WizardHooks`）。
+
+#### 3.5.1 `Esc` 的作用域边界【强制】
+
+**插件只在「自己的面板打开着」的时候才拥有 `Esc`；面板一旦关闭，`Esc` 必须完全归还给 pi。**
+
+- pi **有**扩展级全局键位 API：`pi.registerShortcut(shortcut, { handler })`（`docs/extensions.md` §registerShortcut）。
+  但**长流程插件不注册全局键位、不用它覆盖 `Esc`**：`Esc` 属于 pi 的原生「中断当前轮」，
+  插件只观察结果（`stopReason === 'aborted'`）并据此收尾。需要快捷键的功能按 AGENTS.md「扩展的快捷键设计」
+  用 `alt+首字母`，且只在命令/面板入口处用，不占 `esc`。
+- **命令层（`registerCommand` 的 handler）里不写按键判断**：那里拿不到按键——按键只来自
+  `ctx.ui.custom()` 组件的 `handleInput`（有焦点时）或 `registerShortcut` 的显式绑定；
+  直接在命令层读 `process.stdin` 是越权，写了也不会有事件。
+- 长流程（评审/审查/批处理）运行期间**不拦截** `Esc`：那是 pi 的原生「中断当前轮」，插件只能**观察结果**
+  （`stopReason === 'aborted'`）并据此收尾。不要为了"能停下"去抢 `Esc`——抢了就把用户的原生中断改掉了。
+- 界面文案要如实：状态栏写 `Esc 中断`（原生），而不是暗示插件绑定了 `Esc`；面板内的提示才写 `esc 返回上一步`。
+- 回归保护：`test/vitest/extensions/doc-review-key-contract.test.ts` 断言命令层不出现按键处理、不监听 `process.stdin`，
+  且该插件**刻意不注册**全局键位（注册面只有 command / event / entry-renderer）。
+
 ---
 
 ## 4. 轴 C：实现策略（渲染方式）
