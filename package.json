@@ -86,7 +86,8 @@
 		"e2e": "bash test/e2e/scripts/run-e2e.sh",
 		"check": "npm run format:check && npm run typecheck && npm run semgrep:ci && npm run lint && npm run lint:tui && npm run lint:adr && npm run lint:config:anchor && npm run lint:config",
 		"lint:adr": "tsx scripts/check-adr-refs.ts --error",
-		"lint:adr:strict": "tsx scripts/check-adr-refs.ts --error --strict"
+		"lint:adr:strict": "tsx scripts/check-adr-refs.ts --error --strict",
+		"adr:new": "tsx scripts/new-adr.ts"
 	},
 	"lint-staged": {
 		"*.{js,mjs,cjs}": "eslint --fix",

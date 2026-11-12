@@ -38,12 +38,17 @@
  * 豁免：无。扫描跳过 node_modules / .git / .pi / tmp / results / dist。
  */
 
-import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 
 const ADR_DIR = 'docs/adr';
 const RETIRED_FILE = join(ADR_DIR, 'RETIRED.md');
+/**
+ * 骨架规则的自生效编号门槛：编号 ≥ 此值的 ADR 才受骨架检查（状态行 / 状态词 / 章节）。
+ * 存量 ≤ 0101 冻结不重审——它们的「考虑过的选项」等内容无法回溯，回填等于编造历史（见 ADR-0102）。
+ * 需要收窄时把这个常数往前挪一位，不要改成 git diff 判据（理由见 skeletonScope）。
+ */
+const SKELETON_SINCE = '0102';
 const SCAN_ROOTS = ['extensions', 'docs', 'skills', 'test', 'bench', 'scripts', '.github'];
 const SCAN_FILES = ['AGENTS.md', 'CONTEXT.md', 'CHANGELOG.md', 'README.md'];
 const SCAN_EXT = /\.(md|ts|tsx|sh|yml|yaml|json|py|mjs|js|cjs)$/;
@@ -63,18 +68,24 @@ interface Finding {
 	line: number;
 	rule: string;
 	text: string;
-	/** warn 层默认不阻塞，`--strict` 才计入退出码（当前仅 adr-skeleton 使用） */
-	tier?: 'error' | 'warn';
+	/**
+	 * error = 永远阻塞；warn = `--strict` 才阻塞；info = 永不改退出码（只提示）。
+	 * 三级来自 OpenSpec 的 validate 分层：结构可解析性 → ERROR，内容质量建议 → WARNING，
+	 * 命名/迁移提示 → INFO；`--strict` 只做「warn 升级」，不新增检查项。
+	 */
+	tier: 'error' | 'warn' | 'info';
 }
 
 const findings: Finding[] = [];
 
-function push(file: string, line: number, rule: string, text: string): void {
-	findings.push({ file, line, rule, text: text.trim().slice(0, 120) });
-}
-
-function pushWarn(file: string, line: number, rule: string, text: string): void {
-	findings.push({ file, line, rule, text: text.trim().slice(0, 160), tier: 'warn' });
+function push(
+	file: string,
+	line: number,
+	rule: string,
+	text: string,
+	tier: Finding['tier'] = 'error',
+): void {
+	findings.push({ file, line, rule, text: text.trim().slice(0, 160), tier });
 }
 
 // ── 收集 ADR 编号 / H1 / 锚点 ────────────────────────────────────────────────
@@ -198,12 +209,31 @@ const STATUS_LINE = /^(?:[-*>]\s*)?(?:\*\*)?状态(?:\*\*)?\s*[:：]\s*(.+)$/;
 const STATUS_TOKEN =
 	/^\**(proposed|accepted|deprecated|rejected|superseded by ADR-\d{4})\**(?![a-zA-Z])/;
 
-/** 必需章节：同一语义允许的历史命名都算（存量 4 种章节名变体） */
-const REQUIRED_SECTIONS: { label: string; res: RegExp[] }[] = [
-	{ label: '背景', res: [/^背景/, /^问题/, /^现状/, /^context/i] },
+/**
+ * 章节规则：同一语义允许历史别名（存量 4 种命名），`missing` 决定「缺席」的严重度。
+ * 注意「空壳」与「缺席」不是一回事：缺席可原谅（历史写法/不适用），空壳不可原谅（假装写了）。
+ */
+interface SectionRule {
+	label: string;
+	/** 规范名（命中即无 INFO） */
+	canonical: RegExp;
+	/** 历史别名，命中即算这一节存在 */
+	alias: RegExp[];
+	/** 缺席时的严重度：决策是 ADR 的本体 → error；叙事章节 → warn */
+	missing: 'error' | 'warn';
+}
+
+const SECTION_RULES: SectionRule[] = [
+	{
+		label: '背景',
+		canonical: /^背景/,
+		alias: [/^背景/, /^问题/, /^现状/, /^context/i],
+		missing: 'warn',
+	},
 	{
 		label: '考虑过的选项',
-		res: [
+		canonical: /考虑过的选项/,
+		alias: [
 			/考虑过的选项/,
 			/考虑过的替代方案/,
 			/被否掉的替代方案/,
@@ -213,17 +243,64 @@ const REQUIRED_SECTIONS: { label: string; res: RegExp[] }[] = [
 			/^选项/,
 			/considered options/i,
 		],
+		missing: 'warn',
 	},
-	{ label: '决策', res: [/^决策/, /^决定/, /^决策共识/, /^decision/i] },
-	{ label: '后果', res: [/^后果/, /^影响/, /^consequences/i] },
+	{
+		label: '决策',
+		canonical: /^决策/,
+		alias: [/^决策/, /^决定/, /^决策共识/, /^decision/i],
+		missing: 'error',
+	},
+	{
+		label: '后果',
+		canonical: /^后果/,
+		alias: [/^后果/, /^影响/, /^consequences/i],
+		missing: 'warn',
+	},
 ];
+
+const TEMPLATE_HINT = '（模板见 docs/adr/TEMPLATE.md）';
+
+interface SectionBlock {
+	line: number;
+	heading: string;
+	body: string[];
+}
+
+/**
+ * 切出 H2/H3 段（含行号与正文），正文止于「同级或更高级」的下一个标题。
+ * 收 H3 是因为存量里确有 `### 考虑过的选项`（如 ADR-0038）——只认 H2 会把它误判成缺席。
+ */
+function sectionBlocks(lines: string[]): SectionBlock[] {
+	const blocks: SectionBlock[] = [];
+	for (let i = 0; i < lines.length; i++) {
+		const m = /^(#{2,3})\s+(.+)$/.exec(lines[i]);
+		if (!m) continue;
+		const level = m[1].length;
+		const body: string[] = [];
+		for (let j = i + 1; j < lines.length; j++) {
+			const next = /^(#{1,6})\s+/.exec(lines[j]);
+			if (next && next[1].length <= level) break;
+			body.push(lines[j]);
+		}
+		blocks.push({ line: i + 1, heading: m[2].trim(), body });
+	}
+	return blocks;
+}
+
+/** 空壳判定：正文只有标题/空白 → empty；只写了「不适用」却没给理由 → na-without-reason */
+function sectionProblem(body: string[]): 'empty' | 'na-without-reason' | null {
+	const content = body.filter((l) => l.trim() && !/^#{1,6}\s/.test(l));
+	if (content.length === 0) return 'empty';
+	if (content.every((l) => /不适用\s*[:：]\s*$/.test(l.trim()))) return 'na-without-reason';
+	return null;
+}
 
 function checkSkeleton(file: string): void {
 	const lines = readFileSync(file, 'utf8').split('\n');
 	const h1 = lines.findIndex((l) => l.startsWith('# '));
-	const problems: string[] = [];
 
-	// 状态：H1 之后、第一个 H2 之前的头部区域
+	// 状态行：H1 之后、第一个 H2 之前的头部区域
 	let statusLine = -1;
 	let statusValue = '';
 	for (let i = h1 + 1; i < lines.length; i++) {
@@ -236,28 +313,76 @@ function checkSkeleton(file: string): void {
 		}
 	}
 	if (statusLine < 0) {
-		problems.push('缺状态行（`- 状态：accepted`）');
+		push(file, 1, 'adr-skeleton', `缺状态行（\`- 状态：accepted\`）${TEMPLATE_HINT}`, 'error');
 	} else if (!STATUS_TOKEN.test(statusValue)) {
-		problems.push(`状态词「${statusValue}」不在白名单（${STATUS_VALUES.join(' / ')}…）`);
+		push(
+			file,
+			statusLine + 1,
+			'adr-skeleton',
+			`状态词「${statusValue}」不在白名单（${STATUS_VALUES.join(' / ')}…）${TEMPLATE_HINT}`,
+			'error',
+		);
 	}
 
-	const sections = [...lines.join('\n').matchAll(/^#{2,3}\s+(.+)$/gm)].map((m) => m[1].trim());
-	const missing = REQUIRED_SECTIONS.filter(
-		(s) => !sections.some((n) => s.res.some((r) => r.test(n))),
-	);
-	if (missing.length > 0) problems.push(`缺章节：${missing.map((s) => s.label).join('、')}`);
-
-	if (problems.length > 0) {
-		pushWarn(
+	const blocks = sectionBlocks(lines);
+	const missingError: string[] = [];
+	const missingWarn: string[] = [];
+	for (const rule of SECTION_RULES) {
+		const hit = blocks.find((b) => rule.alias.some((r) => r.test(b.heading)));
+		if (!hit) {
+			(rule.missing === 'error' ? missingError : missingWarn).push(rule.label);
+			continue;
+		}
+		if (!rule.canonical.test(hit.heading)) {
+			push(
+				file,
+				hit.line,
+				'adr-skeleton',
+				`章节「${hit.heading}」建议改名为「${rule.label}」（历史别名仍接受，不计入阻塞）`,
+				'info',
+			);
+		}
+		const problem = sectionProblem(hit.body);
+		if (problem === 'empty') {
+			push(
+				file,
+				hit.line,
+				'adr-skeleton',
+				`章节「${rule.label}」只有标题没有内容（空壳不接受；确实不适用请写 \`- 不适用：<理由>\`）`,
+				'error',
+			);
+		} else if (problem === 'na-without-reason') {
+			push(
+				file,
+				hit.line,
+				'adr-skeleton',
+				`章节「${rule.label}」的「不适用」需要给出理由`,
+				'error',
+			);
+		}
+	}
+	if (missingError.length > 0) {
+		push(
 			file,
-			statusLine >= 0 ? statusLine + 1 : 1,
+			1,
 			'adr-skeleton',
-			`${problems.join('；')}（模板见 docs/adr/TEMPLATE.md）`,
+			`缺章节：${missingError.join('、')}（决策是 ADR 的本体）${TEMPLATE_HINT}`,
+			'error',
 		);
+	}
+	if (missingWarn.length > 0) {
+		push(file, 1, 'adr-skeleton', `缺章节：${missingWarn.join('、')}${TEMPLATE_HINT}`, 'warn');
 	}
 }
 
-/** 骨架检查作用域：`--files` 显式指定 > `--all` 全量 > 默认本次改动/新增的 ADR */
+/**
+ * 骨架检查作用域（优先级）：`--files` 显式指定 > `--all` 全量存量 > 默认「编号 ≥ SKELETON_SINCE」。
+ *
+ * 默认作用域**刻意不用 `git diff`**：CI 的 `actions/checkout` 默认 `fetch-depth: 1`，既没有
+ * `origin/main` 也没有 `@{push}`，基于 diff 的判定会静默退化成「骨架检查 0 份」——门禁在最该
+ * 生效的地方变成假绿（2026-11-12 实测 shallow clone 复现）。编号门槛不依赖任何 git ref，
+ * 本地与 CI 行为一致；它同时也承担「存量冻结」：≤ 0101 的历史 ADR 不重审、不回填。
+ */
 function skeletonScope(all: boolean, filesArg: string | undefined): string[] {
 	if (filesArg) {
 		const named = filesArg
@@ -273,45 +398,10 @@ function skeletonScope(all: boolean, filesArg: string | undefined): string[] {
 		}
 		return named.filter((p) => existsSync(p));
 	}
-	if (all) {
-		if (!existsSync(ADR_DIR)) return [];
-		return readdirSync(ADR_DIR)
-			.filter((n) => /^\d{4}-.+\.md$/.test(n))
-			.map((n) => join(ADR_DIR, n));
-	}
-	// git 侧可能给出改名/删除前的旧路径，只留现存的
-	return changedAdrFiles().filter((p) => existsSync(p));
-}
-
-function git(args: string[]): string | null {
-	try {
-		return execFileSync('git', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
-	} catch {
-		return null;
-	}
-}
-
-/**
- * 本次改动/新增的 ADR：`@{push}` / `origin/main` 两种基点都试，再并上工作区改动与未跟踪文件。
- * `-M` 让「重编号 = 改名」不落入 A（否则存量被重编号的 ADR 会被当新写而强校验骨架）。
- */
-function changedAdrFiles(): string[] {
-	const out = new Set<string>();
-	const cmds = [
-		['diff', '--name-only', '-M', '--diff-filter=AM', '@{push}..HEAD', '--', ADR_DIR],
-		['diff', '--name-only', '-M', '--diff-filter=AM', 'origin/main...HEAD', '--', ADR_DIR],
-		['diff', '--name-only', '-M', '--diff-filter=AM', 'HEAD', '--', ADR_DIR],
-		['ls-files', '--others', '--exclude-standard', '--', ADR_DIR],
-	];
-	for (const args of cmds) {
-		const res = git(args);
-		if (!res) continue;
-		for (const line of res.split('\n')) {
-			const p = line.trim();
-			if (p && /^\d{4}-.+\.md$/.test(p.slice(ADR_DIR.length + 1))) out.add(p);
-		}
-	}
-	return [...out].sort((a, b) => a.localeCompare(b));
+	if (!existsSync(ADR_DIR)) return [];
+	const adrs = readdirSync(ADR_DIR).filter((n) => /^\d{4}-.+\.md$/.test(n));
+	const picked = all ? adrs : adrs.filter((n) => n.slice(0, 4) >= SKELETON_SINCE);
+	return picked.sort((a, b) => a.localeCompare(b)).map((n) => join(ADR_DIR, n));
 }
 
 // ── 扫描全仓引用与链接 ───────────────────────────────────────────────────────
@@ -390,6 +480,7 @@ const FIX_HINTS: [string, string][] = [
 	['adr-ref-unanchored', '给目标 ADR 的决策条目补 D<n> 锚点（结构化标记层，可加不改语义）'],
 	['adr-link-broken', '相对链接不可达，通常是改名后漏改文件名'],
 	['adr-files-missing', '`--files` 的路径不存在，改正文件名（拼错会给假绿）'],
+	['adr-skeleton', '状态行/状态词/章节按 docs/adr/TEMPLATE.md 补齐；章节不得只有标题'],
 ];
 
 function argValue(argv: string[], name: string): string | undefined {
@@ -411,7 +502,13 @@ function printGrouped(list: Finding[]): void {
 	}
 }
 
-function report(errors: Finding[], warnings: Finding[], strict: boolean, errorMode: boolean): void {
+function report(
+	errors: Finding[],
+	warnings: Finding[],
+	infos: Finding[],
+	strict: boolean,
+	errorMode: boolean,
+): void {
 	const blocking = strict ? [...errors, ...warnings] : errors;
 
 	if (blocking.length === 0) {
@@ -420,23 +517,30 @@ function report(errors: Finding[], warnings: Finding[], strict: boolean, errorMo
 		);
 	} else {
 		console.log(
-			`\n发现 ${blocking.length} 处违规${strict ? '（--strict：骨架层已计入）' : ''}：`,
+			`\n发现 ${blocking.length} 处违规${strict ? '（--strict：骨架层的 WARN 已计入）' : ''}：`,
 		);
 		printGrouped(blocking);
 		console.log('\n修复指引（AGENTS.md「ADR 编号」「ADR 写作要点」两节）：');
 		for (const [rule, hint] of FIX_HINTS) console.log(`  ${rule.padEnd(18)}→ ${hint}`);
 	}
 
-	// 骨架层只在这里打印一次：严格模式下它已在上面并入 blocking，重复打印会让同一批问题
-	// 出现两遍（实测 `--strict --all` 输出里「…还有 68 处」出现两次）。
+	// 骨架层分两档打印：WARN 在非 strict 下只提示（strict 时已并入上面的 blocking，避免
+	// 同一批问题出现两遍）；INFO 永不改退出码，所以两种模式都单独列。
 	if (!strict && warnings.length > 0) {
-		console.log(
-			`\n[adr-skeleton] ${warnings.length} 处（骨架层 WARN，不阻塞；--strict 才阻塞）：`,
-		);
+		console.log(`\n[adr-skeleton·WARN] ${warnings.length} 处（不阻塞；--strict 才阻塞）：`);
 		for (const f of warnings.slice(0, 20)) {
 			console.log(`  ${relative(process.cwd(), f.file)}:${f.line}  ${f.text}`);
 		}
 		if (warnings.length > 20) console.log(`  …还有 ${warnings.length - 20} 处`);
+	}
+	if (infos.length > 0) {
+		console.log(`\n[adr-skeleton·INFO] ${infos.length} 处（仅建议，不计入退出码）：`);
+		for (const f of infos.slice(0, 20)) {
+			console.log(`  ${relative(process.cwd(), f.file)}:${f.line}  ${f.text}`);
+		}
+		if (infos.length > 20) console.log(`  …还有 ${infos.length - 20} 处`);
+	}
+	if (warnings.length > 0 || infos.length > 0) {
 		console.log('  骨架模板：docs/adr/TEMPLATE.md ｜ 全量体检：--all');
 	} else if (blocking.length === 0) {
 		console.log('✓ 骨架全部通过（状态行 / 状态词 / 必需章节）');
@@ -467,8 +571,9 @@ function main(): void {
 		`ADR 门禁：${adrNums.size} 份 ADR，扫描 ${files.length} 个文件（骨架检查 ${skeletonFiles.length} 份）`,
 	);
 	report(
-		findings.filter((f) => f.tier !== 'warn'),
+		findings.filter((f) => f.tier === 'error'),
 		findings.filter((f) => f.tier === 'warn'),
+		findings.filter((f) => f.tier === 'info'),
 		strict,
 		argv.includes('--error') || strict,
 	);

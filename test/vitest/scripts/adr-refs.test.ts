@@ -82,6 +82,25 @@ const COMPLIANT = (n: number, slug: string): string =>
 		'',
 	].join('\n');
 
+/** 骨架半合规：有状态行 + 背景 + 决策，缺「考虑过的选项」「后果」→ 只应产生 WARN */
+const PARTIAL = (n: number, slug: string): string =>
+	[
+		`# ${ref(n)}: ${slug}`,
+		'',
+		'- 状态：accepted',
+		'',
+		'## 背景',
+		'',
+		'现状。',
+		'',
+		'## 决策',
+		'',
+		'### D1 契约',
+		'',
+		'做 A。',
+		'',
+	].join('\n');
+
 describe('ADR 门禁', () => {
 	it('现仓无阻塞违规（编号唯一 / H1 合规 / 引用可达 / 锚点可定位 / 链接可达 / 墓碑连续）', () => {
 		const { code, out } = run(REPO_ROOT);
@@ -118,27 +137,66 @@ describe('ADR 门禁', () => {
 		expect(out).toMatch(/\[adr-link-broken\] \d+ 处/);
 	});
 
-	it('骨架：合规 ADR 不报；缺状态行/旧式结构默认 WARN 不阻塞，--strict 才阻塞', () => {
+	it('骨架三级：缺「考虑过的选项」只 WARN（不阻塞），缺状态行/决策章节是 ERROR', () => {
 		const { dir, adr } = makeFixture();
 		writeFileSync(join(adr, adrFile(1, 'ok')), COMPLIANT(1, '合规样本'));
-		// 旧式散文结构：无状态行、无「决策」「后果」章节
-		writeFileSync(
-			join(adr, adrFile(2, 'legacy')),
-			`# ${ref(2)}: 旧式写法\n\n## 问题\n\n散文。\n`,
-		);
+		writeFileSync(join(adr, adrFile(2, 'partial')), PARTIAL(2, '缺选项与后果'));
+		writeFileSync(join(adr, adrFile(3, 'legacy')), `# ${ref(3)}: 旧式写法\n\n散文。\n`);
 
-		const lax = run(dir, ['--error', '--files', adrFile(1, 'ok') + ',' + adrFile(2, 'legacy')]);
+		// 半合规（有状态行与决策章节，缺叙事章节）：只 WARN，不阻塞
+		const lax = run(dir, ['--error', '--files', adrFile(2, 'partial')]);
 		expect(lax.code).toBe(0);
-		expect(lax.out).toMatch(/\[adr-skeleton\] 1 处/);
-		expect(lax.out).toContain(adrFile(2, 'legacy'));
-		expect(lax.out).not.toContain(adrFile(1, 'ok'));
+		expect(lax.out).toMatch(/\[adr-skeleton·WARN\] \d+ 处/);
+		expect(lax.out).toContain('缺章节：考虑过的选项、后果');
 
-		const strict = run(dir, ['--strict', '--files', adrFile(2, 'legacy')]);
-		expect(strict.code).toBe(1);
-		expect(strict.out).toMatch(/\[adr-skeleton\] 1 处/);
-		expect(strict.out).toContain('缺状态行');
-		// --strict 下骨架已并入阻塞组，不能再单独打印一遍（同一批问题出现两次）
-		expect((strict.out.match(/\[adr-skeleton\]/g) ?? []).length).toBe(1);
+		// 旧式散文（缺状态行 + 缺决策章节）：ERROR，即使不带 --strict 也阻塞
+		const bad = run(dir, ['--error', '--files', adrFile(3, 'legacy')]);
+		expect(bad.code).toBe(1);
+		expect(bad.out).toContain('缺状态行');
+		expect(bad.out).toContain('决策');
+
+		const ok = run(dir, ['--error', '--files', adrFile(1, 'ok')]);
+		expect(ok.code).toBe(0);
+		expect(ok.out).toContain('骨架全部通过');
+	});
+
+	it('骨架：章节只有标题没有内容是 ERROR（防空壳）', () => {
+		const { dir, adr } = makeFixture();
+		const hollow = COMPLIANT(4, 'hollow').replace(
+			'- 选项 A（采纳）：可以。\n- 选项 B：被否决——不行。',
+			'',
+		);
+		writeFileSync(join(adr, adrFile(4, 'hollow')), hollow);
+		const { code, out } = run(dir, ['--error', '--files', adrFile(4, 'hollow')]);
+		expect(code).toBe(1);
+		expect(out).toContain('只有标题没有内容');
+	});
+
+	it('骨架：「不适用」必须给理由；给了理由才算满足该章节', () => {
+		const { dir, adr } = makeFixture();
+		const withOptions = (body: string): string =>
+			COMPLIANT(5, 'na').replace('- 选项 A（采纳）：可以。\n- 选项 B：被否决——不行。', body);
+		const check = (body: string) => {
+			writeFileSync(join(adr, adrFile(5, 'na')), withOptions(body));
+			return run(dir, ['--error', '--files', adrFile(5, 'na')]);
+		};
+		const ok = check('- 不适用：记录型 ADR，当时不存在被否决的替代方案。');
+		expect(ok.code).toBe(0);
+		const bad = check('- 不适用：');
+		expect(bad.code).toBe(1);
+		expect(bad.out).toContain('需要给出理由');
+	});
+
+	it('骨架：历史章节别名只报 INFO，绝不改退出码', () => {
+		const { dir, adr } = makeFixture();
+		writeFileSync(
+			join(adr, adrFile(6, 'alias')),
+			COMPLIANT(6, 'alias').replace('## 决策', '## 决定'),
+		);
+		const { code, out } = run(dir, ['--strict', '--files', adrFile(6, 'alias')]);
+		expect(code).toBe(0);
+		expect(out).toMatch(/\[adr-skeleton·INFO\] \d+ 处/);
+		expect(out).toContain('决定');
 	});
 
 	it('骨架：状态词白名单只认 5 值，旧词必须收敛', () => {
@@ -161,12 +219,17 @@ describe('ADR 门禁', () => {
 		expect(check('acceptedfoo')).toContain('不在白名单');
 	});
 
-	it('骨架默认作用域：非 git 目录下不误报（作用域为空）', () => {
+	it('骨架作用域：编号门槛（非 git 目录也检查 ≥0102，存量 0101 不查）', () => {
+		// CI 的 actions/checkout 默认 fetch-depth:1，没有 origin/main —— 若作用域靠 git diff
+		// 判定，骨架检查会静默变成 0 份（假绿）。本用例在非 git 目录里跑，正是在钉死这点。
 		const { dir, adr } = makeFixture();
-		writeFileSync(join(adr, adrFile(2, 'legacy')), `# ${ref(2)}: 旧式写法\n\n散文。\n`);
+		writeFileSync(join(adr, adrFile(101, 'old')), `# ${ref(101)}: 存量旧式写法\n\n散文。\n`);
+		writeFileSync(join(adr, adrFile(102, 'new')), PARTIAL(102, '新写但缺章节'));
 		const { code, out } = run(dir);
+		expect(out).toContain('骨架检查 1 份');
+		expect(out).toContain(adrFile(102, 'new'));
+		expect(out).not.toContain(adrFile(101, 'old'));
 		expect(code).toBe(0);
-		expect(out).toContain('骨架检查 0 份');
 	});
 
 	it('墓碑：编号空洞报错，补登记后通过；已删除编号被文件占用也报错', () => {

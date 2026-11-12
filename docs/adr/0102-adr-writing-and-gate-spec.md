@@ -91,6 +91,16 @@
 
 - 2026-11-12 初始版本（与模板 `docs/adr/TEMPLATE.md`、墓碑 `docs/adr/RETIRED.md`、门禁
   `scripts/check-adr-refs.ts` 同批落地）
+
+- 2026-11-12 部分修订（D3 门禁分层）：① 骨架作用域由「git 改动/新增」改为**编号门槛**
+  （`SKELETON_SINCE = 0102`）——CI 的 checkout 默认 `fetch-depth: 1`，diff 判据会静默退化成
+  「骨架检查 0 份」（实测 shallow clone 复现），编号门槛不依赖 git ref，同时承担存量冻结；
+  ② 骨架拆三级（ERROR/WARNING/INFO），`--strict` 只升 WARNING，INFO 永不改退出码；
+  ③ 「已声明章节为空」定为 ERROR（防空壳），并给「考虑过的选项」一条 `- 不适用：<理由>` 的
+  诚实通道（避免为过门禁编造从未考虑过的方案）；④ 新增 `npm run adr:new` 生成器，使新 ADR
+  天生合规、结构不再靠人记忆。原条目保留，修订理由在此。**仍未启用**：CI 只跑 ERROR 层
+  （`lint:adr`），`lint:adr:strict` 留作提交前自查——存量叙事章节未回填前接进 CI 只会红一批历史
+  文件，逼人放宽规则。
 - 2026-11-12 补 error 层两条（原 D3 只列了 6 条规则）：① **缺 `docs/adr/RETIRED.md` 本身报错**
   ——文件缺失会让 D4 的两条规则静默失效，且输出还会宣称「墓碑连续」；② **`--files` 点名不存在的
   文件报错**（`adr-files-missing`）——静默丢弃会输出「骨架检查 0 份 + ✓ 骨架全部通过」的假绿。
