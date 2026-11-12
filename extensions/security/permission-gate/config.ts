@@ -18,6 +18,14 @@ import { createHash } from 'node:crypto';
 import { createLogger } from '@zenone/pi-logger';
 import { deepMerge, resolveConfigPaths, readJsonFile, writeJsonAtomic } from '@zenone/pi-config';
 import { DANGER_COMMAND_NOTES, DEFAULT_PATTERN_NOTES, PERMISSION_COMMAND_NOTES } from './notes.js';
+import {
+	DEFAULT_MODEL_ENDORSEMENT,
+	normalizeModelEndorsement,
+	migrateEndorsementMode,
+	parseThresholdInput,
+	clampThreshold,
+} from './model-endorsement.js';
+import type { ModelEndorsementConfig } from './model-endorsement.js';
 
 const log = createLogger('permission-gate:config');
 
@@ -85,8 +93,6 @@ export interface DynamicPolicyConfig {
 export interface WidgetOptions {
 	/** 是否在状态栏显示 widget */
 	show: boolean;
-	/** 展示细节：'gate' 仅 gate 级别 | 'full' 含 cmd/tool/folder 详情 */
-	detailLevel: 'gate' | 'full';
 }
 
 /** 危险分级（ADR-0025）：决定放行规则可沉淀的最高持久化层级 */
@@ -135,6 +141,8 @@ export interface PermissionGateConfig {
 	pathSurfaces: PathSurfacesConfig;
 	/** 动态策略配置 */
 	dynamicPolicy: DynamicPolicyConfig;
+	/** 模型背书（ADR-0076）：判定模型只单向放宽，不自行拒绝 */
+	modelEndorsement: ModelEndorsementConfig;
 	/** Widget 显示选项 */
 	widget: WidgetOptions;
 }
@@ -258,9 +266,14 @@ const DEFAULT_CONFIG: PermissionGateConfig = {
 			sameFolder: 4,
 		},
 	},
+	// 单一来源：默认值只在 model-endorsement.ts 里写一次，这里展开引用，
+	// 避免新增字段（mode / countdownSeconds）时两处默认值漂移。
+	modelEndorsement: normalizeModelEndorsement({ ...DEFAULT_MODEL_ENDORSEMENT } as Record<
+		string,
+		unknown
+	>),
 	widget: {
 		show: true,
-		detailLevel: 'full',
 	},
 };
 
@@ -733,12 +746,42 @@ export function loadConfig(
 		if (danger !== null) userRaw.dangerCommands = danger;
 		const permission = migrateCommandList(userRaw.permissionCommands);
 		if (permission !== null) userRaw.permissionCommands = permission;
+		// 老配置迁移（enabled → mode）必须在 deepMerge 前做：默认值已带 mode:'off'，
+		// 合并后就再也看不出用户写过 enabled:true（会导致升级后静默失效）。
+		const migratedEndorsement = migrateEndorsementMode(
+			userRaw.modelEndorsement as Record<string, unknown> | undefined,
+		);
+		if (migratedEndorsement) {
+			userRaw.modelEndorsement = migratedEndorsement as typeof userRaw.modelEndorsement;
+		}
 		merged = deepMerge(merged, userRaw as Partial<PermissionGateConfig>);
 	}
 
-	// 2. 项目级（最高优先级）
-	const projectRaw = readJsonFile(paths.projectFile);
-	if (projectRaw !== null) {
+	// 2. 项目级（最高优先级）；modelEndorsement 除外（见下）
+	const projectRawFile = readJsonFile(paths.projectFile);
+	if (projectRawFile !== null) {
+		// modelEndorsement 混了两类东西（ADR-0079 D6 修订 ADR-0076 D10）：
+		//   - `threshold` 是「这套代码的风险偏好」→ **允许**项目级设置（可入库、随仓库走）
+		//   - 开关/执行强度/模型选择是用户对本机的授权与机器能力 → 只认用户级
+		// 项目级文件若替用户打开拒绝侧，用户在本机关掉后下次加载会被重新打开；丢弃必须留痕。
+		const { modelEndorsement: projectEndorsement, ...projectRaw } = projectRawFile;
+		if (projectEndorsement !== undefined) {
+			const threshold = (projectEndorsement as { threshold?: unknown }).threshold;
+			if (threshold === undefined) {
+				log.warn(
+					'项目级 modelEndorsement 只接受 threshold，本次无 threshold 可生效: %s',
+					paths.projectFile,
+				);
+			} else {
+				projectRaw.modelEndorsement = { threshold } as never;
+				if (Object.keys(projectEndorsement as object).length > 1) {
+					log.warn(
+						'项目级 modelEndorsement 仅 threshold 生效，其余字段被忽略（ADR-0079 D6）: %s',
+						paths.projectFile,
+					);
+				}
+			}
+		}
 		const migrated = migratePatterns(projectRaw.patterns);
 		if (migrated !== null) projectRaw.patterns = migrated;
 		const danger = migrateCommandList(projectRaw.dangerCommands);
@@ -770,6 +813,11 @@ export function loadConfig(
 		{ root: resolve(cwd) },
 	];
 
+	// 3.5 modelEndorsement 归一（类型 + 阈值区间）。deepMerge 不校验叶子类型，用户手改
+	//     用户级 config.json 时 `"enabled": "false"` 会被当 truthy 静默打开背书（fail-open），
+	//     `"threshold": "0.8"` 会让面板 toFixed 抛错。UI 与决策共用这个归一值。
+	merged.modelEndorsement = normalizeModelEndorsement(merged.modelEndorsement);
+
 	// 4. 补齐内置解释（用户覆盖丢 note 时恢复；用户自增条目保持无 note）
 	return injectBuiltinNotes(merged);
 }
@@ -777,6 +825,75 @@ export function loadConfig(
 // ============================================================================
 // 保存配置
 // ============================================================================
+
+/**
+ * 只写用户级的 `modelEndorsement` 块（ADR-0076 D10：模型背书是机器能力）。
+ *
+ * 不整份重写用户配置：避免把其他字段（patterns/scope/…）从项目级“抄”成用户级默认值，
+ * 那会让别的仓库意外继承本仓库的策略。
+ */
+export function saveModelEndorsementToUser(
+	endorsement: ModelEndorsementConfig,
+	cwd: string,
+	homeDir?: string,
+): void {
+	const file = resolveConfigPath(cwd, 'user', homeDir);
+	ensureConfigDir(file);
+	const existing = readJsonFile(file);
+	// readJsonFile 把「文件不存在」和「解析失败」都折算成 null。这里必须区分：
+	// 解析失败（手改留下语法错误）时只写 modelEndorsement 会把整份用户级配置
+	// （patterns / scope / 阈值 / 危险命令清单）静默清空。宁可报错让面板显示「保存失败」。
+	if (existing === null && existsSync(file)) {
+		throw new Error(`用户级配置无法解析（不是合法 JSON 对象）：${file}，已拒绝写入以免覆盖`);
+	}
+	writeJsonAtomic(file, { ...(existing ?? {}), modelEndorsement: endorsement });
+}
+
+/**
+ * 读项目级 `modelEndorsement.threshold`（ADR-0079 D6：项目级只接受阈值）。
+ *
+ * 面板调阈值时必须知道它存在：项目级优先于用户级（见 `loadConfig`），只写用户级会让
+ * 「本会话按新值、重启后被项目级旧值静默遮蔽」——阈值可能因此变得更宽松而界面毫无提示。
+ *
+ * 返回值与加载器同一套归一（`parseThresholdInput` + `clampThreshold`）：数字字符串也算声明，
+ * 越界/非法值归一到闸门实际用的值。否则面板会误判「项目级未声明」（只写用户级，重启被遮蔽），
+ * 或展示一个与生效值不同的分界线（步进基线错位、←→ 静默无效）。
+ */
+export function readProjectThreshold(cwd: string, homeDir?: string): number | undefined {
+	const raw = readJsonFile(resolveConfigPath(cwd, 'project', homeDir));
+	const block = raw?.modelEndorsement;
+	if (!block || typeof block !== 'object' || Array.isArray(block)) return undefined;
+	const threshold = (block as { threshold?: unknown }).threshold;
+	if (threshold === undefined) return undefined;
+	return clampThreshold(parseThresholdInput(threshold));
+}
+
+/**
+ * 只写项目级的 `modelEndorsement.threshold`（与 `saveModelEndorsementToUser` 对称）。
+ *
+ * 面板调阈值时若项目级已声明阈值，必须一并写它：项目级优先，只写用户级会造成
+ * 「本会话生效、重启后静默不同」。同块其他字段原样保留（不替用户增删）。
+ */
+export function saveModelThresholdToProject(
+	threshold: number,
+	cwd: string,
+	homeDir?: string,
+): void {
+	const file = resolveConfigPath(cwd, 'project', homeDir);
+	ensureConfigDir(file);
+	const existing = readJsonFile(file);
+	// 与用户级同一判据：解析失败时只写 modelEndorsement 会把整份项目级配置（patterns /
+	// scope / 危险命令清单）静默清空。宁可报错让面板显示「保存失败」。
+	if (existing === null && existsSync(file)) {
+		throw new Error(`项目级配置无法解析（不是合法 JSON 对象）：${file}，已拒绝写入以免覆盖`);
+	}
+	const block = existing?.modelEndorsement;
+	const mergedBlock =
+		block && typeof block === 'object' && !Array.isArray(block)
+			? { ...(block as Record<string, unknown>), threshold }
+			: { threshold };
+	writeJsonAtomic(file, { ...(existing ?? {}), modelEndorsement: mergedBlock });
+}
 
 /**
  * 将配置保存到指定级别的配置文件中。
@@ -790,8 +907,10 @@ export function saveConfig(
 	cwd: string,
 	config: PermissionGateConfig,
 	scope: 'project' | 'user',
+	/** 仅测试：注入 homeDir 隔离真实用户目录（与 loadConfig 对齐） */
+	homeDir?: string,
 ): void {
-	const filePath = resolveConfigPath(cwd, scope);
+	const filePath = resolveConfigPath(cwd, scope, homeDir);
 	ensureConfigDir(filePath);
 
 	let dynamicPolicy: DynamicPolicyConfig = config.dynamicPolicy;
@@ -826,7 +945,27 @@ export function saveConfig(
 		widget: config.widget,
 	};
 
-	writeJsonAtomic(filePath, output);
+	// 模型背书是**机器能力**（依赖本机 models.json / 凭证），只落用户级。
+	// 写进项目级会遮蔽用户级配置，导致「同一台机器换仓库就得重开一次」。
+	let projectThreshold: unknown;
+	if (scope === 'user') {
+		output.modelEndorsement = config.modelEndorsement;
+	} else {
+		// 例外：项目级**只允许** `threshold`（ADR-0079 D6）。它不在默认值里、也不由本面板管理，
+		// 整份覆盖会把用户手写的阈值静默删掉（「读得进、写一次就没」= 配置丢失）。
+		// 所以原样保留原文件里的这个键；其余字段仍不落盘（项目文件不得替用户打开开关）。
+		const existing = readJsonFile(filePath) as {
+			modelEndorsement?: { threshold?: unknown };
+		} | null;
+		projectThreshold = existing?.modelEndorsement?.threshold;
+	}
+
+	writeJsonAtomic(
+		filePath,
+		projectThreshold === undefined
+			? output
+			: { ...output, modelEndorsement: { threshold: projectThreshold } },
+	);
 }
 
 // ============================================================================
@@ -879,6 +1018,13 @@ export function getDefaultConfig(): PermissionGateConfig {
 			thresholds: { ...DEFAULT_CONFIG.dynamicPolicy.thresholds },
 		},
 		widget: { ...DEFAULT_CONFIG.widget },
+		// approve/deny 是嵌套对象：只做浅拷贝会与 DEFAULT_CONFIG 共享引用，任何
+		// `cfg.modelEndorsement.deny.mode = …` 都会污染全局默认值（本函数其余字段都显式克隆）。
+		modelEndorsement: {
+			...DEFAULT_CONFIG.modelEndorsement,
+			approve: { ...DEFAULT_CONFIG.modelEndorsement.approve },
+			deny: { ...DEFAULT_CONFIG.modelEndorsement.deny },
+		},
 	};
 	return injectBuiltinNotes(base);
 }

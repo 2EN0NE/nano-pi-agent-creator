@@ -49,7 +49,7 @@
 **permission-gate**（`index.ts:updateWidgetStatus`）：
 
 - Widget key: `'permission-gate'`
-- 格式: `| gate:on(3[5])` / `| gate:off` / `| gate:on Dynamic(2)`
+- 格式: `|gate: off` / `|gate: 人3/1 机12/0`（ADR-0080：只显决策计数，不显进度/阈值）
 - 状态变化时通过 `ctx.ui.setStatus()` 更新
 - 无 widget 需求时置空字符串
 

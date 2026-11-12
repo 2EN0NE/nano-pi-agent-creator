@@ -16,9 +16,11 @@ import {
 	getManualStrategies,
 	getManualStrategiesByLayer,
 	removeManualStrategy,
+	listManualRules,
 	removeManualStrategyScoped,
 	moveManualStrategy,
 	hasManualStrategy,
+	getManualStrategyScope,
 } from '../../../extensions/security/permission-gate/manual-strategies';
 
 let tmpDir: string;
@@ -79,10 +81,19 @@ describe('手动策略三级持久化', () => {
 		expect(merged['cmd:abc'].scope).toBe('session');
 	});
 
+	it('moveManualStrategy 可同时更新宽度（界面显示的范围必须与落盘一致）', () => {
+		addManualStrategy('cmd:mvw', 'rm -rf x', 'user', { width: 'exact', tier: 'warning' });
+		const moved = moveManualStrategy('cmd:mvw', 'user', 'project', { width: 'verb-target' });
+		expect(moved.ok).toBe(true);
+		const entry = listManualRules().find((e) => e.key === 'cmd:mvw');
+		expect(entry?.scope).toBe('project');
+		expect(entry?.width).toBe('verb-target');
+	});
+
 	it('moveManualStrategy 迁移：源层删、目标层加', () => {
 		addManualStrategy('cmd:abc', 'rm -rf dist/', 'project');
 		const moved = moveManualStrategy('cmd:abc', 'project', 'user');
-		expect(moved).toBe(true);
+		expect(moved).toEqual({ ok: true });
 
 		const byLayer = getManualStrategiesByLayer();
 		expect(byLayer.project['cmd:abc']).toBeUndefined();
@@ -104,5 +115,53 @@ describe('手动策略三级持久化', () => {
 		addManualStrategy('cmd:abc', 'rm -rf dist/', 'project');
 		expect(removeManualStrategy('cmd:abc')).toBe(true);
 		expect(hasManualStrategy('cmd:abc')).toBe(false);
+	});
+});
+
+describe('写入结果可被 UI 取到（ADR-0025 补充）', () => {
+	it('成功返回 ok=true + scope', () => {
+		const res = addManualStrategy('cmd:ok', 'rm -rf dist/', 'project');
+		expect(res).toEqual({ ok: true, scope: 'project' });
+		expect(hasManualStrategy('cmd:ok')).toBe(true);
+	});
+
+	it('会话级无 session id 时返回 ok=false + 人话原因（不再静默）', () => {
+		setManualStrategiesSessionId(null);
+		const res = addManualStrategy('cmd:nosess', 'rm -rf dist/', 'session');
+		expect(res.ok).toBe(false);
+		expect(res.error).toContain('会话 ID');
+		expect(hasManualStrategy('cmd:nosess')).toBe(false);
+	});
+
+	it('getManualStrategyScope 按 session > project > user 合并优先级返回', () => {
+		addManualStrategy('cmd:k', 'rm -rf x', 'user');
+		expect(getManualStrategyScope('cmd:k')).toBe('user');
+		addManualStrategy('cmd:k', 'rm -rf x', 'project');
+		expect(getManualStrategyScope('cmd:k')).toBe('project');
+		addManualStrategy('cmd:k', 'rm -rf x', 'session');
+		expect(getManualStrategyScope('cmd:k')).toBe('session');
+		expect(getManualStrategyScope('cmd:missing')).toBeNull();
+	});
+
+	it('移动失败（目标层写不进去）不得删源层，也不能报成功', () => {
+		addManualStrategy('cmd:mv', 'rm -rf dist/', 'user');
+		// 无 session id → 会话级写失败（--no-session / 会话未落盘的真实场景）
+		setManualStrategiesSessionId(null);
+		const moved = moveManualStrategy('cmd:mv', 'user', 'session');
+		expect(moved.ok).toBe(false);
+		expect(moved.partial).toBeUndefined();
+		// 失败原因会原样展示在确认树结果页：只能是中文层级名，不能漏裸 scope id
+		expect(moved.error).toContain('会话级'); // 目标层（写失败的那一层）
+		expect(moved.error).not.toMatch(/\b(user|project|session)\b/);
+		// 关键：源层原样保留（否则这条信任凭空消失，UI 却显示一样）
+		expect(getManualStrategyScope('cmd:mv')).toBe('user');
+	});
+
+	it('移动成功时源层删除、目标层生效', () => {
+		addManualStrategy('cmd:mv2', 'rm -rf dist/', 'user');
+		setManualStrategiesSessionId('sess-1');
+		expect(moveManualStrategy('cmd:mv2', 'user', 'project')).toEqual({ ok: true });
+		expect(getManualStrategyScope('cmd:mv2')).toBe('project');
+		expect(getManualStrategiesByLayer().user['cmd:mv2']).toBeUndefined();
 	});
 });

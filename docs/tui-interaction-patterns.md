@@ -176,14 +176,14 @@ ctx.ui.setFooter((tui, theme, footerData) => new MyFooter(/* ... */));
 
 ## 5. 决策表
 
-| 入口             | 交互模式    | 推荐实现                      | 参考                            |
-| ---------------- | ----------- | ----------------------------- | ------------------------------- |
-| `setStatus`      | 只读        | 字符串                        | permission-gate `gate:on(3[5])` |
-| `setWidget`      | 只读/低交互 | 组件化                        | catch-the-fox、todos widget     |
-| `custom` overlay | 导航选择    | 组件化 + master-detail + 滚动 | pi-session-tree、files/ui.ts    |
-| `custom` overlay | 表单编辑    | 手绘 或 Editor 组件           | cloud-sessions                  |
-| `custom` overlay | 确认菜单    | 组件化（SelectList 2-3 项）   | todos delete-confirm            |
-| `custom` overlay | 复杂布局    | 手绘                          | answer.ts QnA、btw.ts           |
+| 入口             | 交互模式    | 推荐实现                      | 参考                                   |
+| ---------------- | ----------- | ----------------------------- | -------------------------------------- |
+| `setStatus`      | 只读        | 字符串                        | permission-gate `\|gate: 人3/1 机12/0` |
+| `setWidget`      | 只读/低交互 | 组件化                        | catch-the-fox、todos widget            |
+| `custom` overlay | 导航选择    | 组件化 + master-detail + 滚动 | pi-session-tree、files/ui.ts           |
+| `custom` overlay | 表单编辑    | 手绘 或 Editor 组件           | cloud-sessions                         |
+| `custom` overlay | 确认菜单    | 组件化（SelectList 2-3 项）   | todos delete-confirm                   |
+| `custom` overlay | 复杂布局    | 手绘                          | answer.ts QnA、btw.ts                  |
 
 ---
 

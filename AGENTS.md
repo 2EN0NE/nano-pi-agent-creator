@@ -85,7 +85,8 @@ cat test/results/$LATEST/summary.md
 > **CI 分片语义（改 `ci.yml` 的 e2e job 前必读）**：分片按模块名确定性 hash 分桶
 > （`run-e2e.sh` 的 `_shard_match`），**不写硬编码模块清单**——新增模块一定落在某个 shard 上。
 > 唯一允许不在矩阵里跑的是显式 `--exclude` 的模块（当前：`worktree` / `permission-gate` /
-> `org`，各自有专用 job：`e2e-worktree` / `e2e-permission-gate-smoke` / `e2e-org`+`e2e-org-tui`）。
+> `org`，各自有专用 job：`e2e-worktree` / `e2e-permission-gate-smoke`+`e2e-permission-gate-tui` /
+> `e2e-org`+`e2e-org-tui`）。
 > CI 还设 `E2E_BUDGET_STRICT=1`：耗时超插件预算**一律判失败**，不降级为 WARN。
 
 #### 验证流程

@@ -228,17 +228,12 @@ jobs:
               run: |
                   # 显式排除（其余模块由 hash 分桶覆盖，不写清单）：
                   #   worktree       → e2e-worktree job（vitest + bash e2e + TUI）
-                  #   permission-gate → e2e-permission-gate-smoke job（其 TUI 用例在
-                  #                     CI Linux 崩溃，TODO P0；smoke 走专用 job）
+                  #   permission-gate → e2e-permission-gate-smoke（smoke）
+                  #                     + e2e-permission-gate-tui（TUI），两个专用 job
                   #   org            → e2e-org（smoke）+ e2e-org-tui（TUI），两个阻塞专用 job
                   bash test/e2e/scripts/run-e2e.sh \
                     --shard "${{ matrix.shard }}/8" \
                     --exclude worktree,permission-gate,org
-            - name: Warn on skipped permission-gate TUI (TODO P0)
-              if: matrix.shard == 4
-              run: |
-                  echo "::warning::permission-gate TUI skipped in CI (TODO P0)"
-                  echo "  → smoke covered by permission-gate-smoke job"
             - name: Upload test results
               if: always()
               uses: actions/upload-artifact@v4
@@ -331,9 +326,8 @@ jobs:
                   path: test/results/
 
     # ── permission-gate smoke e2e（阻塞）──
-    # CI 主矩阵用 `--exclude worktree,permission-gate` 跳过它（TUI expect 在
-    # Linux 崩溃，TODO P0）；这里用 `--smoke-only` 单跑它的 smoke.test.sh
-    # （print 模式，非崩溃路径），把该模块的主要自动化断言恢复为**阻塞**门禁。
+    # CI 主矩阵排除本模块，由两个专用 job 合起来覆盖：本 job 跑 `--smoke-only`
+    # （smoke.test.sh，print 模式），`e2e-permission-gate-tui` 跑 TUI expect。
     e2e-permission-gate-smoke:
         name: E2E permission-gate (smoke)
         runs-on: ubuntu-latest
@@ -360,6 +354,41 @@ jobs:
               uses: actions/upload-artifact@v4
               with:
                   name: e2e-permission-gate-smoke
+                  path: test/results/
+
+    # ── permission-gate TUI e2e（阻塞）──
+    # 2026-11-09 恢复：此前因「CI Linux 上 TUI expect 崩溃/挂起」整段跳过（2026-09-07 起，
+    # TODO P0）。跳过日期**早于**两次基建修复：2026-09-15 消除 TUI 白等（就绪判据改「读到
+    # 输出静默」）、2026-10-30 就绪必要条件加 `\x1b[?1049h` + 读循环内应答 DA1，并把
+    # 「expect 单行体 = 空断言 + 空超时」做成仓库门禁
+    # （test/vitest/scripts/e2e-expect-bodies.test.ts）。
+    # org 正是靠后者从「两态红」转为连续全过，故本模块同步恢复为阻塞门禁。
+    # 独立 job（同 org）：TUI 若挂起只烧这一格，不拖垮 `--shard` 矩阵。
+    e2e-permission-gate-tui:
+        name: E2E permission-gate (TUI)
+        runs-on: ubuntu-latest
+        timeout-minutes: 25
+        steps:
+            - uses: actions/checkout@v4
+            - uses: actions/setup-node@v4
+              with:
+                  node-version: ${{ env.NODE_VERSION }}
+                  cache: npm
+            - name: Install project dependencies
+              run: npm ci
+            - name: Setup CI environment
+              run: bash scripts/setup-ci.sh
+            - name: Run permission-gate TUI e2e
+              env:
+                  # 单目标串行执行，E2E_POOL_SIZE 在此 job 无效
+                  E2E_BUDGET_STRICT: '1'
+                  E2E_ENV_SENTINEL: 'strict'
+              run: bash test/e2e/scripts/run-e2e.sh --ext permission-gate --tui
+            - name: Upload test results
+              if: always()
+              uses: actions/upload-artifact@v4
+              with:
+                  name: e2e-permission-gate-tui
                   path: test/results/
 
     # ── Worktree E2E Tests (blocking) ──

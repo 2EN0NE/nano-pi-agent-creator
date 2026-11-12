@@ -344,6 +344,10 @@ function assessSingleCommand(info: CommandInfo, config: PermissionGateConfig): T
 	}
 
 	// 3. 路径空间（敏感凭证 / 系统目录，可同时命中同一条路径）
+	//    注意：用户手加进 pathSurfaces 的条目产生的命中仍标 `source: 'builtin'`，
+	//    因此仍是**可被模型背书**的（与 `userPattern` 的豁免不同）。取舍写在 ADR-0076 D4：
+	//    路径空间描述的是「哪些路径敏感」，模型的任务正是「这次是否只动 cwd 内」，
+	//    两层判断不重叠；而自加 pattern 是用户显式声明的「每次都要我确认」。
 	for (const p of info.paths) {
 		if (matchCredential(p, config.pathSurfaces.credentialFiles)) {
 			hits.push({

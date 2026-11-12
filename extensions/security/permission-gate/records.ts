@@ -214,68 +214,6 @@ export function getStrategySummary(
 }
 
 /**
- * 计算 widget 纯文本（无 ANSI 颜色），供 updateWidgetStatus 和单元测试使用。
- */
-export function calcWidgetContentText(
-	enabled: boolean,
-	dynamicEnabled: boolean,
-	counts: Record<string, number>,
-	thresholds: { sameCommand: number; sameTool: number; sameFolder: number },
-	totalRecords: number,
-): string {
-	if (!enabled) return '|gate:off';
-
-	const summary = getStrategySummary(counts, thresholds);
-	const cmdTotal = summary.cmd.total;
-	const toolTotal = summary.tool.total;
-	const dirTotal = summary.dir.total;
-
-	if (!dynamicEnabled) {
-		// Dynamic OFF: 显示记录总数 + 策略数
-		const parts: string[] = [];
-		if (cmdTotal > 0) parts.push(`cmd(${cmdTotal})`);
-		if (toolTotal > 0) parts.push(`tool(${toolTotal})`);
-		if (dirTotal > 0) parts.push(`folder(${dirTotal})`);
-
-		const suffix = parts.length > 0 ? `(${totalRecords}):on[${parts.join(',')}]` : ':on';
-		return `|gate${suffix}`;
-	}
-
-	// Dynamic ON: 已沉淀数（阈值<=0 时强制为 0）
-	const cmdAuto = thresholds.sameCommand > 0 ? cmdTotal - summary.cmd.active : 0;
-	const toolAuto = thresholds.sameTool > 0 ? toolTotal - summary.tool.active : 0;
-	const dirAuto = thresholds.sameFolder > 0 ? dirTotal - summary.dir.active : 0;
-	const totalAuto = cmdAuto + toolAuto + dirAuto;
-
-	// 找最优进度（仅限未达阈值的活跃策略，确保沉淀后切换到下一个最近目标）
-	let bestCmd = 0,
-		bestTool = 0,
-		bestFolder = 0;
-	for (const key of Object.keys(counts)) {
-		const c = counts[key] ?? 0;
-		if (key.startsWith('cmd:') && c < thresholds.sameCommand && c > bestCmd) bestCmd = c;
-		else if (key.startsWith('tool:') && c < thresholds.sameTool && c > bestTool) bestTool = c;
-		else if (key.startsWith('dir:') && c < thresholds.sameFolder && c > bestFolder)
-			bestFolder = c;
-	}
-
-	const parts: string[] = [];
-	if (cmdTotal > 0) {
-		parts.push(`cmd(${cmdTotal}[${cmdAuto}]):${bestCmd}/${thresholds.sameCommand}`);
-	}
-	if (toolTotal > 0) {
-		parts.push(`tool(${toolTotal}[${toolAuto}]):${bestTool}/${thresholds.sameTool}`);
-	}
-	if (dirTotal > 0) {
-		parts.push(`folder(${dirTotal}[${dirAuto}]):${bestFolder}/${thresholds.sameFolder}`);
-	}
-
-	const suffix =
-		parts.length > 0 ? `(${totalRecords}[${totalAuto}]):on[${parts.join(',')}]` : ':on';
-	return `|dynamic-gate${suffix}`;
-}
-
-/**
  * 拆分组合命令（按 &&、||、;、| 分隔），保留引号和子 shell 内的分隔符。
  * 返回各条子命令的 trimmed 字符串数组。
  */

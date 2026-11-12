@@ -183,3 +183,67 @@ describe('appendAudit 失败可见性（健康计数）', () => {
 		expect(h.totalFailures).toBe(3); // 累计失败保留，供审计完整性回检
 	});
 });
+
+describe('模型背书留痕（ADR-0076）', () => {
+	it('model 块随审计行落盘并可按行读回（过与不过都要有过程记录）', () => {
+		const ts = new Date().toISOString();
+		appendAudit({
+			id: newRequestId(),
+			ts,
+			tool: 'bash',
+			command: 'cd repo && rm -rf build',
+			tier: 'warning',
+			decision: 'auto',
+			reasons: ['model'],
+			model: {
+				provider: 'typesafe',
+				id: 'jev-latest',
+				probability: 0.93,
+				threshold: 0.8,
+				passed: true,
+				latencyMs: 287,
+				tokens: 410,
+				stopReason: 'stop',
+			},
+		});
+		appendAudit({
+			id: newRequestId(),
+			ts,
+			tool: 'bash',
+			command: 'cd repo && rm -rf $OUT',
+			tier: 'warning',
+			decision: 'deny',
+			denyCause: 'user',
+			reasons: ['pattern'],
+			model: {
+				provider: 'typesafe',
+				id: 'jev-latest',
+				probability: 0.55,
+				threshold: 0.8,
+				passed: false,
+				latencyMs: 300,
+				stopReason: 'stop',
+			},
+		});
+
+		const file = listAuditFiles()[0];
+		const entries = readAuditFile(file);
+		expect(entries).toHaveLength(2);
+		expect(entries[0].model).toMatchObject({ passed: true, probability: 0.93, latencyMs: 287 });
+		expect(entries[1].model).toMatchObject({ passed: false, probability: 0.55 });
+	});
+
+	it('旧审计行没有 model 块也不影响读取（向后兼容）', () => {
+		appendAudit({
+			id: newRequestId(),
+			ts: new Date().toISOString(),
+			tool: 'bash',
+			command: 'echo hi',
+			tier: null,
+			decision: 'allow',
+			reasons: [],
+		});
+		const entries = readAuditFile(listAuditFiles()[0]);
+		expect(entries[0].model).toBeUndefined();
+	});
+});

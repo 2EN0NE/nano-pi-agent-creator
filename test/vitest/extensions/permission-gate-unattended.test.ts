@@ -10,9 +10,52 @@
  * HOME / cwd 全部隔离到临时目录，审计从磁盘读回（断言真实落盘，而不是内存快照）。
  */
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import {
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	readdirSync,
+	rmSync,
+	writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+
+/**
+ * 模拟「模型背书 await 期间外部通道 arm()」：决定本次调用是否在判定中途切到无人值守。
+ * 用变量中转是因为 vi.mock 的工厂会提升到文件顶部。
+ */
+let armDuringEndorsement: (() => void) | undefined;
+
+vi.mock(
+	'../../../extensions/security/permission-gate/model-endorsement',
+	async (importOriginal) => {
+		const actual =
+			await importOriginal<
+				typeof import('../../../extensions/security/permission-gate/model-endorsement')
+			>();
+		return {
+			...actual,
+			decideEndorsement: async (opts: { cfg: { threshold: number } }) => {
+				armDuringEndorsement?.();
+				return {
+					outcome: 'fallback' as const,
+					record: {
+						provider: 'fake-judge',
+						id: 'fake-1',
+						probability: 0.5,
+						threshold: opts.cfg.threshold,
+						passed: false,
+						latencyMs: 1,
+						stopReason: 'stop',
+					},
+					note: 'mock',
+				};
+			},
+		};
+	},
+);
 
 type AnyFn = (...args: unknown[]) => unknown;
 
@@ -49,7 +92,7 @@ function readAuditRows(): AuditRow[] {
 }
 
 /** 加载 selector 闸门 + permission-gate，并按需要 arm；返回真实的 tool_call handler */
-async function boot(opts: { armed: boolean }) {
+async function boot(opts: { armed: boolean; hasUI?: boolean }) {
 	vi.resetModules();
 	// 闸门状态挂 globalThis（跨模块实例共享），resetModules 清不掉，需显式清
 	delete (globalThis as Record<string, unknown>).__piUnattendedState;
@@ -95,10 +138,16 @@ async function boot(opts: { armed: boolean }) {
 	(pg.default as (pi: unknown) => void)(fakePi);
 
 	const ctx = {
-		hasUI: false, // print/no-UI 场景：armed 分支先于 no-UI 拦截，正好覆盖新代码
+		hasUI: opts.hasUI ?? false, // 默认 print/no-UI 场景：armed 分支先于 no-UI 拦截，正好覆盖新代码
 		cwd,
 		mode: 'print',
-		ui: { notify: vi.fn(), setStatus: vi.fn(), custom: vi.fn() },
+		ui: {
+			notify: vi.fn(),
+			setStatus: vi.fn(),
+			custom: vi.fn(),
+			// hasUI: true 时状态栏会着色（updateWidgetStatus → theme.fg）
+			theme: { fg: (_c: string, t: string) => t, bold: (s: string) => s },
+		},
 		sessionManager: {
 			getSessionId: () => 'unattended-int-test',
 			getSessionName: () => 'unattended-int-test',
@@ -176,6 +225,44 @@ describe('permission-gate — armed 但无法证明在 cwd 内', () => {
 
 		const row = readAuditRows().find((r) => r.originalCommand === command);
 		expect(row).toMatchObject({ decision: 'deny', denyCause: 'unattended' });
+	});
+});
+
+describe('permission-gate — 背书 await 期间 arm()（TOCTOU）', () => {
+	it('armed 后落回无人值守处置：不弹确认树，审计 deny+denyCause=unattended', async () => {
+		// 打开背书（否则走不到 await）；模型本身被上面的 vi.mock 接管，不需要真 provider
+		const dataDir = join(home, '.pi', 'agent', 'extensions-data', 'permission-gate');
+		mkdirSync(dataDir, { recursive: true });
+		writeFileSync(
+			join(dataDir, 'config.json'),
+			JSON.stringify({ modelEndorsement: { enabled: true, threshold: 0.8 } }),
+			'utf8',
+		);
+		const { toolCall, ctx } = await boot({ armed: false, hasUI: true });
+
+		const selector = await import('@zenone/pi-selector');
+		armDuringEndorsement = () => {
+			selector.arm('int-test-channel');
+		};
+
+		const command = 'rm -rf /tmp/pg-endorse-toctou-probe';
+		const result = (await toolCall(toolCallEvent(command), ctx)) as {
+			block?: boolean;
+			reason?: string;
+		};
+
+		// 关键断言：没有弹确认树（无人值守下弹框 = 白等/挂起）
+		expect(ctx.ui.custom).not.toHaveBeenCalled();
+		expect(result.block).toBe(true);
+
+		const rows = readAuditRows();
+		expect(rows.some((r) => r.decision === 'ask')).toBe(false);
+		expect(rows.find((r) => r.originalCommand === command)).toMatchObject({
+			decision: 'deny',
+			denyCause: 'unattended',
+		});
+
+		armDuringEndorsement = undefined;
 	});
 });
 

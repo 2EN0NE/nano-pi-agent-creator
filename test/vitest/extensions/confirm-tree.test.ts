@@ -17,6 +17,8 @@ import {
 	confirmDotColor,
 	confirmTierLabel,
 	sanitizeCommand,
+	scopesForTier,
+	type AddStrategyResult,
 	type ConfirmTreeDecision,
 	type ConfirmTreeLeaf,
 	type ConfirmTreeTheme,
@@ -55,9 +57,16 @@ function setup() {
 	return { comp, getResult: () => result };
 }
 
-function setupWithAdd(defaultScope: StrategyScope = 'session') {
-	const added: Array<{ cmd: string; scope: StrategyScope }> = [];
-	const tui = makeTui();
+function setupWithAdd(
+	defaultScope: StrategyScope = 'session',
+	handler?: (
+		leaf: ConfirmTreeLeaf,
+		scope: StrategyScope,
+		previous?: StrategyScope,
+	) => AddStrategyResult | void,
+) {
+	const added: Array<{ cmd: string; scope: StrategyScope; previous?: StrategyScope }> = [];
+	const tui = { requestRender: () => {} };
 	const comp = new ConfirmTree(
 		'rm -rf dist/ && git push --force origin && echo done',
 		leaves,
@@ -65,8 +74,9 @@ function setupWithAdd(defaultScope: StrategyScope = 'session') {
 		mockTheme(),
 		() => {},
 		defaultScope,
-		(leaf, scope) => {
-			added.push({ cmd: leaf.cmd, scope });
+		(leaf, scope, previous) => {
+			added.push({ cmd: leaf.cmd, scope, previous });
+			return handler?.(leaf, scope, previous);
 		},
 	);
 	return { comp, added };
@@ -111,12 +121,20 @@ describe('ConfirmTree 渲染', () => {
 		expect(out).toContain('a 添加为策略');
 	});
 
-	it('enter 放行、esc 拒绝', () => {
+	it('enter 放行；esc 先给出「已记住了什么」结果页，再按任意键拒绝', () => {
 		const a = setup();
 		a.comp.handleInput('enter');
 		expect(a.getResult()).toBe('allow');
 
 		const b = setup();
+		b.comp.handleInput('escape');
+		// ADR-0078 D6：拒绝会自动建一条确定性否决，必须先说清记住了什么、能拦多大
+		expect(b.getResult()).toBeNull();
+		const page = b.comp.render(80).map(stripAnsi).join('\n');
+		expect(page).toContain('已记住这次拒绝');
+		expect(page).toContain('同动词 + 同目录族');
+		expect(page).toContain('命中后不自动放行');
+		// 任意键关闭并返回 deny（此处再按一次 esc）
 		b.comp.handleInput('escape');
 		expect(b.getResult()).toBe('deny');
 	});
@@ -206,26 +224,154 @@ describe('ConfirmTree 交互', () => {
 	});
 });
 
+describe('scopesForTier 层级上限', () => {
+	it('按危险等级裁剪可沉淀层级', () => {
+		expect(scopesForTier('critical')).toEqual(['session']);
+		expect(scopesForTier('warning')).toEqual(['session', 'project']);
+		expect(scopesForTier('info')).toEqual(['session', 'project', 'user']);
+		expect(scopesForTier(null)).toEqual(['session', 'project', 'user']);
+	});
+});
+
 describe('ConfirmTree 添加为策略', () => {
-	it('a 键进入级别选择，级别顺序默认置顶 + 会话>项目>用户', () => {
-		const { comp } = setupWithAdd('project');
-		comp.handleInput('down'); // 光标到第一个叶子
+	it('critical 叶子只能选会话级，并说明上限原因', () => {
+		const { comp } = setupWithAdd('user');
+		comp.handleInput('down'); // 光标到第一个叶子 rm -rf（critical）
 		comp.handleInput('a');
 		const out = comp.render(80).map(stripAnsi).join('\n');
 		expect(out).toContain('选择持久化层级');
-		// 顺序：project（默认）置顶，然后 session、user
-		expect(out.indexOf('项目')).toBeLessThan(out.indexOf('会话'));
-		expect(out.indexOf('会话')).toBeLessThan(out.indexOf('用户'));
+		expect(out).toContain('会话');
+		// critical 上限是会话级：项目/用户两项都不应出现
+		expect(out).not.toContain('项目');
+		expect(out).not.toContain('用户');
+		expect(out).toContain('最高只能沉淀到会话级');
 	});
 
-	it('enter 确认调用 onAddStrategy，esc 取消回到树', () => {
+	it('warning 叶子给出会话+项目两档，默认项被上限夹紧', () => {
+		const { comp } = setupWithAdd('user');
+		comp.handleInput('down');
+		comp.handleInput('down'); // 第二个叶子 git push（warning）
+		comp.handleInput('a');
+		const out = comp.render(80).map(stripAnsi).join('\n');
+		expect(out).toContain('会话');
+		expect(out).toContain('项目');
+		expect(out).not.toContain('用户（全局持久）');
+		expect(out).toContain('最高只能沉淀到项目级');
+		// 默认（user）越级 → 夹到上限 project，置顶选中
+		comp.handleInput('enter');
+		const result = comp.render(80).map(stripAnsi).join('\n');
+		expect(result).not.toContain('选择持久化层级');
+		expect(result).toContain('[OK] 已加入');
+	});
+
+	it('enter 确认后进入结果页（不关树），任意键返回树且叶子带标记', () => {
 		const { comp, added } = setupWithAdd('session');
 		comp.handleInput('down'); // 光标到第一个叶子 rm
 		comp.handleInput('a');
 		comp.handleInput('enter'); // 默认 session 置顶
-		expect(added).toEqual([{ cmd: 'rm -rf dist/', scope: 'session' }]);
+		expect(added).toEqual([{ cmd: 'rm -rf dist/', scope: 'session', previous: undefined }]);
+
+		const result = comp.render(80).map(stripAnsi).join('\n');
+		expect(result).toContain('添加为策略');
+		expect(result).toContain('[OK] 已加入');
+		expect(result).toContain('会话');
+		expect(result).toContain('从下一次拦截起生效');
+		expect(result).toContain('任意键返回');
+
+		// 任意键（此处用 esc）只消费掉结果页，不应把整条命令拒掉
+		comp.handleInput('escape');
+		const back = comp.render(80).map(stripAnsi).join('\n');
+		expect(back).not.toContain('[OK] 已加入');
+		expect(back).toContain('rm -rf dist/');
+		expect(back).toContain('[+会话]');
+	});
+
+	it('写入失败时结果页给出原因，且不打标记', () => {
+		const { comp } = setupWithAdd('session', () => ({
+			ok: false,
+			scope: 'session',
+			error: '会话级需要会话 ID（当前会话未落盘），请改选项目级或用户级',
+		}));
+		comp.handleInput('down');
+		comp.handleInput('a');
+		comp.handleInput('enter');
 		const out = comp.render(80).map(stripAnsi).join('\n');
-		expect(out).not.toContain('选择持久化层级');
+		expect(out).toContain('[FAIL] 未能加入');
+		expect(out).toContain('会话 ID');
+
+		comp.handleInput('enter'); // 任意键返回树
+		const back = comp.render(80).map(stripAnsi).join('\n');
+		expect(back).not.toContain('[+');
+	});
+
+	it('部分迁移（目标层已写、源层未清）结果页报 [PART]，叶子仍打标记', () => {
+		const { comp } = setupWithAdd('session', (_leaf, scope, previous) => ({
+			ok: true,
+			scope,
+			movedFrom: previous,
+			partial: true,
+		}));
+		comp.handleInput('down');
+		comp.handleInput('down'); // warning 叶子
+		comp.handleInput('a');
+		comp.handleInput('enter');
+		const out = comp.render(80).map(stripAnsi).join('\n');
+		// 不能报「未能加入」（策略已在新层级存在），也不能报「已移动」（旧层没清）
+		expect(out).toContain('[PART] 已加入');
+		expect(out).toContain('未清除');
+		expect(out).not.toContain('[FAIL]');
+
+		comp.handleInput('escape');
+		const back = comp.render(80).map(stripAnsi).join('\n');
+		expect(back).toContain('[+');
+	});
+
+	it('列表视图里徽标前置：长命令也不被 truncate 裁掉（与展开态一致）', () => {
+		const longCmd = 'rm -rf ' + 'verylongdirectoryname/'.repeat(8);
+		const comp = new ConfirmTree(
+			longCmd,
+			[{ cmd: longCmd, tier: 'critical', reasons: ['destructive'] }],
+			makeTui(),
+			mockTheme(),
+			() => {},
+			'session',
+			(_leaf, scope) => ({ ok: true, scope }),
+		);
+		comp.handleInput('down');
+		comp.handleInput('a');
+		comp.handleInput('enter');
+		comp.handleInput('escape'); // 离开结果页
+		const out = comp.render(60).map(stripAnsi);
+		assertWithinWidth(out, 60);
+		expect(out.join('\n')).toContain('[+会话]');
+	});
+
+	it('同一叶子重复 a 预选已加层级，改选即移动', () => {
+		let calls = 0;
+		const { comp, added } = setupWithAdd('session', (_leaf, scope, previous) => {
+			calls++;
+			if (calls === 2) return { ok: true, scope, movedFrom: previous };
+			return { ok: true, scope };
+		});
+		comp.handleInput('down');
+		comp.handleInput('down'); // warning 叶子
+		comp.handleInput('a');
+		comp.handleInput('enter'); // 会话（默认夹紧后仍 session 置顶）
+		comp.handleInput('escape'); // 离开结果页
+
+		comp.handleInput('a'); // 再次打开：应预选已有的会话
+		const again = comp.render(80).map(stripAnsi).join('\n');
+		expect(again).toContain('> 会话');
+
+		comp.handleInput('down'); // 移到项目
+		comp.handleInput('enter');
+		const out = comp.render(80).map(stripAnsi).join('\n');
+		expect(out).toContain('已从');
+		expect(added[1]).toMatchObject({ scope: 'project', previous: 'session' });
+
+		comp.handleInput('escape');
+		const back = comp.render(80).map(stripAnsi).join('\n');
+		expect(back).toContain('[+项目]');
 	});
 
 	it('esc 取消级别选择，不调用 onAddStrategy', () => {
@@ -236,6 +382,7 @@ describe('ConfirmTree 添加为策略', () => {
 		expect(added).toEqual([]);
 		const out = comp.render(80).map(stripAnsi).join('\n');
 		expect(out).not.toContain('选择持久化层级');
+		expect(out).not.toContain('[+');
 	});
 });
 
@@ -408,6 +555,8 @@ describe('ConfirmTree 展开全貌（ctrl+shift+O）', () => {
 		const b = setup();
 		b.comp.handleInput(CTRL_SHIFT_O);
 		b.comp.handleInput('escape');
+		// 拒绝先落到「已记住这次拒绝」结果页，任意键才真正返回 deny
+		b.comp.handleInput('enter');
 		expect(b.getResult()).toBe('deny');
 	});
 
@@ -527,4 +676,137 @@ describe('ConfirmTree headless snapshot（TUI 渲染树，含 overlay 合成）'
 
 		expect(after).toEqual(before);
 	});
+});
+
+describe('模型建议行（ADR-0076）与高度预算', () => {
+	// 叶子数必须顶到可视窗口上限，否则「多一行」根本没机会把总高顶出视口（测不出回归）
+	function setupWithNote(rows: number, modelNote?: string, leafCount = rows + 5) {
+		const tui = { requestRender: () => {}, terminal: { rows, columns: 80 } };
+		const many: ConfirmTreeLeaf[] = Array.from({ length: leafCount }, (_, i) => ({
+			cmd: `rm -rf build/dir${i}`,
+			tier: 'warning' as const,
+			reasons: ['destructive'],
+		}));
+		const comp = new ConfirmTree(
+			'cd /repo && rm -rf build',
+			many,
+			tui,
+			mockTheme(),
+			() => {},
+			'session',
+			undefined,
+			modelNote,
+		);
+		return comp;
+	}
+
+	for (const rows of [24, 12]) {
+		it(`非展开态：叶子顶满窗口 + 建议行时总高仍 ≤ ${rows}`, () => {
+			const comp = setupWithNote(rows, '模型建议：未背书 0.55（阈值 0.80）');
+			const lines = comp.render(80);
+			assertWithinWidth(lines, 80);
+			// 提示行承载「enter 放行 / esc 拒绝」的发现性，被顶出屏幕就等于不可用
+			expect(stripAnsi(lines[lines.length - 1])).toContain('放行');
+			expect(lines.length).toBeLessThanOrEqual(rows);
+		});
+
+		it(`展开态：叶子顶满窗口 + 建议行时总高仍 ≤ ${rows}`, () => {
+			const comp = setupWithNote(rows, '模型建议：未背书 0.55（阈值 0.80）');
+			comp.handleInput('d');
+			const lines = comp.render(80);
+			assertWithinWidth(lines, 80);
+			expect(stripAnsi(lines[lines.length - 1])).toContain('放行');
+			expect(lines.length).toBeLessThanOrEqual(rows);
+		});
+	}
+
+	it('建议行文本可见（warning 语义由 modelNote 传入，不在树里臆造）', () => {
+		const comp = setupWithNote(24, '模型建议：未背书 0.55（阈值 0.80）', 2);
+		const out = stripAnsi(comp.render(80).join('\n'));
+		expect(out).toContain('模型建议：未背书 0.55（阈值 0.80）');
+	});
+});
+
+describe('拒绝结果页（ADR-0078 D6）', () => {
+	function setupDeny(onNarrow?: () => void, rows?: number) {
+		let result: ConfirmTreeDecision | null = null;
+		const tui = rows ? { requestRender: () => {}, terminal: { rows, columns: 80 } } : makeTui();
+		const comp = new ConfirmTree(
+			'rm -rf build',
+			[{ cmd: 'rm -rf build', tier: 'warning', reasons: ['destructive'] }],
+			tui,
+			mockTheme(),
+			(r) => {
+				result = r;
+			},
+			'session',
+			undefined,
+			undefined,
+			undefined,
+			'/repo',
+			onNarrow,
+		);
+		return { comp, getResult: () => result };
+	}
+
+	// 新增 TUI 渲染必须在 2+ 种宽度下断言不超宽（AGENTS「TUI 测试强制要求」表首行）。
+	// 40 列触发行截断、80 是典型终端、120 覆盖宽终端；语义断言在窄宽度下只保证前缀。
+	for (const w of [40, 80, 120]) {
+		it(`${w} 列：esc 不立即关闭，先显示已记住的否决形状与范围`, () => {
+			const { comp, getResult } = setupDeny();
+			comp.handleInput('escape');
+			expect(getResult()).toBeNull();
+			const lines = comp.render(w);
+			assertWithinWidth(lines, w);
+			const out = lines.map(stripAnsi).join('\n');
+			expect(out).toContain('已记住这次拒绝');
+			expect(out).toContain('范围：同动词 + 同目录族');
+			expect(out).toContain('命中后不自动放行');
+			expect(out).toContain('下次模型不再自动放行');
+			if (w >= 80) {
+				expect(out).toContain('已毕业的同一形状除外');
+				expect(out).toContain('规则」tab 可删除/调宽');
+			}
+		});
+	}
+
+	it('结果页点明适用范围：否决派生限定本项目、收窄写用户级覆盖', () => {
+		const { comp } = setupDeny(() => {});
+		comp.handleInput('escape');
+		const out = comp.render(80).map(stripAnsi).join('\n');
+		// 否决按 projectKey 派生，但 override 按形状键全局生效：两句话必须各说各的范围，
+		// 写成同一屏的「仅本项目」+「所有项目」会读起来互相矛盾。
+		expect(out).toContain('本项目内派生');
+		// 收窄写的是用户级 override（按形状键全局生效）：不说明会连带关掉其他项目的同形否决
+		expect(out).toContain('其他项目的同形状命令也一起收窄');
+	});
+
+	it('← 收窄到仅这一条：调用落盘回调并改写结果页', () => {
+		let narrowed = 0;
+		const { comp, getResult } = setupDeny(() => {
+			narrowed++;
+		});
+		comp.handleInput('escape');
+		expect(comp.render(80).map(stripAnsi).join('\n')).toContain('← 收窄');
+		comp.handleInput('left');
+		expect(narrowed).toBe(1);
+		const out = comp.render(80).map(stripAnsi).join('\n');
+		expect(out).toContain('已收窄为「仅这一条命令」');
+		expect(out).toContain('范围：仅这一条命令');
+		comp.handleInput('enter'); // 任意键关闭
+		expect(getResult()).toBe('deny');
+	});
+
+	// 预算口径必须是面板实得行数（rows − 4）：按整屏算会在小视口把
+	// 「← 收窄 / 任意键关闭」提示行裁掉——本页存在的意义就是告诉用户记住了什么。
+	for (const rows of [24, 10]) {
+		it(`${rows} 行视口：结果页总高 ≤ 面板实得行数且提示行可见`, () => {
+			const { comp } = setupDeny(() => {}, rows);
+			comp.handleInput('escape');
+			const lines = comp.render(80);
+			assertWithinWidth(lines, 80);
+			expect(lines.length).toBeLessThanOrEqual(rows - 4);
+			expect(stripAnsi(lines[lines.length - 1])).toContain('任意键关闭');
+		});
+	}
 });

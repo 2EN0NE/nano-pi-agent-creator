@@ -1092,3 +1092,53 @@ print('PASS: 审计 decision=deny + denyCause=unattended')
   rm -rf "$test_home" "$ROOT_DIR/.pi/tmp/${slug}"*
   exit 0
 TEST
+
+# ── 判定模型传输（ADR-0076）：假分类器 provider 在真实 pi 中可解析并返回概率 ──
+# 只 mock 外部模型服务商（AGENTS「测试分层原则」），其余走真实 pi 路径。
+test_it "判定模型传输：假分类器在真实 pi 中可解析并返回概率" <<'TEST'
+  local slug="e2e-pg-classifier-$$"
+  local test_home="$ROOT_DIR/.pi/tmp/$slug"
+  mkdir -p "$test_home"
+  setup_sandbox "$test_home" auto_approve
+
+  # 装两个 helper：假分类器 provider + 传输探针
+  mkdir -p "$test_home/.pi/extensions/fake-classifier" \
+    "$test_home/.pi/extensions/classifier-probe"
+  cp "$ROOT_DIR/test/e2e/extensions/permission-gate/helpers/fake-classifier.ts" \
+    "$test_home/.pi/extensions/fake-classifier/index.ts"
+  cp "$ROOT_DIR/test/e2e/extensions/permission-gate/helpers/classifier-probe.ts" \
+    "$test_home/.pi/extensions/classifier-probe/index.ts"
+
+  local probe_out="$test_home/probe.json"
+  export PROBE_OUT="$probe_out"
+  run_pi "$test_home" "hi" || true
+  unset PROBE_OUT
+
+  if [[ ! -f "$probe_out" ]]; then
+    echo "FAIL: 探针未产出 $probe_out（session_start 未跑或扩展未加载）"
+    dump_perm_logs "$test_home"
+    exit 1
+  fi
+
+  python3 - "$probe_out" <<'PY'
+import json, sys
+rec = json.load(open(sys.argv[1]))
+assert 'threw' not in rec, f'探针抛错: {rec.get("threw")}'
+assert rec.get('found') == 'fake-judge/fake-1', f'findOfType 失败: {rec}'
+assert rec.get('available') == ['fake-1'], f'getAvailableOfType 未列出模型: {rec}'
+assert rec.get('stopReason') == 'stop', f'classify 失败: {rec}'
+prob = rec.get('probability')
+assert isinstance(prob, (int, float)) and 0 <= prob <= 1, f'概率缺失/非法: {rec}'
+print(f'PASS: 假分类器解析+判定成功 probability={prob} ms={rec.get("ms")}')
+PY
+  local ec=$?
+  if [[ $ec -ne 0 ]]; then
+    echo "FAIL: 判定模型传输断言失败"
+    cat "$probe_out"
+    dump_perm_logs "$test_home"
+    exit 1
+  fi
+
+  rm -rf "$test_home" "$ROOT_DIR/.pi/tmp/${slug}"*
+  exit 0
+TEST

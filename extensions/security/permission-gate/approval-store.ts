@@ -18,18 +18,13 @@ import { createStateStore, readJsonFile, writeJsonAtomic } from '@zenone/pi-stat
 import type { CleanupExpiredResult, StateStore } from '@zenone/pi-state';
 import { createLogger } from '@zenone/pi-logger';
 import type { DangerTier } from './config.js';
+import { TIER_SCOPE } from './scopes.js';
 
 const log = createLogger('permission-gate:approval-store');
 
 interface ApprovalRulesState {
 	counts: Record<string, number>;
 }
-
-const TIER_SCOPE: Record<DangerTier, 'session' | 'project' | 'user'> = {
-	critical: 'session',
-	warning: 'project',
-	info: 'user',
-};
 
 const SCOPE_FILE = {
 	session: 'sessionFile',

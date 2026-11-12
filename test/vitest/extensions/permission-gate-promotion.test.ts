@@ -213,4 +213,43 @@ describe('证据统计（seed 自审计日志）', () => {
 		approveManually(t, i);
 		expect(t.detect(i)?.dimension).toBe('sameCommand');
 	});
+
+	// 背书放行也写 decision=auto，但它是逐次判定、不可沉淀（ADR-0076 D5）。
+	// 若计入 auto，「已能自动放行 → 无需提升」会静默吞掉合法建议。
+	it('模型背书放行（reasons 含 model）不计入 auto，不抑制提升候选', () => {
+		const cmd = 'rm -rf /tmp/endorsed';
+		const detectWith = (reasons: string[]) => {
+			const t = new PromotionTracker();
+			t.seed(
+				[audit({ decision: 'auto', reasons, sessionId: 's1', originalCommand: cmd })],
+				's1',
+			);
+			const i = input({ command: cmd });
+			// 人工放行 2 次 = 命令级阈值；唯一变量是上面那条 auto 的 reasons
+			approveManually(t, i);
+			approveManually(t, i);
+			return t.detect(i);
+		};
+
+		// 背书行不算「已能自动放行」→ 合法建议仍会产生
+		expect(detectWith(['pattern', 'model'])?.dimension).toBe('sameCommand');
+		// 对照：规则自动放行（无 model）→ 命中「已能自动放行」而跳过
+		expect(detectWith(['pattern'])).toBeNull();
+	});
+
+	// 倒计时到期放行写 ask + reasons 含 countdown（ADR-0077 D4），按 enter 的是定时器不是人。
+	// 回放时计入 manual 会凭空产出提升候选，与 D4「不产生提升建议」相反。
+	it('倒计时到期放行（ask + reasons 含 countdown）不计入 manual，回放后不产候选', () => {
+		const cmd = 'rm -rf /tmp/countdown';
+		const countdownAsk = audit({
+			decision: 'ask',
+			reasons: ['pattern', 'countdown'],
+			sessionId: 's1',
+			originalCommand: cmd,
+		});
+		const t = new PromotionTracker();
+		t.seed([countdownAsk, countdownAsk], 's1');
+		// 回放了两次（= 命令级阈值），但都不是人按的 → 不应产候选
+		expect(t.detect(input({ command: cmd }))).toBeNull();
+	});
 });

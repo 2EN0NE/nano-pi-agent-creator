@@ -12,6 +12,7 @@ function entry(over: Partial<AuditEntry> & { ts: string }): AuditEntry {
 		decision: over.decision ?? 'allow',
 		...(over.denyCause ? { denyCause: over.denyCause } : {}),
 		reasons: over.reasons ?? [],
+		...(over.model ? { model: over.model } : {}),
 		...(over.sessionId ? { sessionId: over.sessionId } : {}),
 		...(over.projectPath ? { projectPath: over.projectPath } : {}),
 	};
@@ -202,5 +203,184 @@ describe('computeAnalytics 审计分析聚合（T10）', () => {
 		expect(m.falseBlockRate).toBe(0);
 		expect(m.criticalGraduated).toEqual([]);
 		expect(m.topConfirmed).toEqual([]);
+	});
+});
+
+describe('模型背书指标（ADR-0076）', () => {
+	const modelRecord = (over: Partial<NonNullable<AuditEntry['model']>> = {}) => ({
+		provider: 'typesafe',
+		id: 'jev-latest',
+		probability: 0.9,
+		threshold: 0.8,
+		passed: true,
+		latencyMs: 300,
+		stopReason: 'stop',
+		...over,
+	});
+
+	it('没有 model 块 → hasData=false（不能显示为 0 次）', () => {
+		const m = computeAnalytics([
+			entry({ ts: '2026-01-15T10:00:00Z', decision: 'allow', tier: null }),
+		]).model;
+		expect(m.hasData).toBe(false);
+		expect(m.consulted).toBe(0);
+	});
+
+	it('背书放行 / 退回确认 / 失败 分别计数，平均耗时只统计真调用', () => {
+		const rows: AuditEntry[] = [
+			// 背书放行
+			entry({
+				ts: '2026-01-15T10:00:00Z',
+				tier: 'warning',
+				decision: 'auto',
+				reasons: ['model'],
+				model: modelRecord({ probability: 0.93, latencyMs: 200 }),
+			}),
+			// 未达阈值 → 人放行（模型过严）
+			entry({
+				ts: '2026-01-15T10:01:00Z',
+				tier: 'warning',
+				decision: 'ask',
+				model: modelRecord({ probability: 0.55, passed: false, latencyMs: 400 }),
+			}),
+			// 调用失败 → 退回确认后拒绝
+			entry({
+				ts: '2026-01-15T10:02:00Z',
+				tier: 'warning',
+				decision: 'deny',
+				denyCause: 'user',
+				model: modelRecord({
+					probability: null,
+					passed: false,
+					latencyMs: 0,
+					stopReason: 'error',
+					error: '401',
+				}),
+			}),
+			// 豁免类未参与（不调用）
+			entry({
+				ts: '2026-01-15T10:03:00Z',
+				tier: 'critical',
+				decision: 'deny',
+				denyCause: 'user',
+				model: modelRecord({
+					probability: null,
+					passed: false,
+					skipped: 'carve-out',
+					latencyMs: 0,
+					stopReason: 'skipped',
+				}),
+			}),
+		];
+		const m = computeAnalytics(rows).model;
+		expect(m.hasData).toBe(true);
+		// 分母 = **真的问过模型**的次数：豁免类的 skipped 行不算参与（否则凭证流量污染分母）
+		expect(m.consulted).toBe(3);
+		expect(m.endorsed).toBe(1);
+		expect(m.fallbacks).toBe(2);
+		expect(m.failures).toBe(1); // 只有 error 那条；skipped 不是失败
+		// 平均耗时只算取到概率的两条：(200+400)/2
+		expect(m.avgLatencyMs).toBe(300);
+		// 不一致率 = 模型未背书但人放行 / 参与数 = 1/3
+		expect(m.disagreementRate).toBeCloseTo(1 / 3);
+		// 有 model 块但未调用的记录单独计数：面板靠它区分「没记录」与「全部跳过」
+		expect(m.skipped).toBe(1);
+	});
+
+	it('旧行（无 model）不影响既有指标', () => {
+		const withOld = computeAnalytics([
+			entry({ ts: '2026-01-15T10:00:00Z', tier: 'critical', decision: 'ask' }),
+		]);
+		expect(withOld.byTier.critical.confirmed).toBe(1);
+		expect(withOld.model.hasData).toBe(false);
+	});
+
+	it('背书放行的 critical 不进 criticalGraduated（不是策略沉淀）', () => {
+		const m = computeAnalytics([
+			entry({
+				ts: '2026-01-15T10:00:00Z',
+				tier: 'critical',
+				command: 'rm -rf build',
+				decision: 'auto',
+				reasons: ['model'],
+				model: modelRecord({ probability: 0.93 }),
+			}),
+			entry({
+				ts: '2026-01-15T10:01:00Z',
+				tier: 'critical',
+				command: 'rm -rf /etc/x',
+				decision: 'auto',
+				reasons: ['sameTool'],
+			}),
+		]);
+		// 同一桶里只留真正 graduated 自动放行的那条，两种成因不得混在一起
+		expect(m.criticalGraduated).toEqual(['rm -rf /etc/x']);
+		expect(m.byTier.critical.auto).toBe(2);
+		expect(m.model.endorsed).toBe(1);
+	});
+});
+
+describe('倒计时放行计数（ADR-0077）', () => {
+	it('reasons 含 countdown 的 auto/ask 行计入 countdown，且让 hasData 为真', () => {
+		const rows: AuditEntry[] = [
+			entry({
+				ts: '2026-01-15T10:00:00Z',
+				tier: 'warning',
+				decision: 'ask',
+				reasons: ['pattern', 'countdown'],
+				model: {
+					provider: 'typesafe',
+					id: 'jev-latest',
+					probability: 0.93,
+					threshold: 0.8,
+					passed: true,
+					latencyMs: 300,
+					stopReason: 'stop',
+				},
+			}),
+			entry({
+				ts: '2026-01-15T10:01:00Z',
+				tier: 'warning',
+				decision: 'ask',
+				reasons: ['pattern'],
+			}),
+		];
+		const m = computeAnalytics(rows).model;
+		expect(m.countdown).toBe(1);
+		expect(m.hasData).toBe(true);
+	});
+
+	it('没有倒计时记录时为 0', () => {
+		const m = computeAnalytics([
+			entry({ ts: '2026-01-15T10:00:00Z', decision: 'allow' }),
+		]).model;
+		expect(m.countdown).toBe(0);
+	});
+
+	// 倒计时放行行写 decision='ask'（ADR-0077 D4）：背书数若仍要求 decision='auto'，
+	// 它会进 consulted 却既不进 endorsed 也不进 fallbacks → 面板三个数不可加和。
+	it('倒计时放行只计背书：参与 = 背书 + 退回', () => {
+		const m = computeAnalytics([
+			entry({
+				ts: '2026-01-15T10:00:00Z',
+				tier: 'warning',
+				decision: 'ask',
+				reasons: ['pattern', 'countdown'],
+				model: {
+					provider: 'typesafe',
+					id: 'jev-latest',
+					probability: 0.93,
+					threshold: 0.8,
+					passed: true,
+					latencyMs: 300,
+					stopReason: 'stop',
+				},
+			}),
+		]).model;
+		expect(m.countdown).toBe(1);
+		expect(m.consulted).toBe(1);
+		expect(m.endorsed).toBe(1);
+		expect(m.fallbacks).toBe(0);
+		expect(m.endorsed + m.fallbacks).toBe(m.consulted);
 	});
 });

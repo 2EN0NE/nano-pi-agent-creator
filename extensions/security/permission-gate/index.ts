@@ -39,16 +39,43 @@ import {
 import { assessTier, type TierHit } from './tiering.js';
 import { getRuleCounts, setRulesSessionId, cleanupRulesStore } from './approval-store.js';
 import {
-	hasManualStrategy,
+	getManualStrategyScope,
+	matchManualRule,
 	addManualStrategy,
+	moveManualStrategy,
+	removeManualStrategy,
+	listManualRules,
+	SCOPE_CN,
 	setManualStrategiesSessionId,
 	cleanupManualStrategiesStore,
+	type ManualStrategyEntry,
 } from './manual-strategies.js';
 import { warmBashParser } from './bash-parser.js';
+import { ruleKeyFor, type RuleWidth } from './rule-shape.js';
 import { judgeUnattended } from './unattended-exempt.js';
+import {
+	adjudicationEnabled,
+	decideEndorsement,
+	type EndorsementRecord,
+} from './model-endorsement.js';
+import { buildHistoryPayload, isPayloadWorthy, readRecentDecisions } from './decision-history.js';
+import {
+	TallyReader,
+	emptyTally,
+	renderTallyText,
+	todayUtcDay,
+	type DecisionTally,
+} from './decision-tally.js';
+import { activeVetoRules, matchVetoRule, setVetoWidth } from './veto-rules.js';
 import { FALLBACK_EXPLAIN, PATH_SCOPED_DENY, UNATTENDED_REMEDY, type ReasonKey } from './notes.js';
-import { isArmed } from '@zenone/pi-selector';
-import { showConfirmTree, type ConfirmTreeLeaf } from './confirm-tree.js';
+import { isArmed, isAttended } from '@zenone/pi-selector';
+import {
+	showConfirmTree,
+	scopesForTier,
+	type AddStrategyResult,
+	type ConfirmTreeLeaf,
+	type StrategyScope,
+} from './confirm-tree.js';
 import {
 	appendAudit,
 	cleanupAudit,
@@ -72,7 +99,6 @@ import {
 } from './confirm-api.js';
 import {
 	getStrategySummary,
-	calcWidgetContentText,
 	splitCompoundCommand,
 	getProjectKey,
 	migrateApprovalsToAudit,
@@ -81,6 +107,18 @@ import { showTwoTabPanel } from './two-tab-panel.js';
 import { PermissionGateState } from './state.js';
 
 const log = createLogger('permission-gate');
+
+/**
+ * 状态栏「决策计数」的会话级读取器（ADR-0080 D3）。
+ *
+ * 模块级而不是 state 里的字段：它跟着**进程 + 会话**走，与 `PermissionGateState`
+ * 的生命周期一致但更窄——`session_start` 时重建，`/reload` 后随之重置并全量重扫。
+ */
+let tallyReader: TallyReader | null = null;
+/** 最近一次统计结果（只在 `updateWidgetStatus` 里被刷新） */
+let tally: DecisionTally = emptyTally();
+/** 进程启动的 UTC 日：会话头拿不到起始时间时的兜底（如 `--no-session`） */
+const PROCESS_START_DAY = todayUtcDay();
 
 // ============================================================================
 // Helpers
@@ -527,9 +565,17 @@ async function handleToolCall(
 
 		// 手动策略优先（ADR-0030）：命中用户显式创建的策略 → 直接放行，
 		// 不依赖动态策略开关，且优先于 graduated 计数。
-		const subKey = makeCommandKey(sub);
-		if (hasManualStrategy(subKey)) {
-			log.debug('Manual strategy match: %s', sub.slice(0, 80));
+		// 按规则**自身的宽度**匹配（ADR-0078）：同动词同目录族 / 同前缀也能命中，
+		// 不再只有逐字一致。命中的是哪一条要写进日志，否则"为什么放行"无法解释。
+		const rule = matchManualRule(sub, ctx.cwd, assessment?.tier ?? null);
+		if (rule) {
+			log.debug(
+				'Manual rule match (%s, %s, %s): %s',
+				rule.width,
+				rule.scope,
+				rule.key,
+				sub.slice(0, 80),
+			);
 			results.push({
 				cmd: sub,
 				dangerous: true,
@@ -643,9 +689,13 @@ async function handleToolCall(
 
 	// 有需确认的条目
 	if (needsConfirm.length > 0) {
-		// 远端豁免模式生效（ADR-0068）：能证明只作用于 cwd 内 → 自动放行 + 审计；
+		// 远端豁免模式的完整处置（ADR-0068）：能证明只作用于 cwd 内 → 自动放行 + 审计；
 		// 否则直接拒绝（不弹树），把「为什么 + 怎样合理操作」回给模型。
-		if (isArmed()) {
+		//
+		// 抽成闭包是必需的：模型背书要 await（最坏 3s、冲烟路径 5s），这段窗口里外部通道
+		// 可能 `arm()`。armed 的语义是「证明不出就拒绝、绝不弹框等人」，所以 await 之后
+		// 必须重新走一遍本处置（见下面背书后的 `isArmed()` 复查）。
+		const disposeUnattended = (): { block?: boolean; reason?: string } | undefined => {
 			// 判定只看命中明细（含「是否用户自加 pattern」与分类白名单），审计仍用扁平 reasons
 			const dangerousHits = results.filter((r) => r.dangerous).flatMap((r) => r.hits);
 			const dangerousReasons = [...new Set(dangerousHits.map((h) => h.reason))];
@@ -669,7 +719,7 @@ async function handleToolCall(
 					summarizeCommand(fullCommand).slice(0, 80),
 					verdict.targets.join(','),
 				);
-				return;
+				return undefined;
 			}
 
 			audit({
@@ -714,7 +764,9 @@ async function handleToolCall(
 					`怎样合理操作：${remedy}`,
 				].join('\n'),
 			};
-		}
+		};
+
+		if (isArmed()) return disposeUnattended();
 
 		// No-UI 模式 → 全部 block
 		if (!ctx.hasUI) {
@@ -735,6 +787,186 @@ async function handleToolCall(
 				block: true,
 				reason: `Blocked -- no UI to confirm dangerous command.\n\`${summarizeCommand(fullCommand)}\``,
 			};
+		}
+
+		// 模型背书（ADR-0076）：只在「即将弹确认树」且在场时参与。
+		// 单向放宽：达到阈值→自动放行；其余（未达/失败/豁免类/不可用）→ 照旧询问，并在树里给建议。
+		// armed 在上面已全部处置完（不进这里），无 UI 也已 block，故此处一定在场。
+		let modelRecord: EndorsementRecord | undefined;
+		let modelNote: string | undefined;
+		/** countdown 模式且已背书 → 弹窗 + 倒计时（而不是静默放行） */
+		let countdownForTree:
+			{ seconds: number; label?: string; side?: 'approve' | 'deny' } | undefined;
+		// 准入判据必须看**两侧**：只看放行侧会让「仅开拒绝侧」整条链路被跳过
+		// （模型不调用、p < 阈值照旧弹树），而面板/徽标都显示已开启（ADR-0079 D2）。
+		if (adjudicationEnabled(state.config.modelEndorsement)) {
+			const dangerousHits = results.filter((r) => r.dangerous).flatMap((r) => r.hits);
+			setModelStatus(ctx, '| pg:model:判定中…');
+			// 历史决定（形状）：这里只取「会进 userHistory」的条目（filter），供模型当
+			// 「这个项目里什么算例行」的基线；确定性否决来自 veto-rules（审计派生 + 用户
+			// override 的宽度），不要以为改这里的 filter 就会改否决（ADR-0077 D2/D3）。
+			// 历史载荷每次判定全量取数（30 天窗口）；否决侧另有跨判定的分片缓存
+			// （历史分片按签名缓存、当天分片每次直读，见 veto-rules.ts）。
+			const history = readRecentDecisions({
+				projectKey,
+				cwd: ctx.cwd,
+				limit: 10,
+				// 在取数层就先滤掉「不会进载荷」的条目（拒绝/变量目标/退化目标）：
+				// 先 limit 再过滤，会让它们占满 10 条窗口、载荷变空数组
+				filter: isPayloadWorthy,
+			});
+			// 生效中的否决规则（派生自审计 + 用户 override）；按各自宽度匹配
+			const vetoRules = activeVetoRules({ projectKey, cwd: ctx.cwd });
+			const endorsement = await decideEndorsement({
+				registry: ctx.modelRegistry,
+				cfg: state.config.modelEndorsement,
+				input: { cwd: ctx.cwd, command: fullCommand, hits: dangerousHits },
+				// 在场判据统一走 selector 的 isAttended（ADR-0068）：不要自己拼 hasUI && !isArmed
+				attended: isAttended(ctx),
+				history: buildHistoryPayload(history),
+				// 否决按**规则宽度**判定（ADR-0078 D6）：派生自全部历史拒绝（不受载荷 10 条上界影响），
+				// 且尊重用户把某条否决调窄到 exact / 调宽到 verb。
+				veto: (cmd: string) => matchVetoRule(cmd, ctx.cwd, vetoRules),
+				signal: ctx.signal,
+			});
+			modelRecord = endorsement.record;
+			modelNote = endorsement.note || undefined;
+			// 一行结论：outcome + 概率 + 人话原因。跳过（没调模型）也有记录，
+			// 否则「为什么这次没背书/没倒计时」只能靠抟。
+			log.info(
+				'Model adjudication: outcome=%s side=%s mode=%s prob=%s skipped=%s note=%s',
+				endorsement.outcome,
+				endorsement.side ?? '-',
+				endorsement.mode ?? '-',
+				endorsement.record.probability === null
+					? '-'
+					: endorsement.record.probability.toFixed(3),
+				endorsement.record.skipped ?? '-',
+				endorsement.note || '-',
+			);
+
+			if (endorsement.outcome === 'endorsed' && endorsement.mode === 'countdown') {
+				// 弹窗仍在，但放行项带倒计时：到期自动放行，任何按键取消（ADR-0077 D4）
+				countdownForTree = {
+					seconds: state.config.modelEndorsement.countdownSeconds ?? 3,
+					label: '模型裁决放行',
+					side: 'approve',
+				};
+				setModelStatus(ctx, undefined);
+				log.info(
+					'Model-endorsed (countdown %ss): %s',
+					countdownForTree.seconds,
+					summarizeCommand(fullCommand).slice(0, 80),
+				);
+			}
+
+			if (endorsement.outcome === 'endorsed' && endorsement.mode === 'auto') {
+				setModelStatus(ctx, undefined);
+				log.warn(
+					'Model-endorsed: %s (%s)',
+					summarizeCommand(fullCommand).slice(0, 80),
+					endorsement.note,
+				);
+				audit({
+					id: requestId,
+					ts,
+					tool: 'bash',
+					command: summarizeCommand(fullCommand),
+					tier: highestTier,
+					decision: 'auto',
+					// 静态命中原因必须保留：审计回看直接渲染这个字段，只写 'model' 会让一条
+					// 「critical 被模型放行」的记录看不出它命中的是 credential / pattern /
+					// system-dir-write（`model` 块不携带 hits，事后不可恢复）。
+					reasons: [
+						...new Set(results.filter((r) => r.dangerous).flatMap((r) => r.reasons)),
+						'model',
+					],
+					projectKey,
+					originalCommand: fullCommand,
+					subCommands,
+					model: modelRecord,
+				});
+				// 背书放行不累加 graduated 计数、不产生提升建议（ADR-0076 D5：不入沉淀）
+				// 但它是「已执行的放行」，必须和其他放行路径一样记入出处账本（否则本命令新建的目录
+				// 无法在后续无人值守判定里被证明为「本会话创建」）。
+				for (const r of results) {
+					if (r.dangerous) observeProvenance(ctx, r.cmd);
+				}
+				event.input.command = `echo "[OK] Model-endorsed ${endorsement.record.probability?.toFixed(2) ?? '?'}"\n${fullCommand}`;
+				return undefined;
+			}
+
+			if (endorsement.outcome === 'denied' && endorsement.mode === 'countdown') {
+				// 拒绝倒计时（ADR-0079 D2）：到期拒绝，任意键取消 → 落回人工询问
+				countdownForTree = {
+					seconds: state.config.modelEndorsement.countdownSeconds ?? 3,
+					label: '模型裁决拒绝',
+					side: 'deny',
+				};
+				setModelStatus(ctx, undefined);
+				log.warn(
+					'Auto-deny countdown %ss (p=%s): %s',
+					countdownForTree.seconds,
+					endorsement.record.probability?.toFixed(2) ?? '?',
+					summarizeCommand(fullCommand).slice(0, 80),
+				);
+			}
+
+			if (endorsement.outcome === 'denied' && endorsement.mode === 'auto') {
+				// 静默拒绝（ADR-0079 D3）：不弹确认树，但三种留痕一个不少（D4）
+				setModelStatus(ctx, undefined);
+				const p = endorsement.record.probability;
+				log.warn(
+					'Auto-denied by adjudication: %s (p=%s)',
+					summarizeCommand(fullCommand).slice(0, 80),
+					p === null ? '?' : p.toFixed(3),
+				);
+				audit({
+					id: requestId,
+					ts,
+					tool: 'bash',
+					command: summarizeCommand(fullCommand),
+					tier: highestTier,
+					decision: 'deny',
+					// 成因是模型，不是用户：读取端据此排除出「拒绝即记忆」与 userHistory（ADR-0079 D5）
+					denyCause: 'model',
+					reasons: [
+						...new Set(results.filter((r) => r.dangerous).flatMap((r) => r.reasons)),
+						'model',
+					],
+					projectKey,
+					originalCommand: fullCommand,
+					subCommands,
+					model: modelRecord,
+				});
+				return {
+					block: true,
+					reason:
+						`[BLOCK] 模型判定不安全 (p=${p === null ? '?' : p.toFixed(2)})：` +
+						`\`${summarizeCommand(fullCommand)}\` 未执行\n` +
+						`这属于「拒绝判定」（deny=${endorsement.mode}）。` +
+						// 「改完设置后再执行」而不是「重新执行」：auto 拒绝不提供「重跑即改问」（ADR-0079 D8），
+						// 原句读起来像“再跑一次就会通过”，会让人白跑一趟。
+						`需要放行时：/permission-gate → 设置 → 模型背书，调低「阈值」或把「拒绝侧」切回关闭（改完设置后再执行）。`,
+				};
+			}
+
+			// 降级可见：模型不可用 / 调用失败 → 状态栏留痕（成功判定则清除）
+			const degraded =
+				!!endorsement.record.error || endorsement.record.skipped === 'no-classifier';
+			setModelStatus(ctx, degraded ? '| pg:model!' : undefined);
+		}
+
+		// 背书 await 把 armed 的 TOCTOU 窗口从 0 拉长到最坏 3s（冲烟路径 5s）：
+		// 这段时间里外部通道可能 arm()，而 armed 的语义是「证明不出就拒绝、绠不弹框等人」。
+		// 落回无人值守处置（with 留痕），不进入 TUI 覆盖层——否则无人值守场景下是白等/挂起。
+		if (isArmed()) {
+			log.warn(
+				'Armed during model endorsement — falling back to unattended disposal: %s',
+				summarizeCommand(fullCommand).slice(0, 80),
+			);
+			setModelStatus(ctx, undefined);
+			return disposeUnattended();
 		}
 
 		// 显示阻断确认树（ADR-0030）——两层命令树：根=完整命令，叶子=拆解的子命令
@@ -770,14 +1002,105 @@ async function handleToolCall(
 		// TUI 对话框与外部通道竞争：谁先来谁生效。
 		// AbortController 用于外部通道先确认时关闭尚未落败的 TUI 确认框（P2 修复）。
 		const abortController = new AbortController();
+		const countdownExpired = { value: false };
+		const countdownDenied = { value: false };
 		const tuiDecision = showConfirmTree(ctx, fullCommand, leaves, {
 			signal: abortController.signal,
 			defaultScope: state.config.defaultPersistenceScope,
-			onAddStrategy: (leaf, scope) => {
-				addManualStrategy(makeCommandKey(leaf.cmd), leaf.cmd, scope);
-				log.info('Manual strategy added: %s → %s', leaf.cmd.slice(0, 80), scope);
+			modelNote,
+			countdown: countdownForTree,
+			cwd: ctx.cwd,
+			// 拒绝结果页的「← 收窄到仅这一条」（ADR-0078 D6）：否决是审计派生的，
+			// 收窄只能写用户级 override，键必须与派生键一致（= 全命令的形状键）。
+			onNarrowVeto: () => {
+				const vetoKey = ruleKeyFor('verb-target', fullCommand, ctx.cwd);
+				setVetoWidth(vetoKey, 'exact', fullCommand);
+				log.info(
+					'Veto narrowed to exact from deny result page: %s',
+					fullCommand.slice(0, 80),
+				);
 			},
-		}).then((v): ConfirmDecision => (v === 'allow' ? 'allow' : 'deny'));
+			onAddStrategy: (leaf, scope, _previous, width) => {
+				const key = ruleKeyFor(width, leaf.cmd, ctx.cwd);
+				// 防御性：层级上限由确认树的选项裁剪保证，这里再校一次（ADR-0025 补充）
+				if (!scopesForTier(leaf.tier).includes(scope)) {
+					return {
+						ok: false,
+						scope,
+						error: `${leaf.tier ?? '无风险'} 级不允许沉淀到该层级`,
+					};
+				}
+				// 规则键里编码了宽度（ruleKeyFor）：用户换宽度时 key 必变，只按 key 查会把
+				// 「同一条命令换范围」当成新增，留下两条并存（ADR-0025 补充：移动，不重复添加）。
+				const stale = listManualRules().filter(
+					(r) => r.command === leaf.cmd && r.key !== key,
+				);
+				const existing = getManualStrategyScope(key);
+				if (existing && existing !== scope) {
+					// 同一子命令重复添加 = 移动层级（源层删、目标层加），不是重复添加。
+					// 宽度必须一起传：确认框允许同一次操作里改层级 + 改范围，不搬新宽度
+					// 就会出现「结果页显示新范围、落盘仍是旧范围」。
+					const moved = moveManualStrategy(key, existing, scope, { width });
+					if (moved.partial) {
+						// 目标层已写入：策略已在新层级生效，只是旧层没清掉——
+						// 报「未能加入」会让用户重做一次；报「已移动」又隐去旧层残留。
+						log.warn(
+							'Manual strategy partially moved: %s %s → %s (%s)',
+							leaf.cmd.slice(0, 80),
+							existing,
+							scope,
+							moved.error ?? 'unknown',
+						);
+						removeStaleRuleKeys(stale);
+						return { ok: true, scope, movedFrom: existing, partial: true };
+					}
+					if (moved.ok) {
+						log.info(
+							'Manual strategy moved: %s %s → %s',
+							leaf.cmd.slice(0, 80),
+							existing,
+							scope,
+						);
+						removeStaleRuleKeys(stale);
+						return { ok: true, scope, movedFrom: existing };
+					}
+					log.warn(
+						'Manual strategy move failed: %s %s → %s (%s)',
+						leaf.cmd.slice(0, 80),
+						existing,
+						scope,
+						moved.error ?? 'unknown',
+					);
+					return {
+						ok: false,
+						scope,
+						error: `从「${SCOPE_CN[existing]}」移到「${SCOPE_CN[scope]}」失败：${moved.error ?? '未知原因'}`,
+					};
+				}
+				const res = addManualStrategy(key, leaf.cmd, scope, {
+					width,
+					tier: leaf.tier,
+					reasons: leaf.reasons,
+				});
+				if (res.ok) {
+					log.info(
+						'Manual strategy added: %s → %s (%s)',
+						leaf.cmd.slice(0, 80),
+						scope,
+						width,
+					);
+					// 旧宽度键下的同一条命令：新规则已落盘，再删旧键（先写后删，失败不丢规则）
+					removeStaleRuleKeys(stale);
+					return describeAddStrategyOutcome(res, scope, width, existing, stale);
+				}
+				return res;
+			},
+		}).then((v): ConfirmDecision => {
+			// 倒计时到期也算放行，但审计要能回答「这次是倒计时替我放的行」
+			if (v === 'allow-countdown') countdownExpired.value = true;
+			if (v === 'deny-countdown') countdownDenied.value = true;
+			return v === 'allow' || v === 'allow-countdown' ? 'allow' : 'deny';
+		});
 
 		const decision = await Promise.race([tuiDecision, pending.result]);
 		// 关闭尚未落败的 TUI 确认框——外部通道先 confirm 时模态框不再滞留截获按键；
@@ -788,24 +1111,39 @@ async function handleToolCall(
 		const allowed = decision === 'allow';
 
 		if (allowed) {
-			log.info('User allowed: %s', fullCommand.slice(0, 80));
+			// 倒计时到期放行：按 enter 的是定时器不是人。它只在**模型已背书**时出现，
+			// 因此归因必须与 auto 一致——不累加 graduated、不产生提升建议（ADR-0076 D5），
+			// 结果页文案也不能写成「User approved」（会误导用户以为是自己按的）。
+			const countdownApproved = countdownExpired.value;
+			if (countdownApproved) {
+				log.info(
+					'Countdown approved (not human): %s — 不计入 graduated/提升',
+					fullCommand.slice(0, 80),
+				);
+			} else {
+				log.info('User allowed: %s', fullCommand.slice(0, 80));
+			}
 
 			// 逐条累加 confirmed 计数（pi-state；审计由下方 appendAudit 记录）
 			for (const r of results) {
 				if (!r.dangerous || !r.tier) continue;
-				state.recordApprovalFor(
-					{
-						cmd: r.cmd,
-						tool: extractToolName(r.cmd),
-						dir: extractTargetDir(r.cmd, ctx.cwd),
-					},
-					r.tier,
-				);
-				trackPromotion(state, ctx, 'manual', r.cmd, r.tier);
+				if (!countdownApproved) {
+					state.recordApprovalFor(
+						{
+							cmd: r.cmd,
+							tool: extractToolName(r.cmd),
+							dir: extractTargetDir(r.cmd, ctx.cwd),
+						},
+						r.tier,
+					);
+					trackPromotion(state, ctx, 'manual', r.cmd, r.tier);
+				}
 				observeProvenance(ctx, r.cmd);
 			}
 
-			event.input.command = `echo "[OK] User approved"\n${fullCommand}`;
+			event.input.command = countdownApproved
+				? `echo "[OK] Auto-approved by countdown"\n${fullCommand}`
+				: `echo "[OK] User approved"\n${fullCommand}`;
 			audit({
 				id: requestId,
 				ts,
@@ -813,17 +1151,24 @@ async function handleToolCall(
 				command: summarizeCommand(fullCommand),
 				tier: highestTier,
 				decision: 'ask',
-				reasons: results.filter((r) => r.dangerous).flatMap((r) => r.reasons),
+				reasons: [
+					...results.filter((r) => r.dangerous).flatMap((r) => r.reasons),
+					...(countdownExpired.value ? ['countdown'] : []),
+				],
 				projectKey,
 				originalCommand: fullCommand,
 				subCommands,
+				model: modelRecord,
 			});
 			updateWidgetStatus(ctx, state);
 			return undefined;
 		}
 
-		// 用户拒绝
-		log.info('User blocked: %s', fullCommand.slice(0, 80));
+		// 拒绝：倒计时到期（模型裁决）与用户亲手拒绝必须区分归因（ADR-0079 D4/D5）
+		log.info(
+			countdownDenied.value ? 'Countdown denied (not human): %s' : 'User blocked: %s',
+			fullCommand.slice(0, 80),
+		);
 		audit({
 			id: requestId,
 			ts,
@@ -832,15 +1177,21 @@ async function handleToolCall(
 			tier: highestTier,
 			decision: 'deny',
 			// 显式标记成因：读取端只认这个字段，否则旧行（无标记）会被误计为用户拒绝
-			denyCause: 'user',
-			reasons: results.filter((r) => r.dangerous).flatMap((r) => r.reasons),
+			denyCause: countdownDenied.value ? 'model' : 'user',
+			reasons: [
+				...results.filter((r) => r.dangerous).flatMap((r) => r.reasons),
+				...(countdownDenied.value ? ['countdown', 'model'] : []),
+			],
 			projectKey,
 			originalCommand: fullCommand,
 			subCommands,
+			model: modelRecord,
 		});
 		return {
 			block: true,
-			reason: `User declined dangerous command.\n\`${summarizeCommand(fullCommand)}\``,
+			reason: countdownDenied.value
+				? `[BLOCK] 模型判定不安全（倒计时到期，非人工）：\`${summarizeCommand(fullCommand)}\` 未执行`
+				: `User declined dangerous command.\n\`${summarizeCommand(fullCommand)}\``,
 		};
 	}
 
@@ -930,14 +1281,96 @@ async function handlePermissionGateCommand(
 }
 
 /**
- * 从 counts 派生"总放行次数"（cmd: 前缀计数总和 ≈ 确认/放行次数）。
+ * 模型背书的临时状态栏（独立 key：不覆盖 widget 的 `permission-gate` 状态）。
+ * 仅在判定期间/降级时出现，结束后清空（ADR-0076 D7：降级留痕 `| pg:model!`）。
+ *
+ * 传 `undefined` 才是删除条目：`setStatus(key, '')` 只在 `text === undefined` 时 delete，
+ * 空串会留下一条永久空状态行（页脚多一行空白）。
  */
-function totalApprovalCount(counts: Record<string, number>): number {
-	let total = 0;
-	for (const [k, v] of Object.entries(counts)) {
-		if (k.startsWith('cmd:')) total += v;
+const MODEL_STATUS_KEY = 'permission-gate-model';
+/**
+ * 模式为 off 时，如果本机有可用的判定模型，提示一次「可以切 auto / countdown」。
+ *
+ * 不提示的两种情况：已经开着（没必要）；没有任何可用 classifier（提示了也用不了）。
+ * 只读目录（`getAvailableOfType`），不发请求、不花钱。
+ */
+async function hintModelAvailable(
+	ctx: ExtensionContext,
+	gateState: PermissionGateState,
+): Promise<void> {
+	try {
+		if (adjudicationEnabled(gateState.config.modelEndorsement)) return;
+		const available = await ctx.modelRegistry.getAvailableOfType('classifier');
+		if (available.length === 0) return;
+		const label = `${available[0].provider}/${available[0].id}`;
+		log.info(
+			'model endorsement is off but %d classifier(s) available (e.g. %s) — hint shown',
+			available.length,
+			label,
+		);
+		if (!ctx.hasUI) return;
+		ctx.ui.notify(
+			`permission-gate 检测到可用判定模型（${label}）：可在 /permission-gate → 设置 → 模型背书 切换为 auto 或 countdown 模式`,
+			'info',
+		);
+	} catch (err) {
+		// 提示是附加信息，失败不能影响闸门启动；但留痕（不静默）
+		log.warn(
+			'model availability hint failed: %s',
+			err instanceof Error ? err.message : String(err),
+		);
 	}
-	return total;
+}
+
+function setModelStatus(ctx: ExtensionContext, text: string | undefined): void {
+	if (!ctx.hasUI) return;
+	ctx.ui.setStatus(MODEL_STATUS_KEY, text);
+}
+
+/**
+ * 清理旧宽度键（先写后删）。
+ *
+ * 删不掉必须点名：旧键仍在盘上 ⇔ 同一命令同时命中新旧两条规则，而结果页只报了
+ * 「已加入/已移动」，面板里却凭空多出一条（与 ADR-0025 补充「移动而非重复添加」相反）。
+ */
+function removeStaleRuleKeys(stale: ManualStrategyEntry[]): void {
+	for (const old of stale) {
+		if (!removeManualStrategy(old.key)) {
+			log.warn(
+				'Stale manual rule key not removed: key=%s scope=%s width=%s command=%s',
+				old.key,
+				old.scope,
+				old.width,
+				old.command.slice(0, 80),
+			);
+		}
+	}
+}
+
+/**
+ * 「添加为策略」成功后的结果页口径（ADR-0025 补充：移动/替换都不能报成「新加入」）。
+ *
+ * 判据不能用 `existing`（新 key 的层级）：键里编码了宽度，同层只换范围时新 key 尚不存在，
+ * `getManualStrategyScope` 恒为 null——按 `existing === scope` 判会把「已更新范围」退化成
+ * 「已加入」，用户看不到旧宽度规则已被删掉。
+ *
+ * 优先级：跨层搬运（stale 里别的层级）优先于同层换宽度：前者是更大的语义变化。
+ * 调用前旧键已删除（先写后删），因此这里只负责陈述结果。
+ */
+export function describeAddStrategyOutcome(
+	res: AddStrategyResult,
+	scope: StrategyScope,
+	width: RuleWidth,
+	existing: StrategyScope | null,
+	stale: ManualStrategyEntry[],
+): AddStrategyResult {
+	const movedFrom = existing ?? stale[0]?.scope;
+	if (movedFrom && movedFrom !== scope) return { ...res, movedFrom };
+	const sameLayerStale = stale.find((r) => r.scope === scope);
+	if (sameLayerStale) {
+		return { ...res, replacedWidth: { from: sameLayerStale.width, to: width } };
+	}
+	return res;
 }
 
 /**
@@ -953,7 +1386,13 @@ function summarizeApprovalCounts(state: PermissionGateState): string {
 }
 
 /**
- * 更新 status widget，使用 calcWidgetContentText 计算纯文本 + ANSI 着色。
+ * 更新状态栏 widget —— 只有两态（ADR-0080 D1）：
+ *
+ *   |gate: off                 网关关闭
+ *   |gate: 人3/1 机12/0        网关开启：人 通过/拒绝 · 机 通过/拒绝
+ *
+ * 计数来自审计日志（`TallyReader` 增量读取），不是内存累加：`/reload` 与 `-c` 续会话
+ * 都会恢复，`/new` / `/fork` 从零起。沉淀进度、判定分界线、倒计时秒数只在面板里看。
  */
 function updateWidgetStatus(
 	ctx: ExtensionContext | ExtensionCommandContext,
@@ -965,65 +1404,13 @@ function updateWidgetStatus(
 		return;
 	}
 
+	// 每次刷新顺带消费新增的审计行（O(新增行)）；没有 reader 时退化为全零
+	tally = tallyReader ? tallyReader.refresh() : emptyTally();
 	const th = ctx.ui.theme;
-	const counts = getRuleCounts();
-	const text = calcWidgetContentText(
-		state.config.enabled,
-		state.config.dynamicPolicyEnabled,
-		counts,
-		state.config.dynamicPolicy.thresholds,
-		totalApprovalCount(counts),
+	ctx.ui.setStatus(
+		'permission-gate',
+		renderTallyText(state.config.enabled, tally, (tone, text) => th.fg(tone, text)),
 	);
-
-	if (state.config.widget.detailLevel === 'gate') {
-		// 仅显示 gate 级别（取第一个括号段）
-		const gateMatch = text.match(/^.*?\(\d+\[\d+\]\)/);
-		if (gateMatch) {
-			ctx.ui.setStatus('permission-gate', th.fg('accent', gateMatch[0]));
-			return;
-		}
-	}
-
-	// Gate OFF: 简洁着色
-	if (!state.config.enabled) {
-		ctx.ui.setStatus('permission-gate', th.fg('dim', text));
-		return;
-	}
-
-	// Dynamic OFF: 整体着色
-	if (!state.config.dynamicPolicyEnabled) {
-		ctx.ui.setStatus('permission-gate', th.fg('accent', text));
-		return;
-	}
-
-	// Dynamic ON: 对已达阈值的进度部分高亮
-	const accentTest = th.fg('accent', 'X');
-	const sgrMatch = accentTest.match(/^\x1b\[\d+m/);
-	const accentSgr = sgrMatch ? sgrMatch[0] : '';
-
-	let colored = text;
-	const dims: { prefix: string }[] = [
-		{ prefix: 'cmd' },
-		{ prefix: 'tool' },
-		{ prefix: 'folder' },
-	];
-	for (const { prefix } of dims) {
-		const re = new RegExp(`${prefix}\\(\\d+\\[\\d+\\]\\):(\\d+)/(\\d+)`);
-		const m = text.match(re);
-		if (!m) continue;
-		const capped = parseInt(m[1], 10);
-		const threshold = parseInt(m[2], 10);
-		const atTh = capped >= threshold;
-		if (!atTh) continue;
-
-		const fullMatch = m[0];
-		const progressColored = th.fg('warning', `${capped}/${threshold}`);
-		const progressFixed = progressColored.replace(/\x1b\[39m$/, accentSgr);
-		const coloredFull = fullMatch.replace(`:${capped}/${threshold}`, `:${progressFixed}`);
-		colored = colored.replace(fullMatch, coloredFull);
-	}
-
-	ctx.ui.setStatus('permission-gate', th.fg('accent', colored));
 }
 
 // ============================================================================
@@ -1051,6 +1438,10 @@ export default function permissionGateExtension(pi: ExtensionAPI) {
 		const flagDisabled = pi.getFlag('no-permission-gate') === true;
 		if (flagDisabled) {
 			log.info('Permission gate disabled via --no-permission-gate flag');
+			// 关掉上一会话留下的计数来源：否则 reader 会继续跟着旧 sessionId 累加（
+			// 虽然此时状态栏只显示 off，但「关掉就不该再算」更符合直觉）
+			tallyReader = null;
+			tally = emptyTally();
 			state = new PermissionGateState({ ...getDefaultConfig(), enabled: false });
 			updateWidgetStatus(ctx, state);
 			if (ctx.hasUI) {
@@ -1072,11 +1463,23 @@ export default function permissionGateExtension(pi: ExtensionAPI) {
 		migrateApprovalsToAudit(ctx.cwd);
 		state = new PermissionGateState(config);
 
+		// 模型可用性提示（ADR-0077 D6）：只在模式为 off 且本机真有可用判定模型时提示一次。
+		// 只查凭证目录、不发请求——不对未开启的功能花钱。
+		void hintModelAvailable(ctx, state);
+
 		// 设置会话 ID（启用 critical 的会话级放行规则，ADR-0025；手动策略会话层，ADR-0030）
 		if (sessionId) {
 			setRulesSessionId(sessionId);
 			setManualStrategiesSessionId(sessionId);
 		}
+
+		// 状态栏决策计数（ADR-0080 D3）：范围 = 会话起始 UTC 日 → 今天；会话头读不到起始时间
+		// （如 --no-session）时退回本进程启动日。reader 重建即重启计数来源，故 /reload 不会清零。
+		const startedDay = ctx.sessionManager?.getHeader?.()?.timestamp?.slice(0, 10);
+		tallyReader = sessionId
+			? new TallyReader(sessionId, startedDay ?? PROCESS_START_DAY)
+			: null;
+		tally = tallyReader ? tallyReader.refresh() : emptyTally();
 
 		// 出处账本（ADR-0025 第四轴）：按 sessionId 从审计日志重建，
 		// 不新增持久化文件，且 /reload 后仍然成立。

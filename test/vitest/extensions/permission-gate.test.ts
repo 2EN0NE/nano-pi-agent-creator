@@ -20,7 +20,6 @@ import {
 import type { PermissionGateConfig } from '../../../extensions/security/permission-gate/config';
 import {
 	getStrategySummary,
-	calcWidgetContentText,
 	splitCompoundCommand,
 	normalizeDim,
 	countNonBlockedEntries,
@@ -107,9 +106,6 @@ describe('Integration: same command twice graduates at threshold', () => {
 
 		let s = getStrategySummary(counts, thresholds);
 		expect(s.cmd).toEqual({ total: 1, active: 1 }); // 1 < 2 => active
-		expect(calcWidgetContentText(true, true, counts, thresholds, 1)).toMatch(
-			/cmd\(1\[\d+\]\):1\/2/,
-		);
 
 		// 第2次：同一命令
 		counts[cmdKey1] = (counts[cmdKey1] ?? 0) + 1;
@@ -118,9 +114,6 @@ describe('Integration: same command twice graduates at threshold', () => {
 
 		s = getStrategySummary(counts, thresholds);
 		expect(s.cmd).toEqual({ total: 1, active: 0 }); // 2 >= 2 => 沉淀
-		expect(calcWidgetContentText(true, true, counts, thresholds, 2)).toMatch(
-			/cmd\(1\[\d+\]\):0\/2/,
-		); // 已沉淀，无活跃策略可显示，0/2
 
 		// 第3次：同一命令，所有维度都超
 		counts[cmdKey1] = (counts[cmdKey1] ?? 0) + 1;
@@ -268,33 +261,25 @@ describe('deepMerge', () => {
 		expect(merged.enabled).toBe(true);
 	});
 
-	it('merges widget fields — overrides show to false while keeping detailLevel', () => {
+	it('merges widget fields — overrides show to false', () => {
 		const base = getDefaultConfig();
-		expect(base.widget).toEqual({ show: true, detailLevel: 'full' });
+		expect(base.widget).toEqual({ show: true });
 
-		const merged = deepMerge(base, {
-			widget: { show: false, detailLevel: 'full' },
-		});
+		const merged = deepMerge(base, { widget: { show: false } });
 		expect(merged.widget.show).toBe(false);
-		expect(merged.widget.detailLevel).toBe('full');
 	});
 
-	it('merges widget fields — overrides detailLevel to gate while keeping show', () => {
+	it('老配置残留 detailLevel 字段被忽略（ADR-0080 D5：不报错、不迁移）', () => {
 		const base = getDefaultConfig();
+		// 用 unknown 绕过类型：这份输入模拟的是**磁盘上的老配置**，不是合法的新配置
 		const merged = deepMerge(base, {
 			widget: { show: true, detailLevel: 'gate' },
-		});
+		} as unknown as Parameters<typeof deepMerge>[1]) as unknown as {
+			widget: Record<string, unknown>;
+		};
 		expect(merged.widget.show).toBe(true);
-		expect(merged.widget.detailLevel).toBe('gate');
-	});
-
-	it('merges widget fields — overrides both show and detailLevel', () => {
-		const base = getDefaultConfig();
-		const merged = deepMerge(base, {
-			widget: { show: false, detailLevel: 'gate' },
-		});
-		expect(merged.widget.show).toBe(false);
-		expect(merged.widget.detailLevel).toBe('gate');
+		// 配置类型已无该字段，合并结果里的残留不影响任何消费点
+		expect('detailLevel' in base.widget).toBe(false);
 	});
 });
 
@@ -455,101 +440,6 @@ describe('buildStrategyGroups', () => {
 			count: 2,
 			threshold: 2,
 		});
-	});
-});
-
-// ============================================================================
-// calcWidgetContentText（纯函数，无 ANSI 颜色）
-// ============================================================================
-describe('calcWidgetContentText', () => {
-	const thresholds = { sameCommand: 2, sameTool: 3, sameFolder: 4 };
-
-	it('renders gate off', () => {
-		expect(calcWidgetContentText(false, false, {}, thresholds, 0)).toBe('|gate:off');
-		expect(calcWidgetContentText(false, true, {}, thresholds, 0)).toBe('|gate:off');
-	});
-
-	it('renders gate on + dynamic off with empty counts', () => {
-		expect(calcWidgetContentText(true, false, {}, thresholds, 0)).toBe('|gate:on');
-	});
-
-	it('renders gate on + dynamic off with counts', () => {
-		const counts = {
-			'cmd:aaa': 1,
-			'cmd:bbb': 2,
-			'tool:rm': 1,
-			'dir:/tmp': 3,
-		};
-		// totalRecords=4, cmd(2),tool(1),folder(1)
-		const text = calcWidgetContentText(true, false, counts, thresholds, 4);
-		expect(text).toBe('|gate(4):on[cmd(2),tool(1),folder(1)]');
-	});
-
-	it('renders gate on + dynamic off with single dimension', () => {
-		const counts = { 'cmd:aaa': 1 };
-		const text = calcWidgetContentText(true, false, counts, thresholds, 1);
-		expect(text).toBe('|gate(1):on[cmd(1)]');
-	});
-
-	it('renders dynamic on with empty counts', () => {
-		expect(calcWidgetContentText(true, true, {}, thresholds, 0)).toBe('|dynamic-gate:on');
-	});
-
-	it('renders dynamic on with one active cmd strategy (1/2)', () => {
-		const counts = { 'cmd:abc': 1 };
-		const text = calcWidgetContentText(true, true, counts, thresholds, 1);
-		expect(text).toBe('|dynamic-gate(1[0]):on[cmd(1[0]):1/2]');
-	});
-
-	it('renders dynamic on with cmd at threshold (2/2) — graduated', () => {
-		const counts = { 'cmd:abc': 2 };
-		const text = calcWidgetContentText(true, true, counts, thresholds, 1);
-		expect(text).toBe('|dynamic-gate(1[1]):on[cmd(1[1]):0/2]');
-	});
-
-	it('renders dynamic on: two identical cmds reach 2/2 then graduate', () => {
-		const counts = { 'cmd:same': 2 };
-		const text = calcWidgetContentText(true, true, counts, thresholds, 1);
-		expect(text).toBe('|dynamic-gate(1[1]):on[cmd(1[1]):0/2]');
-	});
-
-	it('renders dynamic on: mix of active and graduated per dimension', () => {
-		const counts = {
-			'cmd:aaa': 1,
-			'cmd:bbb': 2,
-			'tool:rm': 2,
-			'tool:sudo': 3,
-		};
-		const text = calcWidgetContentText(true, true, counts, thresholds, 4);
-		// cmd: total=2, active=1, auto=1, best=1
-		// tool: total=2, active=1, auto=1, best=2
-		expect(text).toBe('|dynamic-gate(4[2]):on[cmd(2[1]):1/2,tool(2[1]):2/3]');
-	});
-
-	it('renders dynamic on with threshold=0 (no strategies can graduate)', () => {
-		const zeroThresholds = { sameCommand: 0, sameTool: 0, sameFolder: 0 };
-		const counts = { 'cmd:aaa': 5 };
-		const text = calcWidgetContentText(true, true, counts, zeroThresholds, 1);
-		expect(text).toBe('|dynamic-gate(1[0]):on[cmd(1[0]):0/0]');
-	});
-
-	it('renders all three dimensions on dynamic on', () => {
-		const counts = {
-			'cmd:abc': 1,
-			'tool:rm': 2,
-			'dir:/tmp': 3,
-		};
-		const text = calcWidgetContentText(true, true, counts, thresholds, 3);
-		expect(text).toBe('|dynamic-gate(3[0]):on[cmd(1[0]):1/2,tool(1[0]):2/3,folder(1[0]):3/4]');
-	});
-
-	it('renders graduated tool: all tool strategies at threshold', () => {
-		const counts = {
-			'tool:rm': 3,
-			'tool:sudo': 4,
-		};
-		const text = calcWidgetContentText(true, true, counts, thresholds, 2);
-		expect(text).toBe('|dynamic-gate(2[2]):on[tool(2[2]):0/3]');
 	});
 });
 

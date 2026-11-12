@@ -102,7 +102,7 @@ function setup() {
 
 /** 切到一级 tab（Tab 循环） */
 function gotoLayer(panel: TwoTabPanel, target: string): void {
-	const order = ['settings', 'session', 'project', 'user', 'history', 'analytics'];
+	const order = ['settings', 'session', 'project', 'user', 'rules', 'history', 'analytics'];
 	const idx = order.indexOf(target);
 	for (let i = 0; i < idx; i++) panel.handleInput(TAB);
 }
@@ -259,6 +259,109 @@ describe('历史详情溯源（UX3）', () => {
 		expect(out).toContain('会话: 改名后的会话');
 		expect(out).toContain(`会话ID: ${CUR_SESSION}`);
 	});
+
+	// 背书放行也写 decision=auto（ADR-0076）；只说「规则自动放行」会让人以为存在一条并不存在的规则。
+	it('详情区分「模型背书放行」与「规则自动放行」（同是 decision=auto）', () => {
+		appendEntries([
+			makeEntry({
+				decision: 'auto',
+				reasons: ['rm-rf', 'model'],
+				sessionId: CUR_SESSION,
+				projectPath: tmpCwd,
+				command: 'rm -rf ./endorsed',
+			}),
+		]);
+		let { panel } = setup();
+		gotoLayer(panel, 'history');
+		panel.handleInput(ENTER);
+		let out = panel.render(200).map(stripAnsi).join('\n');
+		expect(out).toContain('判定模型背书放行');
+
+		resetAuditStore(tmpHome);
+		appendEntries([
+			makeEntry({
+				decision: 'auto',
+				reasons: ['rm-rf'],
+				sessionId: CUR_SESSION,
+				projectPath: tmpCwd,
+				command: 'rm -rf ./by-rule',
+			}),
+		]);
+		({ panel } = setup());
+		gotoLayer(panel, 'history');
+		panel.handleInput(ENTER);
+		out = panel.render(200).map(stripAnsi).join('\n');
+		expect(out).toContain('规则自动放行');
+		expect(out).not.toContain('判定模型背书放行');
+	});
+
+	// 倒计时到期放行也写 decision=ask（ADR-0077 D4），但按 enter 的是定时器不是人：
+	// 显示成「确认放行」会把它记成人工确认（推广候选/回看归因双重污染）。
+	it('详情区分「倒计时到期放行」与「确认放行」（同是 decision=ask）', () => {
+		appendEntries([
+			makeEntry({
+				decision: 'ask',
+				reasons: ['rm-rf', 'countdown'],
+				sessionId: CUR_SESSION,
+				projectPath: tmpCwd,
+				command: 'rm -rf ./by-countdown',
+			}),
+		]);
+		const { panel } = setup();
+		gotoLayer(panel, 'history');
+		panel.handleInput(ENTER);
+		const out = panel.render(200).map(stripAnsi).join('\n');
+		expect(out).toContain('倒计时到期放行');
+	});
+	// 模型自动拒绝 / 倒计时到期拒绝写在 decision=deny + denyCause=model（ADR-0079 D4）：
+	// 显示成「用户拒绝（拦截）」会把成因分布和否决出处全部记错。
+	it('详情区分「判定模型拒绝 / 倒计时到期拒绝」与「用户拒绝」（同为 decision=deny）', () => {
+		const renderDetail = (entry: AuditEntry): string => {
+			resetAuditStore(tmpHome);
+			appendEntries([entry]);
+			const { panel } = setup();
+			gotoLayer(panel, 'history');
+			panel.handleInput(ENTER);
+			return panel.render(200).map(stripAnsi).join('\n');
+		};
+
+		const byModel = renderDetail(
+			makeEntry({
+				decision: 'deny',
+				denyCause: 'model',
+				reasons: ['rm-rf', 'model'],
+				sessionId: CUR_SESSION,
+				projectPath: tmpCwd,
+				command: 'rm -rf ./by-model',
+			}),
+		);
+		expect(byModel).toContain('判定模型拒绝');
+		expect(byModel).not.toContain('用户拒绝');
+
+		const byCountdown = renderDetail(
+			makeEntry({
+				decision: 'deny',
+				denyCause: 'model',
+				reasons: ['rm-rf', 'countdown', 'model'],
+				sessionId: CUR_SESSION,
+				projectPath: tmpCwd,
+				command: 'rm -rf ./by-countdown-deny',
+			}),
+		);
+		expect(byCountdown).toContain('倒计时到期拒绝');
+		expect(byCountdown).not.toContain('用户拒绝');
+
+		const human = renderDetail(
+			makeEntry({
+				decision: 'deny',
+				denyCause: 'user',
+				sessionId: CUR_SESSION,
+				projectPath: tmpCwd,
+				command: 'rm -rf ./by-human',
+			}),
+		);
+		expect(human).toContain('用户拒绝（拦截）');
+	});
 });
 
 describe('分析按来源范围聚合（UX3）', () => {
@@ -282,5 +385,37 @@ describe('分析按来源范围聚合（UX3）', () => {
 		out = render(panel);
 		expect(out).toContain('全部项目');
 		expect(out).toContain('确认:0  自动:1  拦截:2');
+	});
+});
+
+describe('分析面板：倒计时放行（ADR-0077 D7 / 票 05）', () => {
+	it('reasons 含 countdown 的 ask 行计入并渲染，否则该指标无处可查', () => {
+		appendEntries([
+			makeEntry({
+				decision: 'ask',
+				reasons: ['pattern', 'countdown'],
+				sessionId: CUR_SESSION,
+				projectPath: tmpCwd,
+			}),
+		]);
+		const { panel } = setup();
+		gotoLayer(panel, 'analytics');
+		const out = render(panel);
+		expect(out).toContain('倒计时放行: 1');
+		expect(out).toContain('非人按');
+	});
+
+	it('没有倒计时放行时不渲染该行（避免噪声）', () => {
+		appendEntries([
+			makeEntry({
+				decision: 'ask',
+				reasons: ['pattern'],
+				sessionId: CUR_SESSION,
+				projectPath: tmpCwd,
+			}),
+		]);
+		const { panel } = setup();
+		gotoLayer(panel, 'analytics');
+		expect(render(panel)).not.toContain('倒计时放行:');
 	});
 });

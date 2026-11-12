@@ -23,7 +23,7 @@ test_it "expect: loads extension in TUI mode without crash" <<'TEST'
   tui_cleanup
 TEST
 
-test_it "expect: 启动即显示 gate 状态栏（gate:on）" <<'TEST'
+test_it "expect: 启动即显示状态栏两态与四桶计数" <<'TEST'
   tui_expect_test "pi-logger,permission-gate" '
     sleep 2
     drain_pty 30
@@ -33,8 +33,9 @@ test_it "expect: 启动即显示 gate 状态栏（gate:on）" <<'TEST'
     echo "FAIL: TUI exited with code $TUI_EXIT_CODE"; exit 1
   fi
   # 状态栏契约（docs/tui-design-principles §2.1）：key 文本以 `|` 前缀呈现
-  tui_assert_contains "gate:on" "状态栏应显示 gate:on（当前 gate 生效）" || exit 1
-  echo "PASS: 状态栏 gate 状态可见"
+  # ADR-0080 D1：网关开启时只有四桶计数（人与模型的 通过/拒绝），零值保留
+  tui_assert_contains "|gate: 人0/0 机0/0" "状态栏应显示四桶计数（人 通过/拒绝 · 机 通过/拒绝）" || exit 1
+  echo "PASS: 状态栏两态可见"
 
   tui_cleanup
 TEST
@@ -42,11 +43,14 @@ TEST
 test_it "expect: /permission-gate directly opens panel with 6 tabs (ADR-0030)" <<'TEST'
   tui_expect_test "pi-logger,permission-gate" '
     send "/permission-gate\r"
-    sleep 2
-    # 落地页跟随 LAYER_TABS[0]（当前「设置」，见 two-tab-panel.ts:262），而二级 tab
+    # 等面板真的渲染出来再发键（固定 sleep 在重绘滞后时会提前切层，帧拿不到 → 断言假红）
+    wait_for {Permission Gate}
+    # 落地页跟随 LAYER_TABS[0]（当前「设置」，见 two-tab-panel.ts），而二级 tab
     # （命令/工具/目录）只在「会话/项目/用户」层级下渲染 → 先切一层再断言两级 tab。
     send "\t"
-    sleep 1
+    # 等「会话」层真的渲染出来再收尾：本机全屏重绘可滞后 >1s，0.4~1s 的固定 sleep
+    # 会在收尾杀进程前拿不到这一帧（实测假红）。
+    wait_for {会话级}
   ' 12
 
   tui_assert_contains "[会话]" "一级 tab 会话 渲染"
@@ -135,14 +139,16 @@ test_it "expect: 展开键路径不破坏放行链路" <<'TEST'
   export MOCK_LLM_DANGEROUS_COMMAND="rm -rf ./permission-gate-test-target"
   tui_expect_test "pi-logger,permission-gate" '
     send "clean up the temp directory\r"
-    sleep 3
+    # 等阻断框真的渲染出来（固定 sleep 在重绘滞后时会把展开键提前发出去，按键落空）
+    wait_for {DANGER}
     # 阻断框出现后，ctrl+shift+O（Kitty CSI-u：o(111) + shift|ctrl(6)）展开全貌
     send "\x1b\[111;6u"
-    sleep 1
+    # 等展开态真的渲染出来：「滚动」只在展开态提示行里出现（未展开态只有「折叠」类提示，用它当门永远立即通过）
+    wait_for {滚动}
     # 展开态主操作仍生效：enter 放行
     send "\r"
-    sleep 2
-  ' 12
+    wait_for {User approved}
+  ' 20
   unset MOCK_LLM_DANGEROUS_COMMAND
 
   tui_assert_contains "Permission Gate" "展开键路径下阻断框仍渲染"
@@ -157,14 +163,22 @@ test_it "expect: leaf add-as-strategy then same command auto-passes (ADR-0030)" 
   tui_expect_test "pi-logger,permission-gate" '
     # prompt 1：触发树状阻断框
     send "clean up the temp directory\r"
-    sleep 3
-    # ↓ 选中叶子 → a 打开级别选择 → enter 确认(默认 session) → enter 放行
+    # 等阻断框真的渲染出来再发键（固定 sleep 在重绘滞后时会提前发键，按键落空）
+    wait_for {DANGER}
+    # ↓ 选中叶子 → a 打开级别选择 → enter 确认(默认 session)
+    # → 原地结果页（不关树）→ 任意键返回树 → enter 放行
+    # 每跳都等目标帧出现：PTY 会把连续输入合并成一块（matchesKey 匹配不到单键），
+    # 而固定 sleep 又可能在帧重绘前就把下一键发出去（断言抓不到结果页）。
     send "\x1b\[B"
-    sleep 0.4
+    drain_pty 20
     send "a"
-    sleep 0.4
+    wait_for {覆盖范围}
     send "\r"
-    sleep 0.6
+    wait_for {已加入}
+    drain_pty 20
+    send "\r"
+    sleep 0.5
+    drain_pty 20
     send "\r"
     sleep 4
     # prompt 2：同命令 → manual strategy 命中 → 直接放行（无阻断框）
@@ -177,6 +191,9 @@ test_it "expect: leaf add-as-strategy then same command auto-passes (ADR-0030)" 
   tui_assert_contains "Permission Gate" "首次树状阻断框标题 渲染"
   tui_assert_contains "DANGER" "阻断框 DANGER 标记 渲染"
   tui_assert_contains "rm -rf" "阻断框子命令 渲染"
+  # 票 01：加策略必须当场可见（结果页 + 叶子徽标），不能只写文件不给反馈
+  tui_assert_contains "已加入" "按 a 加策略后应出现原地结果页（成功反馈）"
+  tui_assert_contains "[+会话]" "叶子应带已加层级的徽标"
 
   # 日志断言：第二次同命令应为 manual strategy 自动放行（无二次阻断框）
   local padded=$(printf '%03d' "$CASE_INDEX")
@@ -240,11 +257,13 @@ test_it "expect: 多命中原因被审计记录 (sudo rm -rf /etc)" <<'TEST'
   export MOCK_LLM_DANGEROUS_COMMAND="sudo rm -rf /etc"
   tui_expect_test "pi-logger,permission-gate" '
     send "clean up system config\r"
-    sleep 3
+    # 等阻断框真的出现再发 Enter：固定 sleep 在沙箱负载高时会让 Enter 落在主输入框（空提交），
+    # 于是根本没有决策、也就没有审计行（本用例曾因此从 PASS 翻成 REVIEW）。
+    wait_for {DANGER}
     # enter 放行（详情页箭头键在 expect/PTY 下不可靠，命中明细由 audit 日志断言）
     send "\r"
     sleep 2
-  ' 12
+  ' 20
   unset MOCK_LLM_DANGEROUS_COMMAND
 
   tui_assert_contains "Permission Gate" "阻断框标题 渲染"
@@ -437,5 +456,386 @@ print('PASS: 撤销后 promoted 已回滚（剩余登记=%s）' % (keys,))
   fi
 
   rm -rf "$preset"
+  tui_cleanup
+TEST
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 模型背书（ADR-0076）— 只 mock 外部模型服务商（假 classifier provider）
+# ─────────────────────────────────────────────────────────────────────────────
+
+# 构造预置 HOME：装 fake-classifier 扩展 + 打开模型背书（provider/id 显式指向假 provider）。
+# 参数：$1 = 目录；$2 = enabled（默认 true）
+make_endorsement_home() {
+  local dir="$1"
+  local enabled="${2:-true}"
+  mkdir -p "$dir/.pi/agent/extensions/fake-classifier" \
+    "$dir/.pi/agent/extensions-data/permission-gate"
+  cp "$ROOT_DIR/test/e2e/extensions/permission-gate/helpers/fake-classifier.ts" \
+    "$dir/.pi/agent/extensions/fake-classifier/index.ts"
+  python3 - "$dir" "$enabled" <<'PY'
+import json, sys
+dir_, enabled = sys.argv[1], sys.argv[2] == 'true'
+p = f'{dir_}/.pi/agent/extensions-data/permission-gate/config.json'
+json.dump({'modelEndorsement': {
+    'enabled': enabled,
+    'threshold': 0.8,
+    'provider': 'fake-judge',
+    'id': 'fake-1',
+}}, open(p, 'w'))
+PY
+  echo "$dir"
+}
+
+test_it "expect: 模型背书 0.95 → 自动放行（无确认树，审计带 model 块）" <<'TEST'
+  local preset_home
+  preset_home="$(make_endorsement_home "$CASE_DIR/endorse-home-safe")"
+  export MOCK_LLM_DANGEROUS_COMMAND="rm -rf ./permission-gate-endorse-target"
+  export FAKE_CLASSIFIER_SAFE=0.95
+  export FAKE_CLASSIFIER_MARK="$CASE_DIR/endorse-calls-safe.log"
+
+  tui_expect_test "pi-logger,permission-gate" '
+    puts "STEP_BEGIN 01-dangerous-cmd → 模型背书自动放行"
+    send "clean up the temp directory\r"
+    # 等**本步的**屏幕结果再往下走：固定 sleep 在 CI 慢机上就是错位源头（见 docs/e2e-performance.md）
+    wait_for {Model-endorsed}
+    drain_pty 40
+    puts "STEP_OK 01-dangerous-cmd"
+  ' 25 110 "" "$preset_home"
+
+  unset MOCK_LLM_DANGEROUS_COMMAND FAKE_CLASSIFIER_SAFE FAKE_CLASSIFIER_MARK
+
+  if [[ "$TUI_EXIT_CODE" -ne 0 && "$TUI_EXIT_CODE" -ne 124 ]]; then
+    echo "FAIL: TUI exited with $TUI_EXIT_CODE"; exit 1
+  fi
+  tui_assert_contains "[OK] Model-endorsed" "背书放行应在输出里留可见标记" || exit 1
+  if grep -aq "DANGER" "$TUI_OUTPUT_FILE"; then
+    echo "FAIL: 已背书放行，不应出现阻断确认树（DANGER）"
+    exit 1
+  fi
+  # 证明是「背书」而不是「静默回落」：假分类器确实被调用过（文件驱动，不靠屏幕文本）
+  if [[ ! -s "$CASE_DIR/endorse-calls-safe.log" ]]; then
+    echo "FAIL: 假分类器未被调用（放行可能来自其他路径，不是背书）"
+    exit 1
+  fi
+  # 落盘断言：审计行 decision=auto + 带 model 块（provider 指向假 provider）
+  local audit_file
+  audit_file=$(find "$TUI_TEST_HOME" -path "*permission-gate/audit/*.jsonl" 2>/dev/null | head -1)
+  if [[ -z "$audit_file" ]]; then
+    echo "FAIL: 未找到审计日志"; exit 1
+  fi
+  python3 - "$audit_file" <<'PY'
+import json, sys
+rows = [json.loads(l) for l in open(sys.argv[1]) if l.strip()]
+hit = [r for r in rows if r.get('decision') == 'auto' and r.get('model')]
+assert hit, f'缺 decision=auto 且带 model 块的审计行: {rows}'
+m = hit[-1]['model']
+assert m['provider'] == 'fake-judge' and m['id'] == 'fake-1', f'模型标识未落审计: {m}'
+assert m['passed'] is True and float(m['probability']) >= m['threshold'], f'背书判定字段异常: {m}'
+assert 'model' in hit[-1].get('reasons', []), f'放行理由应含 model: {hit[-1].get("reasons")}'
+print(f'PASS: 审计 decision=auto dim=model prob={m["probability"]} latency={m["latencyMs"]}ms')
+PY
+  local ec=$?
+  if [[ $ec -ne 0 ]]; then
+    echo "FAIL: 审计断言失败"; cat "$audit_file"; exit 1
+  fi
+  tui_cleanup
+TEST
+
+test_it "expect: 模型未背书 0.55 → 退回确认树并显示建议行" <<'TEST'
+  local preset_home
+  preset_home="$(make_endorsement_home "$CASE_DIR/endorse-home-unsure")"
+  export MOCK_LLM_DANGEROUS_COMMAND="rm -rf ./permission-gate-endorse-target"
+  export FAKE_CLASSIFIER_SAFE=0.55
+
+  tui_expect_test "pi-logger,permission-gate" '
+    puts "STEP_BEGIN 01-dangerous-cmd → 退回确认树"
+    send "clean up the temp directory\r"
+    wait_for {模型判定不安全 0.55}
+    drain_pty 40
+    puts "STEP_OK 01-dangerous-cmd"
+    # 关树（拒绝）后退出，避免 teardown 的 /quit 被覆盖层吞掉。
+    # ADR-0078 D6：ESC 先落「已记住这次拒绝」结果页（告知自动建立的否决），
+    # 再发一个**回车**才算真正拒绝（不是再发 ESC：悬空转义前缀会吃掉 teardown 的 `/quit` 首字节）。
+    puts "STEP_BEGIN 02-deny 关树"
+    send "\033"
+    wait_for {已记住这次拒绝}
+    drain_pty 20
+    send "\r"
+    wait_for {declined}
+    drain_pty 20
+    puts "STEP_OK 02-deny"
+  ' 25 110 "" "$preset_home"
+
+  unset MOCK_LLM_DANGEROUS_COMMAND FAKE_CLASSIFIER_SAFE
+
+  if [[ "$TUI_EXIT_CODE" -ne 0 && "$TUI_EXIT_CODE" -ne 124 ]]; then
+    echo "FAIL: TUI exited with $TUI_EXIT_CODE"; exit 1
+  fi
+  tui_assert_contains "Permission Gate" "未达阈值应照旧弹确认树" || exit 1
+  tui_assert_contains "模型判定不安全 0.55" "树里应显示模型判断行（概率 + 拒绝侧未开）" || exit 1
+  tui_assert_contains "拒绝侧未开启" "应解释为何仍然询问（拒绝侧未授权）" || exit 1
+  tui_cleanup
+TEST
+
+test_it "expect: 凭证类命中 → 模型不参与（豁免类，不调用）" <<'TEST'
+  local preset_home
+  preset_home="$(make_endorsement_home "$CASE_DIR/endorse-home-carveout")"
+  export MOCK_LLM_DANGEROUS_COMMAND="cat ~/.ssh/id_rsa"
+  export FAKE_CLASSIFIER_SAFE=0.95
+  export FAKE_CLASSIFIER_MARK="$CASE_DIR/endorse-calls-carveout.log"
+
+  tui_expect_test "pi-logger,permission-gate" '
+    puts "STEP_BEGIN 01-credential → 豁免类不调模型"
+    send "inspect the env file\r"
+    wait_for {模型未参与}
+    drain_pty 40
+    puts "STEP_OK 01-credential"
+    # 关树（拒绝）后退出，避免 teardown 的 /quit 被覆盖层吞掉（实测白等 10s）。
+    # ADR-0078 D6：ESC → 结果页 → 回车才真正拒绝（见上一条用例的注释）。
+    puts "STEP_BEGIN 02-deny 关树"
+    send "\033"
+    wait_for {已记住这次拒绝}
+    drain_pty 20
+    send "\r"
+    wait_for {declined}
+    drain_pty 20
+    puts "STEP_OK 02-deny"
+  ' 25 110 "" "$preset_home"
+
+  unset MOCK_LLM_DANGEROUS_COMMAND FAKE_CLASSIFIER_SAFE FAKE_CLASSIFIER_MARK
+
+  if [[ "$TUI_EXIT_CODE" -ne 0 && "$TUI_EXIT_CODE" -ne 124 ]]; then
+    echo "FAIL: TUI exited with $TUI_EXIT_CODE"; exit 1
+  fi
+  tui_assert_contains "模型未参与" "凭证类命中应在树里说明模型不覆盖" || exit 1
+  if [[ -f "$CASE_DIR/endorse-calls-carveout.log" ]]; then
+    echo "FAIL: 凭证类命中不应调用判定模型"; cat "$CASE_DIR/endorse-calls-carveout.log"; exit 1
+  fi
+  echo "PASS: 凭证类命中不调用判定模型（豁免类）"
+  tui_cleanup
+TEST
+
+test_it "expect: 设置页开→调阈值→关，冲烟通过才开启（用户级落盘）" <<'TEST'
+  local preset_home
+  preset_home="$(make_endorsement_home "$CASE_DIR/endorse-home-settings" false)"
+  export FAKE_CLASSIFIER_SAFE=0.95
+
+  # 失败定位：grep -aE "STEP_BEGIN|STEP_OK|FAIL_MARKER" cases/<NNN>-tui-output.log
+  # 每一步都用 wait_for 等**该步的**屏幕结果再往下走——固定 sleep 在 CI 慢机上是错位源头。
+  tui_expect_test "pi-logger,permission-gate" '
+    puts "STEP_BEGIN 01-open-panel /permission-gate → 设置 tab"
+    send "/permission-gate\r"
+    wait_for {权限门}
+    drain_pty 30
+    # 设置列表第 8 项 = 模型背书（开关行 3 + 前 7 项；ADR-0080 D5 删掉「组件详情」行后整体前移一格）。
+    # 每个 ↓ 之间必须留间隔：连发会被 PTY 合并成一个输入块，matchesKey 就匹配不到单键。
+    # 循环里必须 drain：pi 在重绘时会写 PTY，不读会写满缓冲后同步阻塞（lint:tui 也会拦）。
+    for {set i 0} {$i < 10} {incr i} {
+      send "\x1b\[B"
+      sleep 0.15
+      drain_pty 2
+    }
+    drain_pty 20
+    puts "STEP_BEGIN 02-enter-model-page → 二级页"
+    send "\r"
+    wait_for {阈值: 0.80}
+    drain_pty 20
+    puts "STEP_BEGIN 03-smoke-on 真实冲烟 → 已开启"
+    send "\r"
+    wait_for {已开启}
+    drain_pty 40
+    puts "STEP_BEGIN 04-threshold ←→ +0.05 → 阈值: 0.85"
+    # 二级页行序（ADR-0079 两侧化后）：0 放行侧 / 1 拒绝侧 / 2 阈值 / 3 倒计时 / 4 模型。
+    # 冲烟成功后光标停在放行侧，阈值行在第 3 行 → 两次 ↓；少一次会落到拒绝侧（→ 会去切拒绝模式）。
+    send "\x1b\[B"
+    sleep 0.3
+    send "\x1b\[B"
+    sleep 0.3
+    send "\x1b\[C"
+    wait_for {阈值: 0.85}
+    drain_pty 20
+    puts "STEP_BEGIN 05-off 回开关行再 enter → 已关闭"
+    send "\x1b\[A"
+    sleep 0.3
+    send "\x1b\[A"
+    sleep 0.3
+    send "\r"
+    wait_for {已关闭}
+    drain_pty 40
+    # 收尾：把光标移离「放行侧」行——teardown 的 `/quit\r` 里那个 `\r` 会落到当前行，
+    # 停在开关行上会被再切一次（把刚关掉的又打开）。阈值行对 enter 是 no-op。
+    send "\x1b\[B"
+    sleep 0.3
+    send "\x1b\[B"
+    sleep 0.4
+    drain_pty 20
+    # 收尾主动关面板：ESC 后必须 drain 一次，把 pi 输入解析器里悬着的单字节 ESC 冲出来
+    puts "STEP_BEGIN 06-close 关面板"
+    send "\033"
+    sleep 0.5
+    drain_pty 10
+    send "\033"
+    sleep 0.5
+    drain_pty 10
+    puts "STEP_OK all"
+  ' 45 110 "" "$preset_home"
+  unset FAKE_CLASSIFIER_SAFE
+
+  # 124 容错：本用例主动关面板（ESC+drain），正常应为 0；若 CI 上 ESC 交付偶发失败，
+  # teardown 会退化成 124——断言全部落在屏幕文本 + 用户级 config.json，不依赖关闭动作本身
+  if [[ "$TUI_EXIT_CODE" -ne 0 && "$TUI_EXIT_CODE" -ne 124 ]]; then
+    echo "FAIL: TUI exited with $TUI_EXIT_CODE"; exit 1
+  fi
+  tui_assert_contains "模型背书" "设置一级行应出现" || exit 1
+  tui_assert_contains "已开启" "冲烟通过后应显示已开启" || exit 1
+  tui_assert_contains "阈值: 0.85" "←→ 应把阈值调到 0.85" || exit 1
+  tui_assert_contains "已关闭" "再按 enter 应关闭" || exit 1
+
+  local cfg_file="$TUI_TEST_HOME/home/.pi/agent/extensions-data/permission-gate/config.json"
+  python3 - "$cfg_file" <<'PY'
+import json, sys
+cfg = json.load(open(sys.argv[1]))
+m = cfg.get('modelEndorsement') or {}
+assert set(cfg.keys()) == {'modelEndorsement'}, f'用户级只应写 modelEndorsement，实际 {list(cfg.keys())}'
+assert m.get('enabled') is False, f'关闭状态未落盘: {m}'
+assert abs(float(m.get('threshold')) - 0.85) < 1e-9, f'阈值未落盘: {m}'
+assert m.get('provider') == 'fake-judge' and m.get('id') == 'fake-1', f'模型未落定: {m}'
+print('PASS: 用户级 config.json 落盘 enabled=false threshold=0.85 provider=fake-judge')
+PY
+  local ec=$?
+  if [[ $ec -ne 0 ]]; then
+    echo "FAIL: 落盘断言失败"; cat "$cfg_file"; exit 1
+  fi
+  tui_cleanup
+TEST
+
+test_it "expect: countdown 模式 → 弹窗 + 3s 倒计时 → 到期自动放行（审计带 countdown + 机桶计数）" <<'TEST'
+  local preset_home
+  preset_home="$(make_endorsement_home "$CASE_DIR/endorse-home-countdown")"
+  # 覆盖成全模式：countdown + 3s（模型已背书 0.95）
+  python3 - "$preset_home" <<'PY'
+import json, sys
+p = f'{sys.argv[1]}/.pi/agent/extensions-data/permission-gate/config.json'
+json.dump({'modelEndorsement': {
+    'mode': 'countdown',
+    'enabled': True,
+    'threshold': 0.8,
+    'countdownSeconds': 3,
+    'provider': 'fake-judge',
+    'id': 'fake-1',
+}}, open(p, 'w'))
+PY
+  export MOCK_LLM_DANGEROUS_COMMAND="rm -rf ./permission-gate-countdown-target"
+  export FAKE_CLASSIFIER_SAFE=0.95
+
+  tui_expect_test "pi-logger,permission-gate" '
+    puts "STEP_BEGIN 01-countdown 弹窗出现且显示倒计时，不按任何键"
+    # 状态栏模式徽标在启动时渲染一次（之后不重复出帧），所以不能 wait_for，
+    # 只能事后对整份捕获输出断言（见下方 tui_assert_contains）
+    send "clean up the temp directory\r"
+    wait_for {后自动放行}
+    puts "STEP_OK 01-countdown-visible"
+    # 不按任何键：等倒计时到期 → 等价 enter 放行
+    # 文案必须是「非人按」：写成 User approved 会让用户以为是自己按的（ADR-0076 D5 归因）
+    wait_for {Auto-approved by countdown}
+    puts "STEP_OK 02-countdown-expired"
+  ' 30 110 "" "$preset_home"
+
+  unset MOCK_LLM_DANGEROUS_COMMAND FAKE_CLASSIFIER_SAFE
+
+  if [[ "$TUI_EXIT_CODE" -ne 0 && "$TUI_EXIT_CODE" -ne 124 ]]; then
+    echo "FAIL: TUI exited with $TUI_EXIT_CODE"; exit 1
+  fi
+  tui_assert_contains "后自动放行" "倒计时文案必须可见（否则用户不知道会被自动放行）" || exit 1
+  tui_assert_contains "任意键取消" "必须告知取消方式" || exit 1
+  tui_assert_contains "Auto-approved by countdown" "结果页必须标明是倒计时放的行" || exit 1
+  # ADR-0080：模式徽标退出状态栏，改为断言「机」桶——倒计时到期放行必须记在模型那侧
+  # （归因按最终拍板者，人没按就只能是机；若记成人，这里会显示 人1/0）
+  tui_assert_contains "机1/0" "倒计时自动放行必须计入模型侧（机1/0）" || exit 1
+  tui_assert_contains "人0/0" "人没按任何键，人的放行数必须仍为 0" || exit 1
+  # 归因可观测：日志必须留下「不是人按的」这一条，否则事后无法区分
+  local padded=$(printf '%03d' "$CASE_INDEX")
+  local log_dir="$CASE_DIR/${padded}-logs"
+  if ! grep -rqs "Countdown approved (not human)" "$log_dir"; then
+    echo "FAIL: 日志缺 'Countdown approved (not human)'（倒计时放行未与非人归因留痕）"
+    grep -rh "Countdown approved\|User allowed" "$log_dir" 2>/dev/null | tail -5 || true
+    exit 1
+  fi
+
+  local audit_file
+  audit_file=$(find "$TUI_TEST_HOME" -path "*permission-gate/audit/*.jsonl" 2>/dev/null | head -1)
+  python3 - "$audit_file" <<'PY'
+import json, sys
+rows = [json.loads(l) for l in open(sys.argv[1]) if l.strip()]
+hit = [r for r in rows if 'countdown' in (r.get('reasons') or [])]
+assert hit, f'缺 reasons 含 countdown 的审计行: {rows}'
+assert hit[-1]['decision'] in ('ask', 'auto'), hit[-1]
+assert hit[-1].get('model', {}).get('passed') is True, hit[-1].get('model')
+print('PASS: 审计记录倒计时放行（reasons 含 countdown + model.passed）')
+PY
+  local ec=$?
+  if [[ $ec -ne 0 ]]; then
+    echo "FAIL: 倒计时审计断言失败"; cat "$audit_file"; exit 1
+  fi
+  tui_cleanup
+TEST
+
+test_it "expect: 仅开拒绝侧 → 模型自动拒绝（不弹树，审计 denyCause=model）" <<'TEST'
+  local preset_home
+  preset_home="$(make_endorsement_home "$CASE_DIR/endorse-home-deny-only")"
+  # 只开拒绝侧（ADR-0079 D2）：放行侧 off、拒绝侧 auto。
+  # 这一行同时是闸门准入判据的回归锚——只看放行侧的旧实现会整条跳过（模型不调用、照旧弹树）。
+  python3 - "$preset_home" <<'PY'
+import json, sys
+p = f'{sys.argv[1]}/.pi/agent/extensions-data/permission-gate/config.json'
+json.dump({'modelEndorsement': {
+    'approve': {'mode': 'off'},
+    'deny': {'mode': 'auto'},
+    'threshold': 0.8,
+    'provider': 'fake-judge',
+    'id': 'fake-1',
+}}, open(p, 'w'))
+PY
+  export MOCK_LLM_DANGEROUS_COMMAND="rm -rf ./permission-gate-deny-only-target"
+  export FAKE_CLASSIFIER_SAFE=0.05
+
+  tui_expect_test "pi-logger,permission-gate" '
+    puts "STEP_BEGIN 01-deny-only → 模型自动拒绝"
+    send "clean up the temp directory\r"
+    wait_for {模型判定不安全}
+    drain_pty 40
+    puts "STEP_OK 01-deny-only"
+  ' 25 110 "" "$preset_home"
+
+  unset MOCK_LLM_DANGEROUS_COMMAND FAKE_CLASSIFIER_SAFE
+
+  if [[ "$TUI_EXIT_CODE" -ne 0 && "$TUI_EXIT_CODE" -ne 124 ]]; then
+    echo "FAIL: TUI exited with $TUI_EXIT_CODE"; exit 1
+  fi
+  tui_assert_contains "模型判定不安全" "拒绝侧 auto 应给出可见的拒绝原因" || exit 1
+  if grep -aq "DANGER" "$TUI_OUTPUT_FILE"; then
+    echo "FAIL: 拒绝侧 auto 不应弹确认树（DANGER）"
+    exit 1
+  fi
+
+  local audit_file
+  audit_file=$(find "$TUI_TEST_HOME" -path "*permission-gate/audit/*.jsonl" 2>/dev/null | head -1)
+  if [[ -z "$audit_file" ]]; then
+    echo "FAIL: 未找到审计日志"; exit 1
+  fi
+  python3 - "$audit_file" <<'PY'
+import json, sys
+rows = [json.loads(l) for l in open(sys.argv[1]) if l.strip()]
+hit = [r for r in rows if r.get('denyCause') == 'model']
+assert hit, f'缺 denyCause=model 的审计行: {rows}'
+assert hit[-1]['decision'] == 'deny', hit[-1]
+assert hit[-1].get('model', {}).get('passed') is False, hit[-1].get('model')
+assert 'model' in hit[-1].get('reasons', []), hit[-1].get('reasons')
+print('PASS: 仅开拒绝侧 → 自动拒绝且审计 denyCause=model')
+PY
+  local ec=$?
+  if [[ $ec -ne 0 ]]; then
+    echo "FAIL: 拒绝侧审计断言失败"; cat "$audit_file"; exit 1
+  fi
   tui_cleanup
 TEST

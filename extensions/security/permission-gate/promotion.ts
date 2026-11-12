@@ -110,8 +110,16 @@ export class PromotionTracker {
 			const cmd = e.originalCommand;
 			if (!cmd) continue;
 			const key = makeCommandKey(cmd.trim().split('\n').pop() ?? cmd);
-			if (e.decision === 'ask') this.bump(this.manual, key);
-			else if (e.decision === 'auto') this.bump(this.auto, key);
+			// 倒计时到期放行写的是 ask + reasons 含 countdown（ADR-0077 D4）：按 enter 的是定时器
+			// 不是人。计入 manual 会让「定时器替人按」变成提升证据，与 ADR-0077 D4「不产生提升建议」
+			// 相反（下面 model 行是同一类归因过滤）。
+			if (e.decision === 'ask' && !(e.reasons ?? []).includes('countdown'))
+				this.bump(this.manual, key);
+			// 模型背书放行（reasons 含 'model'，ADR-0076）是**逐次判定**，不是可沉淀的规则：
+			// 计入 auto 会让 detect() 的「已能自动放行 → 无需提升」静默吞掉合法建议，
+			// 与 ADR-0076 D5「背书不入沉淀」相反（analytics.ts 同样按 reasons 区分）。
+			else if (e.decision === 'auto' && !(e.reasons ?? []).includes('model'))
+				this.bump(this.auto, key);
 		}
 	}
 

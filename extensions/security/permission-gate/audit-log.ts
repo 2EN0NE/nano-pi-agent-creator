@@ -8,13 +8,14 @@
  * 每行一条 JSON（append-only，O(1) 追加）。
  */
 
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { appendFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { createLogger } from '@zenone/pi-logger';
 import type { DangerTier } from './config.js';
+import type { EndorsementRecord } from './model-endorsement.js';
 
 const log = createLogger('permission-gate:audit');
 
@@ -38,7 +39,7 @@ export type AuditDecision =
 	| 'allowed-unattended';
 
 /** 拒绝类决策的成因分类（`unknown` = 拆分前写入的历史行，成因不可判定） */
-export type DenyCause = 'user' | 'no-ui' | 'unattended' | 'unknown';
+export type DenyCause = 'user' | 'no-ui' | 'unattended' | 'model' | 'unknown';
 
 /** 是否属于「拒绝」类决策（用户拒绝 / 无界面自动拦截 / 远端豁免自动拒绝 / 迁移条目） */
 export function isDenyDecision(decision: AuditDecision): boolean {
@@ -101,6 +102,13 @@ export interface AuditEntry {
 	originalCommand?: string;
 	/** 拆分后的子命令列表（完整原文，供策略 tab 反查子命令 hash） */
 	subCommands?: string[];
+	/**
+	 * 模型背书留痕（ADR-0076）：**过不过都记**。
+	 *
+	 * 参与过（含未达阈值、调用失败、豁免类、未配置）就有该块；模式关闭的旧行没有。
+	 * 用于回答「为什么这次没自动放行」以及事后算模型与人工决策的不一致率。
+	 */
+	model?: EndorsementRecord;
 }
 
 /** 默认保留天数（半年） */
@@ -108,7 +116,8 @@ export const DEFAULT_RETENTION_DAYS = 180;
 
 let auditHomeDir: string = homedir();
 
-function auditDir(): string {
+/** 审计分片目录（状态栏「决策计数」增量读取时要用绝对路径，ADR-0080 D3） */
+export function auditDir(): string {
 	return join(auditHomeDir, '.pi', 'agent', 'extensions-data', 'permission-gate', 'audit');
 }
 
@@ -203,16 +212,41 @@ export function appendAudit(entry: AuditEntry): void {
 	}
 }
 
-/** 列出所有审计分片文件名（YYYY-MM-DD.jsonl） */
-export function listAuditFiles(): string[] {
+/** 目录读不出来时只告警一次：分片清单在 `tool_call` 热路径每次拦截都会跑，逐次 warn 会刷屏 */
+let listWarned = false;
+
+/**
+ * 列出所有审计分片文件名（YYYY-MM-DD.jsonl）。
+ *
+ * 目录读不出来时返回 null，**不**折叠成空清单：签名要区分「目录里没有分片」与「证明不出来」，
+ * 折叠会让「证明不出」被当成「审计没变」。面向 UI 的宽松版本是 {@link listAuditFiles}。
+ */
+function listAuditFileNames(): string[] | null {
+	const dir = auditDir();
+	if (!existsSync(dir)) return [];
 	try {
-		if (!existsSync(auditDir())) return [];
-		return readdirSync(auditDir())
+		return readdirSync(dir)
 			.filter((f) => f.endsWith('.jsonl'))
 			.sort();
-	} catch {
-		return [];
+	} catch (err) {
+		if (!listWarned) {
+			listWarned = true;
+			log.warn(
+				'audit 目录读取失败（分片清单不可用，签名无法证明审计未变）：%s (%s)',
+				dir,
+				err,
+			);
+		}
+		return null;
 	}
+}
+
+/** 列出所有审计分片文件名（宽松版：目录读不出来时当空清单） */
+export function listAuditFiles(): string[] {
+	const names = listAuditFileNames();
+	if (names === null) return [];
+	listWarned = false;
+	return names;
 }
 
 /** 读取某个分片的全部条目 */
@@ -230,6 +264,38 @@ export function readAuditFile(file: string): AuditEntry[] {
 		}
 	}
 	return entries;
+}
+
+/**
+ * 审计分片的「内容版本」（文件名 + 大小 + mtime）。
+ *
+ * 给「审计派生的派生结果」当缓存键用：任何 append / 覆盖都会改变它，所以不需要在写入端
+ * 挂失效钩子，也不会有 TTL 窗口内的陈旧读。逐文件 stat 的代价（76 分片约亚毫秒级）远低于
+ * 重新解析全部行（本机实测 18MB / 76 分片 ≈ 120ms 同步 I/O）。
+ *
+ * @param opts.exclude 跳过该分片（只用于「当天分片每次必读、不进缓存」的调用方）
+ * @returns 分片清单签名；无法证明「审计没变」（目录消失/读不出来/stat 失败）时返回 null。
+ *          调用方不得把缓存当作本次签名有效；安全路径可沿用上一次解析结果——陈旧否决只会
+ *          导致「多问」，而重算会因宽松清单读不到目录而得到**空否决集**（即「不问」，fail-open）。
+ */
+export function auditFileSignature(opts?: { exclude?: string }): string | null {
+	const dir = auditDir();
+	const names = listAuditFileNames();
+	if (names === null) return null;
+	let sig = '';
+	for (const f of names) {
+		if (f === opts?.exclude) continue;
+		try {
+			const st = statSync(join(dir, f));
+			sig += `${f}:${st.size}:${st.mtimeMs};`;
+		} catch (err) {
+			// 分片在 list 与 stat 之间被清理/删除，或权限变化：签名不可信 → 让调用方重算
+			log.debug('audit 分片 stat 失败，签名不可用：%s (%s)', f, err);
+			return null;
+		}
+	}
+	listWarned = false;
+	return sig;
 }
 
 /**
