@@ -1,4 +1,6 @@
-# pi-rewind 存储与回滚模型
+# ADR-0094: pi-rewind 存储与回滚模型
+
+- 状态：accepted
 
 **决策**：pi-rewind 的 checkpoint 存**独立 bare repo**（每个会话一个，`~/.pi/agent/rewind/checkpoints/<sessionId>/`，work tree 指向项目目录），回滚用 **`safeCheckout`**（dirty guard + safety commit + 失败自动 rollback），**不写用户真实 git 仓库的 refs、不做 `git reset --hard`**。基于 oh-my-pi 的 `@ayulab/pi-checkpoint` 引擎（GPL-3.0），单包内联进 `extensions/auto/pi-rewind/engine/`。
 
@@ -13,7 +15,7 @@
 
 - 存储路径 `~/.pi/agent/rewind/checkpoints/<sid>/`。有会话文件时按 session 文件名寻址；无会话文件的 ephemeral 运行（`--no-session`）按 cwd 哈希寻址（`ephemeral-<sha1(cwd) 前16位>`），避免不同项目共用同一 bare repo/index。
 - 体积保护三 knob（`maxFileMB` / `skipBinary` / `includeUntracked`）在 stage 阶段跳过超大/二进制/untracked 文件；**跳过的文件回滚时也不恢复/清理**（未纳入快照）。
-- 时间维度清理用 `retentionDays` + storage manifest 的 `updatedAt` + `purgeSessionCheckpointStorage`（见 ADR-0039）。
+- 时间维度清理用 `retentionDays` + storage manifest 的 `updatedAt` + `purgeSessionCheckpointStorage`（见 ADR-0095）。
 
 ## 范围边界：快照/回滚只覆盖会话 cwd
 

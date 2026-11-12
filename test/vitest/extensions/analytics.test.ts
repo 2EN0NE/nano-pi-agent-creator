@@ -206,7 +206,7 @@ describe('computeAnalytics 审计分析聚合（T10）', () => {
 	});
 });
 
-describe('模型背书指标（ADR-0076）', () => {
+describe('模型背书指标（ADR-0097）', () => {
 	const modelRecord = (over: Partial<NonNullable<AuditEntry['model']>> = {}) => ({
 		provider: 'typesafe',
 		id: 'jev-latest',
@@ -320,7 +320,7 @@ describe('模型背书指标（ADR-0076）', () => {
 	});
 });
 
-describe('倒计时放行计数（ADR-0077）', () => {
+describe('倒计时放行计数（ADR-0098）', () => {
 	it('reasons 含 countdown 的 auto/ask 行计入 countdown，且让 hasData 为真', () => {
 		const rows: AuditEntry[] = [
 			entry({
@@ -357,7 +357,7 @@ describe('倒计时放行计数（ADR-0077）', () => {
 		expect(m.countdown).toBe(0);
 	});
 
-	// 倒计时放行行写 decision='ask'（ADR-0077 D4）：背书数若仍要求 decision='auto'，
+	// 倒计时放行行写 decision='ask'（ADR-0098 D4）：背书数若仍要求 decision='auto'，
 	// 它会进 consulted 却既不进 endorsed 也不进 fallbacks → 面板三个数不可加和。
 	it('倒计时放行只计背书：参与 = 背书 + 退回', () => {
 		const m = computeAnalytics([

@@ -2,7 +2,7 @@
 # ──────────────────────────────────────────────────────────────────────────────
 # pi-shortcuts — expect TUI 测试
 # 验证：扩展在 TUI 模式加载不崩、/shortcuts 打开快捷键编辑器、
-# 纯横线边框（ADR-0023）由 [REVIEW] 人工确认。
+# 纯横线边框（ADR-0084）由 [REVIEW] 人工确认。
 # ──────────────────────────────────────────────────────────────────────────────
 
 test_describe "pi-shortcuts (expect TUI mode)"
@@ -25,7 +25,7 @@ test_it "expect: loads extension in TUI mode without crash" <<'TEST'
   tui_cleanup
 TEST
 
-test_it "expect: /shortcuts 打开配置面板且边框合规（ADR-0023）" <<'TEST'
+test_it "expect: /shortcuts 打开配置面板且边框合规（ADR-0084）" <<'TEST'
   tui_expect_test "pi-logger,pi-config,pi-shortcuts" '
     send "/shortcuts\r"
     sleep 3
@@ -39,7 +39,7 @@ test_it "expect: /shortcuts 打开配置面板且边框合规（ADR-0023）" <<'
   tui_assert_contains "快捷键" "面板应出现快捷键相关文案" || exit 1
   # 逐字符 `grep -F`（非字符类）：多字节字符类在 LC_ALL=C 下按字节比较，`─` 会被误判成 `┌`
   if strip_ansi <"$TUI_OUTPUT_FILE" | grep -qF -e '┌' -e '┐' -e '└' -e '┘'; then
-    echo "FAIL: 面板出现方角边框（违反 ADR-0023 纯横线范式）"
+    echo "FAIL: 面板出现方角边框（违反 ADR-0084 纯横线范式）"
     strip_ansi <"$TUI_OUTPUT_FILE" | grep -nF -e '┌' -e '┐' -e '└' -e '┘' | head -5
     exit 1
   fi

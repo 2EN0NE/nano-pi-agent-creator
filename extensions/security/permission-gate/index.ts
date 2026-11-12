@@ -109,7 +109,7 @@ import { PermissionGateState } from './state.js';
 const log = createLogger('permission-gate');
 
 /**
- * 状态栏「决策计数」的会话级读取器（ADR-0080 D3）。
+ * 状态栏「决策计数」的会话级读取器（ADR-0101 D3）。
  *
  * 模块级而不是 state 里的字段：它跟着**进程 + 会话**走，与 `PermissionGateState`
  * 的生命周期一致但更窄——`session_start` 时重建，`/reload` 后随之重置并全量重扫。
@@ -263,7 +263,7 @@ function trackPromotion(
 }
 
 /**
- * 把一条**即将实际执行**的命令交给出处账本（ADR-0025 第四轴）。
+ * 把一条**即将实际执行**的命令交给出处账本（ADR-0085 第四轴）。
  *
  * 只在放行分支（未命中规则 / 用户批准 / 自动放行）调用：被拦下的命令没有改变文件系统，
  * 不能预先登记，否则会凭空产生「我创建过」的假象。
@@ -290,7 +290,7 @@ export interface ScopeMatch {
  * 这条主路径能生效的前提（cwd 在项目根、目标在 /tmp）。
  *
  * 带 `requireSessionProvenance` 的根额外要求：命令的目标**由本会话创建过**
- * （ADR-0025 第四轴）。这是范围扩大后**唯一的安全护栏**：判定是「任一维度毕业即放行」，
+ * （ADR-0085 第四轴）。这是范围扩大后**唯一的安全护栏**：判定是「任一维度毕业即放行」，
  * 把临时目录纳入范围后，现成的工具级规则会立刻放行任意目标。
  * 条件不可判定时不命中（失败即拒绝）。
  *
@@ -565,7 +565,7 @@ async function handleToolCall(
 
 		// 手动策略优先（ADR-0030）：命中用户显式创建的策略 → 直接放行，
 		// 不依赖动态策略开关，且优先于 graduated 计数。
-		// 按规则**自身的宽度**匹配（ADR-0078）：同动词同目录族 / 同前缀也能命中，
+		// 按规则**自身的宽度**匹配（ADR-0099）：同动词同目录族 / 同前缀也能命中，
 		// 不再只有逐字一致。命中的是哪一条要写进日志，否则"为什么放行"无法解释。
 		const rule = matchManualRule(sub, ctx.cwd, assessment?.tier ?? null);
 		if (rule) {
@@ -789,7 +789,7 @@ async function handleToolCall(
 			};
 		}
 
-		// 模型背书（ADR-0076）：只在「即将弹确认树」且在场时参与。
+		// 模型背书（ADR-0097）：只在「即将弹确认树」且在场时参与。
 		// 单向放宽：达到阈值→自动放行；其余（未达/失败/豁免类/不可用）→ 照旧询问，并在树里给建议。
 		// armed 在上面已全部处置完（不进这里），无 UI 也已 block，故此处一定在场。
 		let modelRecord: EndorsementRecord | undefined;
@@ -798,13 +798,13 @@ async function handleToolCall(
 		let countdownForTree:
 			{ seconds: number; label?: string; side?: 'approve' | 'deny' } | undefined;
 		// 准入判据必须看**两侧**：只看放行侧会让「仅开拒绝侧」整条链路被跳过
-		// （模型不调用、p < 阈值照旧弹树），而面板/徽标都显示已开启（ADR-0079 D2）。
+		// （模型不调用、p < 阈值照旧弹树），而面板/徽标都显示已开启（ADR-0100 D2）。
 		if (adjudicationEnabled(state.config.modelEndorsement)) {
 			const dangerousHits = results.filter((r) => r.dangerous).flatMap((r) => r.hits);
 			setModelStatus(ctx, '| pg:model:判定中…');
 			// 历史决定（形状）：这里只取「会进 userHistory」的条目（filter），供模型当
 			// 「这个项目里什么算例行」的基线；确定性否决来自 veto-rules（审计派生 + 用户
-			// override 的宽度），不要以为改这里的 filter 就会改否决（ADR-0077 D2/D3）。
+			// override 的宽度），不要以为改这里的 filter 就会改否决（ADR-0098 D2/D3）。
 			// 历史载荷每次判定全量取数（30 天窗口）；否决侧另有跨判定的分片缓存
 			// （历史分片按签名缓存、当天分片每次直读，见 veto-rules.ts）。
 			const history = readRecentDecisions({
@@ -824,7 +824,7 @@ async function handleToolCall(
 				// 在场判据统一走 selector 的 isAttended（ADR-0068）：不要自己拼 hasUI && !isArmed
 				attended: isAttended(ctx),
 				history: buildHistoryPayload(history),
-				// 否决按**规则宽度**判定（ADR-0078 D6）：派生自全部历史拒绝（不受载荷 10 条上界影响），
+				// 否决按**规则宽度**判定（ADR-0099 D6）：派生自全部历史拒绝（不受载荷 10 条上界影响），
 				// 且尊重用户把某条否决调窄到 exact / 调宽到 verb。
 				veto: (cmd: string) => matchVetoRule(cmd, ctx.cwd, vetoRules),
 				signal: ctx.signal,
@@ -846,7 +846,7 @@ async function handleToolCall(
 			);
 
 			if (endorsement.outcome === 'endorsed' && endorsement.mode === 'countdown') {
-				// 弹窗仍在，但放行项带倒计时：到期自动放行，任何按键取消（ADR-0077 D4）
+				// 弹窗仍在，但放行项带倒计时：到期自动放行，任何按键取消（ADR-0098 D4）
 				countdownForTree = {
 					seconds: state.config.modelEndorsement.countdownSeconds ?? 3,
 					label: '模型裁决放行',
@@ -886,7 +886,7 @@ async function handleToolCall(
 					subCommands,
 					model: modelRecord,
 				});
-				// 背书放行不累加 graduated 计数、不产生提升建议（ADR-0076 D5：不入沉淀）
+				// 背书放行不累加 graduated 计数、不产生提升建议（ADR-0097 D5：不入沉淀）
 				// 但它是「已执行的放行」，必须和其他放行路径一样记入出处账本（否则本命令新建的目录
 				// 无法在后续无人值守判定里被证明为「本会话创建」）。
 				for (const r of results) {
@@ -897,7 +897,7 @@ async function handleToolCall(
 			}
 
 			if (endorsement.outcome === 'denied' && endorsement.mode === 'countdown') {
-				// 拒绝倒计时（ADR-0079 D2）：到期拒绝，任意键取消 → 落回人工询问
+				// 拒绝倒计时（ADR-0100 D2）：到期拒绝，任意键取消 → 落回人工询问
 				countdownForTree = {
 					seconds: state.config.modelEndorsement.countdownSeconds ?? 3,
 					label: '模型裁决拒绝',
@@ -913,7 +913,7 @@ async function handleToolCall(
 			}
 
 			if (endorsement.outcome === 'denied' && endorsement.mode === 'auto') {
-				// 静默拒绝（ADR-0079 D3）：不弹确认树，但三种留痕一个不少（D4）
+				// 静默拒绝（ADR-0100 D3）：不弹确认树，但三种留痕一个不少（D4）
 				setModelStatus(ctx, undefined);
 				const p = endorsement.record.probability;
 				log.warn(
@@ -928,7 +928,7 @@ async function handleToolCall(
 					command: summarizeCommand(fullCommand),
 					tier: highestTier,
 					decision: 'deny',
-					// 成因是模型，不是用户：读取端据此排除出「拒绝即记忆」与 userHistory（ADR-0079 D5）
+					// 成因是模型，不是用户：读取端据此排除出「拒绝即记忆」与 userHistory（ADR-0100 D5）
 					denyCause: 'model',
 					reasons: [
 						...new Set(results.filter((r) => r.dangerous).flatMap((r) => r.reasons)),
@@ -945,7 +945,7 @@ async function handleToolCall(
 						`[BLOCK] 模型判定不安全 (p=${p === null ? '?' : p.toFixed(2)})：` +
 						`\`${summarizeCommand(fullCommand)}\` 未执行\n` +
 						`这属于「拒绝判定」（deny=${endorsement.mode}）。` +
-						// 「改完设置后再执行」而不是「重新执行」：auto 拒绝不提供「重跑即改问」（ADR-0079 D8），
+						// 「改完设置后再执行」而不是「重新执行」：auto 拒绝不提供「重跑即改问」（ADR-0100 D8），
 						// 原句读起来像“再跑一次就会通过”，会让人白跑一趟。
 						`需要放行时：/permission-gate → 设置 → 模型背书，调低「阈值」或把「拒绝侧」切回关闭（改完设置后再执行）。`,
 				};
@@ -976,7 +976,7 @@ async function handleToolCall(
 			reasons: r.reasons,
 			hits: r.hits,
 		}));
-		// 注册待确认请求（外部通道可并行确认，ADR-0028）
+		// 注册待确认请求（外部通道可并行确认，ADR-0090）
 		const pending = registerPendingRequest({
 			requestId,
 			tool: 'bash',
@@ -985,7 +985,7 @@ async function handleToolCall(
 			reasons: results.filter((r) => r.dangerous).flatMap((r) => r.reasons),
 		});
 
-		// 系统通知（ask 拦截时触发，ADR-0028）—— 弱桥接，notify 插件缺失时跳过
+		// 系统通知（ask 拦截时触发，ADR-0090）—— 弱桥接，notify 插件缺失时跳过
 		// SAFETY: __notifyApi 由 notify 插件写入，形状固定为 { notify(title, body) }
 		const notifyBridge = (
 			globalThis as unknown as {
@@ -1010,7 +1010,7 @@ async function handleToolCall(
 			modelNote,
 			countdown: countdownForTree,
 			cwd: ctx.cwd,
-			// 拒绝结果页的「← 收窄到仅这一条」（ADR-0078 D6）：否决是审计派生的，
+			// 拒绝结果页的「← 收窄到仅这一条」（ADR-0099 D6）：否决是审计派生的，
 			// 收窄只能写用户级 override，键必须与派生键一致（= 全命令的形状键）。
 			onNarrowVeto: () => {
 				const vetoKey = ruleKeyFor('verb-target', fullCommand, ctx.cwd);
@@ -1022,7 +1022,7 @@ async function handleToolCall(
 			},
 			onAddStrategy: (leaf, scope, _previous, width) => {
 				const key = ruleKeyFor(width, leaf.cmd, ctx.cwd);
-				// 防御性：层级上限由确认树的选项裁剪保证，这里再校一次（ADR-0025 补充）
+				// 防御性：层级上限由确认树的选项裁剪保证，这里再校一次（ADR-0085 补充）
 				if (!scopesForTier(leaf.tier).includes(scope)) {
 					return {
 						ok: false,
@@ -1031,7 +1031,7 @@ async function handleToolCall(
 					};
 				}
 				// 规则键里编码了宽度（ruleKeyFor）：用户换宽度时 key 必变，只按 key 查会把
-				// 「同一条命令换范围」当成新增，留下两条并存（ADR-0025 补充：移动，不重复添加）。
+				// 「同一条命令换范围」当成新增，留下两条并存（ADR-0085 补充：移动，不重复添加）。
 				const stale = listManualRules().filter(
 					(r) => r.command === leaf.cmd && r.key !== key,
 				);
@@ -1112,7 +1112,7 @@ async function handleToolCall(
 
 		if (allowed) {
 			// 倒计时到期放行：按 enter 的是定时器不是人。它只在**模型已背书**时出现，
-			// 因此归因必须与 auto 一致——不累加 graduated、不产生提升建议（ADR-0076 D5），
+			// 因此归因必须与 auto 一致——不累加 graduated、不产生提升建议（ADR-0097 D5），
 			// 结果页文案也不能写成「User approved」（会误导用户以为是自己按的）。
 			const countdownApproved = countdownExpired.value;
 			if (countdownApproved) {
@@ -1164,7 +1164,7 @@ async function handleToolCall(
 			return undefined;
 		}
 
-		// 拒绝：倒计时到期（模型裁决）与用户亲手拒绝必须区分归因（ADR-0079 D4/D5）
+		// 拒绝：倒计时到期（模型裁决）与用户亲手拒绝必须区分归因（ADR-0100 D4/D5）
 		log.info(
 			countdownDenied.value ? 'Countdown denied (not human): %s' : 'User blocked: %s',
 			fullCommand.slice(0, 80),
@@ -1282,7 +1282,7 @@ async function handlePermissionGateCommand(
 
 /**
  * 模型背书的临时状态栏（独立 key：不覆盖 widget 的 `permission-gate` 状态）。
- * 仅在判定期间/降级时出现，结束后清空（ADR-0076 D7：降级留痕 `| pg:model!`）。
+ * 仅在判定期间/降级时出现，结束后清空（ADR-0097 D7：降级留痕 `| pg:model!`）。
  *
  * 传 `undefined` 才是删除条目：`setStatus(key, '')` 只在 `text === undefined` 时 delete，
  * 空串会留下一条永久空状态行（页脚多一行空白）。
@@ -1331,7 +1331,7 @@ function setModelStatus(ctx: ExtensionContext, text: string | undefined): void {
  * 清理旧宽度键（先写后删）。
  *
  * 删不掉必须点名：旧键仍在盘上 ⇔ 同一命令同时命中新旧两条规则，而结果页只报了
- * 「已加入/已移动」，面板里却凭空多出一条（与 ADR-0025 补充「移动而非重复添加」相反）。
+ * 「已加入/已移动」，面板里却凭空多出一条（与 ADR-0085 补充「移动而非重复添加」相反）。
  */
 function removeStaleRuleKeys(stale: ManualStrategyEntry[]): void {
 	for (const old of stale) {
@@ -1348,7 +1348,7 @@ function removeStaleRuleKeys(stale: ManualStrategyEntry[]): void {
 }
 
 /**
- * 「添加为策略」成功后的结果页口径（ADR-0025 补充：移动/替换都不能报成「新加入」）。
+ * 「添加为策略」成功后的结果页口径（ADR-0085 补充：移动/替换都不能报成「新加入」）。
  *
  * 判据不能用 `existing`（新 key 的层级）：键里编码了宽度，同层只换范围时新 key 尚不存在，
  * `getManualStrategyScope` 恒为 null——按 `existing === scope` 判会把「已更新范围」退化成
@@ -1386,7 +1386,7 @@ function summarizeApprovalCounts(state: PermissionGateState): string {
 }
 
 /**
- * 更新状态栏 widget —— 只有两态（ADR-0080 D1）：
+ * 更新状态栏 widget —— 只有两态（ADR-0101 D1）：
  *
  *   |gate: off                 网关关闭
  *   |gate: 人3/1 机12/0        网关开启：人 通过/拒绝 · 机 通过/拒绝
@@ -1463,17 +1463,17 @@ export default function permissionGateExtension(pi: ExtensionAPI) {
 		migrateApprovalsToAudit(ctx.cwd);
 		state = new PermissionGateState(config);
 
-		// 模型可用性提示（ADR-0077 D6）：只在模式为 off 且本机真有可用判定模型时提示一次。
+		// 模型可用性提示（ADR-0098 D6）：只在模式为 off 且本机真有可用判定模型时提示一次。
 		// 只查凭证目录、不发请求——不对未开启的功能花钱。
 		void hintModelAvailable(ctx, state);
 
-		// 设置会话 ID（启用 critical 的会话级放行规则，ADR-0025；手动策略会话层，ADR-0030）
+		// 设置会话 ID（启用 critical 的会话级放行规则，ADR-0085；手动策略会话层，ADR-0030）
 		if (sessionId) {
 			setRulesSessionId(sessionId);
 			setManualStrategiesSessionId(sessionId);
 		}
 
-		// 状态栏决策计数（ADR-0080 D3）：范围 = 会话起始 UTC 日 → 今天；会话头读不到起始时间
+		// 状态栏决策计数（ADR-0101 D3）：范围 = 会话起始 UTC 日 → 今天；会话头读不到起始时间
 		// （如 --no-session）时退回本进程启动日。reader 重建即重启计数来源，故 /reload 不会清零。
 		const startedDay = ctx.sessionManager?.getHeader?.()?.timestamp?.slice(0, 10);
 		tallyReader = sessionId
@@ -1481,7 +1481,7 @@ export default function permissionGateExtension(pi: ExtensionAPI) {
 			: null;
 		tally = tallyReader ? tallyReader.refresh() : emptyTally();
 
-		// 出处账本（ADR-0025 第四轴）：按 sessionId 从审计日志重建，
+		// 出处账本（ADR-0085 第四轴）：按 sessionId 从审计日志重建，
 		// 不新增持久化文件，且 /reload 后仍然成立。
 		resetProvenanceLedger();
 		resetPromotionTracker();
@@ -1500,7 +1500,7 @@ export default function permissionGateExtension(pi: ExtensionAPI) {
 		cleanupRulesStore();
 		cleanupManualStrategiesStore();
 
-		// 暴露通道无关确认接口（幂等，ADR-0028）
+		// 暴露通道无关确认接口（幂等，ADR-0090）
 		installPermissionGateApi();
 
 		updateWidgetStatus(ctx, state);
@@ -1527,7 +1527,7 @@ export default function permissionGateExtension(pi: ExtensionAPI) {
 	});
 
 	// 5. On session_shutdown: 仅解除会话层绑定，不删除会话级状态文件。
-	//    会话级状态跟随 sessionId 落盘，/reload 后仍生效；超期文件由 session_start 的 cleanupRulesStore/cleanupManualStrategiesStore 清理（ADR-0025 / ADR-0030）。
+	//    会话级状态跟随 sessionId 落盘，/reload 后仍生效；超期文件由 session_start 的 cleanupRulesStore/cleanupManualStrategiesStore 清理（ADR-0085 / ADR-0030）。
 	pi.on('session_shutdown', async () => {
 		setRulesSessionId(null);
 		setManualStrategiesSessionId(null);

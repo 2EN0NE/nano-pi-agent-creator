@@ -101,7 +101,7 @@ export function showEditor(
 		// ── 边框（pi-lab 风格：无左右竖线）──
 
 		function renderTopBorder(title: string): void {
-			// 纯横线范式（ADR-0023）：`── ` + 标题 + ` ` + 横线填满，无角
+			// 纯横线范式（ADR-0084）：`── ` + 标题 + ` ` + 横线填满，无角
 			const topPrefix = '\u2500\u2500 '; // "── "
 			const safeTitle = truncateToWidth(
 				title,

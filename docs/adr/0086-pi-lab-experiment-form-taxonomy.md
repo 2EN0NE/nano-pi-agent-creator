@@ -1,4 +1,6 @@
-# ADR-0025: pi-lab 实验形态分类学（select vs record + 臂来源二分类）
+# ADR-0086: pi-lab 实验形态分类学（select vs record + 臂来源二分类）
+
+- 状态：accepted
 
 ADR-0023 确立了「能力变体」口径（臂 = 工具集切或参数切，扩展启停排除），但未区分**实验形态**——即「这个维度该由 pi-lab 随机分流，还是只统计用户的选择结果」。在接入 tools / preset / mode-switcher 等配置载体插件时，这一缺口暴露：edit 是「随机分流比客观指标」，custom-compaction 却是「用户主动选 profile、pi-lab 只统计满意度」，两种形态此前混称「能力变体」，导致接入新插件时无法判定该走哪条路。
 

@@ -103,7 +103,7 @@ class TestCollect(unittest.TestCase):
 
 
 class TestMainPairedAnalysis(unittest.TestCase):
-    """端到端验证 paired_none_vs_plugin-* 边际价值口径（ADR-0027）。"""
+    """端到端验证 paired_none_vs_plugin-* 边际价值口径（ADR-0089）。"""
 
     def _write_cell(self, run_dir, config, task, rep, **fields):
         cell = os.path.join(run_dir, config, task, f"rep{rep}")

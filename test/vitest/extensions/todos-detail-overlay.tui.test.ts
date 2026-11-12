@@ -1,7 +1,7 @@
 /**
  * todos TodoDetailOverlayComponent — headless tests
  *
- * 验证（ADR-0023）：纯横线边框（无 ┌┐└┘├┤│）、2+ 宽度下不超宽、
+ * 验证（ADR-0084）：纯横线边框（无 ┌┐└┘├┤│）、2+ 宽度下不超宽、
  * 含中文宽字符不超宽、长 body 滚动后仍不超宽。
  */
 import { describe, it, expect } from 'vitest';

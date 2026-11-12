@@ -1,5 +1,5 @@
 /**
- * permission-gate — 通道无关的外部确认接口（T7，ADR-0028）
+ * permission-gate — 通道无关的外部确认接口（T7，ADR-0090）
  *
  * 通过 globalThis.__permissionGateApi 暴露程序化确认接口，
  * 使任何插件（wechatbot 等）能订阅待确认请求并程序化确认，等效人工 TUI 选择。

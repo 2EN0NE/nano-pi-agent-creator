@@ -136,7 +136,7 @@ export function summariseForList(entries: ActivityEntry[]): { text: string; at?:
 /**
  * 详情屏一行的**纯文本**形态（不含颜色；看板自己上色）。
  *
- * 用纯文本标记而非图标（ADR-0023 字符白名单：禁双宽 emoji/符号）：
+ * 用纯文本标记而非图标（ADR-0084 字符白名单：禁双宽 emoji/符号）：
  * `[tool] edit src/a.ts` / `[res] bash ok …` / `[err] …` / `[in] …`（收到的人类/派活指令）
  */
 export function formatActivityLine(entry: ActivityEntry): string {

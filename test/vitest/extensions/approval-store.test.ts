@@ -1,5 +1,5 @@
 /**
- * permission-gate — 放行规则三级持久化 Vitest 测试（T4，ADR-0025）
+ * permission-gate — 放行规则三级持久化 Vitest 测试（T4，ADR-0085）
  *
  * 覆盖：critical→会话级（ADR-0033：跨 /reload 保留、30 天过期清理）、
  * warning→项目级、info→用户级、三层合并读取、会话文件过期清理。
@@ -165,7 +165,7 @@ describe('importRuleCounts（迁移旧 approvalCounts）', () => {
 	});
 });
 
-describe('getRuleCountsByLayer（ADR-0029 分层展示）', () => {
+describe('getRuleCountsByLayer（ADR-0091 分层展示）', () => {
 	it('返回三层完整独立计数，不遮蔽合并', () => {
 		setRulesSessionId('sess-1');
 		recordApproval('critical', ['cmd:crit']);
@@ -222,7 +222,7 @@ describe('moveRuleKey（ADR-0030 m 键调级）', () => {
 	});
 });
 
-describe('deleteRuleKeyScoped（ADR-0029 按层删除）', () => {
+describe('deleteRuleKeyScoped（ADR-0091 按层删除）', () => {
 	it('只删除指定层，其余层保留', () => {
 		setRulesSessionId('sess-1');
 		recordApproval('warning', ['cmd:dup']); // project 层

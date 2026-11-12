@@ -1,6 +1,6 @@
 # ADR-0072: cwd 目录级 preset 策略链（`.agents/preset.jsonc`）
 
-- 状态：**已接受**（2026-11-01 grilling 收敛；落地票见 `.scratch/preset-cwd-policy/issues/`）
+- 状态：**accepted**（2026-11-01 grilling 收敛；落地票见 `.scratch/preset-cwd-policy/issues/`）
 - 相关组件：`extensions/meta/preset`（新增链解析模块 + `index.ts` 启动接线 + `tools.ts` 复位判定）
 - 延伸：建立在 **ADR-0065**（默认工具选择与工具权威）与 **ADR-0071**（`tools: []` = 空集）之上
 - 术语：见 `CONTEXT.md`「preset 预设」节（目录级策略层 / 策略链 / 逐层解析 / 净效果 / 来源标记）

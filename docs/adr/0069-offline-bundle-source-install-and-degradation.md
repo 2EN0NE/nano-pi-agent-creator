@@ -1,6 +1,6 @@
 # ADR-0069: 离线包——以仓库源码为安装源、失败隔离、配置备份式升级
 
-- 状态：**已接受**（2026-10-27 grilling 收敛）
+- 状态：**accepted**（2026-10-27 grilling 收敛）
 - 相关组件：`scripts/offline.sh`（pack）、`scripts/offline/install.sh`（随包分发的独立安装器）、`scripts/offline/probe.mjs`（加载探针）
 - 术语：见 `CONTEXT.md`「离线部署（offline bundle）」节
 

@@ -78,7 +78,7 @@ jobs:
             - name: ESLint check
               run: npm run lint
 
-    # ── TUI 合规门禁（ADR-0023，阻塞）──
+    # ── TUI 合规门禁（ADR-0084，阻塞）──
     tui-compliance:
         name: TUI Compliance
         runs-on: ubuntu-latest
@@ -93,11 +93,12 @@ jobs:
               run: npm run lint:tui
 
     # ── Config 合规门禁（pi-config 标准化，WARN 不阻塞）──
-    # ── Config 合规门禁 ──
+    # ── Config 合规门禁 + ADR 引用门禁 ──
     # 规则 1/2（手写路径 / raw JSON）尚有历史欠账 → WARN 不阻塞；
     # 规则 3（仓库级配置的解析锚点，AGENTS.md【强制判断】）无历史欠账 → **阻塞**。
+    # ADR 门禁（编号唯一 / H1 合规 / 引用可达 / D 锚点可定位 / docs 链接可达）无欠账 → **阻塞**。
     config-compliance:
-        name: Config Compliance
+        name: Config & ADR Compliance
         runs-on: ubuntu-latest
         steps:
             - uses: actions/checkout@v4
@@ -106,6 +107,8 @@ jobs:
                   node-version: ${{ env.NODE_VERSION }}
                   cache: npm
             - run: npm ci
+            - name: Check ADR refs (blocking)
+              run: npm run lint:adr
             - name: Check config anchor rule (blocking)
               run: npm run lint:config:anchor
             - name: Check config compliance (warning, non-blocking)

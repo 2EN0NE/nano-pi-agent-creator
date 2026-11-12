@@ -103,7 +103,7 @@ export interface AuditEntry {
 	/** 拆分后的子命令列表（完整原文，供策略 tab 反查子命令 hash） */
 	subCommands?: string[];
 	/**
-	 * 模型背书留痕（ADR-0076）：**过不过都记**。
+	 * 模型背书留痕（ADR-0097）：**过不过都记**。
 	 *
 	 * 参与过（含未达阈值、调用失败、豁免类、未配置）就有该块；模式关闭的旧行没有。
 	 * 用于回答「为什么这次没自动放行」以及事后算模型与人工决策的不一致率。
@@ -116,7 +116,7 @@ export const DEFAULT_RETENTION_DAYS = 180;
 
 let auditHomeDir: string = homedir();
 
-/** 审计分片目录（状态栏「决策计数」增量读取时要用绝对路径，ADR-0080 D3） */
+/** 审计分片目录（状态栏「决策计数」增量读取时要用绝对路径，ADR-0101 D3） */
 export function auditDir(): string {
 	return join(auditHomeDir, '.pi', 'agent', 'extensions-data', 'permission-gate', 'audit');
 }

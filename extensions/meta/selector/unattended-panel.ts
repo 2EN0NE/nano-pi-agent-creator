@@ -8,7 +8,7 @@
  *   1. 本组件**不经过** `showSelect`：armed 时 selector 的闸门会把调用直接跳过，
  *      恰好在最需要救援时打不开面板。
  *   2. 状态每次 render 现读，不缓存快照：disarm 的反馈必须当场可见。
- *   3. 每行都过 `truncateToWidth`，只用单宽字符（ADR-0023）。
+ *   3. 每行都过 `truncateToWidth`，只用单宽字符（ADR-0084）。
  */
 import type { Component, Focusable } from '@earendil-works/pi-tui';
 import { Key, matchesKey, truncateToWidth, visibleWidth } from '@earendil-works/pi-tui';

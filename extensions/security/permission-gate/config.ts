@@ -40,7 +40,7 @@ const log = createLogger('permission-gate:config');
 export interface TrustRoot {
 	/** 绝对路径根 */
 	root: string;
-	/** 仅对本会话创建的路径生效（ADR-0025 第四轴）；未设 = 无条件 */
+	/** 仅对本会话创建的路径生效（ADR-0085 第四轴）；未设 = 无条件 */
 	requireSessionProvenance?: boolean;
 }
 
@@ -95,7 +95,7 @@ export interface WidgetOptions {
 	show: boolean;
 }
 
-/** 危险分级（ADR-0025）：决定放行规则可沉淀的最高持久化层级 */
+/** 危险分级（ADR-0085）：决定放行规则可沉淀的最高持久化层级 */
 export type DangerTier = 'critical' | 'warning' | 'info';
 
 /** 带级别的拦截模式（patterns 从 string[] 升级为 PatternEntry[]） */
@@ -116,7 +116,7 @@ export interface CommandEntry {
 	note?: string;
 }
 
-/** 路径空间（ADR-0025）：两层判定 */
+/** 路径空间（ADR-0085）：两层判定 */
 export interface PathSurfacesConfig {
 	/** 系统目录层：写 = critical、读 = warning */
 	systemDirs: string[];
@@ -141,7 +141,7 @@ export interface PermissionGateConfig {
 	pathSurfaces: PathSurfacesConfig;
 	/** 动态策略配置 */
 	dynamicPolicy: DynamicPolicyConfig;
-	/** 模型背书（ADR-0076）：判定模型只单向放宽，不自行拒绝 */
+	/** 模型背书（ADR-0097）：判定模型只单向放宽，不自行拒绝 */
 	modelEndorsement: ModelEndorsementConfig;
 	/** Widget 显示选项 */
 	widget: WidgetOptions;
@@ -152,7 +152,7 @@ export interface PermissionGateConfig {
 // ============================================================================
 
 /**
- * 块设备写拦截模式（收窄版，ADR-0025 补充）。
+ * 块设备写拦截模式（收窄版，ADR-0085 补充）。
  *
  * 仅匹配真实块设备/raw 设备前缀，避免误伤 `2>/dev/null`、`>/dev/null` 等无害重定向。
  * `disk`/`mapper` 覆盖 `/dev/disk/by-*`、`/dev/mapper/*` 等 udev 别名路径。
@@ -760,7 +760,7 @@ export function loadConfig(
 	// 2. 项目级（最高优先级）；modelEndorsement 除外（见下）
 	const projectRawFile = readJsonFile(paths.projectFile);
 	if (projectRawFile !== null) {
-		// modelEndorsement 混了两类东西（ADR-0079 D6 修订 ADR-0076 D10）：
+		// modelEndorsement 混了两类东西（ADR-0100 D6 修订 ADR-0097 D10）：
 		//   - `threshold` 是「这套代码的风险偏好」→ **允许**项目级设置（可入库、随仓库走）
 		//   - 开关/执行强度/模型选择是用户对本机的授权与机器能力 → 只认用户级
 		// 项目级文件若替用户打开拒绝侧，用户在本机关掉后下次加载会被重新打开；丢弃必须留痕。
@@ -776,7 +776,7 @@ export function loadConfig(
 				projectRaw.modelEndorsement = { threshold } as never;
 				if (Object.keys(projectEndorsement as object).length > 1) {
 					log.warn(
-						'项目级 modelEndorsement 仅 threshold 生效，其余字段被忽略（ADR-0079 D6）: %s',
+						'项目级 modelEndorsement 仅 threshold 生效，其余字段被忽略（ADR-0100 D6）: %s',
 						paths.projectFile,
 					);
 				}
@@ -827,7 +827,7 @@ export function loadConfig(
 // ============================================================================
 
 /**
- * 只写用户级的 `modelEndorsement` 块（ADR-0076 D10：模型背书是机器能力）。
+ * 只写用户级的 `modelEndorsement` 块（ADR-0097 D10：模型背书是机器能力）。
  *
  * 不整份重写用户配置：避免把其他字段（patterns/scope/…）从项目级“抄”成用户级默认值，
  * 那会让别的仓库意外继承本仓库的策略。
@@ -850,7 +850,7 @@ export function saveModelEndorsementToUser(
 }
 
 /**
- * 读项目级 `modelEndorsement.threshold`（ADR-0079 D6：项目级只接受阈值）。
+ * 读项目级 `modelEndorsement.threshold`（ADR-0100 D6：项目级只接受阈值）。
  *
  * 面板调阈值时必须知道它存在：项目级优先于用户级（见 `loadConfig`），只写用户级会让
  * 「本会话按新值、重启后被项目级旧值静默遮蔽」——阈值可能因此变得更宽松而界面毫无提示。
@@ -951,7 +951,7 @@ export function saveConfig(
 	if (scope === 'user') {
 		output.modelEndorsement = config.modelEndorsement;
 	} else {
-		// 例外：项目级**只允许** `threshold`（ADR-0079 D6）。它不在默认值里、也不由本面板管理，
+		// 例外：项目级**只允许** `threshold`（ADR-0100 D6）。它不在默认值里、也不由本面板管理，
 		// 整份覆盖会把用户手写的阈值静默删掉（「读得进、写一次就没」= 配置丢失）。
 		// 所以原样保留原文件里的这个键；其余字段仍不落盘（项目文件不得替用户打开开关）。
 		const existing = readJsonFile(filePath) as {

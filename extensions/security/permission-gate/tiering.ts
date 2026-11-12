@@ -1,5 +1,5 @@
 /**
- * permission-gate — 危险分级判定（T3+T5，ADR-0025）
+ * permission-gate — 危险分级判定（T3+T5，ADR-0085）
  *
  * 按三个正交语义轴对命令判级：副作用（读 vs 写）、权限相关、路径空间。
  * 产出 critical / warning / info 三级，决定放行规则可沉淀的持久化层级。
@@ -242,7 +242,7 @@ function expandHome(p: string): string {
 }
 
 /** 无害设备文件/伪终端：写入即丢弃数据、读入为空输入，不构成危险的"系统目录写"。
- *  `2>/dev/null`、`cat /dev/zero` 等常规操作不应命中 system-dir-write 分级（ADR-0025 补充）。 */
+ *  `2>/dev/null`、`cat /dev/zero` 等常规操作不应命中 system-dir-write 分级（ADR-0085 补充）。 */
 const BENIGN_DEVICE_PATHS = [
 	'/dev/null',
 	'/dev/zero',
@@ -278,7 +278,7 @@ function matchCredential(path: string, fragments: string[]): boolean {
 		if (f.includes('/')) {
 			if (abs === expanded || abs.startsWith(expanded + '/')) return true;
 		} else if (f.startsWith('*.')) {
-			// glob 后缀：*.pem / *.key → 任意文件名以该后缀结尾（ADR-0025）
+			// glob 后缀：*.pem / *.key → 任意文件名以该后缀结尾（ADR-0085）
 			if (abs.endsWith(f.slice(1))) return true;
 		} else if (f.startsWith('.') || f.startsWith('id_')) {
 			if (abs.endsWith('/' + f) || abs === f) return true;
@@ -345,7 +345,7 @@ function assessSingleCommand(info: CommandInfo, config: PermissionGateConfig): T
 
 	// 3. 路径空间（敏感凭证 / 系统目录，可同时命中同一条路径）
 	//    注意：用户手加进 pathSurfaces 的条目产生的命中仍标 `source: 'builtin'`，
-	//    因此仍是**可被模型背书**的（与 `userPattern` 的豁免不同）。取舍写在 ADR-0076 D4：
+	//    因此仍是**可被模型背书**的（与 `userPattern` 的豁免不同）。取舍写在 ADR-0097 D4：
 	//    路径空间描述的是「哪些路径敏感」，模型的任务正是「这次是否只动 cwd 内」，
 	//    两层判断不重叠；而自加 pattern 是用户显式声明的「每次都要我确认」。
 	for (const p of info.paths) {

@@ -109,11 +109,11 @@ cat test/results/$LATEST/summary.md
 
 项目使用 husky v9 管理 git hooks，按分层策略组织：**CI 是绝对标准（全部阻塞），本地 hook 轻重分层对齐 CI，但跳过耗时步骤。**
 
-| 层             | 触发时机     | 耗时 | format:check | typecheck            | lint/eslint + config 锚点          | test (vitest) | e2e                 | semgrep       |
-| -------------- | ------------ | ---- | ------------ | -------------------- | ---------------------------------- | ------------- | ------------------- | ------------- |
-| **CI**         | `git push`   | 全量 | ✅ 阻塞      | ✅ 阻塞              | ✅ 阻塞（含 `lint:config:anchor`） | ✅ 阻塞       | ✅ 阻塞（分片矩阵） | ✅ ERROR 阻塞 |
-| **pre-push**   | `git push`   | 中   | —            | ✅ 有 .ts 变更时阻塞 | ✅ 仅 config 锚点                  | ✅ 阻塞       | ✅ 仅变更 + 金丝雀  | —             |
-| **pre-commit** | `git commit` | ~5s  | ✅ 阻塞      | —                    | ✅ auto-fix 仅 staged              | ✅ 阻塞       | —                   | —             |
+| 层             | 触发时机     | 耗时 | format:check | typecheck            | lint/eslint + config/ADR 门禁                 | test (vitest) | e2e                 | semgrep       |
+| -------------- | ------------ | ---- | ------------ | -------------------- | --------------------------------------------- | ------------- | ------------------- | ------------- |
+| **CI**         | `git push`   | 全量 | ✅ 阻塞      | ✅ 阻塞              | ✅ 阻塞（含 `lint:config:anchor`/`lint:adr`） | ✅ 阻塞       | ✅ 阻塞（分片矩阵） | ✅ ERROR 阻塞 |
+| **pre-push**   | `git push`   | 中   | —            | ✅ 有 .ts 变更时阻塞 | ✅ ADR 门禁（无条件）+ config 锚点（.ts）     | ✅ 阻塞       | ✅ 仅变更 + 金丝雀  | —             |
+| **pre-commit** | `git commit` | ~5s  | ✅ 阻塞      | —                    | ✅ auto-fix 仅 staged                         | ✅ 阻塞       | —                   | —             |
 
 > CI `config-compliance` job 里 **`npm run lint:config:anchor` 是阻塞项**（仓库级配置必须显式锚仓库根，见
 > 「[项目级配置的解析锚点](#项目级配置的解析锚点仓库级-vs-目录级强制判断)」）；历史欠账较多的 `lint:config`（规则 1/2）仍为 WARN。
@@ -133,11 +133,12 @@ npx husky run pre-commit
 
 **② pre-push：推送前较重校验（`.husky/pre-push`）**
 
-1. **`typecheck`** — 仅当有 `.ts/.tsx` 变更时运行 `tsc --noEmit`（阻塞，对齐 CI）
-2. **`lint:config:anchor`** — 仅当有 `.ts/.tsx` 变更时运行（阻塞，对齐 CI `config-compliance` job）
-3. **`npm test`** — Vitest 单元测试（阻塞，对齐 CI `unit-tests` job）
-4. **e2e 测试** — 自动检测本次推送变更的扩展/技能，只运行受影响模块
-5. **e2e 金丝雀** — 当 `test/e2e/scripts/*` 或 `test/e2e/helpers/*`（运行器/助手）变更时，额外跑
+1. **`lint:adr`** — **无条件**运行（纯文本扫描 <1s，放在「无变更文件即退出」之前，对齐 CI `config-compliance` job）
+2. **`typecheck`** — 仅当有 `.ts/.tsx` 变更时运行 `tsc --noEmit`（阻塞，对齐 CI）
+3. **`lint:config:anchor`** — 仅当有 `.ts/.tsx` 变更时运行（阻塞，对齐 CI `config-compliance` job）
+4. **`npm test`** — Vitest 单元测试（阻塞，对齐 CI `unit-tests` job）
+5. **e2e 测试** — 自动检测本次推送变更的扩展/技能，只运行受影响模块
+6. **e2e 金丝雀** — 当 `test/e2e/scripts/*` 或 `test/e2e/helpers/*`（运行器/助手）变更时，额外跑
    `--shard 0/8` 代表分片：运行器变更影响**所有**模块，但逐个跑全量太慢，用一片当金丝雀抓
    全局性回归（脚本语法、参数解析、分片选择、沙箱/expect 助手失效）。全量由 CI 分片矩阵覆盖。
 
@@ -159,7 +160,7 @@ bash test/e2e/scripts/run-e2e.sh --ext loop
 
 ### 临时产物与 pi-rewind 可记录性（本项目）
 
-本仓库启用 project-profile 的 pi-rewind 扩展（`.pi/extensions/pi-rewind`），自动 checkpoint 覆盖的**只有会话 cwd（本项目根）内、未被排除的文件**；cwd 之外的改动（`/tmp`、`~`、其它 worktree 等）**不会被 checkpoint 记录，也无法 `/rewind` 回滚**（详见 ADR-0038「范围边界」）。
+本仓库启用 project-profile 的 pi-rewind 扩展（`.pi/extensions/pi-rewind`），自动 checkpoint 覆盖的**只有会话 cwd（本项目根）内、未被排除的文件**；cwd 之外的改动（`/tmp`、`~`、其它 worktree 等）**不会被 checkpoint 记录，也无法 `/rewind` 回滚**（详见 ADR-0094「范围边界」）。
 
 因此，在本项目工作时遵循：
 
@@ -543,7 +544,7 @@ TUI 组件的渲染**禁止使用双宽 emoji 和 Unicode 图标字符**（如 �
 - `[x]`/`[ ]` 代替 `☑/☐`
 - `_` (下划线) 代替 `▊` 表示光标
 
-> 详见 ADR-0023（字符白名单 + 纯横线边框范式）。门禁脚本 `scripts/check-tui-compliance.ts` 强制检测双宽 emoji（含 `✓/✗`）、硬编码颜色、`.length` 对齐误用与方角边框（`┌┐└┘`，树形 connector 豁免）。
+> 详见 ADR-0084（字符白名单 + 纯横线边框范式）。门禁脚本 `scripts/check-tui-compliance.ts` 强制检测双宽 emoji（含 `✓/✗`）、硬编码颜色、`.length` 对齐误用与方角边框（`┌┐└┘`，树形 connector 豁免）。
 
 #### `truncateToWidth` 安全网
 
@@ -562,14 +563,14 @@ lines.push(th.fg('accent', title));
 
 #### 纯横线边框与内容行写法
 
-纯横线范式（ADR-0023）：**顶边框 `── 插件名` + 横线填满、内容行缩进 + `truncateToWidth` 兜底、内部分隔线左右各缩进 1 格、底边框纯横线**。标杆实现见 `extensions/tui/answer.ts`、`quit.ts`、`btw.ts`、`todos/ui/actions.ts` 等（均已迁移）。
+纯横线范式（ADR-0084）：**顶边框 `── 插件名` + 横线填满、内容行缩进 + `truncateToWidth` 兜底、内部分隔线左右各缩进 1 格、底边框纯横线**。标杆实现见 `extensions/tui/answer.ts`、`quit.ts`、`btw.ts`、`todos/ui/actions.ts` 等（均已迁移）。
 
 - **内容行**：统一 `row = (content) => indent + truncateToWidth(content, W)`，无竖线无 rightPad 对齐计算。
 - **特殊场景**：左右分栏两端对齐、多列表格、滚动视口、固定宽居中卡片需各自处理列宽/视口。
 - **需加固**：内容含 tab / emoji / 嵌套第三方组件输出时，必须额外 `truncateToWidth` 兜底。
 - **口径统一**：对齐/截断只用 `visibleWidth`，禁止混用 `.length`。
 
-完整清单见 [`docs/tui-design-principles.md` 第 7 节](docs/tui-design-principles.md#7-边框与布局) 与 [ADR-0023](docs/adr/0023-tui-visual-spec-completion.md)。
+完整清单见 [`docs/tui-design-principles.md` 第 7 节](docs/tui-design-principles.md#7-边框与布局) 与 [ADR-0084](docs/adr/0084-tui-visual-spec-completion.md)。
 
 #### 状态栏文本 `|` 前缀约定
 
@@ -943,6 +944,95 @@ worktree(特性分支)  --squash-->  dev(集成主干)  --merge-->  main(发布�
 > 整组对齐可用 `/worktree group sync all`（未合入成员走 rebase 保留提交，不丢改动；手工 `reset --hard` 仍是兜底）。
 
 **特殊情况**：仅在 dev 历史严重混乱（如大量 merge 提交）且用户明确要求时，才允许 squash dev → main 一次性压平；压平后立即 `git reset --hard main` 让 dev 重新对齐，并在压平前打 `archive/dev-<日期>` tag 保留历史。
+
+### ADR 编号：跨 worktree 的唯一自增序号（合并前必须查）
+
+ADR 编号是**全仓库共享的自增序号**，但各 worktree 是独立分支、看不到彼此的新号——所以
+「各自取下一个号」在并行开发下**必然撞号**。2026-11 实测：dev 上 15 组重复（`0023`/`0025`…`0080`），
+其中 `0076`–`0080` 五组是 `permission-gate` 与 `doc-review` 两个 worktree 同一天各自取号的后果。
+后果不是冲突（文件名不同，git 不报），而是**引用歧义**：`ADR-0078` 到底指哪一份无从判断。
+
+**合并前必查**（有输出 = 撞号，必须在合并前解决，别留到合并后）：
+
+```bash
+ls docs/adr | sed -E 's/^([0-9]{4}).*/\1/' | sort | uniq -d
+```
+
+**抢号规则（先到先得）**：
+
+| 项       | 规则                                                                                                                                                                                    |
+| -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 谁让位   | 按**进入 dev 的先后**（各 ADR 文件的首次提交时间），最早者保留原号；其余顺延到当时最大号之后                                                                                            |
+| 改什么   | ① `ADR-00XX` 文本引用（代码注释、README、其他 ADR、CONTEXT、CHANGELOG）② markdown 链接的**文件名**（`[ADR-0078](0078-*.md)` 里两处都要改，只改文本会留坏链）③ 被改号文件自身标题/自引用 |
+| 怎么改   | 机械替换前先按「文件归属 + 就近上下文」判定每处引用指向哪一份同号 ADR；判不出来的一律**先不改**并列出来人工过，宁可漏改也不要把引用指错                                                 |
+| 收尾验证 | ① `npm run lint:adr` 绿（含 `uniq -d` 为空 / 引用可达 / 锚点可定位 / docs 链接可达）② `prettier --check` / `npm test` 绿                                                                |
+
+> 新写 ADR 引用时，**只写编号在撞号语境下是歧义的**：优先写 `ADR-00XX <slug>` 或带链接形式，
+> 至少让读者能自己判断指的是哪一份。
+>
+> 历史映射（哪份旧号改成了哪个新号）记在 [`docs/adr/RENUMBERING.md`](docs/adr/RENUMBERING.md)：
+> 老提交、老文档里的 `ADR-0023` 之类要按那张表读。截至 2026-11-12 的最大号是 `0101`。
+
+**写错了怎么改（引用层 vs 论证层）**：ADR 是 append-only 的决策记忆，但「索引」与「论证」不是一回事。
+
+| 层               | 具体对象                                                                            | 可以怎么动                                                                                                                |
+| ---------------- | ----------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| 引用层（元数据） | `ADR-00XX` 编号、markdown 链接、Supersedes 链接、头部 `- 修订/补充/勘误（日期）` 行 | ✅ **就地改**；影响理解判断的错误在同一行括注旧值与日期（`原引用误写「ADR-0049/0031」…2026-11-12 勘误`），勘误留在 ADR 里 |
+| 论证层（正文）   | 背景 / 决策 / 权衡 / 后果                                                           | ❌ **不改写**；只能追加带日期的注记，或新开 ADR 并给旧 ADR 标 `superseded by`                                             |
+| 结构化标记层     | 决策条目的 `D<n>` 锚点（`### D5 …` / `1. **D5 …**` / 表首列 `\| D5 \|`）            | ✅ **可加**：只装锚点、不改语义（2026-11-12 已给 20 份裸编号 ADR 补标）                                                   |
+
+> **新写 ADR 一律带 `D<n>` 锚点**：决策条目写成 `### D5 <标题>`（或列表形式 `5. **D5 <标题>**`）。
+> 被外部引用（`ADR-0097 D10`）时靠它 grep 定位；裸 `1.`–`n.` 列表会让「按引用核对」变成纯人工作业
+> ——2026-11-12 一次复核就因此误判了 `ADR-0097 D10`（它其实存在，只是没有可锚定标记）。
+
+**门禁 `npm run lint:adr`**（`scripts/check-adr-refs.ts`，CI `config-compliance` job 与 pre-push 阻塞）：
+编号唯一 / H1 为 `# ADR-00XX: <标题>` / 全仓引用可达 / `ADR-XXXX D<n>` 锚点可定位 / `docs/` 相对链接可达 /
+墓碑与现存编号连续无空洞。新增或改名 ADR 后跑它，比人眼逐条核对可靠。
+`npm run lint:adr:strict` 额外把骨架层（状态行 / 状态词 / 必需章节）也算阻塞，只查本次改动的 ADR。
+
+**已知欠账**：`0038` 并存两套编号——`## 决策` 段是裸 `1.`–`5.`（无锚点），`## 决策共识` 表是
+`| D1 |`–`| D8 |` 且顺序乱（D2,D1,D4,D3,D5,D8,D6…）。外部引用走的是表，不冲突，但同文件两套编号易读错；
+整理要动决策正文顺序（越过「论证层不改写」红线），故只登记不实施。
+
+**永不删除** ADR 文件（历史本身是资产，决策已废弃也保留）。**重编号是一次性例外**，不是常规手段——只允许
+「撞号 + 目标文件尚未进入发布版、也无外部引用」这一种场景，且必须在 `docs/adr/RENUMBERING.md` 留完整映射
+（业界共识是 _never renumber_：编号是外部提交、issue、会话记录里的稳定锚点）。
+
+### ADR 写作要点：模板、骨架与何时该写
+
+模板 [`docs/adr/TEMPLATE.md`](docs/adr/TEMPLATE.md)（MADR 裁剪版）。**新写 ADR 复制模板，不要从旧 ADR 抄结构**——
+存量 98 份里有 30+ 份是早期散文式写法（无「决策」「后果」章节），抄它们等于把漂移传下去。
+
+**新增一份 ADR 的关键步骤（照做，别凭记忆）**
+
+```bash
+ls docs/adr | grep -oE '^[0-9]{4}' | sort | tail -1   # ① 下一个号 = 最大号 + 1（不回填空号、不复用）
+cp docs/adr/TEMPLATE.md docs/adr/NNNN-kebab-slug.md   # ② 复制模板
+# ③ 改 H1（# ADR-NNNN: <标题>）/ 状态 / 日期；决策条目写成 ### D1 <标题>
+npm run lint:adr                                      # ④ 索引层 + 墓碑阻塞；骨架层只 WARN
+npm run lint:adr:strict                               # ⑤ 提交前自查骨架（只查本次改动的 ADR）
+```
+
+删除 ADR 时**必须**同时登记 [`docs/adr/RETIRED.md`](docs/adr/RETIRED.md) 墓碑，否则 `adr-number-retired`
+报「编号空洞」；编号一经使用不得回收（历史回收事故见该文件）。
+
+写作 7 条（与「ADR 编号」节不重复，那节讲编号/改名/出错三分层）：
+
+1. **文件命名** `docs/adr/NNNN-kebab-slug.md`；编号单调递增，不复用、不回填空号。
+2. **H1** 必须是 `# ADR-NNNN: <标题>`（`lint:adr` 强制）。
+3. **头部三字段**：`- 状态：` / `- 日期：` / `- 关系：`（`相关组件`、`术语` 保留为可选）。
+4. **状态词白名单 5 值**：`proposed` / `accepted` / `superseded by ADR-XXXX` / `deprecated` / `rejected`。
+   token 后可接括注（`accepted（2026-11-12 grilling 收敛）`）；**中文旧词不再使用**（`已接受`/`已定`/`已落地`
+   /`已实施`/`Accepted` 于 2026-11-12 统一为 `accepted`，`草案`/`待定` → `proposed`）。
+5. **章节骨架**：背景 / **考虑过的选项（必填）** / 决策（`D<n>`）/ 权衡 / 后果。「考虑过的选项」是 ADR 的核心
+   价值——只写结论等于销毁权衡过程，故列为必填。
+6. **粒度两侧都收紧**：一份 ADR 只承载**一个决策主题**；同主题的多个契约用 `D1..Dn` 展开，既不为同一主题拆多份，
+   也不在一份里塞两个不相干主题。
+7. **何时该写**（满足 ≥1 条）：① 难逆转 / 重新争论成本高 ② 新人不看会做反 ③ 存在真实替代方案且因特定理由被否决
+   ④ 跨模块（cross-cutting）⑤ 被 lint / 评审强制、但「为什么」只存在人脑里（本仓的 TUI 合规、config 锚点、
+   ADR 门禁自身都属这类）。
+
+**边界（防后人加戏）**：不做语义质量门禁、不做 ADR 数量/覆盖率指标；`实现契约` 类内容允许存在，放文末并标明为非决策。
 
 ### worktree 重建
 

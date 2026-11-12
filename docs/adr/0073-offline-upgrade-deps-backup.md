@@ -1,6 +1,6 @@
 # ADR-0073: 离线升级把既有依赖目录移入 deps-backup，而不是直接删除
 
-- 状态：**已接受**（2026-11-02 grilling 收敛）
+- 状态：**accepted**（2026-11-02 grilling 收敛）
 - 相关组件：`scripts/offline/install.sh`（`replace_dir` / `installed-bundle.json`）
 - 相关 ADR：ADR-0069（D7 代码类整体替换、D8 配置备份式替换）
 - 术语：见 `CONTEXT.md`「离线部署（offline bundle）」节（**依赖备份（deps backup）**、**目标机改写（target-side patch）**、**包内建（in-bundle fix）**）

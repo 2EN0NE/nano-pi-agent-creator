@@ -94,7 +94,7 @@ export function dispatchInput(tui: TUI, data: string): void {
  *
  * 所有颜色/样式方法透传文本，便于用 `stripAnsi`/`assertWithinWidth` 断言纯文本布局。
  * 各测试文件原逐字重复 `const mockTheme = { fg: (_,t)=>t, bg: (_,t)=>t, bold: t=>t }`，
- * 统一由此函数提供（ADR-0023 的 headless 三层验收依赖它做无颜色断言）。
+ * 统一由此函数提供（ADR-0084 的 headless 三层验收依赖它做无颜色断言）。
  *
  * @example
  * ```typescript

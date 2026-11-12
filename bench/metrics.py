@@ -46,7 +46,7 @@ def _read_lines(path):
 
     FileNotFoundError 是声明过的正常竞态（cell 清理与提取并发）。其余 OSError
     （权限、EIO、目录等）必须向上传播——静默返回空列表会让 cell 写出
-    turns=0 / tokens=0 的假指标（ADR-0027 要消灭的假信号）。
+    turns=0 / tokens=0 的假指标（ADR-0089 要消灭的假信号）。
     """
     try:
         with open(path, errors="replace") as fh:

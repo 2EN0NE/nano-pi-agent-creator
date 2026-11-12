@@ -1,4 +1,6 @@
-# ADR-0025: review 扩展合并为 profile 驱动
+# ADR-0087: review 扩展合并为 profile 驱动
+
+- 状态：accepted
 
 `review` 与 `test-analysis` 两个扩展主流程（target 选择、PR 检出、fresh-session 分支、循环修复、end 返回/总结）完全一致，仅提示词与"判定结束条件"不同。决定：合并为单一 folder 插件 `extensions/verification/review/`，注册 `/review` + `/end-review` 两个命令；差异抽成 **审查方案（profile）**，每个 profile 绑定「提示词（`prompt.md`）+ 判定结束条件（`verdict.json`）」两个资源文件，`config.json` 只做轻量 profile 注册表。
 

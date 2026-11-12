@@ -118,7 +118,7 @@ describe('手动策略三级持久化', () => {
 	});
 });
 
-describe('写入结果可被 UI 取到（ADR-0025 补充）', () => {
+describe('写入结果可被 UI 取到（ADR-0085 补充）', () => {
 	it('成功返回 ok=true + scope', () => {
 		const res = addManualStrategy('cmd:ok', 'rm -rf dist/', 'project');
 		expect(res).toEqual({ ok: true, scope: 'project' });

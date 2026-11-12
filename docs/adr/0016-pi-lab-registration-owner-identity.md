@@ -1,6 +1,6 @@
 # ADR-0016: pi-lab 注册身份模型与三语义裁决
 
-**状态**: 已接受
+**状态**: accepted
 **日期**: 2026-08
 **背景**: grilling session + domain-modeling 输出
 

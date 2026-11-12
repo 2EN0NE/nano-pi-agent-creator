@@ -184,7 +184,7 @@ describe('appendAudit 失败可见性（健康计数）', () => {
 	});
 });
 
-describe('模型背书留痕（ADR-0076）', () => {
+describe('模型背书留痕（ADR-0097）', () => {
 	it('model 块随审计行落盘并可按行读回（过与不过都要有过程记录）', () => {
 		const ts = new Date().toISOString();
 		appendAudit({

@@ -550,7 +550,7 @@ print('PASS: all compound command checks passed')
 TEST
 
 # ══════════════════════════════════════════════════════════════════════
-# 提升 / 出处条件（Ticket 04 / ADR-0039 补充 + ADR-0040）
+# 提升 / 出处条件（Ticket 04 / ADR-0085 补充 + ADR-0040）
 #
 # 真实场景：**同一条命令形状**因「目标是否由本会话创建」而得到不同决策。
 # 判定链：cwd 与目标各自被某个根覆盖 → 阈值（tool:rm ≥ 3）→ 出处条件。
@@ -1093,7 +1093,7 @@ print('PASS: 审计 decision=deny + denyCause=unattended')
   exit 0
 TEST
 
-# ── 判定模型传输（ADR-0076）：假分类器 provider 在真实 pi 中可解析并返回概率 ──
+# ── 判定模型传输（ADR-0097）：假分类器 provider 在真实 pi 中可解析并返回概率 ──
 # 只 mock 外部模型服务商（AGENTS「测试分层原则」），其余走真实 pi 路径。
 test_it "判定模型传输：假分类器在真实 pi 中可解析并返回概率" <<'TEST'
   local slug="e2e-pg-classifier-$$"

@@ -1,5 +1,5 @@
 /**
- * permission-gate — 危险分级判定 Vitest 测试（ADR-0025）
+ * permission-gate — 危险分级判定 Vitest 测试（ADR-0085）
  *
  * 覆盖三维轴判定：权限相关、危险命令、路径空间（系统目录/敏感凭证）、patterns 带 tier、未命中放行。
  */

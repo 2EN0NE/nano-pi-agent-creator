@@ -1,5 +1,5 @@
 /**
- * Review Extension — profile 驱动的代码审查 / 测试覆盖分析（ADR-0025）
+ * Review Extension — profile 驱动的代码审查 / 测试覆盖分析（ADR-0087）
  *
  * 合并原 review.ts 与 test-analysis.ts：两者主流程一致，仅提示词与
  * "判定结束条件"不同。差异抽成 **审查方案（profile）**，每个 profile 绑定：
@@ -318,7 +318,7 @@ const REVIEW_STATE_TYPE = 'review-session';
 const REVIEW_ANCHOR_TYPE = 'review-anchor';
 const REVIEW_SETTINGS_TYPE = 'review-settings';
 
-// 合并前 test-analysis 扩展遗留的状态类型（ADR-0025）。仅用于识别并引导迁移，
+// 合并前 test-analysis 扩展遗留的状态类型（ADR-0087）。仅用于识别并引导迁移，
 // 不再新写入：新状态一律用 REVIEW_STATE_TYPE / REVIEW_SETTINGS_TYPE。
 const LEGACY_ANALYSIS_STATE_TYPE = 'test-analysis-session';
 const LEGACY_ANALYSIS_SETTINGS_TYPE = 'test-analysis-settings';
@@ -2018,7 +2018,7 @@ export default function reviewExtension(pi: ExtensionAPI) {
 					loader.onAbort = () => done(null);
 
 					// 总结导航同样会触发 pi-rewind 的 session_before_tree/session_tree：
-					// 打开审查分支与返回原分支都不应触发 rewind 的文件回滚（与 ADR-0039
+					// 打开审查分支与返回原分支都不应触发 rewind 的文件回滚（与 ADR-0095
 					// 一致，不依赖 rewind 端对 summarize 事件的内部豁免）。
 					const clearSuppress = suppressRewindTreeRestore(ctx);
 					ctx.navigateTree(originId, {

@@ -173,7 +173,7 @@ class MetricsTest(unittest.TestCase):
     @mock.patch("builtins.open", side_effect=PermissionError("denied"))
     def test_read_lines_propagates_non_race_oserror(self, _open):
         # 只吞「glob 后文件被清理」的 FileNotFoundError；权限/EIO 等必须大声失败，
-        # 否则 cell 会静默写出 turns=0 的假指标（ADR-0027）。
+        # 否则 cell 会静默写出 turns=0 的假指标（ADR-0089）。
         with self.assertRaises(PermissionError):
             metrics._read_lines("/nonexistent/session.jsonl")
 

@@ -1,4 +1,6 @@
-# bash 工具默认超时兜底
+# ADR-0025: bash 工具默认超时兜底
+
+- 状态：accepted
 
 macOS 自带 bash 没有 GNU `timeout`，且 Pi 内置 bash 工具的 `timeout` 参数无默认值——agent 不显式指定就会无限挂起。新增 `bash-timeout` 扩展：在 `tool_call` 钩子里，仅当 agent 未指定 `timeout` 时为 bash 工具注入默认 300 秒（经 `@zenone/pi-config` 双层可配置），作为**兜底默认值**而非硬上限。
 

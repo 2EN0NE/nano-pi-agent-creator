@@ -1,6 +1,6 @@
 # ADR-0040: 成员进程生命周期治理——可感知状态与主动唤醒
 
-- 状态：**已落地**（2026-09-10 起实现推进；2026-09-13 收口——「待定」除「巡检阈值校准」外均已落地）
+- 状态：**accepted**（2026-09-10 起实现推进；2026-09-13 收口——「待定」除「巡检阈值校准」外均已落地）
 - 相关组件：`extensions/auto/org`（`board.ts` / `index.ts` / `orgstore.ts` / `dispatch.ts`）、`extensions/auto/control`（控制 socket = 在岗判定前提）、`tmux`（唤醒宿主）
 - 延伸：落实 ADR-0038 `D5 唤醒机制`（「spawn 为主 + inbox 兜底」）中**从未落地**的那一半；修订 ADR-0039 §I 的两条人员展示条目；补充 `CONTEXT.md` 术语
 - 术语：见 `CONTEXT.md`（多 agent 框架节：可感知状态 / 主动唤醒 / 睡眠 / 巡检 / 唤醒入口 / autoWake）

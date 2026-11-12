@@ -2,7 +2,7 @@
  * permission-gate — 提升确认卡片（Ticket 07 / ADR-0060 补充）
  *
  * 覆盖层组件：说明「为什么它没能自动放行」+ 证据 + 台阶选择 + 出处条件勾选。
- * 遵循 ADR-0023 纯横线范式（无角无竖线）、无 emoji、每行 `truncateToWidth` 兜底。
+ * 遵循 ADR-0084 纯横线范式（无角无竖线）、无 emoji、每行 `truncateToWidth` 兜底。
  *
  * 键盘：`↑↓`/`k j` 选台阶 · `Space` 切换「仅限本会话创建的路径」 · `e` 展开证据 ·
  *       `Enter` 采纳 · `d` 忽略 · `Esc` 取消

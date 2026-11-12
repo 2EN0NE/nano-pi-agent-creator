@@ -23,7 +23,7 @@ def load_json(path):
     """Read a cell's result.json. Fast-fail: never silently return {}.
 
     截断/损坏的文件若被当作「未解决」数据点，会把一次验证超时/写盘崩溃静默统计成
-    「插件无效」，正是统计口径的反面（ADR-0027）。因此解析失败带上下文重新抛出，
+    「插件无效」，正是统计口径的反面（ADR-0089）。因此解析失败带上下文重新抛出，
     由调用方（main，CLI 边界）把坏 cell 单列 error_cells 计数。
     """
     try:

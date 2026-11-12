@@ -304,7 +304,7 @@ export function createSandbox(options: SandboxOptions = {}): string {
 		}
 	}
 
-	// @zenone/pi-state：pi-config/pi-logger 底座（ADR-0026，与 bash run-e2e.sh 行为一致）
+	// @zenone/pi-state：pi-config/pi-logger 底座（ADR-0088，与 bash run-e2e.sh 行为一致）
 	const piStateTarget = resolve(sandboxNodeModules, 'pi-state');
 	if (!existsSync(piStateTarget)) {
 		try {

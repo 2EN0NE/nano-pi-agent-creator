@@ -1,4 +1,4 @@
-# pi-lab 存储：append-only JSONL 时序事件流，替代聚合计数
+# ADR-0011: pi-lab 存储：append-only JSONL 时序事件流，替代聚合计数
 
 **状态**: accepted
 

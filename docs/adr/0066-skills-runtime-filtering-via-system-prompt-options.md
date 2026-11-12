@@ -1,6 +1,6 @@
 # ADR-0066: 技能轴的运行时裁剪走 `systemPromptOptions`，不再做提示词字符串手术
 
-- 状态：**已接受**（2026-10-25）
+- 状态：**accepted**（2026-10-25）
 - 相关组件：`extensions/meta/preset/skills.ts`（`/skills` 与 preset 的 skills overlay）、`extensions/meta/preset/prompt-editor.ts`（相邻的 force 路径）
 - 术语：见 `CONTEXT.md`「preset 预设」节
 

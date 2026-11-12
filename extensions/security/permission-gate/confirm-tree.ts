@@ -6,7 +6,7 @@
  * 放行/拒绝是整条命令的会话级语义，不改写命令；叶子详情页展示风险判断到最小粒度。
  *
  * 键位：↑↓ 导航 · ←→ 叶子详情进出 · alt+←→ 折叠 · a 添加为策略 · ctrl+shift+O 展开全貌 · enter 放行 · esc 拒绝。
- * 拒绝后先显示「已记住什么」结果页（ADR-0078 D6），任意键关闭、← 收窄为仅这一条命令。
+ * 拒绝后先显示「已记住什么」结果页（ADR-0099 D6），任意键关闭、← 收窄为仅这一条命令。
  *
  * 命令过长被单行截断时，ctrl+shift+O 展开为多行全貌（主命令与子命令详情均适用），
  * 展开后内容超出视口高度用 ↑↓ 滚动查看。
@@ -47,7 +47,7 @@ export interface ConfirmTreeLeaf {
 
 /**
  * 'allow-countdown' = 倒计时到期触发的放行（等价 enter）。
- * 单独成值是为了让审计能区分「人按的放行」与「倒计时替他放的行」（ADR-0077 D5）。
+ * 单独成值是为了让审计能区分「人按的放行」与「倒计时替他放的行」（ADR-0098 D5）。
  */
 export type ConfirmTreeDecision = 'allow' | 'deny' | 'allow-countdown' | 'deny-countdown';
 
@@ -68,25 +68,25 @@ export interface AddStrategyResult {
 	/**
 	 * 同层级只换了覆盖范围：旧宽度键已被替换（结果页说「已更新范围」而不是「已加入」）。
 	 *
-	 * 键里编码了宽度（ADR-0078 D1），同层换范围 = 新键 + 删旧键；不报出这次替换，
+	 * 键里编码了宽度（ADR-0099 D1），同层换范围 = 新键 + 删旧键；不报出这次替换，
 	 * 用户会以为只是又添了一条，看不到旧规则已失效。
 	 */
 	replacedWidth?: { from: RuleWidth; to: RuleWidth };
 	/** 部分成功：目标层已写入、源层未清除（此时 `ok=true`，策略已在 `scope` 生效） */
 	partial?: boolean;
-	/** 本次规则的覆盖范围（ADR-0078；结果页要显示"会命中什么"） */
+	/** 本次规则的覆盖范围（ADR-0099；结果页要显示"会命中什么"） */
 	width?: RuleWidth;
 }
 
 /**
- * 倒计时设置（ADR-0077）：仅 countdown 模式且模型**已背书**时提供。
+ * 倒计时设置（ADR-0098）：仅 countdown 模式且模型**已背书**时提供。
  * 到期 = 等价 enter（放行整条命令）；任一按键立即取消。
  */
 export interface CountdownOptions {
 	/** 总秒数（已由 clampCountdownSeconds 夹紧） */
 	seconds: number;
 	/**
-	 * 到期执行哪一侧（ADR-0079 D2）：缺省 `approve`（等价 enter 放行）。
+	 * 到期执行哪一侧（ADR-0100 D2）：缺省 `approve`（等价 enter 放行）。
 	 * `deny` = 到期拒绝整条命令；两者都只由**同一次**模型判定驱动，不会并存。
 	 */
 	side?: 'approve' | 'deny';
@@ -210,7 +210,7 @@ export class ConfirmTree {
 	private detailLeaf = -1;
 	private scopeSelect = false;
 	private scopeCursor = 0;
-	/** 两栏页的焦点：持久化层级 / 覆盖范围（ADR-0078） */
+	/** 两栏页的焦点：持久化层级 / 覆盖范围（ADR-0099） */
 	private widthCursor = 0;
 	private widthOptions: RuleWidth[] = [];
 	private widthFocus: 'scope' | 'width' = 'scope';
@@ -222,7 +222,7 @@ export class ConfirmTree {
 	/** 非空时渲染「添加为策略」结果页（任意键返回树） */
 	private addResult: AddStrategyResult | null = null;
 	/**
-	 * 非空时渲染「已记住这次拒绝」结果页（ADR-0078 D6）。
+	 * 非空时渲染「已记住这次拒绝」结果页（ADR-0099 D6）。
 	 * 拒绝会**自动**建立确定性否决，所以必须当场告知记住了什么、能拦多大范围。
 	 */
 	private denyResult: { narrowed: boolean } | null = null;
@@ -275,7 +275,7 @@ export class ConfirmTree {
 		this.countdownActive = (countdown?.seconds ?? 0) > 0;
 		// 叶子可视窗口：面板总高必须 ≤ 视口，否则提示行（enter 放行 / esc 拒绝）被顶出屏幕。
 		// overhead = 标题(1) + 根(1) + 滚动指示(1) + 空行(1) + 提示行(1) = 5
-		// 模型建议行（ADR-0076）是**额外**一行，必须从叶子预算里扣掉，否则总高 = rows + 1。
+		// 模型建议行（ADR-0097）是**额外**一行，必须从叶子预算里扣掉，否则总高 = rows + 1。
 		const rows = this.tui.terminal?.rows || 24;
 		this.maxVisibleLeaves = Math.max(3, rows - 5 - (modelNote ? 1 : 0));
 
@@ -304,7 +304,7 @@ export class ConfirmTree {
 	}
 
 	/**
-	 * 走一秒钟。到 0 → **等价 enter**：放行整条命令（ADR-0077）。
+	 * 走一秒钟。到 0 → **等价 enter**：放行整条命令（ADR-0098）。
 	 * 独立成公开方法是为了 headless 测试能确定性地推进时间。
 	 */
 	tickCountdown(): void {
@@ -315,7 +315,7 @@ export class ConfirmTree {
 			return;
 		}
 		this.clearCountdown();
-		// 到期执行本侧动作（ADR-0079）：放行侧等价 enter，拒绝侧等价 esc
+		// 到期执行本侧动作（ADR-0100）：放行侧等价 enter，拒绝侧等价 esc
 		this.finish(this.countdown?.side === 'deny' ? 'deny-countdown' : 'allow-countdown');
 	}
 
@@ -327,7 +327,7 @@ export class ConfirmTree {
 	/**
 	 * 进入「添加为策略」的层级选择子视图。
 	 *
-	 * 选项按**该叶子自身的危险等级**裁剪（ADR-0025：critical 只能沉淀到会话级），
+	 * 选项按**该叶子自身的危险等级**裁剪（ADR-0085：critical 只能沉淀到会话级），
 	 * 默认项是配置的「默认沉淀级别」被上限夹紧后的结果；重复按 `a` 时预选已加过的层级。
 	 */
 	private openScopeSelect(leafIndex: number): void {
@@ -341,7 +341,7 @@ export class ConfirmTree {
 		this.scopeOptions = [preferred, ...allowed.filter((s) => s !== preferred)];
 		this.scopeCursor = 0;
 
-		// 覆盖范围（ADR-0078）：可选项按 tier 白名单裁剪，默认按 tier 反向取值
+		// 覆盖范围（ADR-0099）：可选项按 tier 白名单裁剪，默认按 tier 反向取值
 		const widths = widthOptionsFor(leaf.tier);
 		const preferredWidth = defaultWidth(leaf.tier);
 		// 顺序固定为"从窄到粗"（用户按 ↓ 时直觉上是变粗），只是把光标放在默认档上
@@ -386,7 +386,7 @@ export class ConfirmTree {
 
 		const title = th.fg('error', topBorder('── Permission Gate · DANGER ', width));
 		const body = this.buildBody(width);
-		// 模型建议行（ADR-0076）：仅当模型参与过（背书/未背书/不可用）才出现。
+		// 模型建议行（ADR-0097）：仅当模型参与过（背书/未背书/不可用）才出现。
 		// 这是“推荐”的呈现位：模型永不自行拒绝，只在此处提供决策参考。
 		const note = this.modelNote
 			? [truncateToWidth(th.fg('warning', `  ${this.modelNote}`), width)]
@@ -474,7 +474,7 @@ export class ConfirmTree {
 					const label = confirmTierLabel(leaf.tier);
 					const badge = this.addedBadge(i);
 					// tier 标签前置到 connector 行（命令文本之前），避免命令换行后首行
-					// 占满宽度时标签被整体截断（ADR-0023：标签必须始终可见）。
+					// 占满宽度时标签被整体截断（ADR-0084：标签必须始终可见）。
 					const first =
 						selPrefix +
 						connector +
@@ -505,7 +505,7 @@ export class ConfirmTree {
 					const cmdText = sanitizeCommand(leaf.cmd);
 					const badge = this.addedBadge(i);
 					// 徽标与 tier 标签一样前置到命令文本之前（与展开态一致）：放在行尾会被
-					// truncateToWidth 裁掉，而「加没加上」必须当场可见（ADR-0025 补充）。
+					// truncateToWidth 裁掉，而「加没加上」必须当场可见（ADR-0085 补充）。
 					lines.push(
 						truncateToWidth(
 							selPrefix +
@@ -610,7 +610,7 @@ export class ConfirmTree {
 	}
 
 	/**
-	 * 「添加为策略」结果页（ADR-0025 补充：加没加上必须当场可见）。
+	 * 「添加为策略」结果页（ADR-0085 补充：加没加上必须当场可见）。
 	 * 不关闭确认树；任意键返回，叶子行随即带上 `[+层级]` 标记。
 	 */
 	private renderAddResult(width: number, r: AddStrategyResult): string[] {
@@ -664,13 +664,13 @@ export class ConfirmTree {
 	}
 
 	/**
-	 * 拒绝后的原地结果页（ADR-0078 D6）：写明「已记住什么」与它能拦多大范围。
+	 * 拒绝后的原地结果页（ADR-0099 D6）：写明「已记住什么」与它能拦多大范围。
 	 *
 	 * 拒绝是**自动**为形状建立否决（审计派生），`rm -rf build` 会连带锁住整个目录族；
 	 * 不告知就等于让用户在不知情下丢了一条可执行路径。只有 ← 收窄会改落盘（落到 exact）。
 	 *
 	 * 文案必须与实现同口径：否决的唯一消费点是 `decideEndorsement` 的 `veto` 参数——
-	 * 命中即 `skip`（不背书，**照旧询问**，ADR-0077 D2），它**不会**替用户拒绝。
+	 * 命中即 `skip`（不背书，**照旧询问**，ADR-0098 D2），它**不会**替用户拒绝。
 	 * 曾写成「下次直接拒绝」，用户按 esc 后再遇到同形状命令仍被询问，会误判保护已生效。
 	 */
 	private renderDenyResult(width: number, r: { narrowed: boolean }): string[] {
@@ -728,7 +728,7 @@ export class ConfirmTree {
 	private countdownText(): string {
 		if (!this.countdownActive) return '';
 		const label = this.countdown?.label ? `${this.countdown.label} ` : '';
-		// 两侧文案必须不同：拒绝倒计时到期会**拒绝**，写成"自动放行"就是骗人（ADR-0079 D4）
+		// 两侧文案必须不同：拒绝倒计时到期会**拒绝**，写成"自动放行"就是骗人（ADR-0100 D4）
 		const action = this.countdown?.side === 'deny' ? '自动拒绝' : '自动放行';
 		return `${label}${this.countdownRemaining}s 后${action}（任意键取消）  ·  `;
 	}
@@ -848,7 +848,7 @@ export class ConfirmTree {
 			return;
 		}
 		if (key === 'escape' || key === 'esc') {
-			// ADR-0078 D6：拒绝会自动建立否决，先把「记住了什么」说清楚再关。
+			// ADR-0099 D6：拒绝会自动建立否决，先把「记住了什么」说清楚再关。
 			// 不直接 finish('deny')——那样用户在完全不知情的情况下锁住了整个目录族。
 			this.denyResult = { narrowed: false };
 			this.tui.requestRender();
@@ -988,7 +988,7 @@ export class ConfirmTree {
 			);
 		}
 		add('');
-		// 第二栏：覆盖范围（ADR-0078）。焦点用 Tab 切换，两栏各自保留光标。
+		// 第二栏：覆盖范围（ADR-0099）。焦点用 Tab 切换，两栏各自保留光标。
 		add('  ' + th.fg('text', th.bold('覆盖范围：')) + th.fg('dim', '（Tab 切换两栏）'));
 		for (let i = 0; i < this.widthOptions.length; i++) {
 			const w = this.widthOptions[i];
@@ -1071,13 +1071,13 @@ export async function showConfirmTree(
 		signal?: AbortSignal;
 		defaultScope?: StrategyScope;
 		onAddStrategy?: AddStrategyHandler;
-		/** 模型背书建议行（ADR-0076）；缺席 = 模型未参与 */
+		/** 模型背书建议行（ADR-0097）；缺席 = 模型未参与 */
 		modelNote?: string;
 		/** 会话 cwd（结果页/详情页预览命中范围用） */
 		cwd?: string;
-		/** 倒计时（ADR-0077）；仅在 countdown 模式且已背书时提供 */
+		/** 倒计时（ADR-0098）；仅在 countdown 模式且已背书时提供 */
 		countdown?: CountdownOptions;
-		/** 拒绝结果页「← 收窄到 exact」的落盘回调（ADR-0078 D6；缺席 = 不提供入口） */
+		/** 拒绝结果页「← 收窄到 exact」的落盘回调（ADR-0099 D6；缺席 = 不提供入口） */
 		onNarrowVeto?: () => void;
 	},
 ): Promise<ConfirmTreeDecision | null> {

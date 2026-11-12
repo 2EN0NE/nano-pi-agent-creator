@@ -1,7 +1,7 @@
 /**
  * @zenone/pi-tui-helpers / path-input — 带终端式路径补全的单行输入
  *
- * 为什么在共享包里：路径输入是通用能力（ADR-0076 决策 3；跨扩展共享一律本地包，ADR-0074）。
+ * 为什么在共享包里：路径输入是通用能力（ADR-0074 D2：`src/tui` 收为本地包 `@zenone/pi-tui-helpers`）。
  *
  * 补全**不自己实现**：直接用 pi-tui 自带的 `CombinedAutocompleteProvider`（主输入框用的就是它）。
  * 它已经处理了相对/绝对路径、`~/`、目录优先、符号链接目录识别。普通路径补全一律按目录 `readdir`

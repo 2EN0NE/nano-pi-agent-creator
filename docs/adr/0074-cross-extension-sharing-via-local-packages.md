@@ -1,8 +1,8 @@
 # ADR-0074: 跨扩展共享一律走本地包（包名引用通则）
 
-- 状态：**已接受**（2026-11-02 grilling 收敛）
+- 状态：**accepted**（2026-11-02 grilling 收敛）
 - 相关组件：`extensions/meta/pi-tui-helpers/`（新）、`extensions/accuracy/uv/`（目录化）、31 处扩展 import、`scripts/offline/{collect.mjs,offline.sh,install.sh}`、`scripts/offline/e2e.sh`
-- 相关 ADR：ADR-0023（TUI 纯横线范式与口径统一）、ADR-0069（离线包源码安装）、ADR-0073（deps backup）
+- 相关 ADR：ADR-0084（TUI 纯横线范式与口径统一）、ADR-0069（离线包源码安装）、ADR-0073（deps backup）
 - 术语：见 `CONTEXT.md`「本地包与跨扩展共享（local packages）」节（**共享单元**、**本地包**、**包名引用通则**、**扩展私有代码**）
 
 ## 背景
@@ -36,7 +36,7 @@
 ## 考虑过的选项
 
 - **保留相对路径 + 清单化双侧校验**（pack fail-fast、探针断言、e2e 断言）：成本最低，但「深度恰好对齐」这条隐式约定仍在，且每新增一个共享模块都要人工登记——把系统性缺陷降级成流程纪律。
-- **内联复制 `helpers`/`select-panel` 到各扩展**：零环境依赖，但 31 处重复、21 个扩展各自维护副本，与 ADR-0023「纯横线范式、口径统一」直接冲突，改一次设计要改 21 处。
+- **内联复制 `helpers`/`select-panel` 到各扩展**：零环境依赖，但 31 处重复、21 个扩展各自维护副本，与 ADR-0084「纯横线范式、口径统一」直接冲突，改一次设计要改 21 处。
 - **shim 做成 `@zenone/pi-uv-shims` 包**：把只被一个扩展使用的私有资源抬成公共接口，违反 D1 自己的判据。
 - **shim 装到 `~/.pi/agent/bin/`**：与 pi 的工具二进制（`rg`/`fd`）语义混淆，且把某扩展的实现细节塞进安装器。
 

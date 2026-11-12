@@ -1,4 +1,4 @@
-# bench 后台运行、进度查询与断点续跑
+# ADR-0031: bench 后台运行、进度查询与断点续跑
 
 bench 真实评测单次可达几小时且烧真钱，因此运行模式锁定为「后台跑 + 结构化进度查询 + 显式断点续跑」：`run-matrix.sh` 强制显式 `--model`（preflight 校验）、tee `run.log`、写 `progress.json`，并新增 `bench-status.sh` 查询与 `--resume <run-id>` 续跑。
 

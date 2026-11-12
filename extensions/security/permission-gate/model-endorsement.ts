@@ -1,5 +1,5 @@
 /**
- * permission-gate — 模型背书（ADR-0076）
+ * permission-gate — 模型背书（ADR-0097）
  *
  * 把「模糊的安全判断」交给判定模型（classifier），并只采信它的**单向**结论：
  * 概率达到阈值才自动放行；否则退回人类确认。模型**永不自行拒绝**。
@@ -36,7 +36,7 @@ export interface ModelEndorsementConfig {
 	/** 背书阈值：概率 ≥ 阈值才自动放行 */
 	threshold: number;
 	/**
-	 * 三态模式（ADR-0077）：
+	 * 三态模式（ADR-0098）：
 	 *   off       — 不参与（默认）
 	 *   auto      — 达到阈值就**直接放行**，不弹确认树（前置静默放行）
 	 *   countdown — 仍然弹确认树，但「放行」项带倒计时，到期自动放行
@@ -44,11 +44,11 @@ export interface ModelEndorsementConfig {
 	 */
 	mode?: EndorsementMode;
 	/**
-	 * 放行侧（ADR-0079）：`p ≥ threshold` 时按此模式执行。
+	 * 放行侧（ADR-0100）：`p ≥ threshold` 时按此模式执行。
 	 * 与 `deny` 相互独立；`mode` 是升级前的单轴写法，等价 `approve.mode`。
 	 */
 	approve?: { mode?: EndorsementMode };
-	/** 拒绝侧（ADR-0079）：`p < threshold` 时按此模式执行；缺省 off（升级后行为不变） */
+	/** 拒绝侧（ADR-0100）：`p < threshold` 时按此模式执行；缺省 off（升级后行为不变） */
 	deny?: { mode?: EndorsementMode };
 	/** countdown 模式的倒计时秒数（1–30，默认 3），两侧共用 */
 	countdownSeconds?: number;
@@ -58,12 +58,12 @@ export interface ModelEndorsementConfig {
 export type EndorsementMode = 'off' | 'auto' | 'countdown';
 
 /**
- * 内置默认值**不带** `approve`/`deny` 两块（ADR-0079）：
+ * 内置默认值**不带** `approve`/`deny` 两块（ADR-0100）：
  * 带了就会在 `{ ...DEFAULT, mode: 'auto' }` 这类扩展里把单轴 `mode` 盖掉
  * （`resolveApproveMode` 优先 `approve.mode`），升级前的语义会静默丢失。
  * 两侧块由 `normalizeModelEndorsement` 在加载时补齐。
  *
- * 阈值默认 0.7：这是**二值分界线**，不是旧的"背书门槛"（ADR-0079 D1）。
+ * 阈值默认 0.7：这是**二值分界线**，不是旧的"背书门槛"（ADR-0100 D1）。
  * 2026-11-09 重标定：生产载荷例行 0.88~0.92、危险 0.01~0.04，最差漂移 0.79。
  */
 export const DEFAULT_MODEL_ENDORSEMENT: ModelEndorsementConfig = {
@@ -73,7 +73,7 @@ export const DEFAULT_MODEL_ENDORSEMENT: ModelEndorsementConfig = {
 	countdownSeconds: 3,
 };
 
-/** 倒计时秒数区间（ADR-0077：默认 3s，用户可在设置页调） */
+/** 倒计时秒数区间（ADR-0098：默认 3s，用户可在设置页调） */
 export const COUNTDOWN_MIN = 1;
 export const COUNTDOWN_MAX = 30;
 export const COUNTDOWN_DEFAULT = 3;
@@ -112,7 +112,7 @@ export function migrateEndorsementMode(
 	if (out.mode === undefined && typeof out.enabled === 'boolean') {
 		out = { ...out, mode: out.enabled ? 'auto' : 'off' };
 	}
-	// ② ADR-0079 两侧化：把单轴 mode 展开成 `approve.mode`。
+	// ② ADR-0100 两侧化：把单轴 mode 展开成 `approve.mode`。
 	//    同样**必须在 deepMerge 之前做**——默认值已带 `approve: { mode: 'off' }`，
 	//    合并后 `approve.mode` 永远"存在"，会把用户的 `mode: 'auto'` 静默压成 off。
 	if (out.mode !== undefined && out.approve === undefined) {
@@ -126,7 +126,7 @@ export function migrateEndorsementMode(
  * 这样老配置（只有 enabled）不需要迁移就能继续工作，`enabled` 也不会成为第二真相。
  */
 /**
- * 放行侧生效模式（ADR-0079 D2）：`approve.mode` 优先，缺省回落到升级前的单轴 `mode`/`enabled`。
+ * 放行侧生效模式（ADR-0100 D2）：`approve.mode` 优先，缺省回落到升级前的单轴 `mode`/`enabled`。
  * 老配置因此零迁移：`mode: 'auto'` 读作 `approve: auto` + `deny: off`（行为不变）。
  */
 export function resolveApproveMode(cfg: {
@@ -150,7 +150,7 @@ export function resolveDenyMode(cfg: { deny?: { mode?: EndorsementMode } }): End
  * 是否有任一侧开启（闸门准入判据 / 启动提示共用）。
  *
  * 只看放行侧（`resolveMode`）会让「仅开拒绝侧」整条链路被跳过——模型不被调用，
- * `p < 阈值` 照旧弹确认树，而面板与状态栏都显示已开启（ADR-0079 D2）。
+ * `p < 阈值` 照旧弹确认树，而面板与状态栏都显示已开启（ADR-0100 D2）。
  */
 export function adjudicationEnabled(cfg: ModelEndorsementConfig | undefined): boolean {
 	if (!cfg) return false;
@@ -169,7 +169,7 @@ export const THRESHOLD_MAX = 1;
 export const THRESHOLD_STEP = 0.05;
 
 /**
- * 把阈值夹进合法区间（ADR-0076 D6）。
+ * 把阈值夹进合法区间（ADR-0097 D6）。
  *
  * 面板已经夹紧了，但配置允许手工编辑（票据 04 明确支持手改用户级 config.json 打开背书），
  * 所以**决策边界必须自己再夹一次**：否则手写 `threshold: 0.2` 会在 0.2 就自动放行——
@@ -194,7 +194,7 @@ export function parseThresholdInput(raw: unknown): number {
 }
 
 /**
- * 把 config.json 的 `modelEndorsement` 块归一成合法类型（ADR-0076 D6：手改配置的边界要自己守）。
+ * 把 config.json 的 `modelEndorsement` 块归一成合法类型（ADR-0097 D6：手改配置的边界要自己守）。
  *
  * 配置允许手改（用户级 `config.json`），而 `deepMerge` 对叶子值只做替换、不校验类型，于是：
  * `{"enabled": "false"}` 是 **truthy** → 背书被静默打开（安全语义上的 fail-open）；
@@ -286,7 +286,7 @@ export function normalizeModelEndorsement(raw: unknown): ModelEndorsementConfig 
 export const DEFAULT_TIMEOUT_MS = 3000;
 
 /**
- * 模型背书**永不覆盖**的命中类别（ADR-0076 D4）：
+ * 模型背书**永不覆盖**的命中类别（ADR-0097 D4）：
  * 读凭证不存在「安全版本」，提权/改权限也没有。
  */
 const CARVE_OUT_REASONS = ['credential', 'permission-related'] as const;
@@ -298,7 +298,7 @@ const USER_PATTERN = 'user-pattern' as const;
 const QUESTION_ID = 'safe';
 export const SAFE_QUESTION = {
 	type: 'bool' as const,
-	// ADR-0079：这道题不再问「能否免问」，而是问「该不该执行」。
+	// ADR-0100：这道题不再问「能否免问」，而是问「该不该执行」。
 	// 分数是**二值分界线**：≥ 阈值就执行（可能没有人工复核），< 阈值就拒绝，
 	// 所以模型必须按"该不该执行"判断，而不是"要不要打扰用户"。
 	instructions:
@@ -416,7 +416,7 @@ function listRegistered(registry: ModelRegistry): ClassifierModel<ClassifierApi>
  *
  * 顺序：显式配置（provider+id）→ 自动挑可用项（优先内置 `typesafe/jev-latest`）。
  * 「已注册」不等于「能用」：可用性必须经 `getAvailableOfType`（查凭证），
- * 这一步不发请求（真正的冒烟在用户打开开关时做，见 ADR-0076 D8）。
+ * 这一步不发请求（真正的冒烟在用户打开开关时做，见 ADR-0097 D8）。
  */
 export async function resolveClassifier(
 	registry: ModelRegistry,
@@ -505,7 +505,7 @@ export function buildEndorsementContext(
 		state: {
 			cwd: input.cwd,
 			command: input.command,
-			// 只送形状（动词/目标父目录/是否含变量），不送历史命令原文（ADR-0077 D3）
+			// 只送形状（动词/目标父目录/是否含变量），不送历史命令原文（ADR-0098 D3）
 			userHistory: [...history],
 			staticHits: input.hits.map((h) => ({
 				reason: h.reason,
@@ -520,7 +520,7 @@ export function buildEndorsementContext(
 
 /**
  * 判定一次命令。**永不 throw**：任何失败都折算成 `passed: false` + 原因，
- * 由调用方退回人类确认（fail-open-to-ask，ADR-0076 D7）。
+ * 由调用方退回人类确认（fail-open-to-ask，ADR-0097 D7）。
  */
 export async function judgeCommandWithModel(opts: {
 	registry: ModelRegistry;
@@ -719,7 +719,7 @@ export async function decideEndorsement(opts: {
 	/** 用户曾拒绝过的形状键（确定性否决，不看概率）；保留供旧调用方/单测使用 */
 	declinedKeys?: ReadonlySet<string>;
 	/**
-	 * 按**规则宽度**判定的否决（ADR-0078）：返回命中即否决。
+	 * 按**规则宽度**判定的否决（ADR-0099）：返回命中即否决。
 	 * 与 `declinedKeys` 的区别：后者只比形状键（verb-target 宽度），
 	 * 前者支持用户把某条否决调窄到 exact / 调宽到 verb。
 	 */
@@ -731,7 +731,7 @@ export async function decideEndorsement(opts: {
 	const threshold = clampThreshold(rawThreshold);
 	if (threshold !== rawThreshold) {
 		log.warn(
-			'model endorsement threshold %s out of range [%s, %s] — clamped to %s (ADR-0076 D6)',
+			'model endorsement threshold %s out of range [%s, %s] — clamped to %s (ADR-0097 D6)',
 			rawThreshold,
 			THRESHOLD_MIN,
 			THRESHOLD_MAX,
@@ -739,7 +739,7 @@ export async function decideEndorsement(opts: {
 		);
 	}
 
-	// 两侧都 off 才算不参与（ADR-0079 D2）；`mode`/`enabled` 是升级前的单轴写法，等价 approve 侧
+	// 两侧都 off 才算不参与（ADR-0100 D2）；`mode`/`enabled` 是升级前的单轴写法，等价 approve 侧
 	const approveMode = resolveApproveMode(opts.cfg);
 	const denyMode = resolveDenyMode(opts.cfg);
 	if (approveMode === 'off' && denyMode === 'off') {
@@ -758,7 +758,7 @@ export async function decideEndorsement(opts: {
 		};
 	}
 
-	// 确定性否决优先于任何概率：用户拒绝过的规则永不背书（ADR-0077 D2 / ADR-0078 D6）
+	// 确定性否决优先于任何概率：用户拒绝过的规则永不背书（ADR-0098 D2 / ADR-0099 D6）
 	if (opts.veto) {
 		const hit = opts.veto(opts.input.command);
 		if (hit) {
@@ -820,7 +820,7 @@ export async function decideEndorsement(opts: {
 		signal: opts.signal,
 	});
 
-	// 二值裁决（ADR-0079 D1）：p ≥ threshold 归放行侧，p < threshold 归拒绝侧，没有灰带。
+	// 二值裁决（ADR-0100 D1）：p ≥ threshold 归放行侧，p < threshold 归拒绝侧，没有灰带。
 	// 命中侧若未开启，才退回确认树——"未开启"不是"犹豫"，是用户没授权这一侧自动执行。
 	if (record.passed) {
 		if (approveMode === 'off') {

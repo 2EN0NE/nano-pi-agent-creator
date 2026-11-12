@@ -140,7 +140,7 @@ interface ConfirmGateApi {
 ## 模型背书（判定模型单向放宽 · 历史语义）
 
 > 本节描述**升级前**的单侧语义（只有放行侧）。当前实现是两侧二值裁决，默认阈值 `0.70`，
-> 开关、拒绝侧与项目级阈值的现行规则见下文「[模型裁决的两侧](#模型裁决的两侧adr-0079)」（ADR-0079）。
+> 开关、拒绝侧与项目级阈值的现行规则见下文「[模型裁决的两侧](#模型裁决的两侧adr-0100)」（ADR-0100）。
 > 「模型背书」也是**面板/设置里仍沿用的功能名**（`/permission-gate` → 设置 → 模型背书），
 > 语义已推广到两侧，不只放行一侧。
 
@@ -159,7 +159,7 @@ interface ConfirmGateApi {
 **开启需要真实验证**：在 `/permission-gate` → 设置 → 模型背书 打开开关时，会发一次固定 fixture 的真实请求，
 必须拿到 `stopReason=stop` + bool 概率才算成功（并回显模型 / 延迟 / 概率）；失败自动弹回关闭并给原因。
 配置只写**用户级**（`~/.pi/agent/extensions-data/permission-gate/config.json` 的 `modelEndorsement` 块）——
-判定模型是机器能力，跨仓库共用。项目级同名块**只接受 `threshold`**（ADR-0079 D6），其余字段被忽略（`log.warn` 点名文件），
+判定模型是机器能力，跨仓库共用。项目级同名块**只接受 `threshold`**（ADR-0100 D6），其余字段被忽略（`log.warn` 点名文件），
 否则面板「关闭」只写用户级，下次加载又会被项目级重新打开；反过来，面板保存也不会删掉项目级手写的阈值。
 
 **可观测**：审计行带 `model` 块（provider/id、概率、阈值、passed、耗时、tokens、stopReason/error、未参与原因），
@@ -170,7 +170,7 @@ interface ConfirmGateApi {
 先舍级别明细，极窄终端（<19 行）下整块让位「误拦比例」以保住模型小节标题 + 1 行指标，面板总高不超过终端行数）。
 状态栏在判定期间显示 `| pg:model:判定中…`，降级时留 `| pg:model!`。
 
-**状态栏只显决策计数**（ADR-0080）：网关关闭是 `|gate: off`，开启是 `|gate: 人3/1 机12/0`——
+**状态栏只显决策计数**（ADR-0101）：网关关闭是 `|gate: off`，开启是 `|gate: 人3/1 机12/0`——
 人类与模型各自的「通过 / 拒绝」次数，**本会话**口径。归因看**最终拍板者**：
 `机` = 所有模型参与的决策（`auto` 与倒计时到期都算），倒计时被人按键抢回后由人按的算「人」。
 计数**由审计日志派生**（按 `sessionId` 筛、范围从会话头时间戳到今天），所以 `/reload`、`-c` 续会话都不会清零，
@@ -199,11 +199,11 @@ interface ConfirmGateApi {
 > 标定与回归：`npx tsx scripts/replay-endorsement.ts`（默认锚 `typesafe/jev-latest`；该模型不可用时**直接失败**，
 > 换模型必须显式传 `provider/id` 并重新标定）。用例与历史变体在 `test/fixtures/permission-gate/endorsement-cases.json`。
 > 2026-11-07 生产同源重跑（4 次读数）：例行清理 0.84–0.90、拒绝类 0.01–0.03；tmp/缓存清理对阈值 0.8
-> 只有 0.04–0.07 余量，所以题面或过滤改一个字都该先跑一次回放（读数表见 ADR-0077 D3）。
+> 只有 0.04–0.07 余量，所以题面或过滤改一个字都该先跑一次回放（读数表见 ADR-0098 D3）。
 >
 > 阈值 0.80 是**单侧背书时代**的标定（本机真实审计回放：25 条被拦命令里 `cd … && rm -rf …` 一族集中在 0.60–0.96，0.5x 是「拿不准」）。
-> ADR-0079 把同一个数字改成两侧的判定分界线，默认取 0.70（余量偏紧，属已登记风险）；换网关/换模型、改题面都必须重新标定。
-> ADR-0077 记录了三态模式、倒计时语义、历史形状与两道过滤（`approved` only / 重要路径不发）。
+> ADR-0100 把同一个数字改成两侧的判定分界线，默认取 0.70（余量偏紧，属已登记风险）；换网关/换模型、改题面都必须重新标定。
+> ADR-0098 记录了三态模式、倒计时语义、历史形状与两道过滤（`approved` only / 重要路径不发）。
 
 ## 系统通知
 
@@ -229,14 +229,14 @@ interface ConfirmGateApi {
 
 ## 相关 ADR
 
-- [ADR-0025 危险分级与自适应放行模型](../../../docs/adr/0025-danger-tiering-and-graduated-approval.md)
-- [ADR-0026 pi-state 分层持久化底座](../../../docs/adr/0026-pi-state-layered-persistence-base.md)
+- [ADR-0085 危险分级与自适应放行模型](../../../docs/adr/0085-danger-tiering-and-graduated-approval.md)
+- [ADR-0088 pi-state 分层持久化底座](../../../docs/adr/0088-pi-state-layered-persistence-base.md)
 - [ADR-0027 全量命令审计与分层存储](../../../docs/adr/0027-full-command-audit-and-layered-storage.md)
-- [ADR-0028 多通道外部确认接口](../../../docs/adr/0028-multi-channel-external-confirmation.md)
-- [ADR-0076 模型背书：单向放宽、不入沉淀、无人值守不启用](../../../docs/adr/0076-permission-gate-model-endorsement.md)
-- [ADR-0077 背书的模式化与「学我的拒绝」：题面 + 历史形状 + 倒计时](../../../docs/adr/0077-permission-gate-endorsement-modes-and-history.md)
+- [ADR-0090 多通道外部确认接口](../../../docs/adr/0090-multi-channel-external-confirmation.md)
+- [ADR-0097 模型背书：单向放宽、不入沉淀、无人值守不启用](../../../docs/adr/0097-permission-gate-model-endorsement.md)
+- [ADR-0098 背书的模式化与「学我的拒绝」：题面 + 历史形状 + 倒计时](../../../docs/adr/0098-permission-gate-endorsement-modes-and-history.md)
 
-## 规则的范围（ADR-0078）
+## 规则的范围（ADR-0099）
 
 在确认框里按 `a` 添加策略时，除了「存哪一层」，还要选**覆盖范围**（一页两栏，`Tab` 切栏）：
 
@@ -253,7 +253,7 @@ interface ConfirmGateApi {
 
 拒绝命令后（`esc`）先显示**原地结果页**：写明自动建立了哪条形状的否决（**不背书，确认框一般仍会弹；已按动态策略毕业的同一形状除外**）、命中后不自动放行/不受影响的范围，`←` 可当场收窄为「仅这一条命令」，任意键关闭。
 
-## 模型裁决的两侧（ADR-0079）
+## 模型裁决的两侧（ADR-0100）
 
 判定模型给 0–1 的安全分，与`判定分界线`（默认 0.70）比较后**二值裁决**，没有灰带：
 

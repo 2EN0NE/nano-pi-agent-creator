@@ -1,5 +1,5 @@
 /**
- * TwoTabPanel — scope × 维度两级分层面板（ADR-0029）
+ * TwoTabPanel — scope × 维度两级分层面板（ADR-0091）
  *
  * 一级 tab（← / → 切换）：会话 / 项目 / 用户 / 历史 / 分析
  *   scope 三个 tab 内，二级 tab（Tab 切换）：命令 / 工具 / 目录
@@ -209,7 +209,7 @@ const ANALYTICS_MODEL_MAX_LINES = 5;
 
 /**
  * 历史详情的中文说明：`deny` 需要看 `denyCause` 才知道是「人拒绝」还是「系统自动拒绝」，
- * `auto` 需要看 `reasons` 才知道是「规则自动放行」还是「判定模型背书放行」（ADR-0076）。
+ * `auto` 需要看 `reasons` 才知道是「规则自动放行」还是「判定模型背书放行」（ADR-0097）。
  *
  * 远端豁免模式自动拒绝（ADR-0068）与无界面拦截一样**不是用户意图**，不能显示成「用户拒绝」。
  */
@@ -217,7 +217,7 @@ function decisionLabel(entry: Pick<AuditEntry, 'decision' | 'denyCause' | 'reaso
 	if (entry.decision === 'deny' && entry.denyCause === 'unattended') {
 		return '远端豁免自动拒绝';
 	}
-	// 模型自动拒绝 / 倒计时到期拒绝（ADR-0079 D4）同属非人工：显示成「用户拒绝（拦截）」
+	// 模型自动拒绝 / 倒计时到期拒绝（ADR-0100 D4）同属非人工：显示成「用户拒绝（拦截）」
 	// 会让历史 tab 的成因分布错位（倒计时拒绝的 reasons 里还有 countdown）。
 	if (entry.decision === 'deny' && entry.denyCause === 'model') {
 		return (entry.reasons ?? []).includes('countdown') ? '倒计时到期拒绝' : '判定模型拒绝';
@@ -226,7 +226,7 @@ function decisionLabel(entry: Pick<AuditEntry, 'decision' | 'denyCause' | 'reaso
 	if (entry.decision === 'auto' && (entry.reasons ?? []).includes('model')) {
 		return '判定模型背书放行';
 	}
-	// 倒计时到期放行写 decision=ask + reasons 含 countdown（ADR-0077 D4）：按 enter 的是定时器不是人，
+	// 倒计时到期放行写 decision=ask + reasons 含 countdown（ADR-0098 D4）：按 enter 的是定时器不是人，
 	// 显示成「确认放行」会把它记成人工确认。
 	if (
 		(entry.decision === 'ask' || entry.decision === 'auto') &&
@@ -349,7 +349,7 @@ export class TwoTabPanel {
 	private activeLayer: LayerTabId = LAYER_TABS[0].id;
 	private activeDim: DimTabId = 'cmd';
 	private analyticsScope: ScopeTabId = 'session';
-	/** 「规则」tab 的光标与展开态（ADR-0078 D9） */
+	/** 「规则」tab 的光标与展开态（ADR-0099 D9） */
 	private rulesCursor = 0;
 	private rulesExpanded = false;
 	/**
@@ -751,7 +751,7 @@ export class TwoTabPanel {
 				value: `系统${this.config.pathSurfaces.systemDirs.length} 凭证${this.config.pathSurfaces.credentialFiles.length}`,
 				detail: 5,
 			},
-			// 模型背书（ADR-0076）：本行显示「开关 · 模型 · 阈值」，Enter 进二级页
+			// 模型背书（ADR-0097）：本行显示「开关 · 模型 · 阈值」，Enter 进二级页
 			{ label: '模型背书', value: this.modelEndorsementSummary(), detail: 7 },
 			// 提升建议入口（按钮行）：Enter 或 p 打开「选择器 → 确认卡片」
 			{ label: '提升建议', value: this.promotionSummaryText(), detail: 6 },
@@ -1428,7 +1428,7 @@ export class TwoTabPanel {
 	}
 
 	handleInput(data: string): void {
-		// 「规则」tab 的键位优先（ADR-0078 D9）：只在本 tab 生效，其余键（Tab/Esc）继续走通用导航
+		// 「规则」tab 的键位优先（ADR-0099 D9）：只在本 tab 生效，其余键（Tab/Esc）继续走通用导航
 		if (this.activeLayer === 'rules') {
 			// 本文件用 matchesKey 归一（pi-tui 的键盘语义），不引另一套 parseKey
 			const rulesKey = matchesKey(data, 'up')
@@ -1735,7 +1735,7 @@ export class TwoTabPanel {
 		const th = this.theme_;
 		const lines: string[] = [];
 
-		// 顶边框（标题嵌入，ADR-0023）
+		// 顶边框（标题嵌入，ADR-0084）
 		lines.push(
 			truncateToWidth(th.fg('accent', topBorder('── Permission Gate ', width)), width),
 		);
@@ -1747,7 +1747,7 @@ export class TwoTabPanel {
 		});
 		lines.push(truncateToWidth('  ' + layerParts.join('  '), width));
 
-		// 规则层：手动放行 + 确定性否决（ADR-0078 D9），独立渲染路径
+		// 规则层：手动放行 + 确定性否决（ADR-0099 D9），独立渲染路径
 		if (this.activeLayer === 'rules') {
 			// 面板实得 rows − 4（editor dock），不是整屏 rows
 			const rows = panelRows(this.terminalRows());
@@ -1956,7 +1956,7 @@ export class TwoTabPanel {
 				: '↑↓ 导航  / 过滤  Tab 层级  Enter 详情  Esc 关闭';
 		lines.push(truncateToWidth('  ' + th.fg('dim', footer), width));
 
-		// tier→scope 持久化层级映射提示（scope 层，ADR-0025/0030）
+		// tier→scope 持久化层级映射提示（scope 层，ADR-0085/0030）
 		if (this.isScopeLayer()) {
 			lines.push(
 				truncateToWidth(
@@ -1980,7 +1980,7 @@ export class TwoTabPanel {
 
 	/** 渲染设置 Tab（ADR-0030）：顶部开关行 + 配置列表 master-detail */
 	/**
-	 * 「规则」tab：手动放行 + 确定性否决（ADR-0078 D9）。
+	 * 「规则」tab：手动放行 + 确定性否决（ADR-0099 D9）。
 	 *
 	 * 为什么独立成一个 tab：会话/项目/用户三档是"该层级有哪些策略在跑（含自动沉淀）"，
 	 * 这里回答的是"我显式拍板过什么、现在还该不该留着"。每条都带**出处**
@@ -2055,10 +2055,10 @@ export class TwoTabPanel {
 			if (sel && this.rulesExpanded) {
 				const detail = [th.fg('dim', `    命令: ${sanitizeInline(v.command)}`)];
 				const pv = describeMatches(v.width, v.command, v.cwd || this.ctx.cwd);
-				// “否决” = 不被模型自动放行，**不是**自动拒绝（ADR-0077 D2）：写成“会阻止”
+				// “否决” = 不被模型自动放行，**不是**自动拒绝（ADR-0098 D2）：写成“会阻止”
 				// 会让人以为同形状命令不再弹框。
 				// 补「毕业放行除外」的理由与 confirm-tree 一致：毕业/阈值放行先于否决判定，
-				// 只写「不自动放行」会让用户以为这条否决对同形状命令仍然管用（ADR-0078 D6）。
+				// 只写「不自动放行」会让用户以为这条否决对同形状命令仍然管用（ADR-0099 D6）。
 				// 40 列下该限定词会被截断，属已知取舍。
 				detail.push(
 					th.fg('dim', `    命中后不自动放行（模型；毕业放行除外）: ${pv.hit[0] ?? ''}`),
@@ -2136,7 +2136,7 @@ export class TwoTabPanel {
 				updateManualRuleWidth(g.key, next);
 			} else {
 				const v = vetoes[this.rulesCursor - grants.length];
-				// 否决侧无上限（ADR-0078 D3）
+				// 否决侧无上限（ADR-0099 D3）
 				const next = cycle(v.width, dir as 1 | -1, [...RULE_WIDTHS]);
 				setVetoWidth(v.key, next, v.command);
 				this.invalidateVetoRules();
@@ -2263,7 +2263,7 @@ export class TwoTabPanel {
 		return lines;
 	}
 
-	// ── 模型背书（ADR-0076）────────────────────────────────────────────────
+	// ── 模型背书（ADR-0097）────────────────────────────────────────────────
 
 	/** 设置一级行摘要：开关 · 模型 · 阈值 */
 	private modelEndorsementSummary(): string {
@@ -2277,7 +2277,7 @@ export class TwoTabPanel {
 		const approve = cn(resolveApproveMode(m));
 		const deny = cn(resolveDenyMode(m));
 		const model = m.provider && m.id ? `${m.provider}/${m.id}` : '自动选择';
-		// 两侧同显：只看一眼就要知道"哪一侧活着"（ADR-0079 D2）
+		// 两侧同显：只看一眼就要知道"哪一侧活着"（ADR-0100 D2）
 		return `+${approve} -${deny} · 阈值 ${m.threshold.toFixed(2)} · ${model}`;
 	}
 
@@ -2331,7 +2331,7 @@ export class TwoTabPanel {
 	private cycleSideMode(side: 'approve' | 'deny'): void {
 		const cur = this.sideModeOf(side);
 		if (cur === 'off') {
-			// 关闭态不得用 ←→ 直接开启：开启必须走 enter 的真实冲烟（ADR-0076 D8），
+			// 关闭态不得用 ←→ 直接开启：开启必须走 enter 的真实冲烟（ADR-0097 D8），
 			// 否则会留下「开启成功但模型永远 401 → 静默降级」的假开关。
 			this.modelStatus = '用 enter 开启该侧（会发一次真实判定验证模型可用）';
 			this.modelStatusTone = 'dim';
@@ -2483,7 +2483,7 @@ export class TwoTabPanel {
 	}
 
 	/**
-	 * 开关：打开时必须**真实冲烟**（ADR-0076 D8）。
+	 * 开关：打开时必须**真实冲烟**（ADR-0097 D8）。
 	 *
 	 * 只查「有条目 + 有凭证」拦不住 401/422 这类「配了但不可用」，所以这里发一次固定 fixture
 	 * 的真实请求；拿不到 bool 概率就弹回关闭并说明原因，绝不留下「开启成功但永远静默降级」。
@@ -2527,7 +2527,7 @@ export class TwoTabPanel {
 			const rec = await judgeCommandWithModel({
 				registry: this.ctx.modelRegistry,
 				model: resolved.model,
-				// 固定 fixture：只验传输层，不看这一判的结论（ADR-0076 D8）
+				// 固定 fixture：只验传输层，不看这一判的结论（ADR-0097 D8）
 				input: { cwd: this.ctx.cwd, command: 'cd <cwd> && rm -rf build', hits: [] },
 				threshold: m.threshold,
 				timeoutMs: 5000,
@@ -2614,7 +2614,7 @@ export class TwoTabPanel {
 		}
 	}
 
-	/** 倒计时秒数：1–30，步进 1s（ADR-0077） */
+	/** 倒计时秒数：1–30，步进 1s（ADR-0098） */
 	private adjustCountdown(delta: number): void {
 		const m = this.config.modelEndorsement;
 		const next = clampCountdownSeconds((m.countdownSeconds ?? 3) + delta);
@@ -2641,7 +2641,7 @@ export class TwoTabPanel {
 			'  ' +
 				th.fg(
 					'dim',
-					'两侧独立：放行侧管 p ≥ 阈值，拒绝侧管 p < 阈值；某侧关闭则该侧回落到确认框（ADR-0079）',
+					'两侧独立：放行侧管 p ≥ 阈值，拒绝侧管 p < 阈值；某侧关闭则该侧回落到确认框（ADR-0100）',
 				),
 		);
 		add('');
@@ -2850,7 +2850,7 @@ export class TwoTabPanel {
 	 * 渲染分析 Tab（UX3）：按来源范围（会话 ⊂ 项目 ⊂ 全部）聚合指标。
 	 *
 	 * `budget` 是内容行上限。「模型背书」小节固定在末尾——不留预算它整段不可见
-	 * （ADR-0076 宣称的可观测面失效），所以先给固定尾部（误拦比例 + 模型小节）留位，
+	 * （ADR-0097 宣称的可观测面失效），所以先给固定尾部（误拦比例 + 模型小节）留位，
 	 * 前面的块按重要性装填，装不下的整块跳过（不留半个表格）。
 	 */
 	private renderAnalytics(budget: number): string[] {
@@ -2943,7 +2943,7 @@ export class TwoTabPanel {
 			lines.push('');
 		}
 
-		// 模型背书小节（ADR-0076）：没有 model 块时显示「无数据」，不显示 0。
+		// 模型背书小节（ADR-0097）：没有 model 块时显示「无数据」，不显示 0。
 		// 行数已在上方预留（modelLines），不会把固定尾部顶出视口。
 		lines.push('  ' + th.fg('accent', th.bold('模型背书')));
 		lines.push(...modelLines);
@@ -2955,7 +2955,7 @@ export class TwoTabPanel {
 	 * 渲染模型背书指标。
 	 *
 	 * 「无数据」不等于「0 次」——旧审计行没有 model 块，必须显式区分，
-	 * 否则会被误读成「模型一次都没放行」（ADR-0076 后果节）。
+	 * 否则会被误读成「模型一次都没放行」（ADR-0097 后果节）。
 	 * `hasData` 的实际语义是「模型真的被问过」，所以还要再区分「完全没有记录」与
 	 * 「有记录但全部跳过（豁免类/未配置）」——后者说明功能开着却从未生效，是校准信号。
 	 */
@@ -2976,7 +2976,7 @@ export class TwoTabPanel {
 		lines.push(
 			`    参与判定: ${mm.consulted}  背书放行: ${mm.endorsed}  退回确认: ${mm.fallbacks}`,
 		);
-		// 倒计时放行：唯一能回答「有几次是倒计时替我按的」的地方（ADR-0077 D7 / 票 05）
+		// 倒计时放行：唯一能回答「有几次是倒计时替我按的」的地方（ADR-0098 D7 / 票 05）
 		if (mm.countdown > 0) {
 			lines.push(`    倒计时放行: ${mm.countdown}（到期自动放行，非人按）`);
 		}

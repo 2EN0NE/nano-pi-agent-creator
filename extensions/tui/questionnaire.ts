@@ -759,7 +759,7 @@ async function handleMultiQuestion(
 				}
 			};
 
-			// Top border（标题嵌入，ADR-0023）
+			// Top border（标题嵌入，ADR-0084）
 			add(theme.fg('accent', topBorder('── questionnaire ', width)));
 
 			// Tab bar

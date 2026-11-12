@@ -1,6 +1,6 @@
 # ADR-0044: 成员消息溯源
 
-- 状态：**已接受**（2026-09-11；D1–D5 **已落地**，单测 + 契约测试防漂移）
+- 状态：**accepted**（2026-09-11；D1–D5 **已落地**，单测 + 契约测试防漂移）
 - 相关组件：`extensions/auto/org`（`dispatch.ts` `deliverMessage` / `index.ts` / `briefing.ts`）、`extensions/auto/control`（消息注入 + renderer + `<sender_info>`）
 - 延伸：落实 ADR-0042 `D2`（静态简报承载来源约定）；向 `CONTEXT.md` 补术语（成员消息 / 发送者头）
 - 术语：见 `CONTEXT.md`（多 agent 框架节：成员消息 / 发送者头 / 成员指令）

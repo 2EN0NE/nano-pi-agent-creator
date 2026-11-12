@@ -22,7 +22,7 @@ import {
 import { TitleBar } from '@zenone/pi-tui-helpers';
 import type { FileCandidate } from './git.js';
 
-/** 一级列表滚动上限，对齐仓库其他选择面板（ADR-0023 / TUI 规范）。 */
+/** 一级列表滚动上限，对齐仓库其他选择面板（ADR-0084 / TUI 规范）。 */
 const MAX_VISIBLE = 10;
 
 /** 候选集 → SelectItem。`value` 用下标，避免同名路径互相覆盖。 */

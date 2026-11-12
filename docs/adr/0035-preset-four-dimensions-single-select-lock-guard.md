@@ -1,6 +1,6 @@
 # ADR-0035: preset 四维度统一、单选交互与锁定守卫
 
-- 状态：已接受（2026-09）；**决策 3「详情面板锁定守卫」与 `Preset.locked` / `l` 键已被 ADR-0049 取代**（激活即锁定，字段移除）
+- 状态：accepted（2026-09）；**决策 3「详情面板锁定守卫」与 `Preset.locked` / `l` 键已被 ADR-0049 取代**（激活即锁定，字段移除）
 - 相关组件：`extensions/meta/preset`（`index.ts`、`tools.ts`、`skills.ts`、`prompt-editor.ts`）
 - 延伸：ADR-0034（`/mode` 恢复 + instructions 组件化）；ADR-0049（preset 硬约束 / 子工具锁死）
 
@@ -13,16 +13,16 @@ preset 的四个「可变维度」——model、tools、skills、prompt——此
 
 ## 决策
 
-1. **四维度统一**：model/tools/skills/prompt 平级，各维度职责一致——独立功能入口 +
+1. **D1 四维度统一**：model/tools/skills/prompt 平级，各维度职责一致——独立功能入口 +
    会话级状态持久化 + 变化监听 + 与 activePreset 比对后偏离提示。prompt 维度补齐：
    prompt-editor 的 overrides 从模块级内存改为会话级持久化（与 tools/skills 同走
    session 层），`detectDrift` 新增 `instructions` 维度（偏离判定见 ADR-0034 决策 3）。
 
-2. **preset 单选交互改造**：preset 为单选、可取消。一级列表按键改为——
+2. **D2 preset 单选交互改造**：preset 为单选、可取消。一级列表按键改为——
    `Enter` 与 `→` 同义（进详情看配置），`Space` 切换激活/取消（激活当前项；已激活项再按
    Space 即取消选中）。`onDone` 语义从「Enter 即激活」改为「Space 才激活」。
 
-3. **详情面板锁定守卫**：详情面板新增 `l` 键切换「锁定」（toggle 激活/取消），`Preset`
+3. **D3 详情面板锁定守卫**：详情面板新增 `l` 键切换「锁定」（toggle 激活/取消），`Preset`
    增加 `locked?: boolean` 字段并随 preset 三级持久化（默认不锁定）。锁定的 preset 处于
    激活态时，四维度任一修改若将导致偏离，则**拒绝修改**而非 widget 提醒——`setStatus`
    显示 error：`因为 preset 已锁定，<维度> 修改不被允许`。

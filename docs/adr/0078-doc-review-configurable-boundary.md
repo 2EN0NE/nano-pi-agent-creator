@@ -1,14 +1,16 @@
 # ADR-0078: doc-review 的可配边界——成本类可配、正确性类硬编码
 
+- 状态：accepted
+
 `/doc-review` 需要几个数字（分块阈值、默认策略、块数上限）。决定：**只有影响成本与体验的键进配置，影响正确性判定的全部是代码常量**；配置存**用户级**、在 TUI 面板里改，非法值一律 clamp 回默认而不是让插件不可用。
 
 ## 决策
 
-1. **可配（3 键，均有默认值，存 `~/.pi/agent/extensions-data/doc-review/config.json`）**：`splitThresholdChars`（默认 `8000`）、`defaultStrategy`（默认 `headings`）、`maxChunks`（默认 `30`）。
-2. **不可配（代码常量 + 测试）**：单块硬上限（2000 行 / 48KB，跟随 `read` 工具上限）、`validateChunkPlan` 的四条验算、agent 计划重试次数（2）、**P0/P1 等阻塞判定规则**。
-3. **配置的读取经 `@zenone/pi-config`**（不手写路径、不裸读 JSON）；TUI 里改的值**只写用户层**（`store.save(cfg, 'user')`）。
-4. **非法配置不使插件不可用**：读到负数/字符串/损坏 JSON/越界值 → clamp 到安全区间 + `log.warn` + 一次 notify 说明已回落默认；绝不 throw。
-5. **入口**：`/doc-review` 第一屏菜单里的「分块设置」条目（不新增独立命令）。放在第一屏而非策略选择页，是因为「要审一篇 ≥8000 字符的文档才能改 8000 这个阈值」是死锁。
+1. **D1 可配（3 键，均有默认值，存 `~/.pi/agent/extensions-data/doc-review/config.json`）**：`splitThresholdChars`（默认 `8000`）、`defaultStrategy`（默认 `headings`）、`maxChunks`（默认 `30`）。
+2. **D2 不可配（代码常量 + 测试）**：单块硬上限（2000 行 / 48KB，跟随 `read` 工具上限）、`validateChunkPlan` 的四条验算、agent 计划重试次数（2）、**P0/P1 等阻塞判定规则**。
+3. **D3 配置的读取经 `@zenone/pi-config`**（不手写路径、不裸读 JSON）；TUI 里改的值**只写用户层**（`store.save(cfg, 'user')`）。
+4. **D4 非法配置不使插件不可用**：读到负数/字符串/损坏 JSON/越界值 → clamp 到安全区间 + `log.warn` + 一次 notify 说明已回落默认；绝不 throw。
+5. **D5 入口**：`/doc-review` 第一屏菜单里的「分块设置」条目（不新增独立命令）。放在第一屏而非策略选择页，是因为「要审一篇 ≥8000 字符的文档才能改 8000 这个阈值」是死锁。
 
 ## 考虑过的选项
 

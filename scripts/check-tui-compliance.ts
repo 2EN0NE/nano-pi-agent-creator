@@ -1,5 +1,5 @@
 /**
- * TUI 合规门禁 — 检测三类视觉违规（ADR-0023）
+ * TUI 合规门禁 — 检测三类视觉违规（ADR-0084）
  *
  * 用法：
  *   npx tsx scripts/check-tui-compliance.ts            # 告警模式（exit 0）
@@ -10,7 +10,7 @@
  *   2. 双宽 emoji / 图标（Unicode Extended_Pictographic；单宽箭头 ↑↓←→ 不在其内，天然放行）
  *   3. padEnd/repeat 配 .length 的对齐写法（提示性，需人工确认）
  *
- * 豁免（ADR-0023）：catch-the-fox（像素网格）、pi-tmux-status（tmux 状态栏）、
+ * 豁免（ADR-0084）：catch-the-fox（像素网格）、pi-tmux-status（tmux 状态栏）、
  * session-analytics / resources-tree（连续色阶热力图，theme 无对应 API）
  */
 
@@ -21,7 +21,7 @@ const SCAN_DIRS = ['extensions']; // 共享 TUI 辅助已迁入 extensions/meta/
 const EXEMPT_FILES = new Set([
 	'extensions/tui/DEMO:catch-the-fox', // 像素网格渲染，直接输出 ANSI 转义
 	'extensions/auto/pi-tmux-status', // tmux 状态栏 emoji，非 Pi TUI 渲染路径
-	'extensions/meta/pi-logger', // 日志基础设施，给终端日志着色（ADR-0023：日志文本不受限）
+	'extensions/meta/pi-logger', // 日志基础设施，给终端日志着色（ADR-0084：日志文本不受限）
 	'extensions/observability/session-analytics', // 日历热力图：模型颜色加权 RGB + 亮度，连续色阶
 	'extensions/context/resources-tree/utils', // 用量比例 256 色渐变，连续色阶
 ]);
@@ -43,7 +43,7 @@ const ANSI_COLOR_RE =
 
 // 检测 2：双宽 emoji / 图标。\p{Extended_Pictographic} 覆盖双宽 emoji（📋⚠⏳▶🔴 等）；
 // 显式补充 ✓(U+2713)/✗(U+2717)——它们不是 Extended_Pictographic（实测 false），
-// 但宽度不确定、ADR-0023 明确禁止。
+// 但宽度不确定、ADR-0084 明确禁止。
 // 单宽箭头（U+2190-U+21FF，含 ↔↕↖ 等被 Extended_Pictographic 误收录的）在 scanFile 里排除。
 const EMOJI_RE = /[\p{Extended_Pictographic}\u2713\u2717]/gu;
 
@@ -227,7 +227,7 @@ function scanFile(file: string): Finding[] {
 		// 跳过纯注释行，减少误报（含 /** 块注释开头行）
 		if (trimmed.startsWith('//') || trimmed.startsWith('*') || trimmed.startsWith('/*'))
 			continue;
-		// 行内豁免：// tui-exempt（ADR-0023：通知文案/日志文本不受限）
+		// 行内豁免：// tui-exempt（ADR-0084：通知文案/日志文本不受限）
 		if (line.includes('tui-exempt')) continue;
 
 		for (const m of line.matchAll(ANSI_COLOR_RE)) {
@@ -272,7 +272,7 @@ function scanFile(file: string): Finding[] {
 			}
 		}
 		// 方角/圆角边框：仅报成对的框（┌┐ 同行顶框、└┘ 同行底框）。
-		// 单独的 └/├（树形 connector，如 '└─ '、'│' 延续）是树结构本体，ADR-0023 豁免。
+		// 单独的 └/├（树形 connector，如 '└─ '、'│' 延续）是树结构本体，ADR-0084 豁免。
 		const hasTopCorners = line.includes('\u250c') && line.includes('\u2510');
 		const hasBottomCorners = line.includes('\u2514') && line.includes('\u2518');
 		if (hasTopCorners || hasBottomCorners) {
@@ -329,7 +329,7 @@ function main(): void {
 		'  unbounded-pty-drain: -timeout 0 + exp_continue 且无 break 的排空在持续流式输出下永不返回（用 drain_pty 20）',
 	);
 	console.log(
-		'\n豁免提示：ctx.ui.notify() 通知文案、日志文本按 ADR-0023 不受限，命中需人工判断。',
+		'\n豁免提示：ctx.ui.notify() 通知文案、日志文本按 ADR-0084 不受限，命中需人工判断。',
 	);
 
 	if (errorMode) {

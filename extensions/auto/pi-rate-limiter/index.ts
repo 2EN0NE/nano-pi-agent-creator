@@ -505,7 +505,7 @@ export default function rateLimiterExtension(pi: ExtensionAPI) {
 					}, 120_000);
 					const container = new Container();
 
-					// Title + instructions（ADR-0023：顶边框嵌名，标题用插件英文名）
+					// Title + instructions（ADR-0084：顶边框嵌名，标题用插件英文名）
 					container.addChild(
 						new TitleBar('Rate Limiter', (s) => theme.fg('accent', theme.bold(s))),
 					);

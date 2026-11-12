@@ -23,7 +23,7 @@ export type PromotionDimension = 'sameFolder' | 'sameTool' | 'sameCommand';
  *
  * - **critical 不可提升**：提权（permission-related）、凭证（credential）、
  *   不可逆破坏（destructive）、系统目录写（system-dir-write）一律 critical（见 tiering.ts）。
- *   ADR-0025 规定 critical 的放行规则只能沉淀在**会话层**；而提升会把计数迁到**用户层**
+ *   ADR-0085 规定 critical 的放行规则只能沉淀在**会话层**；而提升会把计数迁到**用户层**
  *   （跨项目永久生效），直接绕过「危险等级越高信任越不持久」——因此 critical 既不产候选也不迁层。
  * - **warning / info 可提升**：局部可逆类别（如临时区根写、只读操作），且必须经人类在卡片上逐条确认。
  *
@@ -110,14 +110,14 @@ export class PromotionTracker {
 			const cmd = e.originalCommand;
 			if (!cmd) continue;
 			const key = makeCommandKey(cmd.trim().split('\n').pop() ?? cmd);
-			// 倒计时到期放行写的是 ask + reasons 含 countdown（ADR-0077 D4）：按 enter 的是定时器
-			// 不是人。计入 manual 会让「定时器替人按」变成提升证据，与 ADR-0077 D4「不产生提升建议」
+			// 倒计时到期放行写的是 ask + reasons 含 countdown（ADR-0098 D4）：按 enter 的是定时器
+			// 不是人。计入 manual 会让「定时器替人按」变成提升证据，与 ADR-0098 D4「不产生提升建议」
 			// 相反（下面 model 行是同一类归因过滤）。
 			if (e.decision === 'ask' && !(e.reasons ?? []).includes('countdown'))
 				this.bump(this.manual, key);
-			// 模型背书放行（reasons 含 'model'，ADR-0076）是**逐次判定**，不是可沉淀的规则：
+			// 模型背书放行（reasons 含 'model'，ADR-0097）是**逐次判定**，不是可沉淀的规则：
 			// 计入 auto 会让 detect() 的「已能自动放行 → 无需提升」静默吞掉合法建议，
-			// 与 ADR-0076 D5「背书不入沉淀」相反（analytics.ts 同样按 reasons 区分）。
+			// 与 ADR-0097 D5「背书不入沉淀」相反（analytics.ts 同样按 reasons 区分）。
 			else if (e.decision === 'auto' && !(e.reasons ?? []).includes('model'))
 				this.bump(this.auto, key);
 		}

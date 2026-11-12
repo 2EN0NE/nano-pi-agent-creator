@@ -126,7 +126,7 @@ describe('summariseForList', () => {
 	});
 });
 
-describe('formatActivityLine（纯文本，ADR-0023 字符白名单）', () => {
+describe('formatActivityLine（纯文本，ADR-0084 字符白名单）', () => {
 	it('工具调用 → 工具名 + 路径', () => {
 		const line = formatActivityLine(
 			entry({

@@ -1,6 +1,6 @@
 # ADR-0017: custom-compaction 分层写入与压缩实验接入
 
-**状态**: 已接受
+**状态**: accepted
 **日期**: 2026-08
 **背景**: grilling-with-docs session 输出（UI 重构 + pi-lab 压缩实验 + 跨扩展打标提醒）
 

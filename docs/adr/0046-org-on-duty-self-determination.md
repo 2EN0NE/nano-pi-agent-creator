@@ -1,6 +1,6 @@
 # ADR-0046: org 上岗自决（与 control 只保留必要条件关系）
 
-- 状态：**已落地**（2026-09-12；D1–D5 全部落地，单测 + 真实 TUI e2e 覆盖）
+- 状态：**accepted**（2026-09-12；D1–D5 全部落地，单测 + 真实 TUI e2e 覆盖）
 - 相关组件：`extensions/auto/org`（`index.ts` / `onduty.ts` / `board.ts` / `capability.ts`）、`extensions/auto/control`（`switch.ts` / `index.ts`）
 - 延伸：**修订 ADR-0043 `D1`（在岗入口）与 `D4`（门控面随判据更新）**；细化 ADR-0041 `D2`
 - 姊妹决策：ADR-0047（告知通道分层）

@@ -1,5 +1,5 @@
 /**
- * permission-gate — config 加载与迁移 Vitest 测试（ADR-0025 补充）
+ * permission-gate — config 加载与迁移 Vitest 测试（ADR-0085 补充）
  *
  * 覆盖：loadConfig 双层合并（项目级 > 用户级 > 默认值）、scope 相对路径解析、
  * 旧版 patterns（string[]）→ 新版（PatternEntry[]）迁移。
@@ -323,8 +323,8 @@ describe('scopeProvenance — 生效 scope 的来源层与遮蔽（ADR-0059 面�
 	});
 });
 
-describe('模型背书配置（ADR-0076）', () => {
-	it('默认关闭、阈值 0.70（ADR-0079 二值分界线）', () => {
+describe('模型背书配置（ADR-0097）', () => {
+	it('默认关闭、阈值 0.70（ADR-0100 二值分界线）', () => {
 		const cfg = getDefaultConfig();
 		expect(cfg.modelEndorsement).toEqual({
 			enabled: false,
@@ -360,7 +360,7 @@ describe('模型背书配置（ADR-0076）', () => {
 		expect(project).not.toHaveProperty('modelEndorsement');
 	});
 
-	it('项目级已有的 threshold 不被面板保存静默删除（ADR-0079 D6）', () => {
+	it('项目级已有的 threshold 不被面板保存静默删除（ADR-0100 D6）', () => {
 		// 用户手写项目级阈值 → 面板改任一设置会走 saveConfig(project) 整份覆盖。
 		// 若这里不保留，就是「读得进、写一次就没」的静默配置丢失。
 		writeJson(projectFile(), { modelEndorsement: { threshold: 0.55, deny: { mode: 'auto' } } });
@@ -438,7 +438,7 @@ describe('模型背书配置（ADR-0076）', () => {
 	// deepMerge 对叶子值只做替换、不校验类型：手改配置可把 `"enabled": "false"` 当 truthy
 	// 静默开启背书（fail-open），把 `"threshold": "0.8"` 留成字符串让面板 toFixed 抛错。
 	// loadConfig 归一后，决策与面板看到同一份合法值。
-	// ADR-0079：两侧化。老配置零迁移，新配置两块独立。
+	// ADR-0100：两侧化。老配置零迁移，新配置两块独立。
 	it('老配置 mode:auto → approve=auto、deny=off（升级后行为不变）', () => {
 		writeJson(userFile(), { modelEndorsement: { mode: 'auto', threshold: 0.7 } });
 		const cfg = loadConfig(tmpCwd, tmpHome).modelEndorsement;
@@ -533,7 +533,7 @@ describe('模型背书配置（ADR-0076）', () => {
 	// 面板是背书的唯一开关入口，且只写用户级（saveModelEndorsementToUser）。
 	// 若项目级也能覆盖该块，「关闭」只写用户级 false → 下次加载被项目级 true 重新打开，
 	// 且项目级文件（其他仓库可能入库）能把阈值压低静默开启自动放行。
-	it('项目级只覆盖 threshold，不覆盖开关（ADR-0079 D6）', () => {
+	it('项目级只覆盖 threshold，不覆盖开关（ADR-0100 D6）', () => {
 		writeJson(userFile(), { modelEndorsement: { enabled: false, threshold: 0.9 } });
 		writeJson(projectFile(), { modelEndorsement: { enabled: true, threshold: 0.5 } });
 		const cfg = loadConfig(tmpCwd, tmpHome);

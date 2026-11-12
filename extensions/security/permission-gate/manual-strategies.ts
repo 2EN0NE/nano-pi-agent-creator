@@ -27,7 +27,7 @@ interface ManualStrategyRecord {
 	command: string;
 	/** 创建时间 ISO */
 	createdAt: string;
-	/** 覆盖范围（ADR-0078）；缺省 = exact（升级前写入的老记录） */
+	/** 覆盖范围（ADR-0099）；缺省 = exact（升级前写入的老记录） */
 	width?: RuleWidth;
 	/** 创建时该子命令的危险等级（出处展示用） */
 	tier?: DangerTier | null;
@@ -153,7 +153,7 @@ export function getManualStrategiesByLayer(): Record<
 				command: rec.command,
 				scope,
 				createdAt: rec.createdAt,
-				// 老记录没有 width：按 exact 读入，语义与升级前一致（零迁移，ADR-0078 D2）
+				// 老记录没有 width：按 exact 读入，语义与升级前一致（零迁移，ADR-0099 D2）
 				width: rec.width ?? 'exact',
 				tier: rec.tier,
 				reasons: rec.reasons,
@@ -365,7 +365,7 @@ export function listManualRules(): ManualStrategyEntry[] {
  * `tier` = **当前这条命令**的危险等级。宽度上限不能只在创建时校验：
  * 一条 `verb` 级的 warning 规则会覆盖之后所有同动词的 critical 命令
  * （`curl … | sh` 建 `verb:curl` → `curl -T ~/.ssh/id_rsa …` 也被直接放行），
- * 而 ADR-0078 D3 禁止 critical 用 `verb` 的理由正是它与「永久放行 `rm -rf ~`」不可区分。
+ * 而 ADR-0099 D3 禁止 critical 用 `verb` 的理由正是它与「永久放行 `rm -rf ~`」不可区分。
  * 因此命中时刻要再校一次；不传 tier 等价「不检查」（否决侧无上限）。
  */
 export function matchManualRule(

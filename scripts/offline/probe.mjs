@@ -248,7 +248,8 @@ function walkSourceFiles(target, out = [], errors = []) {
 }
 
 /**
- * 静态资源断言（ADR-0074 D5）：扩展在运行时按 `dirname(import.meta.url)` 拼出来的
+ * 静态资源断言（ADR-0074 D1：私有资源必须留在扩展目录内、共享单元必须走本地包）：
+ * 扩展在运行时按 `dirname(import.meta.url)` 拼出来的
  * 私有资源目录必须真实存在，它 import 的 `@zenone/*` 本地包必须可解析。
  *
  * 为什么必须单独查：这类断裂**不影响扩展加载**——`import` 检查照常通过，只有当用户

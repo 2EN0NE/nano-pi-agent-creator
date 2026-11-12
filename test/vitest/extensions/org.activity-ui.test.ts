@@ -288,7 +288,7 @@ describe('看板 · 中断（x）', () => {
 	});
 });
 
-describe('看板 · 多宽度不超宽（ADR-0023 / AGENTS.md TUI 测试强制要求）', () => {
+describe('看板 · 多宽度不超宽（ADR-0084 / AGENTS.md TUI 测试强制要求）', () => {
 	it('成员列表页与成员详情页在 80/100/120 列下均不超宽', async () => {
 		await setupOrg();
 		const sock = join(root, 'a.sock');

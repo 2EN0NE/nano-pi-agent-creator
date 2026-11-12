@@ -152,7 +152,7 @@ describe('SettingsComponent content', () => {
 		const comp = new SettingsComponent(makeData(), () => {}, mockTheme);
 		const first = stripAnsi(comp.render(80)[0]);
 		expect(first.trimEnd().startsWith('── custom-compaction')).toBe(true);
-		// 顶边框是纯横线，无圆角字符（ADR-0023）
+		// 顶边框是纯横线，无圆角字符（ADR-0084）
 		expect(first).not.toContain('╭');
 		expect(first).not.toContain('╮');
 		// 顶边框总宽不超视口

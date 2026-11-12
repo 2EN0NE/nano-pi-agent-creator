@@ -214,7 +214,7 @@ git -C "$WORKDIR" diff --cached "$BASE_REF" -- . ':(exclude)vendor/**' ':(exclud
 phase metrics
 TRIGGER_TOOLS="$ARM_TRIGGER_TOOLS" python3 "$BENCH/metrics.py" "$CELL" "$WALL" || {
 	# 原 heredoc 未检查退出码：python 崩溃会静默留下缺失的 result.json，
-	# 让 verify.sh / analyze 拿到残缺数据——正是 ADR-0027 要消灭的假信号。
+	# 让 verify.sh / analyze 拿到残缺数据——正是 ADR-0089 要消灭的假信号。
 	echo "metrics.py failed: $SLUG $CONFIG rep$REP" >&2
 	exit 1
 }

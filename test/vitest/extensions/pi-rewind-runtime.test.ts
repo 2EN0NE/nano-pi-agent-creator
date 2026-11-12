@@ -1,11 +1,11 @@
 /**
- * pi-rewind — ADR-0039 抑制协调层行为测试
+ * pi-rewind — ADR-0095 抑制协调层行为测试
  *
  * 对应测试分析发现 [P2]（用例缺口）：`__piRewind` 桥此前只有方法名/调用形态
  * 的 source-scan 契约测试（pi-rewind-bridge.test.ts），而 `TreeRestoreCoordinator`
  * / `RewindSessionRuntimeState` 的**行为语义**零覆盖——
  *
- * ADR-0039 承诺（documents/adr/0039）：review 导航期间 suppress，
+ * ADR-0095 承诺（docs/adr/0095-pi-rewind-state-layering-and-cross-plugin-boundary.md）：review 导航期间 suppress，
  * 该次导航（ask 提示 + always 自动恢复）都被跳过、抑制只消费一次不跨导航
  * 泄漏、review finally clear 防泄漏。语义若错：
  *   - 抑制泄漏 → 用户后续 tree 导航被静默跳过文件回滚（丢回滚能力）

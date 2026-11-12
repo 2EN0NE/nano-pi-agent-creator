@@ -1,6 +1,6 @@
-# ADR-0031: preset 吸收 mode-switcher 的预设切换职责
+# ADR-0093: preset 吸收 mode-switcher 的预设切换职责
 
-- 状态：已接受（2026-09）
+- 状态：accepted（2026-09）
 - 相关组件：`extensions/meta/preset.ts`、已删除的 `extensions/meta/mode-switcher.ts`
 
 ## 背景

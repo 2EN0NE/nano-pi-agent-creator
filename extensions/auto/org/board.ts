@@ -2,7 +2,7 @@
 // 目录绑定 agent 框架的人类操作台：公司 tab（Tab 循环本机全部 org）→ 视角（任务/成员/设置）
 // → 任务视角 4 状态子 tab → 列表（选行进详情）→ 详情页（元信息 + 子任务 + 交付/验收 + 人类操作）
 //
-// 规范（ADR-0023 / tui-design-principles）：
+// 规范（ADR-0084 / tui-design-principles）：
 //   - 字符白名单：纯文本（无双宽 emoji），选中用 `>` 前缀 + 主题色
 //   - 第 0 行恒为静态标题行（防 firstChanged=0 fullRender 重影，铁律 2）
 //   - 动态信息（滚动位置/操作提示/高亮 tab）放底部 footer
@@ -198,7 +198,7 @@ export function remapSelectionById<T extends { id: string }>(
 /**
  * 四态圆点（ADR-0040 D5/D12①）：颜色一律走主题 token，禁止写死颜色。
  * 暗空心 `dim` / 空闲默认色空心 / 工作中 `accent` 实心 / 待验收默认色实心。
- * 字符 ●○ 宽度均为 1（`visibleWidth` 实测），且不在 ADR-0023 门禁的双宽 emoji 范围内。
+ * 字符 ●○ 宽度均为 1（`visibleWidth` 实测），且不在 ADR-0084 门禁的双宽 emoji 范围内。
  */
 function presenceDot(state: PresenceState, th: BoardTheme): string {
 	if (state === 'sleeping') return th.dim('○');
@@ -798,7 +798,7 @@ export class OrgBoard implements Component {
 		};
 
 		const lines: string[] = [];
-		// 第 0 行：标题嵌入顶边框（ADR-0023/0039）——`org:<公司名>`，
+		// 第 0 行：标题嵌入顶边框（ADR-0084/0039）——`org:<公司名>`，
 		// 仅 Tab 切换公司（显式上下文切换）时该行变更；同公司内恒定（防滚动重影）
 		const curOrg = this.orgNames[this.orgIdx];
 		const title = curOrg ? `── org:${curOrg} ` : '── org ';

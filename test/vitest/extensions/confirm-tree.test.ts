@@ -128,7 +128,7 @@ describe('ConfirmTree 渲染', () => {
 
 		const b = setup();
 		b.comp.handleInput('escape');
-		// ADR-0078 D6：拒绝会自动建一条确定性否决，必须先说清记住了什么、能拦多大
+		// ADR-0099 D6：拒绝会自动建一条确定性否决，必须先说清记住了什么、能拦多大
 		expect(b.getResult()).toBeNull();
 		const page = b.comp.render(80).map(stripAnsi).join('\n');
 		expect(page).toContain('已记住这次拒绝');
@@ -572,7 +572,7 @@ describe('ConfirmTree 展开全貌（ctrl+shift+O）', () => {
 			);
 			comp.handleInput(CTRL_SHIFT_O);
 			const lines = comp.render(w);
-			// wrapTextWithAnsi 换行路径的回归护栏：每行不超宽（ADR-0023 崩溃防线）
+			// wrapTextWithAnsi 换行路径的回归护栏：每行不超宽（ADR-0084 崩溃防线）
 			assertWithinWidth(lines, w);
 			// 展开态 = 标题(1) + viewport(rows-2) + 提示行(1)，总高 ≤ 视口
 			expect(lines.length).toBeLessThanOrEqual(24);
@@ -678,7 +678,7 @@ describe('ConfirmTree headless snapshot（TUI 渲染树，含 overlay 合成）'
 	});
 });
 
-describe('模型建议行（ADR-0076）与高度预算', () => {
+describe('模型建议行（ADR-0097）与高度预算', () => {
 	// 叶子数必须顶到可视窗口上限，否则「多一行」根本没机会把总高顶出视口（测不出回归）
 	function setupWithNote(rows: number, modelNote?: string, leafCount = rows + 5) {
 		const tui = { requestRender: () => {}, terminal: { rows, columns: 80 } };
@@ -727,7 +727,7 @@ describe('模型建议行（ADR-0076）与高度预算', () => {
 	});
 });
 
-describe('拒绝结果页（ADR-0078 D6）', () => {
+describe('拒绝结果页（ADR-0099 D6）', () => {
 	function setupDeny(onNarrow?: () => void, rows?: number) {
 		let result: ConfirmTreeDecision | null = null;
 		const tui = rows ? { requestRender: () => {}, terminal: { rows, columns: 80 } } : makeTui();

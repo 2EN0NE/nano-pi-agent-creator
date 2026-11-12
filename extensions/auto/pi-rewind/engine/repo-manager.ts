@@ -528,7 +528,7 @@ export class RepoManager {
 	 * (`maxFileBytes`/`skipBinary`) — or all untracked files when
 	 * `includeUntracked` is false — never enter the bare repo, so neither the
 	 * dirty guard nor the safety commit can account for them, and a plain
-	 * `git clean -fd` would silently destroy them (ADR-0038: 未纳入快照即不清理).
+	 * `git clean -fd` would silently destroy them (ADR-0094: 未纳入快照即不清理).
 	 *
 	 * Candidates are enumerated with the same predicate the stage phase uses
 	 * (`git ls-files -o --exclude-standard`), then the protected set (the same

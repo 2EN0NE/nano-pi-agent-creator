@@ -1,4 +1,4 @@
-# pi-lab Metric 抽象：声明式多指标 + 派生指标查询时投影
+# ADR-0009: pi-lab Metric 抽象：声明式多指标 + 派生指标查询时投影
 
 **状态**: accepted
 

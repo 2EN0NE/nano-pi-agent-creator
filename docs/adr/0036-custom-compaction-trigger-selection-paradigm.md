@@ -1,8 +1,8 @@
 # ADR-0036: custom-compaction 触发与选择范式升级——启用集 + per-profile 触发 + 路由规则
 
-- 状态：已接受（2026-09）
+- 状态：accepted（2026-09）
 - 相关组件：`extensions/context/custom-compaction`（`config.ts`、`trigger.ts`、`index.ts`、`settings-ui.ts`、`settings-panel.ts`、`status.ts`、`switch.ts`）
-- 延伸：ADR-0021（auto-switch 骨架）、ADR-0023（TUI 视觉规范）、ADR-0035（preset 单选交互范式）
+- 延伸：ADR-0021（auto-switch 骨架）、ADR-0084（TUI 视觉规范）、ADR-0035（preset 单选交互范式）
 - 术语：见 `CONTEXT.md`（启用集 / 触发集 / 触发条件 / 触发粒度 / 选择算法 / 路由规则）
 
 ## 背景
@@ -68,11 +68,11 @@ widget 刷新（`message_end`）是**展示层**的、始终最细；触发粒�
 
 ## 默认决策（收尾，随本文一并确认）
 
-1. **新 profile 默认停用**：创建后需手动 `Space` 启用才参与评估。理由：用户有大量实验
+1. **D1 新 profile 默认停用**：创建后需手动 `Space` 启用才参与评估。理由：用户有大量实验
    profile，默认停用避免实验项意外挤占日常压缩。
-2. **启用集不得为空**：`Space` 全关时**提醒**（强制至少一个启用），而非静默禁用自动压缩。
+2. **D2 启用集不得为空**：`Space` 全关时**提醒**（强制至少一个启用），而非静默禁用自动压缩。
    理由：自动压缩是安全网，静默禁用会让用户在不知情时失去压缩保护。
-3. **旧配置迁移**：迁移默认开启 `default` profile（`createDefaultConfig` 保证其始终存在），
+3. **D3 旧配置迁移**：迁移默认开启 `default` profile（`createDefaultConfig` 保证其始终存在），
    保证启用集非空；`activeProfileId` 不再迁移。`matchModel` 迁移为一条「模型→profile」路由
    规则。迁移幂等，不重复生成。
 

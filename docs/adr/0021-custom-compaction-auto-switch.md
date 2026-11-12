@@ -1,6 +1,6 @@
 # ADR-0021: custom-compaction 自动切换 profile（接口设计）+ 移除运行时实验覆盖
 
-**状态**: 已接受
+**状态**: accepted
 **日期**: 2026-08
 
 ## 背景

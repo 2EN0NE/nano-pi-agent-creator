@@ -1,6 +1,6 @@
 # ADR-0003: pi-lab 扩展注册机制设计
 
-**状态**: 已接受  
+**状态**: accepted
 **日期**: 2025-07  
 **背景**: grilling session（追问 1-6）+ domain-modeling 输出
 

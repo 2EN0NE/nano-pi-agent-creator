@@ -1,4 +1,4 @@
-# pi-lab 定位：从 bandit 在线优化转向测量+分析基础设施
+# ADR-0008: pi-lab 定位：从 bandit 在线优化转向测量+分析基础设施
 
 **状态**: accepted
 

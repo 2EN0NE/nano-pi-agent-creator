@@ -1,4 +1,6 @@
-# pi-rewind 架构分层与跨插件边界
+# ADR-0095: pi-rewind 架构分层与跨插件边界
+
+- 状态：accepted
 
 **决策**：单包 `extensions/auto/pi-rewind/`，引擎内联 `engine/`（纯 git 库，零 Pi 依赖，可单测）；状态持久化由「git 引擎 + session entries（`pi-checkpoint` custom entry）+ storage manifest」三层承担，**不接 `@zenone/pi-state`**；跨插件控制走 **`globalThis.__piRewind` 弱依赖桥**（`suppressTreeRestore` / `clearSuppressTreeRestore`），不共享引擎、不做 label 探测。
 

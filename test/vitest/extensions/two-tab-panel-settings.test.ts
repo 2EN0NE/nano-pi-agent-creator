@@ -130,7 +130,7 @@ describe('设置 tab 渲染', () => {
 		expect(out).toContain('默认沉淀级别');
 		expect(out).toContain('拦截模式');
 		expect(out).toContain('阈值');
-		expect(out).not.toContain('组件详情'); // ADR-0080 D5：档位设置行已删除
+		expect(out).not.toContain('组件详情'); // ADR-0101 D5：档位设置行已删除
 	});
 });
 
@@ -306,7 +306,7 @@ describe('提升建议入口（ADR-0058：设置里的按钮，不再是独立�
 	});
 });
 
-// ── 模型背书（ADR-0076）───────────────────────────────────────────────────
+// ── 模型背书（ADR-0097）───────────────────────────────────────────────────
 
 const fakeModel = (provider: string, id: string) =>
 	({
@@ -483,7 +483,7 @@ describe('模型背书设置页', () => {
 		expect(out).toContain('倒计时: 3s');
 		expect(out).toContain('模型: 自动选择');
 		expect(out).toContain('状态:');
-		// 两侧语义必须在页面上说清楚（ADR-0079）
+		// 两侧语义必须在页面上说清楚（ADR-0100）
 		expect(out).toContain('放行侧');
 		expect(out).toContain('拒绝侧');
 		expectNoOverflow(panel);
@@ -728,7 +728,7 @@ describe('分析 tab 视口预算（面板不滚动，超出视口的行会被�
 		const rendered = renderAnalyticsTab(24);
 		expect(rendered.length).toBeLessThanOrEqual(24);
 		const out = rendered.map(stripAnsi).join('\n');
-		// 新增小节固定在内容末尾，没有预算时它最先消失（ADR-0076 的可观测面失效）
+		// 新增小节固定在内容末尾，没有预算时它最先消失（ADR-0097 的可观测面失效）
 		expect(out).toContain('模型背书');
 		expect(out).toContain('参与判定');
 		// 既有摘要必须在（预算不是靠砍头部换来的）
@@ -769,7 +769,7 @@ describe('分析 tab 视口预算（面板不滚动，超出视口的行会被�
 	});
 });
 
-describe('模型候选切换（ADR-0076：切过之后必须能回到「自动选择」）', () => {
+describe('模型候选切换（ADR-0097：切过之后必须能回到「自动选择」）', () => {
 	it('←→ 在自动与候选间轮转，能切回自动并清空 provider/id', async () => {
 		// 必须给 2 个候选：只有 1 个时「自动」与「该候选」等价，不提供无意义选择（见下一条）
 		const { panel, config } = setup({ modelRegistry: fakeModelRegistry({ candidates: 2 }) });
@@ -810,7 +810,7 @@ describe('模型候选切换（ADR-0076：切过之后必须能回到「自动�
 	});
 });
 
-describe('模式切换与倒计时秒数（ADR-0077）', () => {
+describe('模式切换与倒计时秒数（ADR-0098）', () => {
 	it('开启后 ←→ 在 auto ↔ countdown 间切换，并落盘用户级 mode', async () => {
 		const { panel, config } = setup({ modelRegistry: fakeModelRegistry({ prob: 0.91 }) });
 		openModelPage(panel);
@@ -867,7 +867,7 @@ describe('模式切换与倒计时秒数（ADR-0077）', () => {
 		expect(config.modelEndorsement.enabled).toBe(false);
 	});
 
-	it('设置一级行摘要显示两侧状态与阈值（ADR-0079）', () => {
+	it('设置一级行摘要显示两侧状态与阈值（ADR-0100）', () => {
 		const { panel, config } = setup({ modelRegistry: fakeModelRegistry() });
 		gotoLayer(panel, 'settings');
 		expect(panel.render(90).map(stripAnsi).join('\n')).toContain('+关闭 -关闭');

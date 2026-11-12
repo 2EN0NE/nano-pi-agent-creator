@@ -107,7 +107,7 @@ test_it "expect: panel renders single-column box border [REVIEW]" <<'TEST'
   local raw_file="$TUI_TEST_HOME/visible.txt"
   extract_visible_text "$TUI_OUTPUT_FILE" > "$raw_file"
 
-  # 纯横线边框（ADR-0023）：顶边框 `── pi-lab`，无角字符（┌┐└┘）
+  # 纯横线边框（ADR-0084）：顶边框 `── pi-lab`，无角字符（┌┐└┘）
   # 不检查 │ —— SelectList 等内置组件内部可能保留竖线，属正常。
   if grep -q '──' "$raw_file" 2>/dev/null && ! grep -qE '┌|┐|└|┘' "$raw_file" 2>/dev/null; then
     echo "PASS: pure-horizontal border rendered (── , no ┌┐└┘)"

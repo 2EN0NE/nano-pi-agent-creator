@@ -248,7 +248,7 @@ export async function showSelect<T = string>(
 							: 'accent';
 				const selectColor = borderColor;
 
-				// ---- 顶边框（标题嵌入，ADR-0023）----
+				// ---- 顶边框（标题嵌入，ADR-0084）----
 				add(theme.fg(borderColor, topBorder(`── ${title} `, width)));
 				add('');
 

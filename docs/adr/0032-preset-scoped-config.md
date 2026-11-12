@@ -1,6 +1,6 @@
 # ADR-0032: preset 三级来源配置（会话内存 / 项目文件 / 全局文件）
 
-- 状态：已接受（2026-09）；决策 2（会话级仅存内存）与决策 5（撤销硬编码默认）已被 ADR-0033 取代
+- 状态：accepted（2026-09）；决策 2（会话级仅存内存）与决策 5（撤销硬编码默认）已被 ADR-0033 取代
 - 相关组件：`extensions/meta/preset.ts`
 
 ## 背景
@@ -19,16 +19,16 @@ preset 配置原先只有两级（用户级 + 项目级 config.json），且曾�
 
 ## 决策
 
-1. **preset 三级来源**：`session`（会话内存）> `project`（项目配置文件）> `user`（用户配置文件，
+1. **D1 preset 三级来源**：`session`（会话内存）> `project`（项目配置文件）> `user`（用户配置文件，
    面板显示为「全局」）。同名 shadow，面板每行头部标 `[会话]/[项目]/[全局]`。
-2. **会话级仅存内存**（`Map`），`session_shutdown` 清空，不做文件持久化。
-3. **会话级只能 TUI 操作**：`n` 新建（只填名称）、`e` 编辑字段（选择器）、`d` 删除、
+2. **D2 会话级仅存内存**（`Map`），`session_shutdown` 清空，不做文件持久化。
+3. **D3 会话级只能 TUI 操作**：`n` 新建（只填名称）、`e` 编辑字段（选择器）、`d` 删除、
    `s` 提升为项目级。**文件级（项目/全局）只能改配置文件**，TUI 中 `e` 键语义为
    「复制为临时」（`原名-复制`，重名递增），不改原文件。
-4. **提升（promote）**：会话级 `s` 写入项目级 config.json（读-改-写，保留其他 preset）
+4. **D4 提升（promote）**：会话级 `s` 写入项目级 config.json（读-改-写，保留其他 preset）
    并移除会话级条目，实现「临时试验 → 项目固化」。不提供 TUI 提升到全局级（影响面大，
    用户自行拷贝文件）。
-5. **撤销硬编码默认**：无 config.json 时 presets 为空，面板提示 No presets defined。
+5. **D5 撤销硬编码默认**：无 config.json 时 presets 为空，面板提示 No presets defined。
    开箱即用靠用户级种子 config.json（由用户在 `~/.pi/agent/extensions-data/preset/` 维护）。
 
 ## 权衡

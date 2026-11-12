@@ -182,7 +182,7 @@ bash bench/run-matrix.sh --tasks a,b --configs none,plugin-x --reps 3 \
 
 每个 cell 产出 `result.json`：`reward_binary` / `reward_partial` / `checks`、`combined_total_tokens`（+ fresh/cached/output 分解）、`combined_cost_usd`、`agent_wall_s`、`turns`、`tool_calls`、`patch_bytes`、`plugin_triggered`。
 
-`analyze.py` 输出：每 config 聚合 + 配对边际价值（`paired_none_vs_plugin-*`：解决翻转 McNemar、token/cost delta），并单列 `triggered`/`untriggered` 计数——**未触发的 plugin cell 不混入 delta**（见 ADR-0027）。
+`analyze.py` 输出：每 config 聚合 + 配对边际价值（`paired_none_vs_plugin-*`：解决翻转 McNemar、token/cost delta），并单列 `triggered`/`untriggered` 计数——**未触发的 plugin cell 不混入 delta**（见 ADR-0089）。
 
 报告就是 `results/<run-id>/analysis-summary.json`（同时打印到 stdout 尾部）。示例（1 task × none/plugin × 1 rep）：
 

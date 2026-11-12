@@ -37,7 +37,7 @@ import {
 
 const log = createLogger('ci-watch');
 
-// 标题边框（ADR-0023）：把标题嵌入顶边框（`── 标题 ──...`），
+// 标题边框（ADR-0084）：把标题嵌入顶边框（`── 标题 ──...`），
 // 替代 DynamicBorder(纯横线) + Text(独立标题) 的旧范式。
 function titleBar(title: string, color: (s: string) => string): Component {
 	return {

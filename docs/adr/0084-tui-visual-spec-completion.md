@@ -1,6 +1,6 @@
-# ADR-0023: TUI 视觉规范补全——字符白名单、纯横线边框范式与三层验收
+# ADR-0084: TUI 视觉规范补全——字符白名单、纯横线边框范式与三层验收
 
-- 状态：已接受（2026-08-22）
+- 状态：accepted（2026-08-22）
 - 相关组件：`docs/tui-design-principles.md`、`docs/tui-interaction-patterns.md`、`src/tui-testing/`、全体 TUI 扩展
 
 ## 背景

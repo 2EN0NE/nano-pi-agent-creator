@@ -1,8 +1,8 @@
 # ADR-0071: preset `tools: []` 语义统一为「空集」，`null`/缺失才是「无规则」
 
-- 状态：**已接受**（2026-11-01 grilling 收敛；落地票见 `.scratch/preset-cwd-policy/issues/`）
+- 状态：**accepted**（2026-11-01 grilling 收敛；落地票见 `.scratch/preset-cwd-policy/issues/`）
 - 相关组件：`extensions/meta/preset`（`index.ts` / `tools.ts` / `README.md`）
-- 修订：**部分修订 ADR-0049/0031** —— 「`tools: []` = 该维度不限制」作废，`skills: []` 的既有语义（全部禁止）保留并成为两轴的统一口径
+- 修订：**部分修订 ADR-0049**（原引用误写「ADR-0049/0031」，`0031` 在 ADR 侧无可指对象——旧语义载体实为 `preset/README.md`；2026-11-12 勘误） —— 「`tools: []` = 该维度不限制」作废，`skills: []` 的既有语义（全部禁止）保留并成为两轴的统一口径
 - 术语：见 `CONTEXT.md`「preset 预设」节（无 preset 状态 / 约束叠加层 / 默认工具选择）
 
 ## 背景

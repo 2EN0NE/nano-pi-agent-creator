@@ -1,5 +1,5 @@
 /**
- * 手动规则的「宽度」与「出处」（ADR-0078，TDD 先行）
+ * 手动规则的「宽度」与「出处」（ADR-0099，TDD 先行）
  *
  * 覆盖票 02 的核心语义：
  *   ① 规则可带宽度落盘，老记录（无 width）按 exact 读入 —— 零迁移
@@ -110,7 +110,7 @@ describe('手动规则：宽度与出处', () => {
 	});
 
 	it('verb 宽度不覆盖 critical 命令（严重级上限在命中时也校验）', () => {
-		// ADR-0078 D3：critical 禁 verb，因为它等价于「永久放行 rm -rf ~」。
+		// ADR-0099 D3：critical 禁 verb，因为它等价于「永久放行 rm -rf ~」。
 		// 只在创建时校验会被间接绕过：warning 级建的 `verb:curl` 会放行之后所有 curl（含读凭证）。
 		add('curl -s https://example.com/x', 'verb');
 

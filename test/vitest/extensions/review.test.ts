@@ -11,7 +11,7 @@
  *   useFreshSession = choice === 'Empty branch';  // ← 永远为 false
  *                    // '新分支' !== 'Empty branch'
  *
- * 合并 review + test-analysis 为 profile 驱动插件后（ADR-0025），
+ * 合并 review + test-analysis 为 profile 驱动插件后（ADR-0087），
  * 两个文件收敛为 extensions/verification/review/index.ts，
  * 模式选择逻辑只剩一份，但回归防护仍需保留。
  *

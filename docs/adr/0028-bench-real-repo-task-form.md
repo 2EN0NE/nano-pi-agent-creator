@@ -1,4 +1,4 @@
-# bench 任务形态锁定为真实 repo 改动
+# ADR-0028: bench 任务形态锁定为真实 repo 改动
 
 bench 的 task 沿用 pi-fabric 的真实 repo 改动形态（`task.json` + `prompt.txt` + `verify.sh`，checkout base_ref → agent 改代码 → verify.sh 验收 patch），明确**不做** prompt 级 / 轻量沙箱的多形态扩展。
 

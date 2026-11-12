@@ -628,7 +628,7 @@ export default function presetExtension(pi: ExtensionAPI) {
 
 	/**
 	 * 应用一次选择结果：清除（(none)）或激活某个 preset。
-	 * showPresetSelector 面板选择后统一走此入口（ADR-0031）。
+	 * showPresetSelector 面板选择后统一走此入口（ADR-0093）。
 	 */
 	async function applySelection(name: string | null, ctx: ExtensionContext): Promise<void> {
 		if (!name) return;
@@ -761,7 +761,7 @@ export default function presetExtension(pi: ExtensionAPI) {
 	}
 
 	/**
-	 * Show preset selector UI — master-detail 两级导航面板（ADR-0031）。
+	 * Show preset selector UI — master-detail 两级导航面板（ADR-0093）。
 	 */
 	async function showPresetSelector(ctx: ExtensionContext): Promise<void> {
 		const buildItems = (): PresetPanelItem[] => {
@@ -2163,11 +2163,11 @@ const EDIT_FIELDS: Array<{ key: PresetField; label: string }> = [
 ];
 
 /**
- * preset 选择面板 — master-detail 两级导航（手绘组件，ADR-0031）。
+ * preset 选择面板 — master-detail 两级导航（手绘组件，ADR-0093）。
  *
  * 一级列表：↑↓ 移动 · Enter/→ 进详情 · Space 选用/取消 · Esc 关闭。
  * 二级详情：展示全部 5 字段（未配置显式「未设置」）· ← 返回 · ↑↓ 滚动 · Esc 关闭。
- * 视觉遵循 ADR-0023 纯横线范式：topBorder/bottomBorder、每行 truncateToWidth 兜底、
+ * 视觉遵循 ADR-0084 纯横线范式：topBorder/bottomBorder、每行 truncateToWidth 兜底、
  * 字段对齐用 padEnd（ASCII 字段名），无 emoji/图标。
  */
 export class PresetPanelComponent implements Component {
@@ -2492,7 +2492,7 @@ export class PresetPanelComponent implements Component {
 			);
 		}
 
-		// 内部分隔线（左右各缩进 1 格，ADR-0023）
+		// 内部分隔线（左右各缩进 1 格，ADR-0084）
 		lines.push(' ' + this.dim(bottomBorder(Math.max(0, width - 2))));
 		// footer 两行：来源图例 + 操作键
 		lines.push(

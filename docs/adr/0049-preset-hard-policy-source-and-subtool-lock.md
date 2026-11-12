@@ -1,9 +1,9 @@
 # ADR-0049: preset 作为 tools/skills/instructions 的硬约束策略源，子工具激活即锁死
 
-- 状态：已接受（2026-09-13）
+- 状态：accepted（2026-09-13）
 - **修正（2026-10-25）**：决策 2 的「工具全量启用」与决策 5/6 的「清除 preset = 基础层原样保留」已被 **ADR-0065** 取代——pi 1.4 引入装载清单（transcript 记录 + 恢复早于扩展 `session_start`），私有基础层已删除，无 preset 状态一律回到**默认工具选择**。本 ADR 的「preset 是唯一策略声明者 / 激活即锁定 / 封闭集」仍然有效。
 - 相关组件：`extensions/meta/preset`（`index.ts` / `tools.ts` / `skills.ts` / `prompt-editor.ts`）、`extensions/auto/org`（动态注册工具的代表方）
-- 修订：取代 ADR-0035 的「默认不锁定、偏离仅提示」默认语义（激活即锁定）；ADR-0031/0032/0033 的字段三态与三级来源仍然有效
+- 修订：取代 ADR-0035 的「默认不锁定、偏离仅提示」默认语义（激活即锁定）；ADR-0093/0032/0033 的字段三态与三级来源仍然有效
 - **部分修订（2026-11-01）**：`tools: []` 的语义由「该维度不限制」改为**空集**（`null`/缺失才是「无规则」），两轴统一——见 **ADR-0071**。本文其余内容（唯一策略声明者 / 激活即锁定 / 封闭集）仍有效；「激活即锁定」已**按维度**化（未声明的维度不锁定，实现契约见 `extensions/meta/preset/README.md` 的「子工具锁定：按维度」与 `__presetGuard`）。
 - 术语：见 `CONTEXT.md`「preset 预设」节（preset 策略源 / 子工具 / 无 preset 状态 / 基础层 / 约束叠加层 / 活动工具集）
 
@@ -30,25 +30,25 @@ preset 一直自称是 tools/skills/instructions 的配置入口，但实现上�
 
 ## 决策
 
-### 1. preset 是唯一策略声明者，子工具状态与它强一致（R1）
+### D1 preset 是唯一策略声明者，子工具状态与它强一致（R1）
 
 preset 在 tools / skills / instructions 三个维度上是唯一的策略声明者；`/tools`、`/skills`、`/prompt` 是它的执行臂（子工具），**不得形成与 preset 冲突的策略**。三者展示/生效的状态必须时刻等于 preset 的控制状态。
 
-### 2. 无 preset（none）= 不施加任何限制（R2）
+### D2 无 preset（none）= 不施加任何限制（R2）
 
 未激活任何 preset 时，preset 不施加任何限制：工具全量启用、技能不限制、无 preset instructions。清除预设与一切恢复路径（`/reload`、`session_tree`、分支恢复）**不得复活**此前的约束。
 
-### 3. tools 白名单是封闭集（R3）
+### D3 tools 白名单是封闭集（R3）
 
 preset 激活且声明了 `tools` 时，白名单为**封闭集**：运行时新注册的工具（org / MCP 等）一律视为禁用，`/tools` 视图同样显示为**不可用**。要启用某工具，必须写进该 preset 的 `tools`（或不写 `tools` 字段 = 该维度不限制）。preset 未声明 `tools`（`undefined`）时该维度不约束，工具状态由基础层决定。
 
-### 4. preset 激活期间子工具锁死，写操作拒绝并告警（R4）
+### D4 preset 激活期间子工具锁死，写操作拒绝并告警（R4）
 
 > **已被头部注记按维度化取代（2026-11-01）**：锁定范围只覆盖 preset **声明过**的维度——声明了 `tools` 才锁 `/tools`，未声明则用户可自由改（实现契约见 `extensions/meta/preset/README.md` 的「子工具锁定：按维度」与 `__presetGuard`）。下文「一律拒绝」是原始表述，保留仅为记录当时的决策。
 
 preset 激活期间，`/tools`、`/skills`、`/prompt` 的写操作（开关、编辑 override）**一律拒绝并告警**；读视图仍可用。要改配置只能通过 `/preset` 编辑/切换，或先清除预设。
 
-### 5. preset 约束是叠加层（overlay），清除即撤回；非激活时子工具自由
+### D5 preset 约束是叠加层（overlay），清除即撤回；非激活时子工具自由
 
 > **「基础层 = 工具全量启用」已被 ADR-0065 取代**：无 preset 状态回到**默认工具选择**（pi 的 `defaultTools` 解析 ∪ 非内置工具），本扩展不持有基础层快照。叠加层语义本身仍有效。
 

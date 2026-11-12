@@ -461,7 +461,7 @@ function buildCardData(
  */
 function getColorFn(theme: ExtensionContext['ui']['theme'] | undefined) {
 	if (!theme) {
-		// theme 不可用时降级为纯文本（ADR-0023：禁用硬编码 ANSI）
+		// theme 不可用时降级为纯文本（ADR-0084：禁用硬编码 ANSI）
 		return {
 			fg: (_token: string, text: string) => text,
 			bold: (text: string) => text,
@@ -523,7 +523,7 @@ export function renderCard(
 	const indent = ' '.repeat(Math.max(0, Math.floor((tw - W) / 2)));
 	const sepLine = indent + ' ' + borderColor(bottomBorder(W - 2)) + ' ';
 
-	// 内容行：缩进 + truncate 兜底（ADR-0023 纯横线：无竖线无 rightPad）
+	// 内容行：缩进 + truncate 兜底（ADR-0084 纯横线：无竖线无 rightPad）
 	const row = (content: string): string => indent + truncateToWidth(content, W);
 
 	// 顶边框（纯横线 + 插件名）：truncate 兜底，避免极窄终端（<8 列）下插件名行溢出

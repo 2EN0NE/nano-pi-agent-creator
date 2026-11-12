@@ -1,5 +1,7 @@
 # ADR-0024: worktree merge 异步化与结果导航面板
 
+- 状态：accepted
+
 worktree merge 有三层 UX 缺陷：执行期间 `execMerge`/`execRebaseFF` 全程 `spawnSync` 同步阻塞，合并前的 `notify`「合并中…」来不及渲染就被堵死（TUI raw mode 下 Ctrl+C 是 0x03 字节、Pi 未注册 SIGINT，阻塞期间按键被缓冲，无法中断，只能强杀进程留 stash/checkout/MERGE_HEAD 中间状态）；成功后弹只读「Next steps」清单，`[1] npm run typecheck` 误似可交互菜单、硬编码 npm 未做工程语言绑定、与 husky hook 冗余，且 `git add + git commit` 是误导（merge `--no-ff` 已产生 commit）；冲突面板 `[L]`/`[A]` 按钮的返回值被忽略、是死按钮，squash 冲突已回滚却仍弹冲突面板。
 
 本次重构：① 异步化 + `setStatus` 进行中提示 + 120s 超时；② 成功后中文两选项导航面板（切换到 target / 回到主菜单），命令触发则 notify 一句；③ 冲突面板中文化 + 修复死按钮 + 新增「让 Agent 修复」（内嵌 `resolving-merge-conflicts` 提示词经 `pi.sendUserMessage` 发出）；④ squash / rebase-ff 冲突回滚 notify 引导同步（二者冲突后均已回滚，无冲突状态可解决）；⑤ 非冲突失败中文提示 + 回主菜单；⑥ `runGit` 结果带 `timedOut` 字段区分超时与 spawn error。

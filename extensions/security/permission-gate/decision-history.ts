@@ -1,5 +1,5 @@
 /**
- * permission-gate — 历史决定的「形状」（ADR-0076 补充：确定性否决 + userHistory）
+ * permission-gate — 历史决定的「形状」（ADR-0097 补充：确定性否决 + userHistory）
  *
  * 目的有两个，都不依赖模型：
  *   1. **确定性否决**：用户曾拒绝过的「形状」永不被背书（不靠概率、不受措辞漂移影响）
@@ -192,7 +192,7 @@ function isBalancedGroup(token: string): boolean {
  */
 function isNoiseToken({ text: token, quoted }: Token): boolean {
 	// sed 替换表达式 `s/old/new/`（`s|old|new|`、`s#…#` 同义）——含 `/` 但绝不是路径。
-	// 裸地址 `/pattern/p` 无法与绝对路径（`/tmp/x`）区分，暂按路径保留（见 ADR-0077 D3 已知边界）。
+	// 裸地址 `/pattern/p` 无法与绝对路径（`/tmp/x`）区分，暂按路径保留（见 ADR-0098 D3 已知边界）。
 	if (/^s[/|#]/.test(token)) return true;
 	// 成对括号的路径形态（`./{build,dist}`、`build (1)`）**不是**噪声：剔掉会让形状塌陷成
 	// `rm||lit`——与下面 CJK 注释同一失效模式，只是更常见：① 批准因 parents 为空永不进载荷
@@ -374,14 +374,14 @@ function toHistoryEntry(row: AuditEntry, projectKey: string, cwd: string): Histo
 	// allow / auto 是规则放的，blocked-no-ui 是无人兜底，都不代表人的意图。
 	if (row.decision !== 'ask' && row.decision !== 'deny') return null;
 	// 拒绝的**成因**必须是「人」：无人值守（unattended）与模型自动拒绝（model）都不是用户拒绝。
-	// 漏排 `model` 会把一次模型误判当成人工拒绝，派生出一条 365 天的否决规则（违反 ADR-0079 D5），
+	// 漏排 `model` 会把一次模型误判当成人工拒绝，派生出一条 365 天的否决规则（违反 ADR-0100 D5），
 	// 并让「规则」tab 的否决列表出现出处为「用户拒绝」的假条目。
 	// 旧行没有 denyCause 字段（写入端在引入该字段之前）→ 按人工拒绝处理，保持历史口径不变。
 	if (row.decision === 'deny' && row.denyCause !== undefined && row.denyCause !== 'user') {
 		return null;
 	}
-	// 倒计时到期放行按 enter 的是定时器不是人（ADR-0077 D4）：当「用户批准」喂回模型
-	// 会让它以为人同意过这条形状，等于自己给自己发许可证（ADR-0076 D5 同类污染）。
+	// 倒计时到期放行按 enter 的是定时器不是人（ADR-0098 D4）：当「用户批准」喂回模型
+	// 会让它以为人同意过这条形状，等于自己给自己发许可证（ADR-0097 D5 同类污染）。
 	if ((row.reasons ?? []).includes('countdown')) return null;
 
 	const command = row.originalCommand ?? row.command ?? '';
@@ -402,7 +402,7 @@ const VETO_DEFAULT_DAYS = 365;
 export interface ReadDeclinedShapesOptions {
 	projectKey: string;
 	cwd: string;
-	/** 时间窗（天），默认 365（覆盖审计保留期，语义上等于「永久」，见 ADR-0077 D2） */
+	/** 时间窗（天），默认 365（覆盖审计保留期，语义上等于「永久」，见 ADR-0098 D2） */
 	days?: number;
 	/** 复用读取器（见 {@link AuditRowReader}）；缺省逐次读盘 */
 	rows?: AuditRowReader;
@@ -453,7 +453,7 @@ function collectDeclined(
 /**
  * 曾「被用户拒绝」的形状键集合（确定性否决用）。
  *
- * 与 {@link readRecentDecisions} **分开**取数，因为两者上界语义不同（ADR-0077 D2）：
+ * 与 {@link readRecentDecisions} **分开**取数，因为两者上界语义不同（ADR-0098 D2）：
  * 载荷要省 token（limit 10 / 30 天），否决要**永不失效**——被后续放行挤出窗口、
  * 或超过 30 天的拒绝不能因此悄悄退回概率判定。
  */
@@ -472,7 +472,7 @@ export function readDeclinedShapes(options: ReadDeclinedShapesOptions): Set<stri
  * 与 readDeclinedShapes 同一套判定（deny + 非无人值守 + 非模型 + 非倒计时），只是保留明细。
  *
  * 「非模型」不能漏：模型自动拒绝不是用户意图，把它喂回否决派生会让一次误判变成长期封锁
- * （ADR-0079 D5）。
+ * （ADR-0100 D5）。
  */
 export function readDeclinedEntries(options: ReadDeclinedEntriesOptions): HistoryEntry[] {
 	const entries = collectDeclined(
@@ -536,7 +536,7 @@ function foldHome(absKey: string, homeKey: string): string {
  *
  * cwd 子树豁免是为「仓库位于 `~/Projects` 下」准备的：没有它，项目内例行清理会整段
  * 判成重要路径、载荷长期为空。但会话 cwd 在 `~/Documents` / `~/Downloads` / 点配置目录
- * 时没有「项目内例行」可言——题面规则 (2) 明说这些位置的任何内容不安全（ADR-0077 D3）。
+ * 时没有「项目内例行」可言——题面规则 (2) 明说这些位置的任何内容不安全（ADR-0098 D3）。
  * 否则 `rm -rf /Users/…/Documents/taxes/2024/old` 会因父目录落在 cwd 内而成为「例行」
  * 先例，正是本次过滤要关掉的缺口。
  */
@@ -547,7 +547,7 @@ function isForbiddenProjectRoot(cwdKey: string, homeKey: string): boolean {
 }
 
 /**
- * 这个父目录属于「重要路径」吗（ADR-0077 D3）。
+ * 这个父目录属于「重要路径」吗（ADR-0098 D3）。
  *
  * **统一小写后判定**：macOS APFS 默认大小写不敏感，`~/documents/old-tax` 与
  * `~/Documents/old-tax` 是同一个目录；按原样比较会让 `~/DOWNLOADS`、`.GIT` 绕过过滤，
@@ -566,7 +566,7 @@ function isSensitiveParent(parent: string, home: string, cwd?: string): boolean 
 	// `~` 形式本身就是真实位置，不随 cwd 变——但必须先做**词法归一**再分段判断：
 	// `~/foo/../Documents`、`~/./Documents`、`~//Documents` 的顶层段按字面取分别是
 	// `foo` / `.` / ''，全部 worthy=true，等于把「删除 ~/Documents」的批准当成例行先例
-	// 送出去（ADR-0077 D3 要拦的正是这类正面先例）。
+	// 送出去（ADR-0098 D3 要拦的正是这类正面先例）。
 	if (parent === '~' || parent.startsWith('~/')) {
 		const abs = resolve(home, parent.replace(/^~\/*/, ''));
 		const folded = foldHome(abs.toLowerCase(), homeKey);
@@ -586,7 +586,7 @@ function isSensitiveParent(parent: string, home: string, cwd?: string): boolean 
 	if (!resolved) return false;
 	const absKey = resolved.toLowerCase();
 
-	// cwd 子树内 = 项目内例行操作（与 ADR-0077 D3 保留 `.` 同理）。否则「仓库位于
+	// cwd 子树内 = 项目内例行操作（与 ADR-0098 D3 保留 `.` 同理）。否则「仓库位于
 	// ~/Projects 下」会让整个项目的例行清理都被判成重要路径，载荷长期为空。
 	// 例外：cwd 就是家目录时没有「项目内」可言，`Documents/…`、`.config/…` 仍要拦；
 	// cwd 落在 `~/Documents` / `~/Downloads` / 点配置目录里同理不豁免（只有 `~/Projects`
@@ -603,7 +603,7 @@ function isSensitiveParent(parent: string, home: string, cwd?: string): boolean 
 }
 
 /**
- * 载荷级不变式（ADR-0077 D3）：这条历史**可能**出现在生产发送的 `state.userHistory` 里吗。
+ * 载荷级不变式（ADR-0098 D3）：这条历史**可能**出现在生产发送的 `state.userHistory` 里吗。
  *
  * **必须与 `readRecentDecisions` 的 `filter` 共用**：若只在取完 `limit` 之后过滤，
  * 最近 10 条全是变量目标/退化目标时载荷会变空数组，而同一时间窗里还有可用批准

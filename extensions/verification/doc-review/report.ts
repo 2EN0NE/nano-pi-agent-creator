@@ -127,7 +127,7 @@ export function reportLines(data: ReportData): string[] {
 	return lines;
 }
 
-/** 报告卡片组件（纯横线边框 + 每行 truncateToWidth 兜底，ADR-0023） */
+/** 报告卡片组件（纯横线边框 + 每行 truncateToWidth 兜底，ADR-0084） */
 export class ReportCard implements Component {
 	constructor(
 		private readonly theme: ReportTheme,

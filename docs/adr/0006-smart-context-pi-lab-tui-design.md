@@ -1,6 +1,6 @@
-# Smart Context / pi-lab / pi-session-tree TUI 设计文档
+# ADR-0006: Smart Context / pi-lab / pi-session-tree TUI 设计文档
 
-> 状态：已确认，待实现
+> 状态：accepted（待实现）
 > 设计日期：2025-07-16
 
 ## 目录

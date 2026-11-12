@@ -7,7 +7,7 @@
  * 本文件验证 rewind 的破坏性主能力（真实 git，不 mock）：
  *   1. Restore code：工作区文件回到目标 checkpoint 状态，onCodeRestore 回调
  *      收到 commit；用户工作区如果是真实 git 仓库，其 HEAD/refs 不被改写
- *      （ADR-0038「不写用户真实 git refs」安全承诺）。
+ *      （ADR-0094「不写用户真实 git refs」安全承诺）。
  *   2. dirty guard：工作区含未纳入快照的改动 → 拒绝回滚（notify warning），
  *      文件保持原状。
  *   3. storage-missing：repo 缺失 → Restore code 降级为提示，不 panic。
@@ -399,7 +399,7 @@ describe('runRestoreMode — /rewind 回滚主链路（真实 git）', () => {
 	});
 });
 
-describe('ADR-0038 安全承诺：rewind 不写用户真实 git refs（bare 快照仓库隔离）', () => {
+describe('ADR-0094 安全承诺：rewind 不写用户真实 git refs（bare 快照仓库隔离）', () => {
 	let fixture: TempFixture;
 
 	beforeEach(async () => {
@@ -480,7 +480,7 @@ describe('ADR-0038 安全承诺：rewind 不写用户真实 git refs（bare 快�
 	});
 });
 
-describe('ADR-0038 体积保护：回滚不清理未纳入快照的文件（clean 保护）', () => {
+describe('ADR-0094 体积保护：回滚不清理未纳入快照的文件（clean 保护）', () => {
 	let fixture: TempFixture;
 
 	beforeEach(async () => {
@@ -581,7 +581,7 @@ describe('ADR-0038 体积保护：回滚不清理未纳入快照的文件（clea
 	});
 });
 
-describe('ADR-0038 index 未初始化（fork/clone 存储）：checkpoint 不得写出空树', () => {
+describe('ADR-0094 index 未初始化（fork/clone 存储）：checkpoint 不得写出空树', () => {
 	it('clone 出的存储 index 为空时，checkpoint 快照必须包含工作区文件且回滚真的回滚', async () => {
 		const base = await mkdtemp(join(tmpdir(), 'pi-rewind-clone-'));
 		const workTree = join(base, 'work');

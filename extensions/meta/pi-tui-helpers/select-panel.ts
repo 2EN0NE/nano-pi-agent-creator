@@ -2,7 +2,7 @@
  * selectPanel — 统一的选择面板，替代 ctx.ui.select 的平台内置 frame。
  *
  * 背景：ctx.ui.select 用 pi-mono 内置的 frame()（DynamicBorder 纯横线 + Text 独立标题），
- * 不符合 ADR-0023「── 标题 ── 嵌名」范式，且插件无法改变其样式。本模块用
+ * 不符合 ADR-0084「── 标题 ── 嵌名」范式，且插件无法改变其样式。本模块用
  * ctx.ui.custom + TitleBar + SelectList 重新实现，接口对齐 ctx.ui.select，
  * 交互行为统一（↑↓ 导航 / Enter 选择 / Esc 取消 / 过滤 / 滚动上限）。
  *

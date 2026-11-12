@@ -1,6 +1,6 @@
 # ADR-0050: 活动工具集的写者与限制权归属
 
-- 状态：已接受（2026-09-13）
+- 状态：accepted（2026-09-13）
 - **修正（2026-10-25）**：决策 1/4/5 与实现契约 4 里"基础层"这一层已被 **ADR-0065** 删除（pi 1.4 的装载清单是第三个来源，且恢复早于扩展 `session_start`）。`tool-range` 收紧活动集时也不再写任何长期状态。决策 2/3/6（限制权归属、实验退避）仍然有效。
 - 相关组件：`extensions/meta/preset`（`tools.ts` / `skills.ts`）、`extensions/meta/pi-lab`、所有可能调用 `pi.setActiveTools()` 的扩展（如 `extensions/auto/org`）
 - 延伸：ADR-0049（preset 是硬约束策略源，约束是 overlay）、ADR-0043（org 在岗门控要求 org 碰 `setActiveTools`）
@@ -20,20 +20,20 @@
 
 ## 决策
 
-### 1. 限制权是二元的，没有第三个来源
+### D1 限制权是二元的，没有第三个来源
 
 对活动工具集的"限制"（把某工具排除出可用集）只有两个合法来源：
 
 - **preset**（激活期间）——通过 overlay 施加（ADR-0049 决策 5）。
 - **三个子工具**（非激活期间）——用户经由 `/tools`（同理 `/skills`、`/prompt`）的手动设置，属**基础层**。
 
-### 2. 其它扩展与实验不得施加限制
+### D2 其它扩展与实验不得施加限制
 
 - 任何扩展**不得**用 `pi.setActiveTools()` / 写 `disabledTools` 去**缩减**活动工具集；只能观测/记录。
 - **动态注册不算限制**：`pi.registerTool()` 让工具进入活动集是 pi 的基础"启用"行为，合法；它在 preset 封闭集激活期间由 preset overlay 遮罩为不可用（ADR-0049 决策 3），而不是被注册方"限制"。
 - 若某扩展确实需要"减少可用工具"（如新形态的门控），必须表达为 preset（或子工具的用户设置），不得自建第三通道。
 
-### 3. `tool-range` 实验按 B2 收敛
+### D3 `tool-range` 实验按 B2 收敛
 
 `tool-range` 由 `tools.ts` 自持（`owner: 'tools'`，pi-lab 只选臂与记录，`grep` 确认 pi-lab 不碰 `setActiveTools`），因此属于"工具自己提供的实验"，落入 B2：
 
@@ -41,15 +41,15 @@
 - 仅当用户**显式报名**该实验（`extensions-data/tools/config.json` 的 `enableToolRange: true`）后，`tools.ts` 才把臂结果**当作用户自己的选择**写进**基础层**。
 - preset 激活期间实验一律退避（preset 是上级策略源）。
 
-### 4. 有效活动集 = 基础层 ∩ preset overlay
+### D4 有效活动集 = 基础层 ∩ preset overlay
 
 overlay 存在（preset 激活）时，有效活动集是基础层与 overlay 白名单的交集；overlay 不存在时即基础层本身。这取代 `replaceTools()` 的"快照整体覆盖"语义。
 
-### 5. 每个限制来源必须可区分、可见
+### D5 每个限制来源必须可区分、可见
 
 `/tools` 面板须能标注每个被禁用工具的来源（`用户禁用` / `preset 限制` / 实验），使"谁在限制"可观测。当前 `labInjectedDisabled` 的标注思路保留，但来源集合按本决策重定义。
 
-### 6. 注册方管理自有工具的边界
+### D6 注册方管理自有工具的边界
 
 注册方（如 `org`）对自己注册的工具可执行"放出 / 收回"（on-duty / off-duty），这**不属于**"限制他人工具"，无需走 preset / 子工具通道。边界如下：
 

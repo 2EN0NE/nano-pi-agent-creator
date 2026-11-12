@@ -1,7 +1,7 @@
 /**
  * doc-review / snapshots — 每轮评审前的代码侧留底（ADR-0080）
  *
- * 为什么插件自己留快照：pi-rewind 的 checkpoint 只覆盖会话 cwd 内的文件（ADR-0038），
+ * 为什么插件自己留快照：pi-rewind 的 checkpoint 只覆盖会话 cwd 内的文件（ADR-0094），
  * 而文稿常在 cwd 之外；「改坏了怎么办」不能依赖宿主扩展。
  *
  * 布局（`<cwd>/tmp/.doc-review/<sessionId>/`）：

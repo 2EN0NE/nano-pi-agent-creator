@@ -1,5 +1,7 @@
 # ADR-0082: doc-review 的报告只进会话，由代码渲染，不进文件
 
+- 状态：accepted
+
 `/doc-review` 的结论留在会话里（不新增 `report.md`）。但"留在会话里"不能靠模型复述：分块模式下发现散在 N 轮回复里，数字（审了几块、几项 P0）由模型转述必然漂移。决定：**代码解析发现条目、自己算数，用 `pi.appendEntry` + `registerEntryRenderer` 把报告作为一个自定义 entry 渲染进会话**。
 
 ## 决策
@@ -18,6 +20,6 @@
 
 ## 后果
 
-- 需要写一个 entry renderer（`Component`）：纯横线边框、`truncateToWidth` 兜底、单宽字符，遵循 ADR-0023 与 TUI 规范；配 headless snapshot 测试（40/80 列宽 + 条目多时的高度上限）。
+- 需要写一个 entry renderer（`Component`）：纯横线边框、`truncateToWidth` 兜底、单宽字符，遵循 ADR-0084 与 TUI 规范；配 headless snapshot 测试（40/80 列宽 + 条目多时的高度上限）。
 - 报告不可跨会话检索（会话内可 `/resume` 看到）；需要留档时由用户自己复制。
 - 条目解析器（`parseFindings`）与阻塞计数是纯函数，可单测：畸形条目、缺位置、代码块内的伪条目、多优先级同行。

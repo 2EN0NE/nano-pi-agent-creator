@@ -1,4 +1,4 @@
-# bench 前置检查：纯自检、聚合报告、两处入口
+# ADR-0056: bench 前置检查：纯自检、聚合报告、两处入口
 
 bench 的环境依赖假设散落在四处，且失败时静默：`run-cell.sh` 用一行 `[ -d /usr/local/go/bin ] && export PATH=...` **静默修补** macOS 非登录 shell 的 Go PATH（不满足条件时什么都不说）；`smoke-test.sh` 查 `command -v git python3 pi`；`run-matrix.sh` 查模型是否存在于 models-store；而 `@zenone/*` 本地包、`node`/`npm`、`bench/.cache` 可写性**无人检查**。`task.json` 的 `language` 字段存在但**无人消费**——任务依赖是隐式的。
 

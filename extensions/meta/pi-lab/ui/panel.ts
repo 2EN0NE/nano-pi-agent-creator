@@ -93,7 +93,7 @@ export function showPanel(ctx: ExtensionCommandContext, manager: ExperimentManag
 		// ── 顶部边框（标题写在边框线上）──
 
 		function renderTopBorder(title: string) {
-			// 纯横线范式（ADR-0023）：`── ` + 标题 + ` ` + 横线填满，无角
+			// 纯横线范式（ADR-0084）：`── ` + 标题 + ` ` + 横线填满，无角
 			const topPrefix = '\u2500\u2500 '; // "── "
 			const maxTitleWidth = Math.max(0, currentWidth - visibleWidth(topPrefix) - 1);
 			const safeTitle = truncateToWidth(title, maxTitleWidth, '');

@@ -1,5 +1,5 @@
 /**
- * 否决规则化：派生 + 解除 + 调窄（ADR-0078 D6/D7，票 04/05）
+ * 否决规则化：派生 + 解除 + 调窄（ADR-0099 D6/D7，票 04/05）
  */
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';

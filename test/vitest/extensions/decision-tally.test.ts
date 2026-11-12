@@ -53,7 +53,7 @@ function entry(partial: Partial<AuditEntry>): AuditEntry {
 	};
 }
 
-describe('classifyTally —— 人机归因四桶（ADR-0080 D2）', () => {
+describe('classifyTally —— 人机归因四桶（ADR-0101 D2）', () => {
 	it('人按的放行 = 人通过', () => {
 		expect(classifyTally(entry({ decision: 'ask', reasons: ['dangerous'] }))).toBe(
 			'human-approve',
@@ -141,7 +141,7 @@ describe('tallyDecisions', () => {
 	});
 });
 
-describe('formatTallyText —— 两态（ADR-0080 D1）', () => {
+describe('formatTallyText —— 两态（ADR-0101 D1）', () => {
 	it('网关关闭只有 off', () => {
 		expect(formatTallyText(false, emptyTally())).toBe('|gate: off');
 	});
@@ -162,7 +162,7 @@ describe('formatTallyText —— 两态（ADR-0080 D1）', () => {
 	});
 });
 
-describe('renderTallyText —— 着色（ADR-0080 D6）', () => {
+describe('renderTallyText —— 着色（ADR-0101 D6）', () => {
 	const paint = (tone: string, text: string) => `<${tone}>${text}</>`;
 	const tally = {
 		humanApproved: 3,
@@ -192,7 +192,7 @@ describe('renderTallyText —— 着色（ADR-0080 D6）', () => {
 	});
 });
 
-describe('TallyReader —— 审计派生与会话范围（ADR-0080 D3/D4）', () => {
+describe('TallyReader —— 审计派生与会话范围（ADR-0101 D3/D4）', () => {
 	const SESSION = 'sess-A';
 
 	function writeDay(day: string, entries: Partial<AuditEntry>[]): void {

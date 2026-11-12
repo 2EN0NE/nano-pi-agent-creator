@@ -1,5 +1,5 @@
 /**
- * permission-gate — 出处账本 Vitest 测试（Ticket 03 / ADR-0025 第四轴）
+ * permission-gate — 出处账本 Vitest 测试（Ticket 03 / ADR-0085 第四轴）
  *
  * 覆盖：解析阶梯 ①命令内字面路径片段 ②命令内变量绑定 ③跨命令变量账本
  * ④不可判定（失败即拒绝）、六类创建动作、按会话 ID 从审计日志重建。

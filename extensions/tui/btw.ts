@@ -281,7 +281,7 @@ export class BtwOverlay extends Container implements Focusable {
 	}
 
 	private frameLine(content: string, innerWidth: number): string {
-		// 纯横线范式（ADR-0023）：无竖线，2 空格缩进 + truncate 兜底（与边框同宽）
+		// 纯横线范式（ADR-0084）：无竖线，2 空格缩进 + truncate 兜底（与边框同宽）
 		return '  ' + truncateToWidth(content, innerWidth, '');
 	}
 

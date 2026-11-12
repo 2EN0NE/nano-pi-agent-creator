@@ -30,7 +30,7 @@ export interface ConfirmGateStatus {
 	mode: UnattendedMode;
 }
 
-/** 通道无关的弱桥接接口（与 ADR-0028 同形） */
+/** 通道无关的弱桥接接口（与 ADR-0090 同形） */
 export interface ConfirmGateApi {
 	hasLicense(): boolean;
 	isArmed(): boolean;

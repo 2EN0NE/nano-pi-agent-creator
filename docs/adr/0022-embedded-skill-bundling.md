@@ -1,5 +1,7 @@
 # ADR-0022: 技能随扩展内嵌分发（Embedded Skill Bundling）
 
+- 状态：accepted
+
 pi-worktree 要把"使用方式"抽成 agent 技能，且技能应随插件（扩展）一起分发。决定：技能放在扩展目录 `skills/` 子目录下，由扩展根 `package.json` 的 `pi.skills` 字段声明，sync 工具在同步扩展时自动发现并同步内嵌技能——而非继续维护"扩展 + 技能"两份独立清单，也不转向 npm 包分发。
 
 ## 考虑过的选项

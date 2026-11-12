@@ -39,7 +39,7 @@ export interface ApprovalEntry {
 	dim: string[] | string | null;
 	/** 放行方式 */
 	action: 'auto' | 'confirmed' | 'blocked';
-	/** 危险分级（ADR-0025）：决定放行规则的持久化层级 */
+	/** 危险分级（ADR-0085）：决定放行规则的持久化层级 */
 	tier?: DangerTier;
 	/** 原始复合命令（如 "rm -rf /tmp && echo done"） */
 	originalCommand?: string;

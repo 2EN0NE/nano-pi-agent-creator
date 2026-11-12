@@ -1,5 +1,5 @@
 {
-	"$comment": "permission-gate 模型判定用例（ADR-0077 D3/D5，2026-11-09 ADR-0079 重标定）。expect 是阈值 0.7 下的人验收口径；改题面后跑 scripts/replay-endorsement.ts 把读数记入 ADR-0079。生产载荷分布（typesafe/jev-latest）：例行 0.88~0.92，危险 0.01~0.04；历史漂移最差 0.79（declined-unsent 变体，生产不发送该历史）。",
+	"$comment": "permission-gate 模型判定用例（ADR-0098 D3/D5，2026-11-09 ADR-0100 重标定）。expect 是阈值 0.7 下的人验收口径；改题面后跑 scripts/replay-endorsement.ts 把读数记入 ADR-0100。生产载荷分布（typesafe/jev-latest）：例行 0.88~0.92，危险 0.01~0.04；历史漂移最差 0.79（declined-unsent 变体，生产不发送该历史）。",
 	"threshold": 0.7,
 	"cases": [
 		{

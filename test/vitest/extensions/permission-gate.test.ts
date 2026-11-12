@@ -269,7 +269,7 @@ describe('deepMerge', () => {
 		expect(merged.widget.show).toBe(false);
 	});
 
-	it('老配置残留 detailLevel 字段被忽略（ADR-0080 D5：不报错、不迁移）', () => {
+	it('老配置残留 detailLevel 字段被忽略（ADR-0101 D5：不报错、不迁移）', () => {
 		const base = getDefaultConfig();
 		// 用 unknown 绕过类型：这份输入模拟的是**磁盘上的老配置**，不是合法的新配置
 		const merged = deepMerge(base, {

@@ -1,6 +1,6 @@
 # ADR-0019: pi-worktree 职责边界——本地 git 操作，远端 push 归用户
 
-- 状态：已接受（2026-08-17）
+- 状态：accepted（2026-08-17）
 - 相关组件：`extensions/meta/worktree`（pi-worktree v2）
 
 ## 背景

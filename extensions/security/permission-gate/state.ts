@@ -2,7 +2,7 @@
  * PermissionGateState — 显式状态容器，持有会话内配置。
  *
  * counts 不再由本类维护——放行规则计数统一由 approval-store（pi-state 三层）持久化，
- * 读取统一走 getRuleCounts()（ADR-0025）。本类只持有 config，并把"确认/放行"封装为
+ * 读取统一走 getRuleCounts()（ADR-0085）。本类只持有 config，并把"确认/放行"封装为
  * 对 approval-store 的计数累加。
  *
  * 生命周期：

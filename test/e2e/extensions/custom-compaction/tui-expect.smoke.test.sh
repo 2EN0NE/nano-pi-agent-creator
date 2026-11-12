@@ -2,7 +2,7 @@
 # ──────────────────────────────────────────────────────────────────────────────
 # custom-compaction — expect TUI 测试
 # 验证：扩展在 TUI 模式加载不崩、/custom-compaction-setting 打开面板、
-# 纯横线边框（ADR-0023）由 [REVIEW] 人工确认。
+# 纯横线边框（ADR-0084）由 [REVIEW] 人工确认。
 # ──────────────────────────────────────────────────────────────────────────────
 
 test_describe "custom-compaction (expect TUI mode)"
@@ -26,7 +26,7 @@ test_it "expect: loads extension in TUI mode without crash" <<'TEST'
   tui_cleanup
 TEST
 
-test_it "expect: 设置面板渲染纯横线边框（ADR-0023）" <<'TEST'
+test_it "expect: 设置面板渲染纯横线边框（ADR-0084）" <<'TEST'
   tui_expect_test "custom-compaction" '
     send "/custom-compaction-setting\r"
     wait_for {── custom-compaction}
@@ -40,7 +40,7 @@ test_it "expect: 设置面板渲染纯横线边框（ADR-0023）" <<'TEST'
   tui_assert_contains "── custom-compaction" "面板顶边框" || exit 1
   # 逐字符 `grep -F`（非字符类）：多字节字符类在 LC_ALL=C 下按字节比较，`─` 会被误判成方角
   if strip_ansi <"$TUI_OUTPUT_FILE" | grep -qF -e '╭' -e '╮' -e '╰' -e '╯' -e '┌' -e '┐' -e '└' -e '┘' -e '│'; then
-    echo "FAIL: 出现圆角/方角/竖线边框（违反 ADR-0023）"
+    echo "FAIL: 出现圆角/方角/竖线边框（违反 ADR-0084）"
     strip_ansi <"$TUI_OUTPUT_FILE" | grep -nF -e '╭' -e '╮' -e '╰' -e '╯' -e '┌' -e '┐' -e '└' -e '┘' -e '│' | head -5
     exit 1
   fi

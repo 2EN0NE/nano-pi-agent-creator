@@ -1,4 +1,6 @@
-# 快捷键体系 — leader-key 前缀 + pi-shortcuts 中心
+# ADR-0015: 快捷键体系 — leader-key 前缀 + pi-shortcuts 中心
+
+- 状态：accepted
 
 pi 新版扩张了 `ctrl+shift` 键域（`tui.altScreen.search`/`searchPrevious` 等），扩展快捷键与 pi 原生键持续冲突且会继续冲突。决定：扩展快捷键整体迁移到 **leader-key 前缀模式**——统一前缀键 `ctrl+shift+space`（`alt+.` 备用），由 meta 插件 **pi-shortcuts** 集中持有前缀键注册、子键注册表、分发（静默/面板两模式）与冲突裁决；消费方插件弱依赖（`globalThis.__shortcutsApi` 鸭子类型检测）注册子键，中心缺失/报错时回退到自身降级键。子键按「插件名首字母 + 功能键」两级分配，冲突先注册者胜 + 告警。
 

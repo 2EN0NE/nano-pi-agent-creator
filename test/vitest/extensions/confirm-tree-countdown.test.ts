@@ -1,5 +1,5 @@
 /**
- * confirm-tree 倒计时（ADR-0077，TDD）
+ * confirm-tree 倒计时（ADR-0098，TDD）
  *
  * 语义（用户已确认）：
  *   - 只在 countdown 模式且模型**已背书**时出现（未背书不显示倒计时）
@@ -108,7 +108,7 @@ describe('倒计时到期与取消', () => {
 	});
 });
 
-describe('拒绝侧倒计时（ADR-0079 D2）', () => {
+describe('拒绝侧倒计时（ADR-0100 D2）', () => {
 	it('文案是「自动拒绝」，不是「自动放行」', () => {
 		const { tree } = setup({ countdown: { seconds: 3, label: '模型裁决拒绝', side: 'deny' } });
 		const out = stripAnsi(tree.render(80).join('\n'));

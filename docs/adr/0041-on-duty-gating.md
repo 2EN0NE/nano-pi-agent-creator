@@ -1,6 +1,6 @@
 # ADR-0041: 在岗门控——org 能力与在岗痕迹绑定
 
-- 状态：**已接受**（2026-09-11）
+- 状态：**accepted**（2026-09-11）
 - 相关组件：`extensions/auto/org`（`index.ts` 生命周期与工具注册、`lifecycle.ts` 唤醒守卫、`board.ts`）、`extensions/auto/control`（`--session-control` flag 的提供者）、`scripts/sync-to-local-pi.ts`（内嵌技能分发）
 - 延伸：**修订 ADR-0040** 的 `D9-2`（唤醒幂等的理由文案）与 `B3`（诊断语义）；界定 ADR-0038「一目录 = 一员工」在**多进程**场景下的边界；向 `CONTEXT.md` 补术语
 - 术语：见 `CONTEXT.md`（多 agent 框架节：在岗 / org 能力作用域 / 成员简介）

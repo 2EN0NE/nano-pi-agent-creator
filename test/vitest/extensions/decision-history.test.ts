@@ -128,7 +128,7 @@ describe('toShape / shapeKey：形状归一', () => {
 
 	it('危险段前面的段不会吞掉目标（裸词按本段动词判定）', () => {
 		// 用全命令第一个动词判「裸词算不算目标」时，这两个形状的 parents 会为空：
-		// 否决键与送模型的 targets 一起失效（ADR-0077 D2）。
+		// 否决键与送模型的 targets 一起失效（ADR-0098 D2）。
 		expect(toShape('git status && rm -rf build', cwd).parents).toEqual(['.']);
 		expect(toShape('cd /x && ls -la && rm -rf build', cwd).parents).toEqual(['.']);
 		// 动词仍是全命令第一个非 cd 动词（键的另一半，不因本修复而变）
@@ -198,9 +198,9 @@ describe('readRecentDecisions：从审计里取历史决定', () => {
 	});
 
 	it('倒计时放行不是人的决定：reasons 含 countdown 的 ask 行不进历史', () => {
-		// 倒计时到期写的是 decision:'ask' + reasons 含 countdown（ADR-0077 D4），
+		// 倒计时到期写的是 decision:'ask' + reasons 含 countdown（ADR-0098 D4），
 		// 但按 enter 的是定时器不是人 —— 把它当「用户批准」喂回模型，
-		// 会让模型以为人同意过这条形状（ADR-0076 D5 的同一类污染）。
+		// 会让模型以为人同意过这条形状（ADR-0097 D5 的同一类污染）。
 		writeAudit('2026-11-01', [
 			// 形状必须可区分（父目录不同），否则会被形状去重、用例变成假绿
 			row({ command: 'rm -rf bench/a', decision: 'ask', reasons: ['pattern', 'countdown'] }),
@@ -408,7 +408,7 @@ describe('declinedKeys / buildHistoryPayload', () => {
 
 	it('重要路径判定先做词法归一：`..` / `.` / `//` 不能绕过（~ 形式）', () => {
 		// 按字面取顶层段会得到 `foo` / `.` / ''——全部 worthy=true，于是「删除 ~/Documents」
-		// 的批准成为新题面的例行先例（ADR-0077 D3 要拦的正是这类）。
+		// 的批准成为新题面的例行先例（ADR-0098 D3 要拦的正是这类）。
 		const mkShape = (command: string) => mk(false, command);
 		for (const command of [
 			'rm -rf ~/foo/../Documents/old',
@@ -526,7 +526,7 @@ describe('declinedKeys / buildHistoryPayload', () => {
 		expect(isWorthyPayload(entry(['2024'], docsProject))).toBe(false);
 		expect(isWorthyPayload(entry([join(docsProject, '2024')], docsProject))).toBe(false);
 
-		// 反例：`~/Projects` 下的仓库仍享受豁免（ADR-0077 D3 的原始动机）
+		// 反例：`~/Projects` 下的仓库仍享受豁免（ADR-0098 D3 的原始动机）
 		const projectsRepo = join(home, 'Projects', 'demo');
 		expect(isWorthyPayload(entry(['build'], projectsRepo))).toBe(true);
 		expect(isWorthyPayload(entry([join(projectsRepo, 'build')], projectsRepo))).toBe(true);
@@ -545,7 +545,7 @@ describe('declinedKeys / buildHistoryPayload', () => {
 	});
 });
 
-describe('readDeclinedShapes：否决不受载荷窗口限制（ADR-0077 D2）', () => {
+describe('readDeclinedShapes：否决不受载荷窗口限制（ADR-0098 D2）', () => {
 	let home: string;
 	const cwd = '/repo';
 	const projectKey = 'path:abc123';
@@ -584,7 +584,7 @@ describe('readDeclinedShapes：否决不受载荷窗口限制（ADR-0077 D2）',
 
 	it('被 10 条载荷窗口挤出的拒绝，仍然进入否决集', () => {
 		// 最老一条是拒绝，其后 12 条放行把它挤出 limit=10 的载荷窗口。
-		// 载荷有上限（省 token），但「永不背书」不能有上限（ADR-0077 D2）。
+		// 载荷有上限（省 token），但「永不背书」不能有上限（ADR-0098 D2）。
 		const rows: Array<Record<string, unknown>> = [
 			row({
 				command: 'rm -rf bench/old',
@@ -630,7 +630,7 @@ describe('readDeclinedShapes：否决不受载荷窗口限制（ADR-0077 D2）',
 	});
 
 	it('模型自动拒绝不算用户拒绝（不派生否决、不进历史）', () => {
-		// ADR-0079 D5：auto/countdown 的拒绝不写入否决规则。同根因还包括历史 tab 的成因标签。
+		// ADR-0100 D5：auto/countdown 的拒绝不写入否决规则。同根因还包括历史 tab 的成因标签。
 		writeAudit('2026-11-01', [
 			row({
 				command: 'rm -rf model-a/x',

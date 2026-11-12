@@ -1,4 +1,6 @@
-# bench 编排层：臂注册表与先导门
+# ADR-0057: bench 编排层：臂注册表与先导门
+
+- 状态：accepted
 
 bench 的「配置臂」一直只是字符串约定：`run-matrix.sh` 的 `--configs` 默认 `none`，`smoke-test.sh` 硬编码 `plugin-mock-llm`，`run-cell.sh` 用 `${CONFIG#plugin-}` + `IFS='+'` 从臂名推导插件名。约定能跑，但三个后果已经显现：**没有「全部臂」的单一来源**——冒烟只跑 `plugin-mock-llm`，`none` 臂从未覆盖，而 `none` 臂专属的 `CFG_FLAGS` 空数组展开 bug 让对照组 token=0 全废；**任务与插件耦合**——`trigger_tools` 挂在 `task.json` 上，语义却是「被测插件注册了什么工具」，一个任务测多插件臂只能上并集 hack，`bench/README.md` 自陈「换测插件时需同步改」；**mock-llm 伪装成臂**——它是测试替身，却作为 `plugin-mock-llm` 占着 config 空间，而 `none` 臂要跑冒烟就必须让它变基座。同时全量与预检没有分层：要「先跑一个小案例」只能手动拼 `run-cell.sh`，一轮 3.5h 跑完才发现要重跑。
 

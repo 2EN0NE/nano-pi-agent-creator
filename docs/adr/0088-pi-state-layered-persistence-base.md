@@ -1,4 +1,6 @@
-# pi-state 分层持久化底座
+# ADR-0088: pi-state 分层持久化底座
+
+- 状态：accepted
 
 **决策**：新建 meta 层模块 `pi-state` 作为**分层持久化底座**——提供分层路径解析（default/user/project/session）、原子读写、会话级生命周期钩子，以及"增量状态"（运行时累积的信任规则）语义。`pi-config` 依赖 `pi-state`（不再让状态模块反向依赖配置模块）。
 

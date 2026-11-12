@@ -1,16 +1,16 @@
 /**
- * permission-gate — 状态栏「决策计数」（ADR-0080）
+ * permission-gate — 状态栏「决策计数」（ADR-0101）
  *
  * 状态栏只回答一个问题：**这次会话里，人和模型各自拍板了多少次通过 / 拒绝**。
  *
- * 计数**由审计日志派生**而不是内存累加（ADR-0080 D3）：审计行本来就带 `sessionId`，
+ * 计数**由审计日志派生**而不是内存累加（ADR-0101 D3）：审计行本来就带 `sessionId`，
  * 会话头（`sessionManager.getHeader()` 里就有）给出起始时间，于是范围 = [会话起始 UTC 日 … 今天]。
  * 好处是 `/reload` 与 `-c` 续会话都不会把数字清零，而且与面板同源、不会互相矛盾；
  * 代价是每次刷新要读一次文件尾部，用**字节游标**把它压到「只读新增行」。
  *
- * 归因（ADR-0080 D2）按**最终拍板者**：倒计时到期自动执行算模型，被人按键抢回后由人按的算人。
+ * 归因（ADR-0101 D2）按**最终拍板者**：倒计时到期自动执行算模型，被人按键抢回后由人按的算人。
  * `no-ui` / `unattended` 两种拒绝、以及 graduated 规则自动放行**都不进任何桶**——它们既不是
- * 人的决定也不是模型的判定，算进去只会让「人拒绝」这类指标失真（ADR-0079 D5 同源理由）。
+ * 人的决定也不是模型的判定，算进去只会让「人拒绝」这类指标失真（ADR-0100 D5 同源理由）。
  */
 
 import { closeSync, openSync, readSync, statSync } from 'node:fs';
@@ -32,7 +32,7 @@ export function emptyTally(): DecisionTally {
 }
 
 /**
- * 单条审计 → 归属桶（ADR-0080 D2）。
+ * 单条审计 → 归属桶（ADR-0101 D2）。
  *
  * 判据全部来自既有字段，不需要任何新埋点：
  *   - 拒绝类先看 `classifyDeny`（它是「人是否做过决定」的唯一判据）
@@ -193,7 +193,7 @@ export function formatTallyText(enabled: boolean, tally: DecisionTally): string 
 export type TallyPainter = (tone: 'accent' | 'warning' | 'error' | 'dim', text: string) => string;
 
 /**
- * 带色形态（ADR-0080 D6）：前缀 accent、模型那半 accent、**拒绝位上色**——人拒 warning、
+ * 带色形态（ADR-0101 D6）：前缀 accent、模型那半 accent、**拒绝位上色**——人拒 warning、
  * 机拒 error，且只在 > 0 时上色（0 也染红会让状态栏长期挂着「有拒绝」的错觉）。
  */
 export function renderTallyText(

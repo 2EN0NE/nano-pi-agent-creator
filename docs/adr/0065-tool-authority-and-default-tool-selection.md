@@ -1,6 +1,6 @@
 # ADR-0065: 工具权威与"默认工具选择"复位
 
-- 状态：**已接受**（2026-10-25 grilling 收敛；落地票见 `.scratch/preset-tool-authority/issues/`）
+- 状态：**accepted**（2026-10-25 grilling 收敛；落地票见 `.scratch/preset-tool-authority/issues/`）
 - 相关组件：`extensions/meta/preset`（`tools.ts` / `index.ts` / `skills.ts`）、`@zenone/pi-config`、`@zenone/pi-state`
 - 延伸：**修正** ADR-0049（"约束是 overlay，基础层原样保留"在 pi 1.4 下不成立）、**修订** ADR-0050（"限制权只有两个来源"漏了 pi 自己的装载清单）
 - 术语：见 `CONTEXT.md`「preset 预设」节（默认工具选择 / 装载清单 / 基础层 / 约束叠加层 / 陈旧引用）

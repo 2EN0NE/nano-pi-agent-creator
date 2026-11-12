@@ -209,7 +209,7 @@ export class QnAComponent implements Component {
 	private cachedWidth?: number;
 	private cachedLines?: string[];
 
-	// Colors — themed via makeThemeColors（禁用硬编码 ANSI，见 ADR-0023）
+	// Colors — themed via makeThemeColors（禁用硬编码 ANSI，见 ADR-0084）
 	private dim!: (s: string) => string;
 	private bold!: (s: string) => string;
 	private cyan!: (s: string) => string;
@@ -388,7 +388,7 @@ export class QnAComponent implements Component {
 		const boxWidth = Math.min(width - 4, 120); // Allow wider box
 		const contentWidth = boxWidth - 4; // 2 chars padding on each side
 
-		// 纯横线范式（ADR-0023）：无角无竖线，内容行缩进 + truncate 兜底
+		// 纯横线范式（ADR-0084）：无角无竖线，内容行缩进 + truncate 兜底
 		const boxLine = (content: string, leftPad: number = 2): string => {
 			return ' '.repeat(leftPad) + truncateToWidth(content, Math.max(0, boxWidth - leftPad));
 		};
@@ -400,7 +400,7 @@ export class QnAComponent implements Component {
 			return line + ' '.repeat(Math.max(0, width - len));
 		};
 
-		// 顶边框：纯横线 + 插件名（ADR-0023）
+		// 顶边框：纯横线 + 插件名（ADR-0084）
 		lines.push(padToWidth(this.dim(topBorder('── answer ', boxWidth))));
 		const title = `${this.bold(this.cyan('Questions'))} ${this.dim(`(${this.currentIndex + 1}/${this.questions.length})`)}`;
 		lines.push(padToWidth(boxLine(title)));

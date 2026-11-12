@@ -1,4 +1,6 @@
-# permission-gate 危险分级与自适应放行模型
+# ADR-0085: permission-gate 危险分级与自适应放行模型
+
+- 状态：accepted
 
 **决策**：permission-gate 不再按"破坏性程度的模糊直觉"分级，而是按**三个正交语义轴**对命中黑名单的操作判级为 `critical / warning / info` 三级，且每一级绑定一个"自适应放行规则可沉淀的最高持久化层级"：
 

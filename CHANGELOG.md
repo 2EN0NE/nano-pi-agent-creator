@@ -112,7 +112,7 @@ All notable changes to mitsupi are documented here.
 ### 破坏性变更与语义调整
 
 - preset 的 tools / skills / instructions 改为叠加层（overlay）：激活即硬约束，清除预设即撤回；无预设时不施加任何限制。激活期间 `/tools`、`/skills`、`/prompt` 的写操作一律拒绝并告警；声明 `tools` 时为封闭集，运行时新注册的工具视为不可用；`/reload` 不再复活已清除的预设（ADR-0049/0050）。
-- `pi-rewind` 取代 `git-checkpoint`：自动 checkpoint + 自主回滚，存储路径迁移；原 `git-checkpoint` 扩展及其 e2e 移除（ADR-0038）。
+- `pi-rewind` 取代 `git-checkpoint`：自动 checkpoint + 自主回滚，存储路径迁移；原 `git-checkpoint` 扩展及其 e2e 移除（ADR-0094）。
 - 运行基座连续提升：pi 家族三包（`pi-ai` / `pi-coding-agent` / `pi-tui`）1.2.0 → 1.3.0，均为零兼容修复；e2e 与 vitest 的基座来源改为以 lock 为唯一来源并留痕（ADR-0063）。
 
 ### 新增：多 agent 框架（org）
@@ -154,16 +154,16 @@ All notable changes to mitsupi are documented here.
 
 ### 安全门禁（permission-gate）
 
-- 危险命令分级阻断门禁落地：按危险等级分级确认，历史/分析支持会话-项目-用户三级溯源（ADR-0025/0027）。
+- 危险命令分级阻断门禁落地：按危险等级分级确认，历史/分析支持会话-项目-用户三级溯源（ADR-0085/0027）。
 - critical 级命令放行与手动策略跨 `/reload` 保留，30 天过期清理（ADR-0033）。
 - 豁免 `/dev/null` 等无害设备文件，收窄块设备写拦截。
 - 阻断确认树多行命令压平渲染，限制叶子窗口。
-- 命中原因解释体系（ADR-0025/0030 补充）：多命中明细逐条陈列（每条带来源标记与解释文案）；内置解释文案 `notes.ts`（dangerCommands 15 条 / permissionCommands 22 条 / 默认拦截模式 8 条）；`sudo rm -rf /etc` 等提权前缀读写语义落到真实命令，不再误判为读取系统目录。
+- 命中原因解释体系（ADR-0085/0030 补充）：多命中明细逐条陈列（每条带来源标记与解释文案）；内置解释文案 `notes.ts`（dangerCommands 15 条 / permissionCommands 22 条 / 默认拦截模式 8 条）；`sudo rm -rf /etc` 等提权前缀读写语义落到真实命令，不再误判为读取系统目录。
 - 命令清单对象化（`CommandEntry{command, note}`、`PatternEntry.note`）+ 危险/权限命令与路径空间三个设置页（增删 + 备注编辑）。
 
 ### preset（预设 / 模式）
 
-- 吸收 mode-switcher，升级三级来源（内置/用户/项目）与 master-detail 面板（ADR-0031/0032）。
+- 吸收 mode-switcher，升级三级来源（内置/用户/项目）与 master-detail 面板（ADR-0093/0032）。
 - 迁移为文件夹插件，支持 skills 白名单与 SettingsList 多选编辑。
 - 四维度单选 + 锁定守卫 + `/mode` 命令 + 会话持久化（ADR-0034/0035）；锁定守卫在 turn 边界兜底回滚并修复 footer 按键提示。
 
@@ -186,7 +186,7 @@ All notable changes to mitsupi are documented here.
 - `worktree`：本地优先合并策略与失败面板，fetch 诊断异步化；clone/fork 会话改写源 cwd 路径并迁移为全局插件；修复「合并中」状态不消失。
 - `pi-state`：会话状态跨 `/reload` 持久化与 30 天过期清理（ADR-0033）。
 - `pi-lab`：接入 smart-context / tools / preset / mode 实验。
-- `review`：合并 review 与 test-analysis 为 profile 驱动的目录插件（ADR-0025），跨会话记住最近 profile。
+- `review`：合并 review 与 test-analysis 为 profile 驱动的目录插件（ADR-0087），跨会话记住最近 profile。
 - `questionnaire`：支持多选，修复取消后 400。
 - `quit`：金额对齐内置 footer 口径，新增分支费用分析。
 - 新增 observability（观察分析）第八分类，迁移 session-analytics（ADR-0029/0030）。
@@ -238,7 +238,7 @@ All notable changes to mitsupi are documented here.
 
 #### 4. TUI 视觉与交互规范
 
-- **字符白名单（ADR-0023）**：禁双宽 emoji 与 Unicode 图标，放行单宽箭头，杜绝渲染超宽崩溃。
+- **字符白名单（ADR-0084）**：禁双宽 emoji 与 Unicode 图标，放行单宽箭头，杜绝渲染超宽崩溃。
 - **纯横线边框范式**：顶边框 `── 插件名` + 内容行缩进 + `truncateToWidth` 兜底，对齐只用 `visibleWidth`。
 - **三轴正交交互模式**：先选入口，再定模式（只读/导航/表单/确认），导航强制 master-detail 两级 + 滚动上限。
 - **Headless 测试强制化**：新增 `src/tui-testing/` 框架（`renderToSnapshot` / `assertWithinWidth` / `dispatchInput`）。
@@ -284,7 +284,7 @@ All notable changes to mitsupi are documented here.
 - ADR-0018、0019、0024：worktree 本地 rebase、本地边界、merge UX
 - ADR-0020：TUI 交互模型（三轴正交）
 - ADR-0022：内嵌技能打包
-- ADR-0023：TUI 视觉规范补全
+- ADR-0084：TUI 视觉规范补全
 
 ### 文档
 

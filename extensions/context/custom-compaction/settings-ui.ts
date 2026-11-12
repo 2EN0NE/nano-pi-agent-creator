@@ -84,7 +84,7 @@ export class SettingsComponent implements Component {
 	private selectedIndex: number = 0;
 	private onDone: (action: SettingsUIAction) => void;
 
-	// 颜色（由 theme 注入，禁用硬编码 ANSI，见 ADR-0023）
+	// 颜色（由 theme 注入，禁用硬编码 ANSI，见 ADR-0084）
 	private dim!: (s: string) => string;
 	private bold!: (s: string) => string;
 	private cyan!: (s: string) => string;
@@ -192,7 +192,7 @@ export class SettingsComponent implements Component {
 		const contentWidth = boxWidth - 4;
 
 		const boxLine = (content: string): string => {
-			// 纯横线范式（ADR-0023）：无竖线，truncate 兜底
+			// 纯横线范式（ADR-0084）：无竖线，truncate 兜底
 			return truncateToWidth(content, Math.max(0, boxWidth));
 		};
 		const emptyBoxLine = (): string => '';
@@ -201,7 +201,7 @@ export class SettingsComponent implements Component {
 			return line + ' '.repeat(Math.max(0, width - len));
 		};
 
-		// ── 顶边框（固定文案，第 0 行）：纯横线 + 插件名（ADR-0023）──
+		// ── 顶边框（固定文案，第 0 行）：纯横线 + 插件名（ADR-0084）──
 		lines.push(
 			padToWidth(
 				truncateToWidth(this.dim(topBorder('── custom-compaction ', boxWidth)), width),

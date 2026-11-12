@@ -1,5 +1,5 @@
 /**
- * permission-gate — 放行规则三级持久化（T4，ADR-0025）
+ * permission-gate — 放行规则三级持久化（T4，ADR-0085）
  *
  * 放行规则（graduated 确认计数）按危险等级沉淀到不同持久化层级：
  *   - critical → 会话级（跟随 sessionId 落盘，/reload 后仍生效；超期文件由 cleanupRulesStore 清理）
@@ -91,7 +91,7 @@ export interface ScopedCount {
 
 /**
  * 按 key 返回计数与其所在持久化层级（session/project/user），供 UI 展示放行规则的
- * 生效范围（ADR-0025：危险等级越高，信任越不持久）。
+ * 生效范围（ADR-0085：危险等级越高，信任越不持久）。
  *
  * 按 user → project → session 顺序叠加，与 pi-state `get()` 的层级合并优先级一致
  * （session 优先级最高，覆盖同 key 的低层）。
@@ -123,7 +123,7 @@ export interface RuleCountsByLayer {
 }
 
 /**
- * 按层返回三层各自的完整计数，不做跨层遮蔽合并（ADR-0029）。
+ * 按层返回三层各自的完整计数，不做跨层遮蔽合并（ADR-0091）。
  * 供 UI 分层展示使用；判定层仍用 getRuleCounts() 的保守合并。
  */
 export function getRuleCountsByLayer(): RuleCountsByLayer {
@@ -218,7 +218,7 @@ export function deleteRuleKey(key: string): boolean {
 }
 
 /**
- * 按层删除一个计数 key（ADR-0029）：只删除指定层（session/project/user）的该 key，
+ * 按层删除一个计数 key（ADR-0091）：只删除指定层（session/project/user）的该 key，
  * 其余层不受影响。用于策略面板分层视图下的「仅本层」删除。
  *
  * @returns 是否删除了目标层的该 key

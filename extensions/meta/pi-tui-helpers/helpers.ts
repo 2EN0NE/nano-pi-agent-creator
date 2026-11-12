@@ -150,7 +150,7 @@ export function checkAlignment(lines: string[], sep = '│', tolerance = 1): Ali
  *
  * answer.ts 的 QnAComponent 与 custom-compaction 的 SettingsComponent 曾各自在
  * 构造函数里逐字重复 `this.dim = (s) => theme.fg('dim', s)` 等 6-7 行，统一由
- * 此函数生成（ADR-0023 语义色映射：dim→dim、cyan→accent、green→success、
+ * 此函数生成（ADR-0084 语义色映射：dim→dim、cyan→accent、green→success、
  * yellow→warning、red→error、gray→muted）。
  *
  * theme 参数用 `fg: (color: any, ...)` 的宽松签名，以同时兼容 pi 的 `Theme`
@@ -183,7 +183,7 @@ export function makeThemeColors(theme: {
 }
 
 /**
- * 纯横线（无标题，ADR-0023 无角无竖线范式）：`────...`。
+ * 纯横线（无标题，ADR-0084 无角无竖线范式）：`────...`。
  *
  * answer/btw/quit/settings-ui/todos 曾各自 `'─'.repeat(Math.max(0, width))`，
  * 统一由此函数提供（含下界保护）。用作底边框、分隔线或无名字顶边框。
@@ -193,7 +193,7 @@ export function bottomBorder(width: number): string {
 }
 
 /**
- * 左对齐标题横线（ADR-0023 无角无竖线范式）：`<title>────...`。
+ * 左对齐标题横线（ADR-0084 无角无竖线范式）：`<title>────...`。
  *
  * answer/btw/quit/settings-ui 的顶边框曾各自实现
  * `title + '─'.repeat(width - title宽)`，且部分用 `.length` 误算宽度（title 含
@@ -211,7 +211,7 @@ export function topBorder(title: string, width: number): string {
 /**
  * 标题边框组件（Container 子组件）——替代旧范式「DynamicBorder(纯横线) + Text(独立标题)」。
  *
- * ADR-0023 要求顶边框 `── 标题 ──...`（标题嵌入边框），而 Pi 内置 DynamicBorder 只渲染纯横线、
+ * ADR-0084 要求顶边框 `── 标题 ──...`（标题嵌入边框），而 Pi 内置 DynamicBorder 只渲染纯横线、
  * 标题需另起一行，导致「纯横线 + 独立标题」的顶边框。本组件把标题嵌入顶边框，
  * `render(width)` 返回单行 `── 标题 ──...`（标题自动去首尾空格，超宽截断 + 下界保护）。
  * 替代 DynamicBorder+Text 旧范式后，所有 Container 型面板的顶边框统一嵌名。

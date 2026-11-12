@@ -1,7 +1,7 @@
 /**
  * preset PresetPanelComponent — headless snapshot tests
  *
- * 验证（ADR-0023 纯横线 + ADR-0031 master-detail）：
+ * 验证（ADR-0084 纯横线 + ADR-0093 master-detail）：
  *   纯横线边框（无 ┌┐└┘│）、2+ 宽度下不超宽、
  *   master-detail 两级导航（→/Enter 详情 / ← 返回 / Space 选用取消 / Esc 关闭）、
  *   详情页 5 字段展示（未配置显式「未设置」）、长 instructions 滚动不超宽。

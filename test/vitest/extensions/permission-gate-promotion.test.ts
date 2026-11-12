@@ -214,7 +214,7 @@ describe('证据统计（seed 自审计日志）', () => {
 		expect(t.detect(i)?.dimension).toBe('sameCommand');
 	});
 
-	// 背书放行也写 decision=auto，但它是逐次判定、不可沉淀（ADR-0076 D5）。
+	// 背书放行也写 decision=auto，但它是逐次判定、不可沉淀（ADR-0097 D5）。
 	// 若计入 auto，「已能自动放行 → 无需提升」会静默吞掉合法建议。
 	it('模型背书放行（reasons 含 model）不计入 auto，不抑制提升候选', () => {
 		const cmd = 'rm -rf /tmp/endorsed';
@@ -237,7 +237,7 @@ describe('证据统计（seed 自审计日志）', () => {
 		expect(detectWith(['pattern'])).toBeNull();
 	});
 
-	// 倒计时到期放行写 ask + reasons 含 countdown（ADR-0077 D4），按 enter 的是定时器不是人。
+	// 倒计时到期放行写 ask + reasons 含 countdown（ADR-0098 D4），按 enter 的是定时器不是人。
 	// 回放时计入 manual 会凭空产出提升候选，与 D4「不产生提升建议」相反。
 	it('倒计时到期放行（ask + reasons 含 countdown）不计入 manual，回放后不产候选', () => {
 		const cmd = 'rm -rf /tmp/countdown';

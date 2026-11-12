@@ -1,6 +1,6 @@
 # ADR-0043: 在岗入口、在岗判据与状态栏
 
-- 状态：**已接受**（2026-09-11；D1–D4 **已落地**，单测 + 门控面 e2e 覆盖）
+- 状态：**accepted**（2026-09-11；D1–D4 **已落地**，单测 + 门控面 e2e 覆盖）
 - ⚠️ **部分被修订**（2026-09-12，ADR-0046）：`D1`（在岗入口）不再是 `/control on|off`——上岗改为 org 自决 `/org on`，control 只提供必要条件（socket）；`D4` 的「门控面随判据更新」仍有效，但驱动方向由 control 单向改为 org 消费广播自决。
 - 相关组件：`extensions/auto/control`（socket / flag）、`extensions/auto/org`（`onduty.ts` / `index.ts` / `board.ts`）
 - 延伸：**修订 ADR-0041 `D1`（在岗判据）与 `D2`（门控面）**；向 `CONTEXT.md` 补术语（在岗入口 / 在岗判据）

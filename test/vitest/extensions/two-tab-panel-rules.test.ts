@@ -1,5 +1,5 @@
 /**
- * two-tab-panel 规则 tab — headless 测试（ADR-0078 D6/D9）
+ * two-tab-panel 规则 tab — headless 测试（ADR-0099 D6/D9）
  *
  * 验证：① Tab 循环可达「规则」② 一级列表带滚动上限（不撑爆视口）
  * ③ `/` 不会把按键吞进不可见的过滤模式 ④ d 写盘前二次确认
@@ -136,11 +136,11 @@ describe('规则 tab 否决详情（render 语义文案）', () => {
 			assertWithinWidth(lines, width);
 			const text = lines.map(stripAnsi).join('\n');
 			expect(text).toContain('[否决]');
-			// ADR-0077 D2：否决 = 不被模型自动放行，**不是**自动拒绝
+			// ADR-0098 D2：否决 = 不被模型自动放行，**不是**自动拒绝
 			expect(text).toContain('命中后不自动放行');
 			expect(text).not.toContain('会阻止');
 			expect(text).toContain('不受影响');
-			// 毕业/阈值放行先于否决判定（ADR-0078 D6）：80 列下必须带上限定词，
+			// 毕业/阈值放行先于否决判定（ADR-0099 D6）：80 列下必须带上限定词，
 			// 否则用户会以为这条否决对同形状命令仍管用（40 列截断属已知取舍）。
 			if (width >= 80) expect(text).toContain('毕业放行除外');
 		}

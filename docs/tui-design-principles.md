@@ -20,9 +20,9 @@
 
 ## 1. 核心原则
 
-1. **字符白名单** — 禁止双宽 emoji/图标（✓✗⭐📋☑☐✎⚙❌ 等，宽度随终端变化），改用纯文本标记（`OK`/`FAIL`/`[x]`/`[ ]`/`>`）。单宽箭头（`↑↓←→`）仅用于键盘导航提示时允许，宽度恒为 1 无崩溃风险。详见 ADR-0023。
+1. **字符白名单** — 禁止双宽 emoji/图标（✓✗⭐📋☑☐✎⚙❌ 等，宽度随终端变化），改用纯文本标记（`OK`/`FAIL`/`[x]`/`[ ]`/`>`）。单宽箭头（`↑↓←→`）仅用于键盘导航提示时允许，宽度恒为 1 无崩溃风险。详见 ADR-0084。
 2. **颜色先用默认** — 显示默认为普通色（`theme.fg('text', ...)`），仅在需要用户关注的特殊状态才切换为主题色（`warn`、`error`、`success`、`accent`）。禁止硬编码颜色（如 `\x1b[31m` 红色）。
-3. **纯横线边框** — 所有 TUI 覆盖层用上下纯横线边框（顶边框 `── 插件名 ──...`、底边框纯横线），废除方角（`┌┐└┘`）、圆角（`╭╮╰╯`）与左右竖线（`│`）。用 `theme.fg('accent', ...)` 或 `theme.fg('borderMuted', ...)` 着色。详见 ADR-0023。
+3. **纯横线边框** — 所有 TUI 覆盖层用上下纯横线边框（顶边框 `── 插件名 ──...`、底边框纯横线），废除方角（`┌┐└┘`）、圆角（`╭╮╰╯`）与左右竖线（`│`）。用 `theme.fg('accent', ...)` 或 `theme.fg('borderMuted', ...)` 着色。详见 ADR-0084。
 4. **`truncateToWidth` 安全网** — 每个 `render()` 返回的每一行都必须用 `truncateToWidth(line, width)` 包裹，防止溢出终端宽度。
 5. **选中状态保持** — 用户操作后不要重置选中索引回第一项；删除/过滤等变更后，应将选中索引调整为合法值（`selectedIndex = Math.max(0, Math.min(selectedIndex, list.length - 1))`）。
 6. **缓存行** — 用 `cachedLines` + `cachedWidth` 缓存渲染结果，减少重复计算。通过 `invalidate()` 清除缓存。
@@ -49,7 +49,7 @@
 **permission-gate**（`index.ts:updateWidgetStatus`）：
 
 - Widget key: `'permission-gate'`
-- 格式: `|gate: off` / `|gate: 人3/1 机12/0`（ADR-0080：只显决策计数，不显进度/阈值）
+- 格式: `|gate: off` / `|gate: 人3/1 机12/0`（ADR-0101：只显决策计数，不显进度/阈值）
 - 状态变化时通过 `ctx.ui.setStatus()` 更新
 - 无 widget 需求时置空字符串
 
@@ -309,7 +309,7 @@ Pi TUI 内置 `SelectList` 组件（pi-tui 包），支持：
 - `Enter` 打开当前选中条目的**详情**（master-detail 二级），`Esc` 逐级返回/关闭；
 - 二级 tab 的内容随一级 tab 变化（如 permission-gate：一级=scope 会话/项目/用户，scope 层二级=命令/工具/目录，分析层二级=会话/项目/用户）。
 
-> 参考实现：`extensions/security/permission-gate/two-tab-panel.ts`（ADR-0029）。
+> 参考实现：`extensions/security/permission-gate/two-tab-panel.ts`（ADR-0091）。
 
 ### 6.2 `Ctrl+Shift+O` 折叠展开规范
 
@@ -341,7 +341,7 @@ if (matchesKey(data, Key.ctrlShift('o'))) {
 
 ## 7. 边框与布局
 
-### 7.1 边框图案（纯横线范式，ADR-0023）
+### 7.1 边框图案（纯横线范式，ADR-0084）
 
 所有 TUI 覆盖层统一为**上下纯横线边框**，废除方角（`┌┐└┘`）、圆角（`╭╮╰╯`）与左右竖线（`│`）：
 
@@ -377,7 +377,7 @@ container.addChild(
 );
 ```
 
-**底边框/分隔线**仍可用 Pi 内置 `DynamicBorder`（渲染纯横线，符合 ADR-0023 底边框范式），或用 `bottomBorder(width)` 返回纯横线字符串。顶边框一律嵌名（`TitleBar` 或 `topBorder`），不得再用「纯横线 + 独立标题」旧范式。
+**底边框/分隔线**仍可用 Pi 内置 `DynamicBorder`（渲染纯横线，符合 ADR-0084 底边框范式），或用 `bottomBorder(width)` 返回纯横线字符串。顶边框一律嵌名（`TitleBar` 或 `topBorder`），不得再用「纯横线 + 独立标题」旧范式。
 
 ### 7.3 最小高度填充
 
@@ -449,7 +449,7 @@ if (matchesKey(data, Key.enter) || matchesKey(data, Key.return)) confirm();
 > ⚠️ **本模块为「建议参考」，非强制。** 使用前需评估：
 >
 > - `colLayout` 已改用 `visibleWidth` 补空格（`padVisible`），支持含 ANSI 转义的左列对齐。
-> - `colLayout` 的默认分隔符已改为纯文本 `' │ '`（ADR-0023 后不再硬编码 ANSI）。
+> - `colLayout` 的默认分隔符已改为纯文本 `' │ '`（ADR-0084 后不再硬编码 ANSI）。
 > - `divider` / `dimDivider` 实现相同，颜色完全由传入的 `fn` 决定，名字仅作语义提示。
 >
 > 面板若左列带主题色或需要严格对齐，优先自行用 `visibleWidth` 实现，不必强行套用本模块。
@@ -550,7 +550,7 @@ mark_for_review "检查 xxx 渲染"
 2. **动态内容变化导致超宽**：展开详情、切换标签、内容截断等操作后，行内容宽度变化可能超视口。测试应验证展开前后每行不超宽。
 3. **选中/非选中行不同着色**：不同颜色标记（`theme.fg('accent', ...)` vs `theme.fg('dim', ...)`）的 ANSI 序列长度不同，宽度计算必须基于**纯文本宽度**。
 
-**测试工具：** headless snapshot（`renderToSnapshot` + `assertWithinWidth`，见 ADR-0023 三层验收）做机器断言；`[REVIEW]` 标记做人工视觉确认。
+**测试工具：** headless snapshot（`renderToSnapshot` + `assertWithinWidth`，见 ADR-0084 三层验收）做机器断言；`[REVIEW]` 标记做人工视觉确认。
 
 **测试验证方法：**
 

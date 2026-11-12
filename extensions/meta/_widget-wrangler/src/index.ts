@@ -21,7 +21,7 @@ import { resolveConfigPaths, readJsonFile, writeJsonAtomic } from '@zenone/pi-co
 
 const log = createLogger('widget-wrangler');
 
-// 标题边框（ADR-0023）：把标题嵌入顶边框（`── 标题 ──...`），
+// 标题边框（ADR-0084）：把标题嵌入顶边框（`── 标题 ──...`），
 // 替代「独立标题 Text」的旧范式（本扩展有独立 tsconfig，内联而非 import @zenone/pi-tui-helpers）。
 function titleBar(title: string, color: (s: string) => string): Component {
 	return {

@@ -745,7 +745,7 @@ export default function (pi: ExtensionAPI) {
 			});
 		}
 		// 无降级键：prompt-editor 仅通过 leader 键 alt+. e 与 /prompt 命令访问，
-		// 避免与 preset 的降级键 ctrl+shift+p 冲突（preset 优先级更高，ADR-0031）。
+		// 避免与 preset 的降级键 ctrl+shift+p 冲突（preset 优先级更高，ADR-0093）。
 	});
 
 	// Log system prompt structure at session start (for debugging)

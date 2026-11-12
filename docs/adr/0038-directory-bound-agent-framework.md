@@ -1,6 +1,6 @@
 # ADR-0038: agent 框架选型——目录绑定 agent 实体，自有地基 + 模块级移植外部约定
 
-- 状态：已接受（accepted，2026-09-08 最小原型验证通过）
+- 状态：accepted（2026-09-08 最小原型验证通过）
 - 相关组件：`extensions/auto/control`（会话间通信）、`extensions/security/sandbox`（OS 级沙箱）、pi 原生 cwd 上下文根
 - 延伸：无（agent 框架首次立项）；与 ADR-0003（pi-lab 注册机制）、ADR-0025（bash 超时/工具干预）潜在相关
 - 术语：见 `CONTEXT.md`（目录绑定 agent / 对等编排 / agent 家目录 / 存在边界）

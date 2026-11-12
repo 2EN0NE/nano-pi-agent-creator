@@ -1,4 +1,4 @@
-# 插件有效性 = 边际价值，plugin_triggered 为独立指标
+# ADR-0089: 插件有效性 = 边际价值，plugin_triggered 为独立指标
 
 bench 度量的是「有插件 vs 无插件」在同一任务上的**边际价值 delta**（解决率 / token / 成本 / 耗时 / 行为），而非绝对达标或功能正确性。因 nano 有 20 个插件、单插件隔离对比时目标插件可能根本没被 agent 调用，`plugin_triggered` 作为**独立指标**记录：未触发的 cell 不混入 delta、单列触发率。
 

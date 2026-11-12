@@ -1,6 +1,6 @@
 # ADR-0018: worktree 变基的执行目录约束（Worktree-Local Rebase）
 
-- 状态：已接受（2026-08-17）
+- 状态：accepted（2026-08-17）
 - 相关组件：`extensions/meta/worktree`（pi-worktree v2）
 
 ## 背景

@@ -1,6 +1,6 @@
 # ADR-0054: 收件箱消化闭环与「有活即动」触发
 
-- 状态：**已接受**（2026-09-14）：人类确认 `D3`「上线即触发」的 LLM 成本取舍、裁定 `D6`「不做」（理由见 `D6`）。落地票见文末「落地票」与 `.scratch/org-inbox-priority/issues/`
+- 状态：**accepted**（2026-09-14）：人类确认 `D3`「上线即触发」的 LLM 成本取舍、裁定 `D6`「不做」（理由见 `D6`）。落地票见文末「落地票」与 `.scratch/org-inbox-priority/issues/`
 - 相关组件：`extensions/auto/org`（`index.ts` 上岗注册与通知、`dispatch.ts` 投递与收件箱、`briefing.ts` 动态简报）、`extensions/auto/control`（`send` 的投递与触发）
 - 延伸：**补齐** ADR-0040 `D1`/`D2` 的「inbox 兜底」半句（当时只承诺"任务不丢"，未定义"何时被消化"）；沿用 ADR-0039 §F「在线投递三态分类」、ADR-0045（自主闭环的验证面）、ADR-0047（不静默）、ADR-0052/0053（可观测与人工干预）
 - 术语：见 `CONTEXT.md`（多 agent 框架节：在岗 / 睡眠 / 收件箱兜底 / 在岗简报）。**本文新增**：投递（delivery）与触发（trigger）的区分，见 `D1`

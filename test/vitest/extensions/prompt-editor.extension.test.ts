@@ -1,7 +1,7 @@
 /**
  * prompt-editor 扩展 — 快捷键注册降级路径
  *
- * 回归 ADR-0031：prompt-editor 移除 ctrl+shift+p 降级键后，仅通过 leader 键
+ * 回归 ADR-0093：prompt-editor 移除 ctrl+shift+p 降级键后，仅通过 leader 键
  * （alt+. e，经 __shortcutsApi）与 /prompt 命令访问。验证：
  *   - 有 __shortcutsApi → session_start 注册 leader 键 e
  *   - 无 __shortcutsApi → 不注册独立快捷键（不调 registerShortcut），/prompt 命令仍注册

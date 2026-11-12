@@ -1,6 +1,6 @@
 # ADR-0045: 多 agent 自主闭环的验证设计
 
-- 状态：**已接受**（2026-09-11；D1/D2/D3/D4/D5/D6 **均已落地**，断言矩阵 A1–A5/A8 自动化）
+- 状态：**accepted**（2026-09-11；D1/D2/D3/D4/D5/D6 **均已落地**，断言矩阵 A1–A5/A8 自动化）
 - 相关组件：`test/e2e`（`scripts/run-e2e.sh`、`helpers/mock-llm.ts`、`helpers/llm-surface-dump.ts`）、`test/e2e/extensions/org`、`test/vitest/extensions/org*`
 - 延伸：为 ADR-0038（目录绑定 agent 框架）的"构思是否有效"提供可证伪判据；保护 ADR-0041（在岗门控）、ADR-0042（在岗简报）、ADR-0043（在岗入口）
 - 术语：见 `CONTEXT.md`（多 agent 框架节：可感知状态 / 主动唤醒 / 在岗）

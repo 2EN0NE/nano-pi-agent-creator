@@ -1,8 +1,8 @@
 # ADR-0051: 成员启动参数（默认豁免权限门）
 
-- 状态：**已接受**（2026-09-14 grilling 收敛；落地票见 `.scratch/member-launch-args/issues/`）
+- 状态：**accepted**（2026-09-14 grilling 收敛；落地票见 `.scratch/member-launch-args/issues/`）
 - 相关组件：`extensions/auto/org`（成员登记、唤醒、看板成员面板）、`@zenone/pi-config`（org 插件配置）；`extensions/security/permission-gate`（被豁免方，本轮**不改**，见 `D6`）
-- 延伸：**修订** ADR-0040 `D1`（唤醒命令行形态）；承接 ADR-0048（唤醒入口）、ADR-0039 `H1`（人类操作台身份）、ADR-0045/0047（可观测与面人通道）、ADR-0025（permission-gate 危险分级）
+- 延伸：**修订** ADR-0040 `D1`（唤醒命令行形态）；承接 ADR-0048（唤醒入口）、ADR-0039 `H1`（人类操作台身份）、ADR-0045/0047（可观测与面人通道）、ADR-0085（permission-gate 危险分级）
 - 术语：`launchArgs`（成员启动参数，见 `CONTEXT.md`）
 
 ## 背景

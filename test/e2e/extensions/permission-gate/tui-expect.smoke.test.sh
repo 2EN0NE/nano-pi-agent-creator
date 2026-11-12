@@ -33,7 +33,7 @@ test_it "expect: 启动即显示状态栏两态与四桶计数" <<'TEST'
     echo "FAIL: TUI exited with code $TUI_EXIT_CODE"; exit 1
   fi
   # 状态栏契约（docs/tui-design-principles §2.1）：key 文本以 `|` 前缀呈现
-  # ADR-0080 D1：网关开启时只有四桶计数（人与模型的 通过/拒绝），零值保留
+  # ADR-0101 D1：网关开启时只有四桶计数（人与模型的 通过/拒绝），零值保留
   tui_assert_contains "|gate: 人0/0 机0/0" "状态栏应显示四桶计数（人 通过/拒绝 · 机 通过/拒绝）" || exit 1
   echo "PASS: 状态栏两态可见"
 
@@ -354,7 +354,7 @@ JSON
     #   一级 = 选择器（提升建议 / 已提升条目）→ 选中候选
     #   二级 = 确认卡片（台阶 + 出处条件 + 证据）→ 采纳
     # 漏掉一级会卡在选择器上，两个覆盖层都不会出现。
-    # 入口在面板「设置」里（ADR-0038：不再单独注册命令）：
+    # 入口在面板「设置」里（ADR-0030：主菜单取消，设置项并入面板）：
     #   /permission-gate →（面板落在设置 tab）→ p 或 Enter 选中「提升建议」行
     send "/permission-gate\r"
     stage "panel1-open"
@@ -460,7 +460,7 @@ print('PASS: 撤销后 promoted 已回滚（剩余登记=%s）' % (keys,))
 TEST
 
 # ─────────────────────────────────────────────────────────────────────────────
-# 模型背书（ADR-0076）— 只 mock 外部模型服务商（假 classifier provider）
+# 模型背书（ADR-0097）— 只 mock 外部模型服务商（假 classifier provider）
 # ─────────────────────────────────────────────────────────────────────────────
 
 # 构造预置 HOME：装 fake-classifier 扩展 + 打开模型背书（provider/id 显式指向假 provider）。
@@ -554,7 +554,7 @@ test_it "expect: 模型未背书 0.55 → 退回确认树并显示建议行" <<'
     drain_pty 40
     puts "STEP_OK 01-dangerous-cmd"
     # 关树（拒绝）后退出，避免 teardown 的 /quit 被覆盖层吞掉。
-    # ADR-0078 D6：ESC 先落「已记住这次拒绝」结果页（告知自动建立的否决），
+    # ADR-0099 D6：ESC 先落「已记住这次拒绝」结果页（告知自动建立的否决），
     # 再发一个**回车**才算真正拒绝（不是再发 ESC：悬空转义前缀会吃掉 teardown 的 `/quit` 首字节）。
     puts "STEP_BEGIN 02-deny 关树"
     send "\033"
@@ -591,7 +591,7 @@ test_it "expect: 凭证类命中 → 模型不参与（豁免类，不调用）"
     drain_pty 40
     puts "STEP_OK 01-credential"
     # 关树（拒绝）后退出，避免 teardown 的 /quit 被覆盖层吞掉（实测白等 10s）。
-    # ADR-0078 D6：ESC → 结果页 → 回车才真正拒绝（见上一条用例的注释）。
+    # ADR-0099 D6：ESC → 结果页 → 回车才真正拒绝（见上一条用例的注释）。
     puts "STEP_BEGIN 02-deny 关树"
     send "\033"
     wait_for {已记住这次拒绝}
@@ -627,7 +627,7 @@ test_it "expect: 设置页开→调阈值→关，冲烟通过才开启（用户
     send "/permission-gate\r"
     wait_for {权限门}
     drain_pty 30
-    # 设置列表第 8 项 = 模型背书（开关行 3 + 前 7 项；ADR-0080 D5 删掉「组件详情」行后整体前移一格）。
+    # 设置列表第 8 项 = 模型背书（开关行 3 + 前 7 项；ADR-0101 D5 删掉「组件详情」行后整体前移一格）。
     # 每个 ↓ 之间必须留间隔：连发会被 PTY 合并成一个输入块，matchesKey 就匹配不到单键。
     # 循环里必须 drain：pi 在重绘时会写 PTY，不读会写满缓冲后同步阻塞（lint:tui 也会拦）。
     for {set i 0} {$i < 10} {incr i} {
@@ -645,7 +645,7 @@ test_it "expect: 设置页开→调阈值→关，冲烟通过才开启（用户
     wait_for {已开启}
     drain_pty 40
     puts "STEP_BEGIN 04-threshold ←→ +0.05 → 阈值: 0.85"
-    # 二级页行序（ADR-0079 两侧化后）：0 放行侧 / 1 拒绝侧 / 2 阈值 / 3 倒计时 / 4 模型。
+    # 二级页行序（ADR-0100 两侧化后）：0 放行侧 / 1 拒绝侧 / 2 阈值 / 3 倒计时 / 4 模型。
     # 冲烟成功后光标停在放行侧，阈值行在第 3 行 → 两次 ↓；少一次会落到拒绝侧（→ 会去切拒绝模式）。
     send "\x1b\[B"
     sleep 0.3
@@ -736,7 +736,7 @@ PY
     wait_for {后自动放行}
     puts "STEP_OK 01-countdown-visible"
     # 不按任何键：等倒计时到期 → 等价 enter 放行
-    # 文案必须是「非人按」：写成 User approved 会让用户以为是自己按的（ADR-0076 D5 归因）
+    # 文案必须是「非人按」：写成 User approved 会让用户以为是自己按的（ADR-0097 D5 归因）
     wait_for {Auto-approved by countdown}
     puts "STEP_OK 02-countdown-expired"
   ' 30 110 "" "$preset_home"
@@ -749,7 +749,7 @@ PY
   tui_assert_contains "后自动放行" "倒计时文案必须可见（否则用户不知道会被自动放行）" || exit 1
   tui_assert_contains "任意键取消" "必须告知取消方式" || exit 1
   tui_assert_contains "Auto-approved by countdown" "结果页必须标明是倒计时放的行" || exit 1
-  # ADR-0080：模式徽标退出状态栏，改为断言「机」桶——倒计时到期放行必须记在模型那侧
+  # ADR-0101：模式徽标退出状态栏，改为断言「机」桶——倒计时到期放行必须记在模型那侧
   # （归因按最终拍板者，人没按就只能是机；若记成人，这里会显示 人1/0）
   tui_assert_contains "机1/0" "倒计时自动放行必须计入模型侧（机1/0）" || exit 1
   tui_assert_contains "人0/0" "人没按任何键，人的放行数必须仍为 0" || exit 1
@@ -783,7 +783,7 @@ TEST
 test_it "expect: 仅开拒绝侧 → 模型自动拒绝（不弹树，审计 denyCause=model）" <<'TEST'
   local preset_home
   preset_home="$(make_endorsement_home "$CASE_DIR/endorse-home-deny-only")"
-  # 只开拒绝侧（ADR-0079 D2）：放行侧 off、拒绝侧 auto。
+  # 只开拒绝侧（ADR-0100 D2）：放行侧 off、拒绝侧 auto。
   # 这一行同时是闸门准入判据的回归锚——只看放行侧的旧实现会整条跳过（模型不调用、照旧弹树）。
   python3 - "$preset_home" <<'PY'
 import json, sys

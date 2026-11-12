@@ -1,14 +1,14 @@
 # ADR-0068: 远端模式的确认豁免（`--unattended-confirm`，cwd 限定）
 
-- 状态：**已接受**（2026-10-26 grilling 收敛；2026-10-28 增补 D8；按 D1–D8 实施）
+- 状态：**accepted**（2026-10-26 grilling 收敛；2026-10-28 增补 D8；按 D1–D8 实施）
 - 相关组件：`extensions/meta/selector`（`showSelect`/`showConfirm`，兼承载 flag 与 `__confirmGateApi`）、
   `extensions/security/permission-gate`（判定 + 确认树 + `notes`）、`extensions/security/confirm-destructive`、
   `extensions/security/dirty-repo-guard`、`extensions/auto/cloud-sessions`、`extensions/context/goal`、
   `extensions/auto/loop`、`extensions/accuracy/todos`
 - 消费方：微信桥接插件（另一仓库 `pi-plugins/wechatbot`），后续其它远端通道可复用同一接口
 - 延伸：**修订** ADR-0051 `D6`（其原结论为「不引入确认超时/无人值守降级」「不把无人值守抽象成通用机制」，
-  且其残余风险 3 断言「死锁面只收敛在 permission-gate 一处」——本 ADR 实测证伪）；承接 ADR-0028（通道无关
-  外部确认）、ADR-0025（危险分级）、ADR-0030（阻断确认树）、ADR-0038（pi-rewind 覆盖边界）
+  且其残余风险 3 断言「死锁面只收敛在 permission-gate 一处」——本 ADR 实测证伪）；承接 ADR-0090（通道无关
+  外部确认）、ADR-0085（危险分级）、ADR-0030（阻断确认树）、ADR-0094（pi-rewind 覆盖边界）
 - 术语：**远端豁免模式** / **可询问拦截** / **硬拦截** / **在场判定** / **声明式默认** / **豁免运维面** / **占用者显示名**（见 `CONTEXT.md`）
 
 ## 背景
@@ -105,7 +105,7 @@ pi 启动         --unattended-confirm 在 → license = true
 理由：① 许可必须显式、可事后证明（`ps` / 启动日志），否则日志答不出「当时模式开着吗、谁开的」；
 ② 生效必须可回退（远端通道时连时断）；③ 任何插件不得自行创造许可。
 
-接口（弱桥接，`globalThis.__confirmGateApi`，与 ADR-0028 同形，避免跨仓库 import 耦合）：
+接口（弱桥接，`globalThis.__confirmGateApi`，与 ADR-0090 同形，避免跨仓库 import 耦合）：
 
 ```ts
 interface ConfirmGateApi {
@@ -252,7 +252,7 @@ const isAttended = (ctx: ExtensionContext) => ctx.hasUI && !isArmed();
 - 远端模式下 `critical` 级动作可被自动放行，**与「critical 只存 session」的既有设计倾向相反**：
   本 ADR 以「显式许可 + 生效可回退 + cwd 限定 + 全量审计」四条同时成立为交换条件。
 - 被 `.gitignore` 排除的工作区目录（`tmp/`、`.scratch/`）**不在 pi-rewind 快照内**
-  （`pi-rewind/README.md:52`、ADR-0038「范围边界」）→ cwd 内的删除并非处处可回滚，此为明示代价。
+  （`pi-rewind/README.md:52`、ADR-0094「范围边界」）→ cwd 内的删除并非处处可回滚，此为明示代价。
 - 其中 `.git` / `.pi` 与 cwd 根本身被 D2 第 3 条**排除在豁免之外**：它们是唯一「连快照都没有」的目标
   （`repo-manager.ts` 的 `AUTO_EXCLUDE_SCAN_ALWAYS_PRUNE_DIRS` 恒剔除），一旦删掉无法回滚。
 - 文案维度从一层变两层：`note` =「为什么危险」、`remedy` =「怎样合理操作」，同源落在

@@ -21,7 +21,7 @@ export interface TierCounts {
 	blocked: number;
 }
 
-/** 模型背书指标（ADR-0076）：回答「有没有用」与「有没有把危险的放过去」 */
+/** 模型背书指标（ADR-0097）：回答「有没有用」与「有没有把危险的放过去」 */
 export interface ModelMetrics {
 	/** 参与过判定的询问数（含未达阈值、调用失败、豁免类、不可用；不含模式关闭的旧行） */
 	consulted: number;
@@ -42,7 +42,7 @@ export interface ModelMetrics {
 	hasData: boolean;
 	/** 有 model 块但模型未被调用的记录数（豁免类 / 未配置 / 无人值守） */
 	skipped: number;
-	/** 倒计时到期替人放行的次数（decision=auto/ask 且 reasons 含 countdown，ADR-0077） */
+	/** 倒计时到期替人放行的次数（decision=auto/ask 且 reasons 含 countdown，ADR-0098） */
 	countdown: number;
 }
 
@@ -68,7 +68,7 @@ export interface AnalyticsMetrics {
 	falseBlockRate: number;
 	/** 参与统计的拦截条目总数 */
 	totalIntercepted: number;
-	/** 模型背书（ADR-0076）：没有 model 块时 hasData=false */
+	/** 模型背书（ADR-0097）：没有 model 块时 hasData=false */
 	model: ModelMetrics;
 }
 
@@ -118,7 +118,7 @@ export function computeAnalytics(entries: AuditEntry[], days?: number, topN = 5)
 			// 远端豁免自动放行计入 auto（否则「拦截总数」与三桶之和对不上）；
 			// 但不进 criticalGraduated——那不是策略沉淀，是本次会话的显式许可
 			counts.auto++;
-			// 模型背书放行同理：ADR-0076 D5「不入沉淀」，它不是 graduated 策略自动生效，
+			// 模型背书放行同理：ADR-0097 D5「不入沉淀」，它不是 graduated 策略自动生效，
 			// 归进这一桶会把两种成因混在一个指标里（面板标题也写着 graduated 的异常）。
 			const isModelEndorsed = (e.reasons ?? []).includes('model');
 			if (e.decision === 'auto' && tier === 'critical' && !isModelEndorsed) {
@@ -137,7 +137,7 @@ export function computeAnalytics(entries: AuditEntry[], days?: number, topN = 5)
 			modelCountdown++;
 		}
 
-		// 模型背书。**分母是「模型真的被问过」的次数**（ADR-0076 后果：审计行的 model 块无论过不过都留痕 / 票据 05）：
+		// 模型背书。**分母是「模型真的被问过」的次数**（ADR-0097 后果：审计行的 model 块无论过不过都留痕 / 票据 05）：
 		// 豁免类（credential / permission-related）、无可用模型、无人值守这些行记成
 		// stopReason='skipped'——模型根本没被调用，既不算参与，更不能算调用失败，
 		// 否则最该看清的凭证类流量会把「失败数」和「不一致率」一起污染。

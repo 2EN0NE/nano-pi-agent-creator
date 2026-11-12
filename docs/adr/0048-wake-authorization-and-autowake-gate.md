@@ -1,6 +1,6 @@
 # ADR-0048: 唤醒授权与自动唤醒门禁
 
-- 状态：**已接受**（2026-09-13 grilling 收敛；落地票见 `.scratch/org-wake-authorization/issues/`）
+- 状态：**accepted**（2026-09-13 grilling 收敛；落地票见 `.scratch/org-wake-authorization/issues/`）
 - 相关组件：`extensions/auto/org`（工具与命令注册、成员生命周期、派发、看板）、`extensions/auto/control`（在岗前提）
 - 延伸：**正式化并修订** ADR-0040 `D2`/`D3`（授权面与门禁语义）；沿用 ADR-0041「人类操作台永远可用」、ADR-0047「不静默 / 面人通道」、ADR-0045（自主闭环验证面）
 - 术语：见 `CONTEXT.md`（多 agent 框架节：唤醒入口 / 自动唤醒开关（autoWake）/ 主动唤醒 / 显式唤醒 / 可感知状态）

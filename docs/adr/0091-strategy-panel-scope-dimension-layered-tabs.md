@@ -1,4 +1,6 @@
-# permission-gate 策略面板 scope × 维度两级分层 Tab
+# ADR-0091: permission-gate 策略面板 scope × 维度两级分层 Tab
+
+- 状态：accepted
 
 **决策**：将 permission-gate 的 TwoTabPanel 从「策略/历史/分析 三 tab + 维度混排」重构为「scope 一级 tab × 维度二级 tab」的两级分层结构。
 
