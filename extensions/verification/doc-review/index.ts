@@ -31,6 +31,7 @@ import type {
 } from '@earendil-works/pi-coding-agent';
 import { DynamicBorder } from '@earendil-works/pi-coding-agent';
 import { Container, SelectList, Text, type SelectItem } from '@earendil-works/pi-tui';
+import { appendFact, makeFact } from '@zenone/pi-eventlog';
 import { createLogger } from '@zenone/pi-logger';
 import {
 	TitleBar,
@@ -261,6 +262,16 @@ async function sendAndCapture(
 ): Promise<TurnResult> {
 	const baseline = getLastAssistant(ctx)?.id ?? '';
 	log.info('send prompt: tag=%s, len=%d', tag, prompt.length);
+	appendFact(
+		pi,
+		makeFact({
+			kind: 'inject',
+			writer: 'doc-review',
+			channel: 'command',
+			mode: ctx.mode,
+			detail: { route: 'doc-review-prompt', tag, promptChars: prompt.length },
+		}),
+	);
 	pi.sendUserMessage(prompt, { deliverAs: 'followUp' });
 
 	const deadline = Date.now() + TURN_TIMEOUT_MS;

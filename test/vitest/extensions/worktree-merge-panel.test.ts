@@ -141,7 +141,7 @@ describe('handleMerge 冲突面板 action 分发（fromPanel）', () => {
 		const repoDir = setupMergeConflict(tmpBase('agent'));
 		const { ctx } = makeCtx(repoDir);
 		const sendUserMessage = vi.fn(async (_prompt?: string, _opts?: unknown) => {});
-		setWorktreePi({ sendUserMessage } as any);
+		setWorktreePi({ sendUserMessage, appendEntry: vi.fn() } as any);
 
 		mockShowConflictPanel.mockResolvedValue({ action: 'agent' });
 		mockAskMergeStrategy.mockResolvedValue('merge');
@@ -179,7 +179,7 @@ describe('handleMerge 冲突面板 action 分发（fromPanel）', () => {
 		const repoDir = setupMergeConflict(tmpBase('stay'));
 		const { ctx } = makeCtx(repoDir);
 		const sendUserMessage = vi.fn(async (_prompt?: string, _opts?: unknown) => {});
-		setWorktreePi({ sendUserMessage } as any);
+		setWorktreePi({ sendUserMessage, appendEntry: vi.fn() } as any);
 
 		mockShowConflictPanel.mockResolvedValue({ action: 'stay' });
 		mockAskMergeStrategy.mockResolvedValue('merge');
@@ -255,7 +255,7 @@ describe('handleRebase 冲突面板 action 分发（死按钮修复回归）', (
 		const { repoDir } = setupRebaseConflict(tmpBase('rb-agent'));
 		const { ctx } = makeCtx(repoDir);
 		const sendUserMessage = vi.fn(async (_prompt?: string, _opts?: unknown) => {});
-		setWorktreePi({ sendUserMessage } as any);
+		setWorktreePi({ sendUserMessage, appendEntry: vi.fn() } as any);
 
 		mockShowConflictPanel.mockResolvedValue({ action: 'agent' });
 
@@ -315,7 +315,7 @@ describe('handleMerge 失败面板 action 分发（非冲突失败，fromPanel�
 		const { repoDir } = setupNonConflictFailure(tmpBase('fail-agent'));
 		const { ctx } = makeCtx(repoDir);
 		const sendUserMessage = vi.fn(async (_prompt?: string, _opts?: unknown) => {});
-		setWorktreePi({ sendUserMessage } as any);
+		setWorktreePi({ sendUserMessage, appendEntry: vi.fn() } as any);
 
 		mockShowMergeFailurePanel.mockResolvedValue({ action: 'agent' });
 

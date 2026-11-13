@@ -24,6 +24,8 @@
 			"@zenone/pi-config/types": ["./extensions/meta/pi-config/types.ts"],
 			"@zenone/pi-state": ["./extensions/meta/pi-state/api.ts"],
 			"@zenone/pi-state/types": ["./extensions/meta/pi-state/types.ts"],
+			"@zenone/pi-eventlog": ["./extensions/meta/pi-eventlog/api.ts"],
+			"@zenone/pi-eventlog/types": ["./extensions/meta/pi-eventlog/types.ts"],
 			"@zenone/pi-tui-helpers": ["./extensions/meta/pi-tui-helpers/api.ts"],
 			"@zenone/pi-lab": ["./extensions/meta/pi-lab/api.ts"],
 			"@zenone/pi-session-tree/ui/panel": ["./extensions/meta/pi-session-tree/ui/panel.ts"]

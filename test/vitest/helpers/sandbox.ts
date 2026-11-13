@@ -358,6 +358,9 @@ export function runPi(testHome: string, prompt: string, timeoutMs = 60_000): PiR
 		// `~/.agents/preset.jsonc`（ADR-0072），让「无 preset / 工具未受限」的基线不可控。
 		// 与 e2e 的 guard shim 同一口径（需要测链的用例自行设 on）。
 		PI_PRESET_CHAIN: process.env.PI_PRESET_CHAIN ?? 'off',
+		// 会话事件日志（ADR-0108）：默认关事实写入，避免埋点改变 journal 节点形状；
+		// 隐形 marker 过滤不受该开关影响。要测埋点的用例自行设 on。
+		PI_EVENTLOG: process.env.PI_EVENTLOG ?? 'off',
 	};
 
 	try {

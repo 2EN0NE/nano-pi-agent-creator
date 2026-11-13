@@ -43,6 +43,7 @@ import type {
 } from '@earendil-works/pi-coding-agent';
 import { getSettingsListTheme, DynamicBorder } from '@earendil-works/pi-coding-agent';
 import { Container, type SettingItem, SettingsList, Text } from '@earendil-works/pi-tui';
+import { appendFact, makeFact } from '@zenone/pi-eventlog';
 import { TitleBar } from '@zenone/pi-tui-helpers';
 import { AdaptiveLearner } from './adaptive-learner.js';
 import { GlobalRateLimiter } from './global-state.js';
@@ -434,7 +435,7 @@ export default function rateLimiterExtension(pi: ExtensionAPI) {
 	// 432 Auto-resume
 	// -------------------------------------------------------------------------
 
-	function scheduleAutoResume() {
+	function scheduleAutoResume(mode: ExtensionContext['mode']) {
 		if (pendingResumeTimer) clearTimeout(pendingResumeTimer);
 		const now = Date.now();
 		const delay = 60000 - (now % 60000) + 500; // wait until next minute
@@ -444,6 +445,17 @@ export default function rateLimiterExtension(pi: ExtensionAPI) {
 			pendingResumeTimer = undefined;
 			try {
 				logger.info('scheduleAutoResume: sending auto-resume message');
+				// 入口是定时器（限流窗口重置）→ 归类 plugin/plugin
+				appendFact(
+					pi,
+					makeFact({
+						kind: 'recover',
+						writer: 'pi-rate-limiter',
+						channel: 'timer',
+						mode,
+						detail: { strategy: 'auto-resume-432' },
+					}),
+				);
 				pi.sendUserMessage('请继续刚才未完成的回答', { deliverAs: 'followUp' });
 			} catch {
 				// If agent is unexpectedly busy, ignore to prevent crash
@@ -467,7 +479,7 @@ export default function rateLimiterExtension(pi: ExtensionAPI) {
 			waitSec: sec,
 		});
 		ctx.ui.notify(`检测到 432 限流，将在 ${sec} 秒后自动继续`, 'warning');
-		scheduleAutoResume();
+		scheduleAutoResume(ctx.mode);
 	}
 
 	// -------------------------------------------------------------------------
@@ -916,6 +928,16 @@ export default function rateLimiterExtension(pi: ExtensionAPI) {
 						forkCtx.ui.notify('已创建新会话，正在重试', 'info');
 					}
 					// Send the continue message in the fresh session
+					appendFact(
+						pi,
+						makeFact({
+							kind: 'recover',
+							writer: 'pi-rate-limiter',
+							channel: 'command',
+							mode: forkCtx.mode,
+							detail: { strategy: 'fork-retry', targetId },
+						}),
+					);
 					await forkCtx.sendUserMessage('请继续刚才未完成的回答');
 				},
 			});

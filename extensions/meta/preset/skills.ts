@@ -26,6 +26,7 @@ import {
 import { TitleBar } from '@zenone/pi-tui-helpers';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
+import { factDetails, makeFact } from '@zenone/pi-eventlog';
 import { createLogger } from '@zenone/pi-logger';
 import { resolveConfigPaths } from '@zenone/pi-config';
 
@@ -283,6 +284,14 @@ export default function skillsExtension(pi: ExtensionAPI) {
 				content: `${header}\n${lines.join('\n')}`,
 				display: true,
 				details: {
+					...factDetails(
+						makeFact({
+							kind: 'inject',
+							writer: 'preset',
+							channel: 'command',
+							detail: { route: 'skills-summary', enabled, total },
+						}),
+					),
 					enabledCount: enabled,
 					totalCount: total,
 					changed: changedSkills.map((s) => ({

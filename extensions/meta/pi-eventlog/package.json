@@ -1,0 +1,28 @@
+{
+	"name": "@zenone/pi-eventlog",
+	"version": "0.1.0",
+	"description": "Session eventlog for pi — append-only intervention facts in the session journal, invisible-marker filtering, and harness trace translation",
+	"type": "module",
+	"pi": {
+		"extensions": [
+			"./index.ts"
+		]
+	},
+	"exports": {
+		".": {
+			"import": "./api.ts"
+		},
+		"./types": {
+			"import": "./types.ts"
+		}
+	},
+	"keywords": [
+		"pi-extension",
+		"observability",
+		"eventlog",
+		"instrumentation"
+	],
+	"devDependencies": {
+		"typescript": "^7.0.2"
+	}
+}

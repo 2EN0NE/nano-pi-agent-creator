@@ -27,8 +27,10 @@ import { randomUUID } from 'node:crypto';
 
 import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent';
 import { Type } from 'typebox';
+import { factDetails, makeFact } from '@zenone/pi-eventlog';
 import { createLogger } from '@zenone/pi-logger';
 import { isAttended } from '@zenone/pi-selector';
+import type { FactChannel } from '@zenone/pi-eventlog/types';
 
 const log = createLogger('goal');
 
@@ -570,17 +572,25 @@ export default function goalExtension(pi: ExtensionAPI) {
 		return true;
 	}
 
-	function queueContinuation(ctx: ExtensionContext): void {
+	function queueContinuation(ctx: ExtensionContext, channel: FactChannel): void {
 		const snapshot = currentGoalSnapshot();
 		if (!snapshot || snapshot.status !== 'active') return;
 		if (continuationQueued || ctx.hasPendingMessages()) return;
 
 		continuationQueued = true;
+		// 触发型事实随本条消息一起入账（零额外节点，ADR-0107 载体规则）。
+		const fact = makeFact({
+			kind: 'inject',
+			writer: 'goal',
+			channel,
+			mode: ctx.mode,
+			detail: { goalId: snapshot.id },
+		});
 		const message = {
 			customType: CONTINUATION_MESSAGE_TYPE,
 			content: continuationPrompt(snapshot),
 			display: false,
-			details: { goalId: snapshot.id },
+			details: { goalId: snapshot.id, ...factDetails(fact) },
 		};
 		try {
 			if (ctx.isIdle()) {
@@ -691,7 +701,8 @@ export default function goalExtension(pi: ExtensionAPI) {
 			}
 		}
 
-		queueContinuation(ctx);
+		// 状态在上面 670 行处已判过（中间只有必然 return 的分支），此处不再重复。
+		queueContinuation(ctx, 'event:agent_end');
 	});
 
 	pi.on('context', async (event) => {
@@ -778,7 +789,7 @@ export default function goalExtension(pi: ExtensionAPI) {
 						persist('status');
 						showGoalMessage(`目标已激活\n\n${goalSummary(currentGoalSnapshot()!)}`);
 						updateStatus(ctx);
-						queueContinuation(ctx);
+						queueContinuation(ctx, 'command');
 					} catch (err) {
 						showGoalMessage(
 							`更新线程目标失败：${err instanceof Error ? err.message : String(err)}`,
@@ -809,7 +820,7 @@ export default function goalExtension(pi: ExtensionAPI) {
 							`目标 ${statusLabel(goal!.status)}\n\n${goalSummary(currentGoalSnapshot()!)}`,
 						);
 						updateStatus(ctx);
-						if (goal?.status === 'active') queueContinuation(ctx);
+						if (goal?.status === 'active') queueContinuation(ctx, 'command');
 					} catch (err) {
 						showGoalMessage(
 							`编辑线程目标失败：${err instanceof Error ? err.message : String(err)}`,
@@ -842,7 +853,7 @@ export default function goalExtension(pi: ExtensionAPI) {
 			persist('set');
 			showGoalMessage(`目标已激活\n\n${goalSummary(goal!)}`);
 			updateStatus(ctx);
-			queueContinuation(ctx);
+			queueContinuation(ctx, 'command');
 		},
 	});
 

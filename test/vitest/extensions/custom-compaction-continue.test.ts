@@ -2,17 +2,13 @@
  * custom-compaction continue — 隐形 continue 纯函数测试
  *
  * Covers:
- *   - isInvisibleContinueMarker：识别隐形 continue 的 custom marker
- *   - filterInvisibleContinueMarker：从消息数组移除 marker
+ *   - INVISIBLE_CONTINUE_CUSTOM_TYPE：隐形 marker 的 customType（结构判据由
+ *     @zenone/pi-eventlog 的中央过滤统一覆盖，见 pi-eventlog.test.ts）
  *   - resolveContinueDecision：三态 continue 决策（none / invisible / message）
  */
 import { describe, it, expect } from 'vitest';
 import {
-	isInvisibleContinueMarker,
-	filterInvisibleContinueMarker,
-	filterContextMessages,
 	resolveContinueDecision,
-	INVISIBLE_CONTINUE_CUSTOM_TYPE,
 	type ContinueDecision,
 } from '../../../extensions/context/custom-compaction/continue.js';
 import {
@@ -36,76 +32,6 @@ function makeProfile(overrides: Partial<CompactionProfile> = {}): CompactionProf
 		...overrides,
 	};
 }
-
-// ── isInvisibleContinueMarker ───────────────────────────────────
-
-describe('isInvisibleContinueMarker', () => {
-	it('recognizes the marker by role=custom + matching customType', () => {
-		expect(
-			isInvisibleContinueMarker({
-				role: 'custom',
-				customType: INVISIBLE_CONTINUE_CUSTOM_TYPE,
-			}),
-		).toBe(true);
-	});
-
-	it('rejects a user message carrying the same customType', () => {
-		expect(
-			isInvisibleContinueMarker({
-				role: 'user',
-				customType: INVISIBLE_CONTINUE_CUSTOM_TYPE,
-			}),
-		).toBe(false);
-	});
-
-	it('rejects a custom message with a different customType', () => {
-		expect(isInvisibleContinueMarker({ role: 'custom', customType: 'other' })).toBe(false);
-	});
-
-	it('rejects non-object inputs', () => {
-		expect(isInvisibleContinueMarker(null)).toBe(false);
-		expect(isInvisibleContinueMarker(undefined)).toBe(false);
-		expect(isInvisibleContinueMarker('custom')).toBe(false);
-	});
-});
-
-// ── filterInvisibleContinueMarker ───────────────────────────────
-
-describe('filterInvisibleContinueMarker', () => {
-	it('removes the marker and keeps other messages', () => {
-		const user = { role: 'user', content: [{ type: 'text', text: 'hi' }] };
-		const marker = {
-			role: 'custom',
-			customType: INVISIBLE_CONTINUE_CUSTOM_TYPE,
-			content: [],
-		};
-		expect(filterInvisibleContinueMarker([user, marker])).toEqual([user]);
-	});
-
-	it('returns an equivalent array when no marker is present', () => {
-		const user = { role: 'user', content: [{ type: 'text', text: 'hi' }] };
-		expect(filterInvisibleContinueMarker([user])).toEqual([user]);
-	});
-});
-
-// ── filterContextMessages ───────────────────────────────────────
-
-describe('filterContextMessages', () => {
-	it('returns { messages } (filtered) when a marker is removed', () => {
-		const user = { role: 'user', content: [] };
-		const marker = { role: 'custom', customType: INVISIBLE_CONTINUE_CUSTOM_TYPE };
-		expect(filterContextMessages([user, marker])).toEqual({ messages: [user] });
-	});
-
-	it('returns undefined (no-op) when no marker is present', () => {
-		const user = { role: 'user', content: [] };
-		expect(filterContextMessages([user])).toBeUndefined();
-	});
-
-	it('returns undefined for an empty array', () => {
-		expect(filterContextMessages([])).toBeUndefined();
-	});
-});
 
 // ── resolveContinueDecision ─────────────────────────────────────
 

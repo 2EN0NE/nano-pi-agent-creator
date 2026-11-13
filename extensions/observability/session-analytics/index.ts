@@ -33,6 +33,7 @@ import path from 'node:path';
 import fs from 'node:fs/promises';
 import { createReadStream, type Dirent } from 'node:fs';
 import readline from 'node:readline';
+import { factDetails, makeFact } from '@zenone/pi-eventlog';
 import { createLogger } from '@zenone/pi-logger';
 
 const log = createLogger('session-analytics');
@@ -2583,6 +2584,15 @@ export default function sessionBreakdownExtension(pi: ExtensionAPI) {
 						customType: 'session-analytics',
 						content: `Session breakdown (non-interactive)\n${rangeSummary(range, 30, 'sessions')}`,
 						display: true,
+						details: factDetails(
+							makeFact({
+								kind: 'notify',
+								writer: 'session-analytics',
+								channel: 'command',
+								mode: ctx.mode,
+								detail: { route: 'non-interactive-summary' },
+							}),
+						),
 					},
 					{ triggerTurn: false },
 				);

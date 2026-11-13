@@ -105,6 +105,8 @@ export class TuiRunner {
 				// 目录级策略链（ADR-0072）会扫到宿主真实的 `~/.agents/preset.jsonc`：沙箱在仓库内，
 				// 用例的「无 preset / 工具未受限」基线会被宿主策略污染。与 e2e guard shim 同口径。
 				PI_PRESET_CHAIN: process.env.PI_PRESET_CHAIN ?? 'off',
+				// 会话事件日志（ADR-0108）：默认关事实写入（同 e2e guard shim）。
+				PI_EVENTLOG: process.env.PI_EVENTLOG ?? 'off',
 				PI_TUI_WRITE_LOG: this.writeLogPath,
 				// 跳过 fd/rg 网络下载，消除「命令在启动完成前被吞」的竞态窗口（问题 A）
 				PI_OFFLINE: '1',

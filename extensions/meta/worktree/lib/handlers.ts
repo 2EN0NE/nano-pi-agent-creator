@@ -1,6 +1,7 @@
 /**
  * pi-worktree — 命令处理器
  */
+import { appendFact, makeFact } from '@zenone/pi-eventlog';
 import { createLogger } from '@zenone/pi-logger';
 import { basename } from 'node:path';
 import { spawnSync, spawn, execSync } from 'node:child_process';
@@ -1440,6 +1441,15 @@ export async function handleMerge(
 							targetBranch,
 							conflicts: result.conflicts,
 						});
+						appendFact(
+							_pi,
+							makeFact({
+								kind: 'inject',
+								writer: 'worktree',
+								channel: 'command',
+								detail: { route: 'conflict-prompt', strategy: 'stash-pop' },
+							}),
+						);
 						await _pi.sendUserMessage(prompt, { deliverAs: 'followUp' });
 					}
 				} else if (action.action === 'shell') {
@@ -1486,6 +1496,15 @@ export async function handleMerge(
 						targetBranch,
 						conflicts: result.conflicts,
 					});
+					appendFact(
+						_pi,
+						makeFact({
+							kind: 'inject',
+							writer: 'worktree',
+							channel: 'command',
+							detail: { route: 'conflict-prompt', strategy: 'merge' },
+						}),
+					);
 					await _pi.sendUserMessage(prompt, { deliverAs: 'followUp' });
 				}
 			} else if (action.action === 'shell') {
@@ -1540,6 +1559,15 @@ export async function handleMerge(
 						targetSync: await getRemoteAheadBehind(repoRoot, targetBranch),
 						sourceAheadBehind: getAheadBehind(repoRoot, sourceBranch),
 					});
+					appendFact(
+						_pi,
+						makeFact({
+							kind: 'inject',
+							writer: 'worktree',
+							channel: 'command',
+							detail: { route: 'conflict-prompt', strategy: 'merge-advice' },
+						}),
+					);
 					await _pi.sendUserMessage(prompt, { deliverAs: 'followUp' });
 				}
 			} else if (action.action === 'retry') {
@@ -1673,6 +1701,15 @@ export async function handleRebase(
 						targetBranch: ontoBranch,
 						conflicts: conflictItems,
 					});
+					appendFact(
+						_pi,
+						makeFact({
+							kind: 'inject',
+							writer: 'worktree',
+							channel: 'command',
+							detail: { route: 'conflict-prompt', strategy: 'rebase' },
+						}),
+					);
 					await _pi.sendUserMessage(prompt, { deliverAs: 'followUp' });
 				}
 			} else if (action.action === 'shell') {

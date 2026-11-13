@@ -26,6 +26,7 @@ import {
 	type OverlayHandle,
 	type TUI,
 } from '@earendil-works/pi-tui';
+import { appendFact, makeFact } from '@zenone/pi-eventlog';
 import { bottomBorder, topBorder } from '@zenone/pi-tui-helpers';
 import { selectPanel } from '@zenone/pi-tui-helpers';
 
@@ -840,6 +841,16 @@ export default function (pi: ExtensionAPI) {
 		try {
 			const summary = await summarizeThread(ctx, thread);
 			const message = `Summary of my BTW side conversation:\n\n${summary}`;
+			appendFact(
+				pi,
+				makeFact({
+					kind: 'inject',
+					writer: 'btw',
+					channel: 'command',
+					mode: ctx.mode,
+					detail: { route: 'btw-summary' },
+				}),
+			);
 			if (ctx.isIdle()) {
 				pi.sendUserMessage(message);
 			} else {

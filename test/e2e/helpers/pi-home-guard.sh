@@ -82,4 +82,11 @@ fi
 : "${PI_PRESET_CHAIN:=off}"
 export PI_PRESET_CHAIN
 
+# 会话事件日志默认关闭（ADR-0108）：埋点会给 journal 追加 eventlog:fact 条目，改变节点形状，
+# 让「节点数 / 消息数 / 可见行」这类既有断言漂移。
+# **只关事实写入，不关隐形 marker 过滤**——过滤是正确性问题（marker 漏过滤会变成空 user 消息）。
+# 要测埋点的用例显式 `PI_EVENTLOG=on`。
+: "${PI_EVENTLOG:=off}"
+export PI_EVENTLOG
+
 exec "$E2E_REAL_PI" "$@"

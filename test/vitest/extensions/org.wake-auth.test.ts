@@ -43,14 +43,17 @@ let chiefDir = '';
 let memberDir = '';
 /** 命令面捕获：`pi.sendMessage({customType,content,display})` 的 content 序列 */
 let sent: string[] = [];
+/** 完整消息体（含 `details`）：用于断言事件日志埋点（ADR-0107） */
+let sentMessages: { content: string; details?: unknown }[] = [];
 let handler: (args: string, ctx: unknown) => Promise<void>;
 
 function stubPi(): ExtensionAPI {
 	const pi = {
 		on: () => undefined,
 		events: { on: () => undefined, emit: () => undefined },
-		sendMessage: (msg: { content: string }) => {
+		sendMessage: (msg: { content: string; details?: unknown }) => {
 			sent.push(msg.content);
+			sentMessages.push(msg);
 		},
 		registerCommand: (_name: string, def: { handler: typeof handler }) => {
 			handler = def.handler;
@@ -73,6 +76,7 @@ function writeManifest(dir: string, name: string): void {
 async function runCmd(dir: string, args: string): Promise<string> {
 	process.chdir(dir);
 	sent = [];
+	sentMessages = [];
 	await handler(args, { ui: { notify: () => undefined }, sessionManager: {} } as never);
 	return sent.at(-1) ?? '';
 }
@@ -195,5 +199,26 @@ describe('/org wake — 允许路径的结果回报（ADR-0048 D3/D6）', () => 
 		const out = await runCmd(chiefDir, 'wake worker-a');
 		expect(out).toContain('未唤醒 worker-a');
 		expect(out).toContain('未找到 tmux');
+	});
+});
+
+// ── 事件日志埋点（ADR-0107）──────────────────────────────────────
+//
+// ticket 05 的核心价值是「org 的成员消息与 control 的会话消息终于可辨」——靠的是每条
+// 消息带 `details.eventlog.writer`。这里钉住 org 侧：命令回执也走同一个 `respond()`，
+// 源头不可判定 → channel 记 injected（派生为 unknown），不猜成 human。
+
+describe('org 消息带事件日志事实（ADR-0107）', () => {
+	it('命令回执带 writer=org / channel=injected 的事实', async () => {
+		process.env.PI_EVENTLOG = 'on';
+		try {
+			await runCmd(chiefDir, 'wake worker-a');
+			expect(sentMessages).toHaveLength(1);
+			expect(sentMessages[0].details).toMatchObject({
+				eventlog: { v: 1, kind: 'inject', writer: 'org', channel: 'injected' },
+			});
+		} finally {
+			delete process.env.PI_EVENTLOG;
+		}
 	});
 });

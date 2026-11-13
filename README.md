@@ -302,19 +302,19 @@ Pi Coding Agent 的扩展在 [extensions](extensions) 目录中，按功能分�
 
 #### ⚙️ [auto/](extensions/auto) — 自动化
 
-| 扩展                                                              | 说明                                                               | 快捷键 |
-| ----------------------------------------------------------------- | ------------------------------------------------------------------ | ------ |
-| [`auto-stage-on-exit.ts`](extensions/auto/auto-stage-on-exit.ts)  | 退出时自动暂存变更文件                                             |        |
-| [`file-trigger.ts`](extensions/auto/file-trigger.ts)              | 文件触发器，外部系统可通过写入文件发消息                           |        |
-| [`pi-rewind/`](extensions/auto/pi-rewind/)                        | 自动 checkpoint + `/rewind`/`/checkpoint` 回滚与存储管理           |        |
-| [`git-merge-and-resolve`](extensions/auto/git-merge-and-resolve/) | 自动合并上游跟踪分支；`/git-merge-and-resolve` 控制面板            |        |
-| [`go-to-bed.ts`](extensions/auto/go-to-bed.ts)                    | 深夜安全保护，超过午夜后要求显式确认                               |        |
-| [`loop.ts`](extensions/auto/loop.ts)                              | 快速迭代编码的提示循环，支持可选自动继续                           |        |
-| [`no-sleep.ts`](extensions/auto/no-sleep.ts)                      | 防止 macOS 在 agent 运行时休眠                                     |        |
-| [`notify.ts`](extensions/auto/notify.ts)                          | 代理任务结束后发送桌面原生通知                                     |        |
-| [`continue.ts`](extensions/auto/continue.ts)                      | 发送 "continue" 让 agent 继续（`isIdle` 守卫）                     | `c`    |
-| [`control/`](extensions/auto/control/)                            | 会话控制辅助工具（列出可控会话、跨会话通信，需 --session-control） |        |
-| [`pi-rate-limiter/`](extensions/auto/pi-rate-limiter/)            | 速率限制，主动节流 + 自动恢复                                      |        |
+| 扩展                                                              | 说明                                                                   | 快捷键 |
+| ----------------------------------------------------------------- | ---------------------------------------------------------------------- | ------ |
+| [`auto-stage-on-exit.ts`](extensions/auto/auto-stage-on-exit.ts)  | 退出时自动暂存变更文件                                                 |        |
+| [`file-trigger.ts`](extensions/auto/file-trigger.ts)              | 文件触发器，外部系统可通过写入文件发消息                               |        |
+| [`pi-rewind/`](extensions/auto/pi-rewind/)                        | 自动 checkpoint + `/rewind`/`/checkpoint` 回滚与存储管理               |        |
+| [`git-merge-and-resolve`](extensions/auto/git-merge-and-resolve/) | 自动合并上游跟踪分支；`/git-merge-and-resolve` 控制面板                |        |
+| [`go-to-bed.ts`](extensions/auto/go-to-bed.ts)                    | 深夜安全保护，超过午夜后要求显式确认                                   |        |
+| [`loop.ts`](extensions/auto/loop.ts)                              | 快速迭代编码的提示循环，支持可选自动继续                               |        |
+| [`no-sleep.ts`](extensions/auto/no-sleep.ts)                      | 防止 macOS 在 agent 运行时休眠                                         |        |
+| [`notify.ts`](extensions/auto/notify.ts)                          | 代理任务结束后发送桌面原生通知                                         |        |
+| [`continue.ts`](extensions/auto/continue.ts)                      | `/continue` 隐形续跑（模型零文本），忙时排队；落一条 `resume` 事件条目 | `c`    |
+| [`control/`](extensions/auto/control/)                            | 会话控制辅助工具（列出可控会话、跨会话通信，需 --session-control）     |        |
+| [`pi-rate-limiter/`](extensions/auto/pi-rate-limiter/)            | 速率限制，主动节流 + 自动恢复                                          |        |
 
 #### 🎯 [accuracy/](extensions/accuracy) — 更精准强大信息获取与操作工具
 
@@ -348,6 +348,7 @@ Pi Coding Agent 的扩展在 [extensions](extensions) 目录中，按功能分�
 | [`skills.ts`](extensions/meta/skills.ts)                 | `/skills` 交互式启停技能，持久化配置                           |        |
 | [`tools.ts`](extensions/meta/tools.ts)                   | `/tools` 交互式启停工具，支持 MCP 延迟注册                     |        |
 | [`pi-logger/`](extensions/meta/pi-logger/)               | 统一日志基础设施，所有扩展通过 `createLogger()` 接入           |        |
+| [`pi-eventlog/`](extensions/meta/pi-eventlog/)           | 会话事件日志（埋点事实 + 隐形 marker 中央过滤 + `/eventlog`）  |        |
 | [`_widget-wrangler/`](extensions/meta/_widget-wrangler/) | `/wrangle` 统一管理所有 widget/status 显示隐藏                 | `w`    |
 
 ### Pi Coding Agent Themes

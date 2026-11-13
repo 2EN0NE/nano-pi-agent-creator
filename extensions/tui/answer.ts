@@ -24,6 +24,7 @@ import type {
 	Theme,
 } from '@earendil-works/pi-coding-agent';
 import { BorderedLoader } from '@earendil-works/pi-coding-agent';
+import { factDetails, makeFact } from '@zenone/pi-eventlog';
 import { createLogger } from '@zenone/pi-logger';
 
 const log = createLogger('answer');
@@ -635,6 +636,15 @@ export default function (pi: ExtensionAPI) {
 				customType: 'answers',
 				content: 'I answered your questions in the following way:\n\n' + answersResult,
 				display: true,
+				details: factDetails(
+					makeFact({
+						kind: 'inject',
+						writer: 'answer',
+						channel: 'command',
+						mode: ctx.mode,
+						detail: { route: 'questionnaire-answers' },
+					}),
+				),
 			},
 			{ triggerTurn: true },
 		);

@@ -6,6 +6,7 @@ import type {
 import { DynamicBorder } from '@earendil-works/pi-coding-agent';
 import { Type } from 'typebox';
 import { execSync } from 'node:child_process';
+import { appendFact, makeFact } from '@zenone/pi-eventlog';
 import { createLogger } from '@zenone/pi-logger';
 import { createConfigStore } from '@zenone/pi-config';
 import type { ConfigStore } from '@zenone/pi-config';
@@ -615,6 +616,15 @@ function notifyResult(
 		ctx.ui.notify(`[ci-watch] ${prefix}${refLabel} CI 通过！`, 'info');
 	} else if (result.outcome === 'fail') {
 		log.info('CI 失败', { refLabel, mode, failedRuns: result.failedRuns });
+		appendFact(
+			pi,
+			makeFact({
+				kind: 'inject',
+				writer: 'ci-watch',
+				channel: 'event:ci-watch',
+				detail: { route: 'ci-failure-prompt', refLabel, mode },
+			}),
+		);
 		pi.sendUserMessage(
 			`[ci-watch] ${prefix}${refLabel} CI 失败。\n\n失败的检查项：${result.failedRuns?.join(', ')}\n\n--- 失败日志（最后 100 行） ---\n${result.logs}\n\n---\n请修复代码，并在提交前先本地验证（如类型检查、测试、格式化等），再 commit 和 push，然后${mode === '自动' ? ' /ci-watch' : '执行 /ci-watch'} ${refShort} 重新监控。`,
 			{ deliverAs: 'followUp' },

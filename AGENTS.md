@@ -267,6 +267,21 @@ log.error('错误');
 
 日志输出由 pi-logger 的配置文件统一管控（`pi-logger.json`），扩展本身无需关心输出目的地和级别过滤。详细说明见 [pi-logger 内嵌技能](extensions/meta/pi-logger/skills/pi-logger/SKILL.md)
 
+### 埋点要求（会话事件日志）
+
+任何**自动推进或注入**的扩展（自己发消息、自己续跑、自己重试、替人做决定的守卫）**必须埋点**：用
+`@zenone/pi-eventlog` 的 `makeFact()` 记一条事实，让「这次动作不是我要求的」在事后可辨。
+
+- **触发型**（有 `custom_message`）：事实放进该消息的 `details`（`factDetails(fact)`），零额外节点。
+- **非触发型**（`sendUserMessage` 或纯状态转移）：`appendFact(pi, fact)`，落一条隐形 `eventlog:fact` 条目。
+- **不要**写 `initiator` / `executor`：事实层只记 `kind` + `writer` + `channel` + `mode`，「谁发起 / 谁执行」是消费端派生（允许 `unknown`）。见 ADR-0107。
+- **不要**重记 journal 已有痕迹的东西（压缩触发者、重试的 `context_edit` 链、模型工具调用）——单一真相见 ADR-0107 `D4` 的普查表。
+- **隐形 marker 不自己过滤**：`content: []` + `display: false` 的 marker 由 `pi-eventlog` 的中央 `context` handler 统一摘除，不要在插件里再挂一个（ADR-0108）。
+- 测试沙箱默认 `PI_EVENTLOG=off`（`pi-home-guard.sh` / `sandbox.ts` / `tui-runner.ts` 已注入）；要验证埋点的用例显式 `PI_EVENTLOG=on`。
+
+> **已知欠账**：没有静态门禁校验「新增自动化是否埋点」（静态判断不可靠）。靠 code review 与 `/eventlog` 里
+> 出现的 `unknown` 占比发现缺口。
+
 ### 扩展的配置文件设计
 
 所有扩展的配置文件采用**标准化双层路径**，由 `@zenone/pi-config` 提供统一访问 API：

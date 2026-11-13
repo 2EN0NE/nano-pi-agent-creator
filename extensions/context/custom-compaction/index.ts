@@ -42,11 +42,8 @@ import {
 	getAndClearCompactResult,
 } from './compactor.js';
 import { openSettingsPanel } from './settings-panel.js';
-import {
-	resolveContinueDecision,
-	filterContextMessages,
-	INVISIBLE_CONTINUE_CUSTOM_TYPE,
-} from './continue.js';
+import { appendFact, factDetails, makeFact } from '@zenone/pi-eventlog';
+import { resolveContinueDecision, INVISIBLE_CONTINUE_CUSTOM_TYPE } from './continue.js';
 import {
 	initExperiments,
 	markCompactStart,
@@ -167,18 +164,44 @@ export async function doCompact(
 				const decision = resolveContinueDecision(triggerProfile);
 				if (decision.kind === 'message') {
 					log.info('Auto-continue: sending message:', decision.text);
+					// 可见延续经 sendUserMessage 发出，无法携带 details → 单独落一条事实
+					appendFact(
+						pi,
+						makeFact({
+							kind: 'inject',
+							writer: 'custom-compaction',
+							channel: 'event:session_compact',
+							mode: ctx.mode,
+							detail: {
+								deliveredAs: 'followUp',
+								visible: true,
+								profile: triggerProfile.id,
+							},
+						}),
+					);
 					pi.sendUserMessage(decision.text, {
 						deliverAs: 'followUp',
 					});
 				} else if (decision.kind === 'invisible') {
-					// 隐形 continue：隐藏 marker 触发 turn，context hook 过滤，LLM 零文本
+					// 隐形 continue：隐藏 marker 触发 turn，中央过滤（pi-eventlog）摘除，LLM 零文本
 					log.info('Auto-continue: sending invisible marker');
+					const fact = makeFact({
+						kind: 'resume',
+						writer: 'custom-compaction',
+						channel: 'event:session_compact',
+						mode: ctx.mode,
+						detail: {
+							deliveredAs: 'followUp',
+							visible: false,
+							profile: triggerProfile.id,
+						},
+					});
 					void pi.sendMessage(
 						{
 							customType: INVISIBLE_CONTINUE_CUSTOM_TYPE,
 							content: [],
 							display: false,
-							details: undefined,
+							details: factDetails(fact),
 						},
 						{
 							triggerTurn: true,
@@ -295,12 +318,8 @@ export default function (pi: ExtensionAPI) {
 	// Load config on startup
 	loadConfig();
 
-	// 隐形 continue：provider 序列化前移除隐藏 marker（吸收 pi-invisible-continue 技术）。
-	// invisible 模式发送的 custom marker 在此被过滤，LLM 收到零新文本；
-	// 可见的 autoContinueMessage（injectContinueText=true）不受影响。
-	pi.on('context', (event) => {
-		return filterContextMessages(event.messages);
-	});
+	// 隐形 continue 的过滤已集中到 @zenone/pi-eventlog（ADR-0108）：全仓唯一的
+	// context 过滤实现。本插件只负责发出结构合规的 marker（content:[] + display:false）。
 
 	// ── On session start/reload: set session ID, track model, load session-specific config ──
 	pi.on('session_start', async (_event, ctx) => {

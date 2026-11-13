@@ -598,6 +598,24 @@ run_pi_and_check() {
 				mkdir -p "$test_home/.pi/extensions/$dn"
 				cp "$ROOT_DIR/test/e2e/helpers/$dn.ts" "$test_home/.pi/extensions/$dn/index.ts"
 			else
+				# 分类目录下一层的精确位置优先于深层递归匹配：递归 find 会先撞到内部辅助模块
+				# （如 custom-compaction/continue.ts 与 auto/continue.ts 同名），把辅助模块当扩展拷贝后
+				# 加载期报「找不到相对依赖」（实测 `Cannot find module './types.js'`）。
+				local shallow=""
+				for cand in "$ROOT_DIR/extensions/"*/"$dn.ts"; do
+					[[ -f "$cand" ]] && shallow="$cand" && break
+				done
+				for cand in "$ROOT_DIR/extensions/"*/"$dn/index.ts"; do
+					[[ -f "$cand" ]] && shallow="${cand%/index.ts}" && break
+				done
+				if [[ -n "$shallow" ]]; then
+					if [[ -d "$shallow" ]]; then
+						cp -r "$shallow" "$test_home/.pi/extensions/$dn"
+					else
+						cp "$shallow" "$test_home/.pi/extensions/$dn.ts"
+					fi
+					continue
+				fi
 				# Search recursively in category subdirectories
 				local found=""
 				while IFS= read -r -d '' match; do

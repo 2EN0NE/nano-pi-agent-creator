@@ -6,6 +6,7 @@ import { Type } from 'typebox';
 import { existsSync } from 'node:fs';
 import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { factDetails, makeFact } from '@zenone/pi-eventlog';
 import { createLogger } from '@zenone/pi-logger';
 import type {
 	ExtensionAPI,
@@ -125,7 +126,24 @@ interface MeState {
 
 export default function (pi: ExtensionAPI) {
 	const respond = async (text: string): Promise<void> => {
-		pi.sendMessage({ customType: 'org', content: text, display: true }, { triggerTurn: false });
+		// 入口可能是别的 agent 的消息、也可能是人敲命令的回执——源头不可判定，
+		// 因此 channel 记 injected（派生为 unknown），不猜。
+		pi.sendMessage(
+			{
+				customType: 'org',
+				content: text,
+				display: true,
+				details: factDetails(
+					makeFact({
+						kind: 'inject',
+						writer: 'org',
+						channel: 'injected',
+						detail: { route: 'org-card' },
+					}),
+				),
+			},
+			{ triggerTurn: false },
+		);
 	};
 
 	/**
@@ -327,7 +345,23 @@ export default function (pi: ExtensionAPI) {
 			const note = await pendingHandshakeNote(orgName, memberName);
 			if (!note) return;
 			pi.sendMessage(
-				{ customType: 'org-handshake', content: note, display: true },
+				{
+					customType: 'org-handshake',
+					content: note,
+					display: true,
+					details: factDetails(
+						makeFact({
+							kind: 'inject',
+							writer: 'org',
+							channel: 'injected',
+							detail: {
+								route: 'handshake-reminder',
+								org: orgName,
+								member: memberName,
+							},
+						}),
+					),
+				},
 				{ triggerTurn: false },
 			);
 		} catch (e) {
@@ -591,6 +625,14 @@ export default function (pi: ExtensionAPI) {
 					customType: 'org-inbox',
 					content: `[org] 你不在岗期间收到 ${plan.total} 条任务消息：\n${planContent(plan)}`,
 					display: true,
+					details: factDetails(
+						makeFact({
+							kind: 'inject',
+							writer: 'org',
+							channel: 'injected',
+							detail: { route: 'inbox-flush', count: plan.total },
+						}),
+					),
 				},
 				{ triggerTurn: true },
 			);
@@ -814,7 +856,19 @@ export default function (pi: ExtensionAPI) {
 		if (chunks.length > 0) {
 			try {
 				pi.sendMessage(
-					{ customType: 'org-inbox', content: chunks.join('\n\n'), display: true },
+					{
+						customType: 'org-inbox',
+						content: chunks.join('\n\n'),
+						display: true,
+						details: factDetails(
+							makeFact({
+								kind: 'inject',
+								writer: 'org',
+								channel: 'injected',
+								detail: { route: 'startup-inbox', count: plan.total },
+							}),
+						),
+					},
 					{ triggerTurn: true },
 				);
 				await commitInboxFlush(plan); // 注入成功才记账 + 删除（`D11`）

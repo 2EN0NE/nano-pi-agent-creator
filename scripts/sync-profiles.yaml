@@ -40,6 +40,7 @@ profiles:
             # ── 基础设施（其他扩展依赖） ──
             - selector # @zenone/pi-selector
             - pi-logger # @zenone/pi-logger  ⚠ flag: --log-level
+            - pi-eventlog # @zenone/pi-eventlog 会话事件日志（埋点 + 隐形 marker 过滤）
             - pi-config # @zenone/pi-config 统一配置模块
             - pi-shortcuts # leader-key 快捷键中枢（被多个全局扩展弱依赖）
             - pi-session-tree # 会话树查询服务（custom-compaction 强依赖）

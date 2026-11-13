@@ -24,6 +24,7 @@ import type {
 	ExtensionCommandContext,
 	SessionEntry,
 } from '@earendil-works/pi-coding-agent';
+import { appendFact, makeFact } from '@zenone/pi-eventlog';
 import { createLogger } from '@zenone/pi-logger';
 import { DynamicBorder, BorderedLoader } from '@earendil-works/pi-coding-agent';
 import { TitleBar } from '@zenone/pi-tui-helpers';
@@ -1678,6 +1679,17 @@ export default function reviewExtension(pi: ExtensionAPI) {
 		// executeReview 里有多处 await（读 git diff / 项目规范文件）。若期间用户又发起了
 		// 一轮对话，这里就处于 streaming；不带 deliverAs 会 throw（见 AGENTS.md #6）。
 		// 空闲时 followUp 与不传等价，故恒带 followUp。
+		appendFact(
+			pi,
+			makeFact({
+				kind: 'inject',
+				writer: 'review',
+				channel: 'command',
+				mode: ctx.mode,
+				// 只放锚点，不复制提示全文（ADR-0107：detail 不复制正文）
+				detail: { route: 'review-prompt', target: target.type, profile: profile.id },
+			}),
+		);
 		pi.sendUserMessage(fullPrompt, { deliverAs: 'followUp' });
 		return true;
 	}
@@ -2156,6 +2168,16 @@ export default function reviewExtension(pi: ExtensionAPI) {
 			return 'ok';
 		}
 
+		appendFact(
+			pi,
+			makeFact({
+				kind: 'inject',
+				writer: 'review',
+				channel: 'command',
+				mode: ctx.mode,
+				detail: { route: 'review-fix-prompt', action, profile: profile.id },
+			}),
+		);
 		pi.sendUserMessage(profile.prompts.get('fix')!, { deliverAs: 'followUp' });
 		if (notifySuccess) {
 			ctx.ui.notify(`${profile.verb}完成！已返回并安排了后续修复任务。`, 'info');

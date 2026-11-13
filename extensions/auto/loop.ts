@@ -15,6 +15,8 @@ import {
 	type ExtensionContext,
 } from '@earendil-works/pi-coding-agent';
 import { Container, type SelectItem, SelectList, Text } from '@earendil-works/pi-tui';
+import { factDetails, makeFact } from '@zenone/pi-eventlog';
+import type { FactChannel } from '@zenone/pi-eventlog/types';
 import { createLogger } from '@zenone/pi-logger';
 import { isAttended } from '@zenone/pi-selector';
 import { TitleBar } from '@zenone/pi-tui-helpers';
@@ -238,7 +240,7 @@ export default function loopExtension(pi: ExtensionAPI): void {
 		return false;
 	}
 
-	function triggerLoopPrompt(ctx: ExtensionContext): void {
+	function triggerLoopPrompt(ctx: ExtensionContext, channel: FactChannel): void {
 		if (!loopState.active || !loopState.mode || !loopState.prompt) return;
 		if (ctx.hasPendingMessages()) return;
 
@@ -247,11 +249,19 @@ export default function loopExtension(pi: ExtensionAPI): void {
 		persistState(loopState);
 		updateStatus(ctx, loopState);
 
+		const fact = makeFact({
+			kind: 'resume',
+			writer: 'loop',
+			channel,
+			mode: ctx.mode,
+			detail: { loopCount, mode: loopState.mode },
+		});
 		pi.sendMessage(
 			{
 				customType: 'loop',
 				content: loopState.prompt!,
 				display: true,
+				details: factDetails(fact),
 			},
 			{
 				deliverAs: 'followUp',
@@ -410,7 +420,7 @@ export default function loopExtension(pi: ExtensionAPI): void {
 			};
 			setLoopState(summarizedState, ctx);
 			ctx.ui.notify('循环运行中', 'info');
-			triggerLoopPrompt(ctx);
+			triggerLoopPrompt(ctx, 'command');
 
 			const mode = nextState.mode!;
 			const condition = nextState.condition;
@@ -444,7 +454,7 @@ export default function loopExtension(pi: ExtensionAPI): void {
 			}
 		}
 
-		triggerLoopPrompt(ctx);
+		triggerLoopPrompt(ctx, 'event:agent_end');
 	});
 
 	pi.on('session_before_compact', async (event, ctx) => {

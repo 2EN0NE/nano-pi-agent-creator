@@ -132,6 +132,24 @@ tui_copy_extensions() {
 			mkdir -p "$ext_dir/$dn"
 			cp "$ROOT_DIR/test/e2e/helpers/$dn.ts" "$ext_dir/$dn/index.ts"
 		else
+			# 分类目录下一层的精确位置优先于深层递归匹配：递归 find 会先撞到内部辅助模块，
+			# 例如 custom-compaction/continue.ts 与 auto/continue.ts 同名，辅助模块被当扩展拷贝后
+			# 加载期报「找不到相对依赖」（实测 `Cannot find module './types.js'`）。
+			local shallow=""
+			for cand in "$ROOT_DIR/extensions/"*/"$dn.ts"; do
+				[[ -f "$cand" ]] && shallow="$cand" && break
+			done
+			for cand in "$ROOT_DIR/extensions/"*/"$dn/index.ts"; do
+				[[ -f "$cand" ]] && shallow="${cand%/index.ts}" && break
+			done
+			if [[ -n "$shallow" ]]; then
+				if [[ -d "$shallow" ]]; then
+					cp -r "$shallow" "$ext_dir/$dn"
+				else
+					cp "$shallow" "$ext_dir/$dn.ts"
+				fi
+				continue
+			fi
 			local found=""
 			while IFS= read -r -d '' match; do
 				found="$match"

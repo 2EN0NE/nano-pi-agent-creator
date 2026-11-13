@@ -61,6 +61,7 @@ import { promises as fs } from 'node:fs';
 import * as net from 'node:net';
 import * as os from 'node:os';
 import * as path from 'node:path';
+import { factDetails, makeFact } from '@zenone/pi-eventlog';
 import { createLogger } from '@zenone/pi-logger';
 import {
 	type ControlOverride,
@@ -794,6 +795,15 @@ async function handleCommand(
 			customType: SESSION_MESSAGE_TYPE,
 			content: message,
 			display: true,
+			// 消息来自另一个会话（人或其他 agent 驱动），源头不可判定 → injected
+			details: factDetails(
+				makeFact({
+					kind: 'inject',
+					writer: 'control',
+					channel: 'injected',
+					detail: { route: 'cross-session', deliverMode: isIdle ? 'direct' : mode },
+				}),
+			),
 		};
 
 		if (isIdle) {
@@ -1898,6 +1908,14 @@ async function maybeHandleStartupControlSend(
 						customType: 'control-send',
 						content: `来自 ${target} 的启动响应：\n\n${lastMessage.content}`,
 						display: true,
+						details: factDetails(
+							makeFact({
+								kind: 'inject',
+								writer: 'control',
+								channel: 'injected',
+								detail: { route: 'startup-response', target },
+							}),
+						),
 					},
 					{ triggerTurn: false },
 				);
@@ -1958,6 +1976,15 @@ function registerControlSessionsCommand(pi: ExtensionAPI, isEnabled: () => boole
 					customType: 'control-sessions',
 					content,
 					display: true,
+					details: factDetails(
+						makeFact({
+							kind: 'notify',
+							writer: 'control',
+							channel: 'command',
+							mode: ctx.mode,
+							detail: { route: 'sessions-list' },
+						}),
+					),
 				},
 				{ triggerTurn: false },
 			);

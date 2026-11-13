@@ -2,6 +2,7 @@
  * Todo extension -- file-based todo management with TUI panel, widget, and tool support.
  */
 import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent';
+import { appendFact, makeFact } from '@zenone/pi-eventlog';
 import { createLogger } from '@zenone/pi-logger';
 import {
 	getTodosDir,
@@ -154,6 +155,15 @@ export default function todosExtension(pi: ExtensionAPI) {
 		if (reminder) {
 			reminderCooldown = true; // 本轮已提醒 → 下一轮冷却
 			log.info('completion hint sent: %s', reminder.substring(0, 100));
+			appendFact(
+				pi,
+				makeFact({
+					kind: 'inject',
+					writer: 'todos',
+					channel: 'event:agent_settled',
+					detail: { route: 'completion-reminder', count: sessionTodos.length },
+				}),
+			);
 			await pi.sendUserMessage(reminder, { deliverAs: 'followUp' });
 		}
 	});

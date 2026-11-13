@@ -27,6 +27,7 @@ import type {
 	ExtensionCommandContext,
 	ExtensionContext,
 } from '@earendil-works/pi-coding-agent';
+import { appendFact, makeFact } from '@zenone/pi-eventlog';
 import { createLogger } from '@zenone/pi-logger';
 import { type GitMergeConfig, getDefaultConfig, loadConfig, saveConfig } from './config.js';
 
@@ -403,6 +404,20 @@ export default function (pi: ExtensionAPI) {
 		if (conflicts.length === 0) return;
 
 		if (_config.notifications) {
+			appendFact(
+				pi,
+				makeFact({
+					kind: 'inject',
+					writer: 'git-merge-and-resolve',
+					channel: 'event:git-merge-and-resolve',
+					mode: ctx.mode,
+					detail: {
+						route: 'conflicts-prompt',
+						conflicts: conflicts.length,
+						strategy: strat,
+					},
+				}),
+			);
 			pi.sendUserMessage(formatConflicts(_upstreamRef || 'upstream', conflicts, strat), {
 				deliverAs: 'followUp',
 			});

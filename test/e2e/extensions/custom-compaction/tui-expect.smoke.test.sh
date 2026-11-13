@@ -110,7 +110,8 @@ test_it "expect: invisible continue full chain (marker filtered, zero text)" <<'
   local TH=$(mktemp -d /tmp/cc-inv-XXXXXX)
 
   # 手动搭沙箱（复用 tui 辅助，避免 tui_expect_test 在 spawn 前无法注入 config）
-  tui_copy_extensions "$TH/.pi/extensions" "custom-compaction,pi-logger,mock-llm"
+  # 隐形 marker 的过滤已集中到 pi-eventlog（ADR-0108），沙箱必须带上它，否则 marker 不会被过滤
+  tui_copy_extensions "$TH/.pi/extensions" "custom-compaction,pi-eventlog,pi-logger,mock-llm"
   mkdir -p "$TH/.pi/logs"
   tui_setup_sandbox_home "$TH"
 
