@@ -95,19 +95,19 @@ profiles:
             - ci-watch
             - worktree # /worktree git worktree 隔离开发管理 ⚠ flag: --worktree
         # ── 全局通用技能（research/ 和分析类 analyze/） ──
+        # 注：research / grilling / grill-me / grill-with-docs 不在本仓维护中文
+        # 翻译副本——它们的唯一来源是 ~/.agents/skills（Matt Pocock 技能包，英文上游）。
+        # 代价：本机开发流程可见，但离线包（scripts/offline）与新 clone 不含这 4 个，
+        # 需另装上游技能包。
         skills:
             # 基础
             - commit
             # research/ — 信息获取与研究
             - native-web-search
-            - research
             - web-browser
             - librarian
             # analyze/ — 分析与规划
             - frontend-design
-            - grill-me
-            - grill-with-docs
-            - grilling
             - analyze-sessions
             - extract-pi-knowledge
             - summarize

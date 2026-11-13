@@ -1305,3 +1305,19 @@ bash scripts/offline/e2e.sh
 20. **e2e 沙箱必须在仓库之外**：Node 解析裸模块会逐级上溯，沙箱在仓库内时缺失链接会被 `$REPO_ROOT/node_modules`
     掩盖（曾让 `@zenone/pi-state` 未打包一路 PASS）。空间不足用 `PI_OFFLINE_E2E_WORK` 指到大盘；
     脚本对 `/`、`$HOME`、仓库根及其祖先目录 fail-fast（它会 `rm -rf` 该目录）。
+
+## Agent skills
+
+### Issue tracker
+
+本仓的 issue 与 spec 以本地 markdown 形式存放在 `.scratch/<feature>/`（已被 .gitignore，仅存在于本地）。
+注意与既有约定区分：`.scratch/<feature>/` 是**持久区**（issue/spec 长期保留），`.scratch/` 下其他路径
+仍是"跑完即弃"的临时区。详见 `docs/agents/issue-tracker.md`。
+
+### Triage labels
+
+沿用默认的五个规范角色，标签字符串 = 角色名。详见 `docs/agents/triage-labels.md`。
+
+### Domain docs
+
+单上下文仓库：根目录 `CONTEXT.md` + `docs/adr/`。详见 `docs/agents/domain.md`。
