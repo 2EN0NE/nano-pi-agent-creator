@@ -110,3 +110,21 @@ smart-context 失败保留（`docs/adr/0103-smart-context-fail-open.md`，先进
 已改位置（各 1 处，`extensions/observability/AGENTS.md` 为 2 处）：`AGENTS.md` 规则节指针、
 `CONTEXT.md`「分析导出」行、`extensions/observability/AGENTS.md`、
 `extensions/observability/session-analytics/index.ts`、`export/{html,write,runner}.ts`。
+
+## 2026-11-13 撞号处置（wt/verification，同日第二批）
+
+`wt/verification` 在 `0102` 之后取号 `0103` / `0104`（review 吸收 code-review 检查项、循环目标降级），
+而 `dev` 上这两个号已被先进入 `dev` 的两份 ADR 占用（`0103-smart-context-fail-open.md`、
+`0104-analytics-export-artifacts.md`）。按「先到先得」，`dev` 那两份保留原号，worktree 这两份顺延：
+
+| 旧编号 | 新编号 | 主题                         | 文件                                          |
+| ------ | ------ | ---------------------------- | --------------------------------------------- |
+| 0103   | 0105   | review 吸收检查项 + 两级准则 | `0105-review-absorbs-code-review-criteria.md` |
+| 0104   | 0106   | 循环修复目标降级             | `0106-loop-fixing-target-degradation.md`      |
+
+同一批文件里 `ADR-0103` / `ADR-0104` 的引用按领域判定归属，**不得批量替换**：谈「review 准则 /
+两级准则 / 快照审查」→ `0105`；谈「循环目标漂移 / 有效审查目标」→ `0106`；谈「不可恢复占位符 /
+摘要缺失」→ 仍是 `0103`（smart-context）；谈「分析导出 / 快照产物」→ 仍是 `0104`（session-analytics）。
+
+已改位置：两份 ADR 的 H1 与相互关系行（各 1 处）、`CONTEXT.md` 两行（快照审查 / 循环目标漂移）、
+`extensions/verification/review/index.ts`（2 处）、`test/vitest/extensions/review-loop-target.test.ts`（2 处）。

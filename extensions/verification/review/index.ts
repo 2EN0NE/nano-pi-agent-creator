@@ -95,7 +95,7 @@ interface ProfileConfig {
 	guidelinesFile: string;
 }
 
-interface ReviewProfile {
+export interface ReviewProfile {
 	id: string;
 	label: string;
 	verb: string;
@@ -219,7 +219,7 @@ function loadProfile(config: ProfileConfig): ReviewProfile {
 }
 
 /** 加载全部 profile（config.json 注册表顺序即选择器顺序） */
-function loadProfiles(): ReviewProfile[] {
+export function loadProfiles(): ReviewProfile[] {
 	const configRaw = readFileSync(join(PLUGIN_DIR, 'config.json'), 'utf-8');
 	let config: { profiles: ProfileConfig[] };
 	try {
@@ -685,13 +685,28 @@ function hasBlockingFindings(messageText: string, profile: ReviewProfile): boole
 // 审查目标类型（与合并前一致）
 // ═══════════════════════════════════════════════════════════════════════════
 
-type ReviewTarget =
+export type ReviewTarget =
 	| { type: 'staged' }
 	| { type: 'uncommitted' }
 	| { type: 'baseBranch'; branch: string }
 	| { type: 'commit'; sha: string; title?: string }
 	| { type: 'pullRequest'; prNumber: number; baseBranch: string; title: string }
 	| { type: 'folder'; paths: string[] };
+
+/**
+ * 循环修复的**有效审查目标**（ADR-0106）：
+ *
+ * 循环可收敛当且仅当「修复会改变被审工件」。`staged` 审的是 index，而修复落在工作区
+ * （全程无 `git add`），故 index 不变、第二轮看到的内容与第一轮相同 → 从第二轮起降级为
+ * `uncommitted`。其余可循环目标的工件就是工作区或文件本身，无需降级。
+ *
+ * 首轮永远用原目标：“这次提交到底改了什么”的语义不能被降级破坏。
+ */
+export function degradeLoopTarget(target: ReviewTarget, pass: number): ReviewTarget {
+	if (pass === 1) return target;
+	if (target.type === 'staged') return { type: 'uncommitted' };
+	return target;
+}
 
 async function loadProjectReviewGuidelines(
 	cwd: string,
@@ -882,13 +897,17 @@ function fillTemplate(text: string, vars: Record<string, string>): string {
 	return out;
 }
 
-async function buildReviewPrompt(
+export async function buildReviewPrompt(
 	pi: ExtensionAPI,
 	profile: ReviewProfile,
 	target: ReviewTarget,
 	options?: { includeLocalChanges?: boolean },
 ): Promise<string> {
 	const p = profile.prompts;
+	// includeLocalChanges 只在 baseBranch / pullRequest 分支拼接 localChanges 段。
+	// staged / uncommitted / commit / folder 直接返回原段——循环修复对所有非 commit 目标
+	// 都传 true（见 isLoopCompatibleTarget），那些目标是 no-op 而非漏拼：staged 段本身
+	// 就明令「不得包含未暂存或未跟踪的文件」。
 	const includeLocalChanges = options?.includeLocalChanges === true;
 
 	switch (target.type) {
@@ -1831,7 +1850,15 @@ export default function reviewExtension(pi: ExtensionAPI) {
 
 			for (let pass = 1; pass <= REVIEW_LOOP_MAX_ITERATIONS; pass++) {
 				const reviewBaselineAssistantId = getLastAssistantSnapshot(ctx)?.id;
-				const started = await executeReview(ctx, profile, target, true, {
+				// 有效目标可能因不可收敛而漂移（ADR-0106 D2/D4）：每轮都记一条，便于事后核对。
+				const effectiveTarget = degradeLoopTarget(target, pass);
+				log.info(
+					'Loop pass %d effective target: %s (original=%s)',
+					pass,
+					effectiveTarget.type,
+					target.type,
+				);
+				const started = await executeReview(ctx, profile, effectiveTarget, true, {
 					includeLocalChanges: true,
 					extraInstruction,
 				});
