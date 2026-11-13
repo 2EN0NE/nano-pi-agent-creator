@@ -24,6 +24,17 @@ All notable changes to mitsupi are documented here.
 - 工具参数里的 `StringEnum` 一律改用 TypeBox 原生 `Type.Enum(values, { type: 'string' })`（1.5.0 的 `StringEnum`
   改为返回 pi-schema `Schema`，嵌进 TypeBox `Type.Object` 会让参数类型退化为 `{}`）：`todos` / `goal` / `control`。
 
+### 新增：分析结果导出（session-analytics）
+
+- **面板内按 `e` 导出该时刻的完整快照**（ADR-0104）：`daily.csv`（7/30/90 天 × 每日）、
+  `breakdown.csv`（窗口 × 视图 × 各自合法 metric 的长表）、`run-meta.json`（导出/扫描时刻、数据源、
+  扫描与解析计数、pi/插件版本、快照指纹）、`index.html`（单文件、零外部请求、零 JS 的静态报告，
+  页面顶部自述出处）。导出内容是与屏幕状态无关的全量快照，同样数据逐字节可复现。
+- **落点与保留**：`~/.pi/agent/extensions-data/session-analytics/exports/<UTC 时间戳>/`（用户级，跨 cwd
+  统一），滚动保留最近 20 份；写入走「临时目录 → rename」原子替换，半成品不会被当成功快照。
+- **形态变化**：`session-analytics` 由单文件变为目录插件（新增 `package.json` 与 `export/` 子模块）。
+  已同步过的目标机由 sync 工具的形态冲突清理（`findExtensionFormConflicts`）删除旧的同名单文件。
+
 ### 修复
 
 - **压缩摘要缺失不再删正文（ADR-0103）**：`smart-context` 的压缩管线在摘要器不可用时（分类器 provider/model

@@ -21,10 +21,19 @@ import {
 	aggregateSessions,
 	BreakdownComponent,
 	parseSessionFile,
-} from '../../../extensions/observability/session-analytics.ts';
+} from '../../../extensions/observability/session-analytics/index.ts';
 
 /** 本地分量构造：渲染走本地时间，UTC 字面量会让时段桶随 runner 时区漂移（见 legacy-views 注释） */
 const NOW = new Date(2026, 10, 3, 12, 0, 0);
+
+/**
+ * `aggregateSessions` 要求的 `scanStats` 描述的是扫描阶段的事实。这些用例直接构造
+ * `ParsedSession`、不经过文件扫描，因此如实按「输入条数 = 扫描数 = 解析数」给出，
+ * 而不是伪造一个解析失败数。
+ */
+function scanStatsOf(sessions: readonly unknown[]) {
+	return { filesScanned: sessions.length, sessionsParsed: sessions.length };
+}
 
 function daysAgo(n: number): Date {
 	return new Date(2026, 10, 3 - n, 12, 0, 0);
@@ -146,7 +155,7 @@ describe('session-analytics — tool 视图：聚合', () => {
 			async (file) => parseSessionFile(file),
 		);
 
-		const data = aggregateSessions([a!, b!], NOW);
+		const data = aggregateSessions([a!, b!], NOW, scanStatsOf([a!, b!]));
 		const range30 = data.ranges.get(30)!;
 
 		expect(range30.toolCalls.get('bash')).toBe(3);
@@ -169,7 +178,7 @@ describe('session-analytics — tool 视图：聚合', () => {
 			async (file) => parseSessionFile(file),
 		);
 
-		const range30 = aggregateSessions([a!, b!], NOW).ranges.get(30)!;
+		const range30 = aggregateSessions([a!, b!], NOW, scanStatsOf([a!, b!])).ranges.get(30)!;
 		expect(range30.toolErrors.get('edit')).toBe(2);
 	});
 
@@ -185,7 +194,7 @@ describe('session-analytics — tool 视图：聚合', () => {
 			async (f) => parseSessionFile(f),
 		);
 
-		const data = aggregateSessions([old!, recent!], NOW);
+		const data = aggregateSessions([old!, recent!], NOW, scanStatsOf([old!, recent!]));
 		expect(data.toolFirstDay.get('git')).toBe(
 			old!.dayKeyLocal < recent!.dayKeyLocal ? old!.dayKeyLocal : recent!.dayKeyLocal,
 		);
@@ -197,13 +206,13 @@ describe('session-analytics — tool 视图：聚合', () => {
 			[assistantWith(toolCall('t0', 'ancient_tool'))],
 			async (f) => parseSessionFile(f),
 		);
-		const data = aggregateSessions([ancient!], NOW);
+		const data = aggregateSessions([ancient!], NOW, scanStatsOf([ancient!]));
 		expect(data.ranges.get(90)!.toolCalls.has('ancient_tool')).toBe(false);
 	});
 });
 
 function makeComponent(sessions: NonNullable<Awaited<ReturnType<typeof parseSessionFile>>>[]) {
-	const data = aggregateSessions(sessions, NOW);
+	const data = aggregateSessions(sessions, NOW, scanStatsOf(sessions));
 	// render(width) 不碰 tui，只需要一个能满足 requestRender 的桩
 	const tui = { requestRender: () => {} } as never;
 	return new BreakdownComponent(data, tui, () => {});

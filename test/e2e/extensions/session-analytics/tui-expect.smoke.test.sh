@@ -220,3 +220,139 @@ PY
   rm -rf "$preset"
   tui_cleanup
 TEST
+
+# ──────────────────────────────────────────────────────────────────────────────
+# 导出：按 `e` 落盘**全量快照**（CSV + 自述元数据 + 静态 HTML）
+#
+# 断言分层（都落在产物上，不看屏幕文本凑数）：
+#   1. 面板回显导出目录（人要知道文件在哪）；
+#   2. 目录里四件套齐全，`daily.csv` 行数 = 7+30+90 天（证明是**全量**而不是当前视图）；
+#   3. `run-meta.json` 自述出处，且其指纹出现在 `index.html` 里（三份产物同源）。
+# ──────────────────────────────────────────────────────────────────────────────
+
+test_it "expect: e 导出全量快照（CSV + meta + 静态 HTML）" <<'TEST'
+  local preset ts sess_dir
+  preset="$(mktemp -d)"
+  ts="$(date -u +%Y-%m-%dT%H-%M-%S-000Z)"
+  sess_dir="$preset/.pi/agent/sessions/--e2e-export--"
+  mkdir -p "$sess_dir"
+
+  python3 - "$sess_dir/${ts}_e2e-export.jsonl" <<'PY'
+import json
+import sys
+
+lines = [
+    {"type": "session", "id": "s", "cwd": "/tmp/e2e-export"},
+    {
+        "type": "message",
+        "id": "m1",
+        "parentId": None,
+        "message": {
+            "role": "assistant",
+            "content": [{"type": "toolCall", "id": "t1", "name": "bash", "arguments": {}}],
+            "usage": {"input": 10, "output": 5, "totalTokens": 15, "cost": {"total": 0.25}},
+        },
+    },
+]
+with open(sys.argv[1], "w", encoding="utf-8") as fh:
+    fh.write("\n".join(json.dumps(line) for line in lines) + "\n")
+PY
+
+  tui_expect_test "pi-logger,session-analytics" '
+    puts "STEP_BEGIN 01-open /session-analytics 打开面板"
+    send "/session-analytics\r"
+    wait_for {Session breakdown}
+    drain_pty 80
+    puts "STEP_OK 01-open"
+
+    puts "STEP_BEGIN 02-export e 导出快照"
+    send "e"
+    wait_for {exported → }
+    puts "STEP_OK 02-export"
+  ' 60 120 "" "$preset" "--no-session"
+
+  if [[ "$TUI_EXIT_CODE" -ne 0 ]]; then
+    echo "FAIL_MARKER step=expect reason=TUI_EXIT_CODE=$TUI_EXIT_CODE"
+    grep -aE "STEP_BEGIN|STEP_OK|FAIL_MARKER" "$TUI_OUTPUT_FILE" 2>/dev/null | tail -10
+    echo "FAIL: session-analytics 导出用例 TUI 退出码 $TUI_EXIT_CODE"; exit 1
+  fi
+
+  local plain
+  plain=$(strip_ansi <"$TUI_OUTPUT_FILE")
+  if ! grep -qF "exported → " <<<"$plain"; then
+    echo "FAIL_MARKER step=02-export reason=面板未回显导出路径"
+    echo "FAIL: 按 e 后面板应回显 exported → <绝对路径>"
+    grep -E "export|Session breakdown" <<<"$plain" | tail -5 || true
+    exit 1
+  fi
+  echo "PASS: 面板回显导出绝对路径"
+
+  local exports_dir="$HOME/.pi/agent/extensions-data/session-analytics/exports"
+  if [[ ! -d "$exports_dir" ]]; then
+    echo "FAIL_MARKER step=02-export reason=导出目录不存在 ($exports_dir)"
+    exit 1
+  fi
+
+  local newest
+  newest=$(ls -1d "$exports_dir"/*/ 2>/dev/null | sort | tail -1)
+  if [[ -z "$newest" ]]; then
+    echo "FAIL_MARKER step=02-export reason=没有时间戳目录"
+    exit 1
+  fi
+  newest="${newest%/}"
+
+  local f
+  for f in daily.csv breakdown.csv run-meta.json index.html; do
+    if [[ ! -s "$newest/$f" ]]; then
+      echo "FAIL_MARKER step=02-export reason=缺文件 $f"
+      echo "FAIL: 导出目录缺少 $f（内容: $(ls -1 "$newest"))"
+      exit 1
+    fi
+  done
+  echo "PASS: 导出台账四件套齐全（CSV ×2 + meta + HTML）"
+
+  # 全量快照：daily.csv = 7+30+90 天 + 表头。若只导当前视图/当前窗口，这里会远小于 128。
+  local rows
+  rows=$(wc -l <"$newest/daily.csv" | tr -d ' ')
+  if [[ "$rows" -ne 128 ]]; then
+    echo "FAIL_MARKER step=02-export reason=daily.csv 行数 $rows ≠ 128（非全量快照）"
+    exit 1
+  fi
+  echo "PASS: daily.csv 覆盖 127 个窗口日（7/30/90 全量）"
+
+  # 元数据自述 + 三产物同源：指纹同时出现在 meta 与 HTML
+  local fingerprint today
+  fingerprint=$(python3 - "$newest/run-meta.json" <<'PY'
+import json, re, sys
+meta = json.load(open(sys.argv[1]))
+assert meta["source"]["sessionsRoot"].endswith("/.pi/agent/sessions"), meta["source"]
+assert meta["source"]["filesScanned"] >= 1, meta["source"]
+assert [w["days"] for w in meta["windows"]] == [7, 30, 90], meta["windows"]
+# 插件版本必须真的读出来：读不到时 runner 会降级成 "unknown"（只留 warn），
+# 这里断言它没降级 —— 否则元数据会长期缺一项而无人发现。
+assert re.match(r"^\d+\.\d+\.\d+", meta["plugin"]["version"]), meta["plugin"]
+assert meta["scannedAt"] and meta["scannedAt"] <= meta["exportedAt"], meta
+print(meta["fingerprint"])
+PY
+) || {
+    echo "FAIL_MARKER step=02-export reason=run-meta.json 内容不符"
+    cat "$newest/run-meta.json"
+    exit 1
+  }
+  if ! grep -qF "$fingerprint" "$newest/index.html"; then
+    echo "FAIL_MARKER step=02-export reason=HTML 未携带快照指纹"
+    echo "FAIL: index.html 里找不到 run-meta.json 的指纹 $fingerprint（三份产物不同源）"
+    exit 1
+  fi
+  echo "PASS: run-meta.json 自述出处，指纹在 index.html 中一致"
+
+  # HTML 不变量：单文件自足，不含外部请求
+  if grep -qiE "https?://|<script" "$newest/index.html"; then
+    echo "FAIL_MARKER step=02-export reason=HTML 含外部请求或脚本"
+    exit 1
+  fi
+  echo "PASS: index.html 单文件自足（零外部请求、零 JS）"
+
+  rm -rf "$preset"
+  tui_cleanup
+TEST

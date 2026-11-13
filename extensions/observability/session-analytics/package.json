@@ -1,0 +1,21 @@
+{
+	"name": "@zenone/pi-session-analytics",
+	"version": "1.0.0",
+	"description": "PI extension: interactive 7/30/90-day session usage analytics with an exportable snapshot (CSV + meta + static HTML)",
+	"main": "./index.ts",
+	"type": "module",
+	"pi": {
+		"extensions": [
+			"./index.ts"
+		]
+	},
+	"author": "Arvore",
+	"license": "MIT",
+	"keywords": [
+		"pi-package",
+		"pi",
+		"extension",
+		"observability",
+		"analytics"
+	]
+}

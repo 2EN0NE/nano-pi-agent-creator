@@ -93,3 +93,20 @@ ls docs/adr | sed -E 's/^([0-9]{4}).*/\1/' | sort | uniq -d
 ```
 
 有输出就是撞号，在**合并前**解决（规则与检查清单见根 `AGENTS.md` 的「ADR 编号」小节）。
+
+## 2026-11-13 撞号处置（并行 worktree）
+
+`wt/observability` 在 `0102` 之后取号 `0103`（分析结果导出），而 `dev` 上 `0103` 已被
+smart-context 失败保留（`docs/adr/0103-smart-context-fail-open.md`，先进入 `dev`）占用。
+按「先到先得」，`dev` 那份保留 `0103`，worktree 这份顺延为 `0104`：
+
+| 旧编号 | 新编号 | 主题                     | 文件                                 |
+| ------ | ------ | ------------------------ | ------------------------------------ |
+| 0103   | 0104   | 分析类插件的导出产物契约 | `0104-analytics-export-artifacts.md` |
+
+同一批文件里 `ADR-0103` 的引用按领域判定归属，**不得批量替换**：谈「分析导出 / 全量快照 /
+四件套 / 快照指纹」→ `0104`；谈「不可恢复占位符 / 摘要缺失 / 失败保留」→ 仍是 `0103`（smart-context）。
+
+已改位置（各 1 处，`extensions/observability/AGENTS.md` 为 2 处）：`AGENTS.md` 规则节指针、
+`CONTEXT.md`「分析导出」行、`extensions/observability/AGENTS.md`、
+`extensions/observability/session-analytics/index.ts`、`export/{html,write,runner}.ts`。

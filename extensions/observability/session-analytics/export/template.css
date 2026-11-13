@@ -1,0 +1,180 @@
+/*
+ * session-analytics 静态报告的样式。
+ *
+ * 独立文件而不是拼在 .ts 里：TUI 合规门禁（scripts/check-tui-compliance.ts）扫的是
+ * extensions 下的 .ts 文件，颜色字面量放在这里不会被误判成 TUI 硬编码颜色；同时也避免为了
+ * 一份报告去申请豁免。
+ *
+ * 约束：零外部请求——不引字体、不引图片、样式不做任何导入。
+ */
+:root {
+	--bg: #14161c;
+	--panel: #1b1f27;
+	--line: #2a2f3a;
+	--text: #d8dbe2;
+	--muted: #8a909c;
+	--accent: #6ea8fe;
+	--lv0: #232833;
+	--lv1: #1d3a5c;
+	--lv2: #24527f;
+	--lv3: #2c6ba3;
+	--lv4: #3a86c8;
+	--lv5: #5aa9e6;
+}
+
+* {
+	box-sizing: border-box;
+}
+
+body {
+	margin: 0;
+	padding: 24px;
+	background: var(--bg);
+	color: var(--text);
+	font:
+		13px/1.5 ui-monospace,
+		SFMono-Regular,
+		Menlo,
+		Consolas,
+		monospace;
+}
+
+main {
+	max-width: 1100px;
+	margin: 0 auto;
+}
+
+h1 {
+	font-size: 18px;
+	margin: 0 0 12px;
+	letter-spacing: 0.02em;
+}
+
+h2 {
+	font-size: 14px;
+	margin: 0 0 10px;
+	color: var(--accent);
+}
+
+h3 {
+	font-size: 12px;
+	margin: 18px 0 6px;
+	color: var(--muted);
+	text-transform: uppercase;
+	letter-spacing: 0.08em;
+}
+
+.meta {
+	max-width: 1100px;
+	margin: 0 auto 28px;
+	padding: 14px 16px;
+	background: var(--panel);
+	border: 1px solid var(--line);
+	border-radius: 6px;
+}
+
+.meta dl {
+	display: grid;
+	grid-template-columns: max-content 1fr;
+	gap: 2px 16px;
+	margin: 0;
+}
+
+.meta dt {
+	color: var(--muted);
+}
+
+.meta dd {
+	margin: 0;
+	word-break: break-all;
+}
+
+section.window {
+	margin: 0 0 32px;
+	padding-top: 12px;
+	border-top: 1px solid var(--line);
+}
+
+.heat {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 2px;
+	margin: 4px 0 10px;
+}
+
+.heat span {
+	width: 13px;
+	height: 13px;
+	border-radius: 2px;
+	background: var(--lv0);
+	display: block;
+}
+
+.heat span.lv1 {
+	background: var(--lv1);
+}
+.heat span.lv2 {
+	background: var(--lv2);
+}
+.heat span.lv3 {
+	background: var(--lv3);
+}
+.heat span.lv4 {
+	background: var(--lv4);
+}
+.heat span.lv5 {
+	background: var(--lv5);
+}
+
+.legend {
+	color: var(--muted);
+	font-size: 11px;
+	margin: 0 0 12px;
+}
+
+table {
+	border-collapse: collapse;
+	width: 100%;
+	margin: 0 0 8px;
+	font-size: 12px;
+}
+
+th,
+td {
+	text-align: right;
+	padding: 3px 8px;
+	border-bottom: 1px solid var(--line);
+	white-space: nowrap;
+}
+
+th:first-child,
+td:first-child {
+	text-align: left;
+}
+
+thead th {
+	color: var(--muted);
+	font-weight: normal;
+	border-bottom-color: var(--muted);
+}
+
+tbody tr:hover {
+	background: var(--panel);
+}
+
+details {
+	margin: 8px 0 0;
+}
+
+summary {
+	cursor: pointer;
+	color: var(--muted);
+	font-size: 11px;
+}
+
+footer {
+	max-width: 1100px;
+	margin: 32px auto 0;
+	color: var(--muted);
+	font-size: 11px;
+}

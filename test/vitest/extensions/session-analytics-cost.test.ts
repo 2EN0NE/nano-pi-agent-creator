@@ -9,7 +9,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { parseSessionFile } from '../../../extensions/observability/session-analytics.ts';
+import { parseSessionFile } from '../../../extensions/observability/session-analytics/index.ts';
 
 function u(opts: { input?: number; output?: number; cacheRead?: number; total?: number } = {}) {
 	return {

@@ -13,8 +13,12 @@
  * - Brightness: selected metric per day (log-scaled)
  */
 
-import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent';
-import { BorderedLoader } from '@earendil-works/pi-coding-agent';
+import {
+	BorderedLoader,
+	VERSION,
+	type ExtensionAPI,
+	type ExtensionContext,
+} from '@earendil-works/pi-coding-agent';
 import {
 	Key,
 	matchesKey,
@@ -41,7 +45,7 @@ type ToolKey = string; // tool name as recorded in the session (`bash`, `read`, 
 type SkillKey = string; // skill name as recorded in session entries
 /** 技能名 → 来源（`auto` / `npm:<pkg>` / `extension:<x>` / `local`） */
 type SkillSource = string;
-type BreakdownView = 'model' | 'cwd' | 'dow' | 'tod' | 'tool' | 'skill';
+export type BreakdownView = 'model' | 'cwd' | 'dow' | 'tod' | 'tool' | 'skill';
 
 /**
  * 视图顺序（`↑`/`↓` 循环）。也是 metric 合法集合的声明表：
@@ -105,9 +109,9 @@ export function nextView(
 	return { view, measurement: clampMeasurement(view, measurement) };
 }
 
-const DOW_NAMES: DowKey[] = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+export const DOW_NAMES: DowKey[] = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
-const TOD_BUCKETS: { key: TodKey; label: string; from: number; to: number }[] = [
+export const TOD_BUCKETS: { key: TodKey; label: string; from: number; to: number }[] = [
 	{ key: 'after-midnight', label: '凌晨 (0–5)', from: 0, to: 5 },
 	{ key: 'morning', label: '上午 (6–11)', from: 6, to: 11 },
 	{ key: 'afternoon', label: '下午 (12–16)', from: 12, to: 16 },
@@ -189,7 +193,7 @@ interface DayAgg {
 	sessionsWithSkill: number;
 }
 
-interface RangeAgg {
+export interface RangeAgg {
 	days: DayAgg[];
 	dayByKey: Map<string, DayAgg>;
 	sessions: number;
@@ -239,8 +243,10 @@ interface RGB {
 	b: number;
 }
 
-interface BreakdownData {
+export interface BreakdownData {
 	generatedAt: Date;
+	/** 扫描/解析计数：导出元数据用（留档必须能说明数据完整性） */
+	scanStats: { filesScanned: number; sessionsParsed: number };
 	ranges: Map<number, RangeAgg>;
 	/** 全局（扫描窗口内）每个工具最早出现的本地日 key，用于「首见」列的 ≥Nd 判定 */
 	toolFirstDay: Map<ToolKey, string>;
@@ -2039,7 +2045,16 @@ function rangeSummary(
  *
  * 导出供单测直接构造数据 —— 测试不该为了验证聚合或渲染而去造真实会话目录。
  */
-export function aggregateSessions(sessions: ParsedSession[], now: Date): BreakdownData {
+export function aggregateSessions(
+	sessions: ParsedSession[],
+	now: Date,
+	/**
+	 * 扫描阶段的事实（扫描了多少文件、成功解析了多少）。**必填**：这里不给默认值——
+	 * 漏传时元数据会静默声称「扫了 N 个、全部解析成功」，而 `run-meta.json` 正是用来
+	 * 判断数据完整性的那一项（ADR-0104 D5）。生产入口 `computeBreakdown` 传真实计数。
+	 */
+	scanStats: { filesScanned: number; sessionsParsed: number },
+): BreakdownData {
 	const ranges = new Map<number, RangeAgg>();
 	for (const d of RANGE_DAYS) ranges.set(d, buildRangeAgg(d, now));
 
@@ -2076,6 +2091,7 @@ export function aggregateSessions(sessions: ParsedSession[], now: Date): Breakdo
 	const skillPalette = chooseSkillPaletteFromLast30Days(ranges.get(30)!, 4);
 	return {
 		generatedAt: now,
+		scanStats,
 		ranges,
 		toolFirstDay,
 		skillFirstDay,
@@ -2134,7 +2150,15 @@ async function computeBreakdown(
 
 	onProgress?.({ phase: 'finalize', currentFile: undefined });
 
-	return aggregateSessions(sessions, now);
+	return aggregateSessions(sessions, now, {
+		filesScanned: totalFiles,
+		sessionsParsed: sessions.length,
+	});
+}
+
+/** 导出触发：由外部注入 IO 能力（组件本身不碰文件系统，单测可注入假实现）。 */
+export interface BreakdownComponentOptions {
+	onExport?: () => Promise<{ dir: string }>;
 }
 
 /** 导出供单测直接调用 `render(width)`（不需要真 TUI）。 */
@@ -2165,11 +2189,21 @@ export class BreakdownComponent implements Component {
 	private tableOffset = 0;
 	private cachedWidth?: number;
 	private cachedLines?: string[];
+	private readonly onExport?: () => Promise<{ dir: string }>;
+	/** 导出状态行文本：`null` = 未导出过（成功与失败共用一行，失败时文本自带前缀）。 */
+	private exportNotice: string | null = null;
+	private exporting = false;
 
-	constructor(data: BreakdownData, tui: TUI, onDone: () => void) {
+	constructor(
+		data: BreakdownData,
+		tui: TUI,
+		onDone: () => void,
+		options: BreakdownComponentOptions = {},
+	) {
 		this.data = data;
 		this.tui = tui;
 		this.onDone = onDone;
+		this.onExport = options.onExport;
 	}
 
 	invalidate(): void {
@@ -2184,6 +2218,11 @@ export class BreakdownComponent implements Component {
 			data.toLowerCase() === 'q'
 		) {
 			this.onDone();
+			return;
+		}
+
+		if (this.onExport && data.toLowerCase() === 'e') {
+			void this.exportSnapshot();
 			return;
 		}
 
@@ -2264,6 +2303,32 @@ export class BreakdownComponent implements Component {
 		if (data === '1') jumpToRange(0);
 		if (data === '2') jumpToRange(1);
 		if (data === '3') jumpToRange(2);
+	}
+
+	/**
+	 * 导出当前运行的全量快照。
+	 *
+	 * 重入保护是必须的：导出含文件 IO，连按 `e` 会并发写出同一秒目录；而「同一时刻
+	 * 同一份数据」本来就该是一个快照，不是两个。
+	 */
+	private async exportSnapshot(): Promise<void> {
+		if (!this.onExport || this.exporting) return;
+		this.exporting = true;
+		this.exportNotice = null;
+		this.invalidate();
+		this.tui.requestRender();
+		try {
+			const { dir } = await this.onExport();
+			this.exportNotice = `exported → ${dir}`;
+		} catch (err) {
+			const message = err instanceof Error ? err.message : String(err);
+			log.error('failed to export analytics snapshot', err);
+			this.exportNotice = `export failed: ${message}`;
+		} finally {
+			this.exporting = false;
+			this.invalidate();
+			this.tui.requestRender();
+		}
 	}
 
 	render(width: number): string[] {
@@ -2430,10 +2495,16 @@ export class BreakdownComponent implements Component {
 		lines.push(truncateToWidth(titleLine, width));
 		lines.push(truncateToWidth(tabsLine, width));
 		const abilityView = this.view === 'tool' || this.view === 'skill';
+		const exportHint = this.onExport ? ' · e export' : '';
 		const hint = abilityView
-			? '←/→ range · ↑/↓ view · tab metric · s sort · PgUp/PgDn scroll · q to close'
-			: '←/→ range · ↑/↓ view · tab metric · q to close';
+			? `←/→ range · ↑/↓ view · tab metric · s sort · PgUp/PgDn scroll${exportHint} · q to close`
+			: `←/→ range · ↑/↓ view · tab metric${exportHint} · q to close`;
 		lines.push(truncateToWidth(dim(hint), width));
+		if (this.exporting) {
+			lines.push(truncateToWidth(dim('  exporting snapshot…'), width));
+		} else if (this.exportNotice) {
+			lines.push(truncateToWidth(dim(`  ${this.exportNotice}`), width));
+		}
 		lines.push('');
 		lines.push(truncateToWidth(summary, width));
 		for (const degradation of degradationLines) {
@@ -2583,7 +2654,17 @@ export default function sessionBreakdownExtension(pi: ExtensionAPI) {
 			}
 
 			await ctx.ui.custom<void>((tui, _theme, _kb, done) => {
-				return new BreakdownComponent(data, tui, done);
+				return new BreakdownComponent(data, tui, done, {
+					// 动态导入：导出层只在用户按键时加载，模块图因此不成环
+					// （导出层需要从本文件拿类型与维度常量）。
+					onExport: async () => {
+						const { runAnalyticsExport } = await import('./export/runner.ts');
+						return runAnalyticsExport(data, {
+							sessionsRoot: SESSION_ROOT,
+							piVersion: VERSION,
+						});
+					},
+				});
 			});
 		},
 	});

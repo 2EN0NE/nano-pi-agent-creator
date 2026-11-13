@@ -23,12 +23,21 @@ import {
 	aggregateSessions,
 	BreakdownComponent,
 	parseSessionFile,
-} from '../../../extensions/observability/session-analytics.ts';
+} from '../../../extensions/observability/session-analytics/index.ts';
 
 type ParsedSession = NonNullable<Awaited<ReturnType<typeof parseSessionFile>>>;
 
 /** 本地分量构造：渲染走本地时间，UTC 字面量会让星期/时段桶随 runner 时区漂移 */
 const NOW = new Date(2026, 10, 3, 12, 0, 0); // 2026-11-03 是星期二
+
+/**
+ * `aggregateSessions` 要求的 `scanStats` 描述的是扫描阶段的事实。这些用例直接构造
+ * `ParsedSession`、不经过文件扫描，因此如实按「输入条数 = 扫描数 = 解析数」给出，
+ * 而不是伪造一个解析失败数。
+ */
+function scanStatsOf(sessions: readonly unknown[]) {
+	return { filesScanned: sessions.length, sessionsParsed: sessions.length };
+}
 
 function daysAgo(n: number): Date {
 	return new Date(2026, 10, 3 - n, 12, 0, 0);
@@ -129,7 +138,7 @@ async function baseSessions(): Promise<ParsedSession[]> {
 }
 
 function makeComponent(sessions: ParsedSession[]) {
-	const data = aggregateSessions(sessions, NOW);
+	const data = aggregateSessions(sessions, NOW, scanStatsOf(sessions));
 	const tui = { requestRender: () => {} } as never;
 	return new BreakdownComponent(data, tui, () => {});
 }

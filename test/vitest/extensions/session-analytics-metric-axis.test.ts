@@ -12,7 +12,7 @@ import {
 	metricsForView,
 	nextMeasurement,
 	nextView,
-} from '../../../extensions/observability/session-analytics.ts';
+} from '../../../extensions/observability/session-analytics/index.ts';
 
 // 类型在源码里未导出，这里用字面量断言运行期行为
 type View = 'model' | 'cwd' | 'dow' | 'tod' | 'tool' | 'skill';

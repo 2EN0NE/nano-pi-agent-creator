@@ -17,10 +17,19 @@ import {
 	aggregateSessions,
 	BreakdownComponent,
 	parseSessionFile,
-} from '../../../extensions/observability/session-analytics.ts';
+} from '../../../extensions/observability/session-analytics/index.ts';
 
 /** 本地分量构造：渲染走本地时间，UTC 字面量会让时段桶随 runner 时区漂移（见 legacy-views 注释） */
 const NOW = new Date(2026, 10, 3, 12, 0, 0);
+
+/**
+ * `aggregateSessions` 要求的 `scanStats` 描述的是扫描阶段的事实。这些用例直接构造
+ * `ParsedSession`、不经过文件扫描，因此如实按「输入条数 = 扫描数 = 解析数」给出，
+ * 而不是伪造一个解析失败数。
+ */
+function scanStatsOf(sessions: readonly unknown[]) {
+	return { filesScanned: sessions.length, sessionsParsed: sessions.length };
+}
 const INSTALLED = '/home/u/.pi/agent/skills/commit/SKILL.md';
 const INSTALLED_GRIP = '/home/u/.pi/agent/skills/grilling/SKILL.md';
 /** 仓库内的技能源文件 —— 与安装副本同名，但路径不同，绝不能算“使用” */
@@ -382,13 +391,14 @@ describe('session-analytics — skill 视图：聚合与渲染', () => {
 	}
 
 	function makeComponent(sessions: Awaited<ReturnType<typeof fixture>>) {
-		const data = aggregateSessions(sessions, NOW);
+		const data = aggregateSessions(sessions, NOW, scanStatsOf(sessions));
 		const tui = { requestRender: () => {} } as never;
 		return new BreakdownComponent(data, tui, () => {});
 	}
 
 	it('次数跨会话累加，会话口径每个会话只计 1 次', async () => {
-		const data = aggregateSessions(await fixture(), NOW);
+		const sessions = await fixture();
+		const data = aggregateSessions(sessions, NOW, scanStatsOf(sessions));
 		const range30 = data.ranges.get(30)!;
 		expect(range30.skillCalls.get('commit')).toBe(2);
 		expect(range30.skillSessions.get('commit')).toBe(2);
@@ -399,7 +409,8 @@ describe('session-analytics — skill 视图：聚合与渲染', () => {
 	});
 
 	it('汇总无法校验的读取次数，供 UI 标注', async () => {
-		const data = aggregateSessions(await fixture(), NOW);
+		const sessions = await fixture();
+		const data = aggregateSessions(sessions, NOW, scanStatsOf(sessions));
 		expect(data.ranges.get(30)!.skillReadsUnverified).toBe(1);
 	});
 
@@ -421,7 +432,11 @@ describe('session-analytics — skill 视图：聚合与渲染', () => {
 			async (f) => parseSessionFile(f),
 		);
 
-		const data = aggregateSessions([otherCopy!, unrelated!], NOW);
+		const data = aggregateSessions(
+			[otherCopy!, unrelated!],
+			NOW,
+			scanStatsOf([otherCopy!, unrelated!]),
+		);
 		const range30 = data.ranges.get(30)!;
 		expect(range30.skillReadsUnmatched).toBe(2);
 		expect(range30.skillReadsOtherCopy).toBe(1);
@@ -450,7 +465,7 @@ describe('session-analytics — skill 视图：聚合与渲染', () => {
 			[x!, y!],
 			[y!, x!],
 		]) {
-			const data = aggregateSessions(sessions, NOW);
+			const data = aggregateSessions(sessions, NOW, scanStatsOf(sessions));
 			expect(data.ranges.get(30)!.skillSources.get('commit')).toEqual(
 				new Set(['auto', 'local']),
 			);

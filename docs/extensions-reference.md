@@ -383,7 +383,7 @@ CLI 桥接（用于 shell 脚本/后台任务）：
 
 ### session-analytics
 
-路径: `extensions/observability/session-analytics.ts`
+路径: `extensions/observability/session-analytics/index.ts`
 
 **命令**
 

@@ -23,7 +23,7 @@ import {
 	aggregateSessions,
 	BreakdownComponent,
 	parseSessionFile,
-} from '../../../extensions/observability/session-analytics.ts';
+} from '../../../extensions/observability/session-analytics/index.ts';
 
 /**
  * 时刻用**本地分量**构造，不用 UTC 字面量：渲染走本地时间（`getHours()` / 本地日键），
@@ -31,6 +31,15 @@ import {
  * 造成「作者机器绿、CI(UTC) 红」的假失败。本地 12:00 在任何时区都落在同一时段桶。
  */
 const NOW = new Date(2026, 10, 3, 12, 0, 0);
+
+/**
+ * `aggregateSessions` 要求的 `scanStats` 描述的是扫描阶段的事实。这些用例直接构造
+ * `ParsedSession`、不经过文件扫描，因此如实按「输入条数 = 扫描数 = 解析数」给出，
+ * 而不是伪造一个解析失败数。
+ */
+function scanStatsOf(sessions: readonly unknown[]) {
+	return { filesScanned: sessions.length, sessionsParsed: sessions.length };
+}
 
 /** 同样用本地分量：减毫秒会在 DST 边界把 12:00 变成 11:00，落错时段桶或跨天 */
 function daysAgo(n: number): Date {
@@ -103,14 +112,15 @@ async function fixture() {
 }
 
 function makeComponent(sessions: Awaited<ReturnType<typeof fixture>>) {
-	const data = aggregateSessions(sessions, NOW);
+	const data = aggregateSessions(sessions, NOW, scanStatsOf(sessions));
 	const tui = { requestRender: () => {} } as never;
 	return new BreakdownComponent(data, tui, () => {});
 }
 
 describe('session-analytics — 既有聚合口径未被新增字段扰动', () => {
 	it('会话/消息/token/成本合计符合手算值', async () => {
-		const range = aggregateSessions(await fixture(), NOW).ranges.get(7)!;
+		const sessions = await fixture();
+		const range = aggregateSessions(sessions, NOW, scanStatsOf(sessions)).ranges.get(7)!;
 
 		expect(range.sessions).toBe(2);
 		expect(range.totalMessages).toBe(3);
@@ -119,7 +129,8 @@ describe('session-analytics — 既有聚合口径未被新增字段扰动', () 
 	});
 
 	it('模型 / 目录 / 星期 / 时段分面口径不变', async () => {
-		const range = aggregateSessions(await fixture(), NOW).ranges.get(7)!;
+		const sessions = await fixture();
+		const range = aggregateSessions(sessions, NOW, scanStatsOf(sessions)).ranges.get(7)!;
 
 		expect(range.modelSessions.get('anthropic/claude-sonnet')).toBe(1);
 		expect(range.modelSessions.get('openai/gpt-4o')).toBe(1);
