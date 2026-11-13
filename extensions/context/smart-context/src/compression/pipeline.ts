@@ -88,7 +88,9 @@ function resolveProfile(ctx: any): AggressionProfile {
 
 interface CompressorDeps {
 	store: ContentStore;
-	summarizer: Summarizer;
+	// 管线只用到 summarize / getStats；getUnavailable / resetSession 归 index.ts 与
+	// `/smart-context` 状态行消费（ADR-0103 D5），不必让测试桩实现它们。
+	summarizer: Pick<Summarizer, 'summarize' | 'getStats'>;
 }
 
 export function createCompressor(deps: CompressorDeps) {
@@ -100,6 +102,9 @@ export function createCompressor(deps: CompressorDeps) {
 		totalOutputChars: 0,
 		previousToolHashes: new Map<string, string>(),
 		stableCompressions: new Map<string, string>(),
+		// 替换形态计数（ADR-0103 D5）：让「这一轮替换成了什么」可 grep，
+		// 而不是只有一串 saved 字符数。invariant：不存在「正文全丢」的形态。
+		forms: { summary: 0, lowRelevance: 0, stub: 0, trim: 0 },
 	};
 
 	async function compress(
@@ -222,27 +227,25 @@ export function createCompressor(deps: CompressorDeps) {
 
 		const relevant = score !== undefined && score >= profile.bm25DropThreshold;
 
-		let replacement: string | null = null;
+		// 摘要缺失（模型不存在/鉴权失败/调用报错/返回空）或摘要不够短 → 保留原文
+		// （ADR-0103 D2 fail-open）。管线的唯一降级方向是「不压缩」，绝不降级成「删正文」。
+		const summary = await summarizer.summarize(text, ctx);
+		const worthIt = summary && summary.length < text.length * (1 - profile.minSavingsRatio);
+		if (!worthIt) return null;
 
-		if (relevant) {
-			const summary = await summarizer.summarize(text, ctx);
-			if (summary && summary.length < text.length * (1 - profile.minSavingsRatio)) {
-				const id = store.put(text, msg.role, state.turnsProcessed);
-				replacement = `${summary}\n[full original: recover_context("${id}")]`;
-			}
-		} else {
-			const summary = await summarizer.summarize(text, ctx);
-			const id = store.put(text, msg.role, state.turnsProcessed);
-			if (summary && summary.length < text.length * (1 - profile.minSavingsRatio)) {
-				replacement = `[low-relevance, summarized] ${summary}\n[full: recover_context("${id}")]`;
-			} else {
-				replacement = `[compressed ${msg.role} message — ${text.length} chars — recover_context("${id}")]`;
-			}
-		}
+		const form: keyof typeof state.forms = relevant ? 'summary' : 'lowRelevance';
+		// id 与 store.put 内部算法一致（同一 makeId），因此可以先拼再决定是否登记
+		const id = store.makeId(text);
+		const replacement = relevant
+			? `${summary}\n[full original: recover_context("${id}")]`
+			: `[low-relevance, summarized] ${summary}\n[full: recover_context("${id}")]`;
+		if (replacement.length >= text.length) return null;
 
-		if (replacement === null || replacement.length >= text.length) return null;
-
+		// D4：确认替换后才登记原文，否则「可恢复 N 项」虚高、
+		// 且 store 里会堆积模型永远看不到的 id
+		store.put(text, msg.role, state.turnsProcessed);
 		state.stableCompressions.set(stableKey, replacement);
+		state.forms[form]++;
 		return replaceText(msg, replacement);
 	}
 
@@ -262,6 +265,7 @@ export function createCompressor(deps: CompressorDeps) {
 		structural = compactJson(structural);
 		if (structural.length < text.length * (1 - profile.minSavingsRatio)) {
 			state.stableCompressions.set(stableKey, structural);
+			state.forms.trim++;
 			return replaceText(msg, structural);
 		}
 
@@ -272,6 +276,7 @@ export function createCompressor(deps: CompressorDeps) {
 		if (stub.length >= text.length) return null;
 
 		state.stableCompressions.set(stableKey, stub);
+		state.forms.stub++;
 		return replaceText(msg, stub);
 	}
 
@@ -325,6 +330,7 @@ export function createCompressor(deps: CompressorDeps) {
 			haikuCalls: haiku.calls,
 			haikuCacheHits: haiku.cacheHits,
 			storedItems: store.size(),
+			forms: { ...state.forms },
 		};
 	}
 

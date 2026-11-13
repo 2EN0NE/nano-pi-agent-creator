@@ -26,6 +26,15 @@ All notable changes to mitsupi are documented here.
 
 ### 修复
 
+- **压缩摘要缺失不再删正文（ADR-0103）**：`smart-context` 的压缩管线在摘要器不可用时（分类器 provider/model
+  不存在、鉴权失败、调用报错、返回空）会把整条消息正文换成一行
+  `[compressed <role> message — N chars — recover_context("id")]` —— 上下文里堆满这种样例后模型会照抄它当回答，
+  表现为「会话莫名停止」（2026-11-13 现场日志：`12:49:23` 摘要失败 → `12:50:37` 用户看到占位符）。现改为
+  **fail-open**：拿不到摘要或摘要不够短一律保留原文，不可恢复占位符这一形态从代码里删除；`store.put()`
+  只在真正产出替换时调用，`/smart-context` 的「可恢复 N 项」不再虚高。压缩统计新增
+  `forms=summary/lowRel/stub/trim` 形态计数（`Context compressed` 日志行）；摘要不可用时**每会话显式提示一次**
+  并在状态行常驻显示；`/smart-context-toggle` 改为同时关闭路由与压缩（此前只管路由，压缩无条件执行）。
+
 - **目录级策略链加测试隔离开关 `PI_PRESET_CHAIN`**（ADR-0072「修订」）：`off|0|false|no` 时整条链不生效
   （语义等价「该 cwd 没有链文件」，照旧走会话记忆）。链从 cwd 扫到 `/`，而沙箱在仓库内 → 开发机真实的
   `~/.agents/preset.jsonc` 会渗进 e2e/vitest，让「无 preset / 工具未受限」这类基线不可复算。harness 默认
@@ -58,6 +67,12 @@ All notable changes to mitsupi are documented here.
   此前静默数分钟，容易被当成卡死。
 
 ### 测试
+
+- `smart-context` 新增三条回归：`smart-context-fail-open.test.ts`（摘要返回 null 时原文逐字不变、非 text 块保留、
+  未替换不入库）、`smart-context-summarizer-notice.test.ts`（摘要不可用每会话只提示一次、新会话可再提示）、
+  `smart-context-toggle.test.ts`（关闭后 `context` 处理器直接返回）；e2e 新增「分类器配错 + 强制 aggressive 臂 +
+  三轮对话」用例，断言 **mock-llm 实际收到的 messages** 里原文仍在、不含 `[compressed`
+  （先把旧实现放回去验证过它确实红）。
 
 - `offline/e2e.sh` 新增 4 组断言：共享模块通道退役、探针负例（删 `uv/shims` 必须报失败）、
   `deps-backup` 保留既有依赖、file→dir 形态清理。

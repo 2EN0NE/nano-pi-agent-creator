@@ -1,6 +1,6 @@
 {
 	"name": "@zenone/pi-smart-context",
-	"version": "0.4.0",
+	"version": "0.4.1",
 	"description": "Intelligent model routing and prompt compression for Pi/Kiro",
 	"main": "./src/index.ts",
 	"type": "module",

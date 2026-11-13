@@ -29,6 +29,8 @@ export default function (pi: ExtensionAPI) {
 	// ── pi-lab 实验注册（compression-aggression，压缩维度 A）──
 	pi.on('session_start', async (_event, ctx) => {
 		initExperiments(ctx);
+		// 新会话重置「摘要不可用」提示状态（ADR-0103 D5：每会话可提示一次）
+		summarizer.resetSession();
 	});
 
 	// ── 首次安装：输出默认配置文件，让用户可以看到完整策略并可编辑 ──
@@ -136,6 +138,11 @@ export default function (pi: ExtensionAPI) {
 	});
 
 	pi.on('context', async (event, ctx) => {
+		// 关闭时不碰 provider 请求（ADR-0103 D6：单开关同时管路由与压缩）
+		if (!enabled) {
+			log.debug('Compression skipped (disabled)');
+			return;
+		}
 		ctx.ui.setWorkingMessage('压缩中...');
 		try {
 			const windowTight = isWindowTight(ctx);
@@ -146,13 +153,17 @@ export default function (pi: ExtensionAPI) {
 				windowTight,
 			);
 			if (run.saved > 0) {
+				// forms：替换成了什么形态（ADR-0103 D5）。没有「正文全丢」这种形态，
+				// 所以这行里不会出现 omitted —— 修好后的监视口径就是它。
+				const f = compressor.getStats().forms;
 				log.info(
-					'Context compressed | arm=%s before=%s after=%s saved=%s ratio=%s%%',
+					'Context compressed | arm=%s before=%s after=%s saved=%s ratio=%s%% forms=%s',
 					run.armId,
 					run.before,
 					run.after,
 					run.saved,
 					Math.round((run.saved / run.before) * 100),
+					`summary:${f.summary},lowRel:${f.lowRelevance},stub:${f.stub},trim:${f.trim}`,
 				);
 			}
 			return { messages: run.messages } as any;
@@ -212,10 +223,10 @@ export default function (pi: ExtensionAPI) {
 	});
 
 	pi.registerCommand('smart-context-toggle', {
-		description: '启用或禁用 smart-context 模型路由',
+		description: '启用或禁用 smart-context（模型路由 + 压缩）',
 		handler: async (_args, ctx) => {
 			enabled = !enabled;
-			ctx.ui.notify(`smart-context routing ${enabled ? '已启用' : '已禁用'}`, 'info');
+			ctx.ui.notify(`smart-context 路由与压缩 ${enabled ? '已启用' : '已禁用'}`, 'info');
 		},
 	});
 
@@ -224,11 +235,14 @@ export default function (pi: ExtensionAPI) {
 		handler: async (_args, ctx) => {
 			const s = compressor.getStats();
 			const profile = resolveProfile(ctx.cwd);
+			const unavailable = summarizer.getUnavailable();
 			ctx.ui.notify(
 				`[${enabled ? 'on' : 'off'}] 配置=${_activeProfileName(profile)} ` +
 					`已节省 ${s.totalSaved} 字符（${s.ratio}% 平均）| 轮次 ${s.turnsProcessed} | ` +
-					`分类器 ${s.haikuCalls} 次调用 / ${s.haikuCacheHits} 次缓存 | 可恢复 ${s.storedItems}`,
-				'info',
+					`分类器 ${s.haikuCalls} 次调用 / ${s.haikuCacheHits} 次缓存 | ` +
+					`摘要：${unavailable ? `不可用（${unavailable}）` : '可用'} | ` +
+					`可恢复 ${s.storedItems}`,
+				unavailable ? 'warning' : 'info',
 			);
 		},
 	});

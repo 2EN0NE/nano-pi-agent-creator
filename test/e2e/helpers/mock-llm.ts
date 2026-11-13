@@ -25,7 +25,7 @@ import {
 	getCurrentSystemMessage,
 	getSystemMessageText,
 } from '@earendil-works/pi-ai';
-import { readFileSync } from 'node:fs';
+import { appendFileSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ExtensionAPI, ProviderConfig } from '@earendil-works/pi-coding-agent';
 
@@ -186,6 +186,10 @@ export default function (pi: ExtensionAPI) {
 	// messages）到 stdout，供 e2e 断言"LLM 收到零文本"——invisible continue
 	// marker 应已被 context hook 过滤，不出现在任何请求里。
 	const recordContext = process.env.MOCK_LLM_RECORD_CONTEXT === '1';
+	// MOCK_LLM_DUMP_PAYLOAD=<file>：把每次请求的 messages（JSON 一行/请求）追加到文件，
+	// 供 e2e 断言「模型实际收到的内容」——例如压缩是否把长消息换成了占位符。
+	// 与 MOCK_LLM_RECORD_CONTEXT 同时使用（后者负责每请求回一句文本，驱动多轮）。
+	const dumpPayloadFile = process.env.MOCK_LLM_DUMP_PAYLOAD;
 	// MOCK_LLM_RECORD_SKILLS=1：把每次请求里**模型实际可见**的技能名导出到 stdout
 	// （`[mock-llm-skills] a,b`），供 e2e 断言 preset 的 skills 白名单真的落到了
 	// system prompt 上——这层由 pi 渲染，单测只能断言 options 字段，证明不了。
@@ -251,6 +255,13 @@ export default function (pi: ExtensionAPI) {
 			console.log(
 				`[mock-llm-context] has-invisible-marker=${hasMarker} empty-user=${emptyUser} call=${state.callCount}`,
 			);
+			if (dumpPayloadFile && Array.isArray(messages)) {
+				try {
+					appendFileSync(dumpPayloadFile, `${JSON.stringify(messages)}\n`);
+				} catch {
+					// 导出失败不阻断请求
+				}
+			}
 			faux.appendResponses([loop]);
 			// 前 toolCalls 轮返回 bash 工具调用，让 agent 执行产生多轮 entry，
 			// 供压缩的 findCutPoint 在多条消息之间切分（单条超长 user 消息无法压缩）。

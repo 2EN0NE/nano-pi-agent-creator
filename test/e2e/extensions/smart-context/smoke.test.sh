@@ -68,6 +68,11 @@ BRIDGE
       cp "$ROOT_DIR/test/e2e/extensions/smart-context/helpers/emit-custom-turn.ts" \
         "$test_home/.pi/extensions/emit-custom-turn/index.ts"
       ;;
+    force-aggressive-arm)
+      mkdir -p "$test_home/.pi/extensions/force-aggressive-arm"
+      cp "$ROOT_DIR/test/e2e/extensions/smart-context/helpers/force-aggressive-arm.ts" \
+        "$test_home/.pi/extensions/force-aggressive-arm/index.ts"
+      ;;
     esac
   done
 
@@ -104,6 +109,28 @@ run_pi() {
   cd "$ROOT_DIR"
 
   echo "=== pi exit code: $ec ==="
+  return $ec
+}
+
+# ====================================================================
+# Helper: 在同一会话上追加一轮（--session-id 复用会话，使历史里累积多个用户轮）
+# ====================================================================
+run_pi_turn() {
+  local test_home="$1"
+  local session_id="$2"
+  local prompt="$3"
+
+  local stdout_file="$test_home/pi-stdout.log"
+
+  cd "$test_home"
+  set +e
+  HOME="$test_home/home" pi -a --session-id "$session_id" -p "$prompt" \
+    >>"$stdout_file" 2>&1
+  local ec=$?
+  set -e
+  cd "$ROOT_DIR"
+
+  echo "=== pi exit code (turn): $ec ==="
   return $ec
 }
 
@@ -296,6 +323,89 @@ JSON
   fi
 
   echo "PASS: custom run skipped classification without error"
+  rm -rf "$test_home" "$ROOT_DIR/.pi/tmp/${slug}"*
+  exit 0
+TEST
+
+# ====================================================================
+# 场景 5：分类器配错时，长消息必须逐字到达 provider（ADR-0103 D2）
+#
+#   事故形态：摘要器不可用 → 管线把整条消息正文换成一行
+#   `[compressed <role> message — N chars — recover_context("id")]`，
+#   模型随后照这行交差，用户看到「会话莫名停止」。
+#
+#   本用例断言的对象是 **mock-llm 实际收到的 messages**（单测只能证明纯函数，
+#   证明不了 pi 的 context hook 接线）。红灯能力：修复前 payload 里会出现
+#   `[compressed`，且原文消失。
+# ====================================================================
+test_it "misconfigured classifier keeps long message verbatim in provider payload" <<'TEST'
+  local slug="e2e-sc-s5-$$"
+  local test_home="$ROOT_DIR/.pi/tmp/$slug"
+  # force-aggressive-arm 必须排在最后一个（session_start 按加载顺序执行）
+  setup_sandbox "$test_home" mock-llm pi-lab smart-context force-aggressive-arm
+
+  # 事故现场配置：classifier 指向不存在的 provider ⇒ summarize() 恒返回 null
+  local cfg_dir="$test_home/.pi/extensions-data/smart-context"
+  mkdir -p "$cfg_dir"
+  cat >"$cfg_dir/config.json" <<'JSON'
+{
+  "classifier": { "provider": "no-such-provider", "model": "no-such-model" }
+}
+JSON
+
+  local payload="$test_home/payload.jsonl"
+  export MOCK_LLM_RECORD_CONTEXT=1
+  export MOCK_LLM_DUMP_PAYLOAD="$payload"
+
+  # faux provider 每轮都报 cacheWrite > 0，balanced 臂会因此整体让位（什么都不压、用例假绿）；
+  # 事故现场是 aggressive 臂（compressDespiteCache=true），由 force-aggressive-arm 强制锁定。
+  # aggressive 的保护区 = 最近 2 个用户轮，3 轮即可让第 1 轮的长消息落在保护区外。
+  local long_msg
+  long_msg=$(printf 'z%.0s' $(seq 1 600))
+
+  for turn in 1 2 3; do
+    local prompt="turn$turn"
+    if [[ "$turn" -eq 1 ]]; then prompt="$long_msg"; fi
+    if ! run_pi_turn "$test_home" "e2e-sc-placeholder" "$prompt"; then
+      local ec=$?
+      if [[ "$ec" -ne 0 && "$ec" -ne 124 ]]; then
+        echo "FAIL: unexpected exit code $ec on turn $turn"
+        tail -30 "$test_home/pi-stdout.log"
+        exit 1
+      fi
+    fi
+  done
+  unset MOCK_LLM_RECORD_CONTEXT
+  unset MOCK_LLM_DUMP_PAYLOAD
+
+  if [[ ! -s "$payload" ]]; then
+    echo "FAIL: mock-llm payload 未导出（$payload）"
+    tail -30 "$test_home/pi-stdout.log"
+    exit 1
+  fi
+
+  # 1) 占位符形态绝不允许出现在模型实际收到的 messages 里
+  if grep -q '\[compressed' "$payload"; then
+    echo "FAIL: provider payload 里出现了裸占位符"
+    grep -o '\[compressed[^"]*' "$payload" | head -3
+    exit 1
+  fi
+
+  # 2) 第 1 轮的长消息原文必须仍在（未被替换成任何东西）
+  if ! grep -q "$long_msg" "$payload"; then
+    echo "FAIL: 长消息原文在 payload 里消失了"
+    exit 1
+  fi
+
+  # 3) 摘要不可用必须每会话显式提示一次（日志侧）
+  local summarize_logs="$test_home/.pi/logs/smart-context_summarize_"*.log
+  if ! grep -qh "Summarizer unavailable" $summarize_logs 2>/dev/null; then
+    echo "FAIL: 摘要不可用没有留下显式日志"
+    ls -la "$test_home/.pi/logs/" 2>/dev/null || echo "(no logs dir)"
+    exit 1
+  fi
+
+  echo "PASS: 长消息逐字到达 provider，无占位符，且摘要不可用有显式提示"
   rm -rf "$test_home" "$ROOT_DIR/.pi/tmp/${slug}"*
   exit 0
 TEST
