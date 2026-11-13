@@ -8,14 +8,18 @@
  *
  * 必须在 pi-lab 与 smart-context 之后加载（session_start 按扩展加载顺序执行，
  * 后者才注册好实验）。
+ *
+ * 找不到实验时**直接抛错**，不靠 console 打一行了事：锁不上臂 ⇒ 退回 balanced ⇒ 缓存活跃下
+ * 管线什么都不压 ⇒ 用例会「绿」得毫无意义（假绿）。抛错能让 e2e 当场红灯。
  */
 export default function (pi: any) {
 	pi.on('session_start', async () => {
 		const mgr = (globalThis as any).__labApi?.getExperimentManager?.();
 		const exp = mgr?.getExperiment?.('compression-aggression');
 		if (!exp) {
-			console.error('[force-aggressive-arm] experiment not found');
-			return;
+			throw new Error(
+				'force-aggressive-arm: compression-aggression 实验未注册（pi-lab 缺失或加载顺序不对）',
+			);
 		}
 		exp.forceArm('aggressive');
 	});

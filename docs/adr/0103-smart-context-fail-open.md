@@ -78,22 +78,41 @@
 
 ### D4 只有真正替换才登记
 
-`store.put()` 只在确认产出替换文本后调用。因摘要缺失而保留原文的消息不入库，避免 `/smart-context`
-的「可恢复 N 项」虚高，并避免 store 里堆积模型永远看不到的 id。
+`store.put()` 只在确认产出替换文本后调用（两条路径：摘要替换与工具输出裁头 stub）。因摘要缺失而保留
+原文、或因裁头后反而没变短而放弃替换的消息不入库，避免 `/smart-context` 的「可恢复 N 项」虚高，
+并避免 store 里堆积模型永远看不到的 id。
 
 ### D5 替换形态必须可观测
 
 `Context compressed` 日志行必须携带各形态的替换计数：
-`forms=summary:N,lowRel:N,stub:N,trim:N`。没有「丢弃正文」这一形态的计数器 —— 因为该形态已按 D3 删除，
-它的缺席本身就是修复生效的证据（修复后该形态压根无法被产出）。
+`forms=summary:N,lowRel:N,stub:N,trim:N,delta:N`。五个形态覆盖全部会改写正文的路径：
+
+| 形态                 | 产生处                                                                                         |
+| -------------------- | ---------------------------------------------------------------------------------------------- |
+| `summary` / `lowRel` | `maybeCompressMessage`（摘要 + recover 提示）                                                  |
+| `stub`               | `maybeTrimLargeToolOutput`（裁头 + recover 提示）                                              |
+| `trim`               | `compressToolMessage`（`context` 钩内的工具消息）与 `compressToolResult`（`tool_result` 钩内） |
+| `delta`              | `deltaCompress`（与上一次同名调用比：未变短接 / 差量）                                         |
+
+**没有「丢弃正文」这一形态的计数器** —— 该形态已按 D3 删除，它的缺席本身就是修复生效的证据。
+覆盖面必须与「会改写消息的代码路径」一一对应：漏计一个形态，日志就会在正文被改的同时声称
+`trim:0`，可观测性就退化成错觉（首版曾漏计 `compressToolMessage` / `compressToolResult` / `delta`）。
 
 同时：分类器不可用这一失效必须每会话显式提示一次（`ctx.ui.notify` warning + 一条 warn 日志），
 并在 `/smart-context` 状态行常驻显示「摘要：可用/不可用（原因）」。
 
 ### D6 `/smart-context-toggle` 覆盖路由与压缩
 
-单开关同时控制两者；关闭时 `before_agent_start`（路由）与 `context`（压缩）都直接返回。命令回显必须说明
-覆盖两者的范围，不得只写 "routing"。
+单开关同时控制两者；关闭时三个入口一律直接返回：`before_agent_start`（路由）、`context`（消息压缩）、
+`tool_result`（工具结果压缩）。命令回显必须说明覆盖范围，不得只写 "routing"。
+
+判据：关闭后 provider 请求里的 messages **不应被本插件以任何方式改写** —— 包括 bash/read/grep 的工具结果。
+
+### D7 不许假绿：测臂的 e2e 必须自证压缩真的跑了
+
+依赖实验臂的 e2e 必须让「臂没锁上」表现为失败，而不是表现为「没有副作用所以通过」。
+实现方式：辅助扩展锁臂失败时抛错；断言侧同时要求「摘要不可用提示出现」（它只会在管线真的走到
+摘要分支时产生）。
 
 ## 权衡
 
@@ -126,9 +145,11 @@
     2. `bash test/e2e/scripts/run-e2e.sh --ext smart-context --smoke-only` 的场景 5：配错 classifier +
        强制 aggressive 臂 + 三轮对话，用 `MOCK_LLM_DUMP_PAYLOAD` 断言模型实际收到的 messages 里原文仍在、
        且不含 `[compressed`（旧实现下该用例确实红，已验证）。
-    3. 真实会话跑一轮后 `grep "forms=" .pi/logs/smart-context_<日期>.log`，看得到 summary/lowRel/stub/trim，
+    3. 真实会话跑一轮后 `grep "forms=" .pi/logs/smart-context_<日期>.log`，看得到 summary/lowRel/stub/trim/delta，
        且不存在任何「正文被一行标记取代」的输出。
 
 ## 修订记录
 
 - 2026-11-13 初版（grilling 收敛）：确立 D1–D6，否决 B / C / D 三个方向。
+- 2026-11-13 代码评审后补正：D5 补齐漏计的三种形态（`trim` 的两条路径 + `delta`），并把「形态覆盖面必须与
+  改写路径一一对应」写成判据；D4 明确覆盖 stub 路径；D6 补上 `tool_result` 入口；新增 D7（测臂 e2e 不许假绿）。

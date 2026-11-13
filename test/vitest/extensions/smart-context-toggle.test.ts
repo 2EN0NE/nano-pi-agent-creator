@@ -113,3 +113,30 @@ describe('D5 状态行显示摘要可用性', () => {
 		expect(line).toContain('摘要：可用');
 	});
 });
+
+describe('D6 开关必须覆盖所有压缩入口（回显说「压缩已禁用」就得真禁）', () => {
+	function toolResultEvent() {
+		return {
+			toolName: 'bash',
+			content: [{ type: 'text', text: 'same line\n'.repeat(120) }],
+		};
+	}
+
+	it('开启时：tool_result 处理器会压缩工具结果', async () => {
+		const out = (await harness.handlers['tool_result'](
+			toolResultEvent(),
+			makeCtx().ctx,
+		)) as any;
+		expect(out?.content?.[0].text.length).toBeLessThan(
+			toolResultEvent().content[0].text.length,
+		);
+	});
+
+	it('关闭后：tool_result 处理器直接返回，不改写工具结果', async () => {
+		const { ctx } = makeCtx();
+		await harness.commands['smart-context-toggle'](undefined, ctx);
+
+		const out = await harness.handlers['tool_result'](toolResultEvent(), ctx);
+		expect(out).toBeUndefined();
+	});
+});

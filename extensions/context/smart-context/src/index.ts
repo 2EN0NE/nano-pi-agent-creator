@@ -163,7 +163,7 @@ export default function (pi: ExtensionAPI) {
 					run.after,
 					run.saved,
 					Math.round((run.saved / run.before) * 100),
-					`summary:${f.summary},lowRel:${f.lowRelevance},stub:${f.stub},trim:${f.trim}`,
+					`summary:${f.summary},lowRel:${f.lowRelevance},stub:${f.stub},trim:${f.trim},delta:${f.delta}`,
 				);
 			}
 			return { messages: run.messages } as any;
@@ -173,6 +173,8 @@ export default function (pi: ExtensionAPI) {
 	});
 
 	pi.on('tool_result', async (event) => {
+		// 开关必须覆盖所有压缩入口（ADR-0103 D6）：「压缩已禁用」不能被工具结果悄悄改写
+		if (!enabled) return;
 		if (event.toolName !== 'bash' && event.toolName !== 'read' && event.toolName !== 'grep') {
 			return;
 		}

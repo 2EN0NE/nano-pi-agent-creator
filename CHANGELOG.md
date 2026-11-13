@@ -32,8 +32,9 @@ All notable changes to mitsupi are documented here.
   表现为「会话莫名停止」（2026-11-13 现场日志：`12:49:23` 摘要失败 → `12:50:37` 用户看到占位符）。现改为
   **fail-open**：拿不到摘要或摘要不够短一律保留原文，不可恢复占位符这一形态从代码里删除；`store.put()`
   只在真正产出替换时调用，`/smart-context` 的「可恢复 N 项」不再虚高。压缩统计新增
-  `forms=summary/lowRel/stub/trim` 形态计数（`Context compressed` 日志行）；摘要不可用时**每会话显式提示一次**
-  并在状态行常驻显示；`/smart-context-toggle` 改为同时关闭路由与压缩（此前只管路由，压缩无条件执行）。
+  `forms=summary/lowRel/stub/trim/delta` 形态计数（`Context compressed` 日志行，覆盖全部会改写正文的路径）；
+  摘要不可用时**每会话显式提示一次**并在状态行常驻显示；`/smart-context-toggle` 改为同时关闭路由、消息压缩与
+  工具结果压缩（此前只管路由，压缩无条件执行）。
 
 - **目录级策略链加测试隔离开关 `PI_PRESET_CHAIN`**（ADR-0072「修订」）：`off|0|false|no` 时整条链不生效
   （语义等价「该 cwd 没有链文件」，照旧走会话记忆）。链从 cwd 扫到 `/`，而沙箱在仓库内 → 开发机真实的
@@ -71,7 +72,7 @@ All notable changes to mitsupi are documented here.
 - `smart-context` 新增三条回归：`smart-context-fail-open.test.ts`（摘要返回 null 时原文逐字不变、非 text 块保留、
   未替换不入库）、`smart-context-summarizer-notice.test.ts`（摘要不可用每会话只提示一次、新会话可再提示）、
   `smart-context-toggle.test.ts`（关闭后 `context` 处理器直接返回）；e2e 新增「分类器配错 + 强制 aggressive 臂 +
-  三轮对话」用例，断言 **mock-llm 实际收到的 messages** 里原文仍在、不含 `[compressed`
+  三轮对话」用例（锁臂失败即抛错，防 balanced 臂整体让位导致假绿），断言 **mock-llm 实际收到的 messages** 里原文仍在、不含 `[compressed`
   （先把旧实现放回去验证过它确实红）。
 
 - `offline/e2e.sh` 新增 4 组断言：共享模块通道退役、探针负例（删 `uv/shims` 必须报失败）、

@@ -145,13 +145,54 @@ describe('D4 只有真正替换才登记', () => {
 describe('D5 替换形态可观测：没有任何替换形态能丢正文', () => {
 	it('摘要不可用 → 各形态计数全为 0（什么都没替换）', async () => {
 		const { compressor } = await compressWith(null, profileForArm('aggressive'));
-		const { summary, lowRelevance, stub, trim } = compressor.getStats().forms;
-		expect(summary + lowRelevance + stub + trim).toBe(0);
+		const { summary, lowRelevance, stub, trim, delta } = compressor.getStats().forms;
+		expect(summary + lowRelevance + stub + trim + delta).toBe(0);
 	});
 
 	it('摘要可用 → 形态计数递增（低相关路径记为 lowRelevance）', async () => {
 		const { compressor } = await compressWith('SHORT SUMMARY', profileForArm('aggressive'));
 		const { summary, lowRelevance } = compressor.getStats().forms;
 		expect(summary + lowRelevance).toBe(1);
+	});
+
+	it('工具结果的确定性结构压缩（tool_result 路径）计入 trim', () => {
+		const compressor = createCompressor({
+			store: createContentStore(),
+			summarizer: summarizerReturning(null) as any,
+		});
+		const noisy = 'same line\n'.repeat(120);
+		const out = compressor.compressToolResult('bash', [{ type: 'text', text: noisy }]);
+		expect(out, '重复行应被去重压缩').toBeDefined();
+		expect(out?.[0].text?.length ?? noisy.length).toBeLessThan(noisy.length);
+		expect(compressor.getStats().forms.trim).toBe(1);
+	});
+
+	it('cacheActive + balanced 的 tool 消息结构压缩也计入 trim', async () => {
+		// 缓存活跃且臂不允许 compressDespiteCache 时，tool 消息走 compressToolMessage
+		const ctx = {
+			sessionManager: {
+				getEntries: () => [
+					{ message: { role: 'assistant', usage: { cacheRead: 100, cacheWrite: 0 } } },
+				],
+			},
+			getModel: () => ({ contextWindow: 1_000_000 }),
+		} as any;
+		const compressor = createCompressor({
+			store: createContentStore(),
+			summarizer: summarizerReturning(null) as any,
+		});
+		const noisy = 'same line\n'.repeat(120);
+		// 5 个用户轮，balanced 的保护区边界落在 q1，工具结果（idx 2）在保护区外
+		const msgs: any[] = [
+			{ role: 'user', content: 'q0' },
+			{ role: 'assistant', content: 'a0' },
+			{ role: 'toolResult', content: [{ type: 'text', text: noisy }] },
+		];
+		for (let i = 1; i < 5; i++) {
+			msgs.push({ role: 'user', content: `q${i}` }, { role: 'assistant', content: `a${i}` });
+		}
+		const out = (await compressor.compress(msgs, ctx, profileForArm('balanced'))) as any[];
+		expect(textOf(out[2]).length).toBeLessThan(noisy.length);
+		expect(compressor.getStats().forms.trim).toBe(1);
 	});
 });

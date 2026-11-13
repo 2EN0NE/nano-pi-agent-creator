@@ -104,7 +104,7 @@ export function createCompressor(deps: CompressorDeps) {
 		stableCompressions: new Map<string, string>(),
 		// 替换形态计数（ADR-0103 D5）：让「这一轮替换成了什么」可 grep，
 		// 而不是只有一串 saved 字符数。invariant：不存在「正文全丢」的形态。
-		forms: { summary: 0, lowRelevance: 0, stub: 0, trim: 0 },
+		forms: { summary: 0, lowRelevance: 0, stub: 0, trim: 0, delta: 0 },
 	};
 
 	async function compress(
@@ -157,6 +157,7 @@ export function createCompressor(deps: CompressorDeps) {
 				if (!cacheActive || profile.compressDespiteCache) {
 					const delta = deltaCompress(msg, state.previousToolHashes);
 					if (delta) {
+						state.forms.delta++;
 						result[i] = delta;
 						continue;
 					}
@@ -269,12 +270,14 @@ export function createCompressor(deps: CompressorDeps) {
 			return replaceText(msg, structural);
 		}
 
-		const id = store.put(text, msg.role, state.turnsProcessed);
+		const id = store.makeId(text);
 		const head = text.slice(0, profile.toolStubHeadChars);
 		const stub = `${head}\n[... ${text.length - profile.toolStubHeadChars} chars trimmed — recover_context("${id}") for full output ...]`;
 
+		// D4：确认替换后才登记原文
 		if (stub.length >= text.length) return null;
 
+		store.put(text, msg.role, state.turnsProcessed);
 		state.stableCompressions.set(stableKey, stub);
 		state.forms.stub++;
 		return replaceText(msg, stub);
@@ -299,6 +302,8 @@ export function createCompressor(deps: CompressorDeps) {
 		}
 
 		if (text.length >= originalLen) return undefined;
+
+		state.forms.trim++;
 
 		const saved = originalLen - text.length;
 		log.debug(
@@ -352,6 +357,7 @@ export function createCompressor(deps: CompressorDeps) {
 	function compressToolMessage(msg: Message): Message {
 		if (!msg.content || !Array.isArray(msg.content)) return msg;
 
+		let changed = false;
 		const newContent = msg.content.map((block: any) => {
 			if (block.type !== 'text' || !block.text || block.text.length < 300) return block;
 			const original = block.text;
@@ -359,9 +365,13 @@ export function createCompressor(deps: CompressorDeps) {
 			text = foldLogs(text);
 			text = deduplicateLines(text);
 			text = compactJson(text);
-			return text.length < original.length ? { ...block, text } : block;
+			if (text.length >= original.length) return block;
+			changed = true;
+			return { ...block, text };
 		});
 
+		if (!changed) return msg;
+		state.forms.trim++;
 		return { ...msg, content: newContent };
 	}
 

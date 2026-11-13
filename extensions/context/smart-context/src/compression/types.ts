@@ -6,8 +6,10 @@ export interface ReplacementForms {
 	lowRelevance: number;
 	/** 大工具输出裁头 + recover 提示 */
 	stub: number;
-	/** 大工具输出的确定性结构压缩：只去冗余（日志折叠/重复行/JSON 紧凑），不引入 recover 提示 */
+	/** 确定性结构压缩（日志折叠/重复行/JSON 紧凑），只去冗余 */
 	trim: number;
+	/** 跨轮工具输出差量（与上一次同名调用比，含「未变」短接） */
+	delta: number;
 }
 
 export interface CompressorStats {
