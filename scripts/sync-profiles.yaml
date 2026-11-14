@@ -130,18 +130,16 @@ profiles:
         target: './.pi'
         extensions: '*'
         # 白名单：development/（开发流程）+ tooling/（工具链）
+        # 注：implement / prototype / tdd / code-review / codebase-design /
+        # diagnosing-bugs / domain-modeling / to-tickets 这 8 个**不在本仓维护**，
+        # 唯一来源是 ~/.agents/skills（Matt Pocock 技能包，英文上游，pi 直接扫描该目录）。
+        # 本仓曾保存中文翻译副本 → 与上游同名，pi 启动固定报「name collision」警告（项目副本赢、
+        # 上游被 skipped）。2026-11 选择单源化：删除翻译副本，改用上游。
+        # 代价：新机器 / 未装上游技能包的环境没有这 8 个技能；中文 reading 变为英文。
         skills:
             # development/ — 编码与开发流程
-            - implement
-            - prototype
-            - tdd
-            - code-review
-            - codebase-design
-            - diagnosing-bugs
-            - domain-modeling
             - github
             - sentry
-            - to-tickets
             - update-changelog
             # tooling/ — 工具链与基础设施
             - tmux
