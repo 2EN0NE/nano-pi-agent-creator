@@ -143,7 +143,8 @@ function describeExtension(name, src, { library = false } = {}) {
 		name,
 		source: path.relative(REPO_ROOT, src),
 		kind: isDir ? 'dir' : 'file',
-		entry: entry ? path.relative(src, entry) : null,
+		// 纯库包只被 import，不被 pi 加载：不声明入口，也不造桥接
+		entry: library ? null : entry ? path.relative(src, entry) : null,
 		needsBridge,
 		packageName: pkg?.name || null,
 		...(library ? { library: true } : {}),

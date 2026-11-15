@@ -38,6 +38,7 @@
 	"peerDependencies": {
 		"@earendil-works/pi-ai": "*",
 		"@earendil-works/pi-coding-agent": "*",
+		"@earendil-works/pi-telemetry": "*",
 		"@earendil-works/pi-tui": "*",
 		"typebox": "*"
 	},
@@ -45,9 +46,11 @@
 		"@anthropic-ai/sandbox-runtime": "^0.0.26",
 		"@earendil-works/pi-ai": "1.5.0",
 		"@earendil-works/pi-coding-agent": "1.5.0",
+		"@earendil-works/pi-telemetry": "1.5.2",
 		"@earendil-works/pi-tui": "1.5.0",
 		"@eslint/js": "^10.0.1",
 		"@types/js-yaml": "^4.0.9",
+		"@zenone/pi-analytics-export": "file:extensions/meta/pi-analytics-export",
 		"@zenone/pi-config": "file:extensions/meta/pi-config",
 		"@zenone/pi-eventlog": "file:extensions/meta/pi-eventlog",
 		"@zenone/pi-logger": "file:extensions/meta/pi-logger",

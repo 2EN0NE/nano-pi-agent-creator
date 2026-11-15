@@ -70,7 +70,12 @@ function isExempt(rel: string): boolean {
  * 「仓库级配置消费者」：这些扩展的项目级配置描述的是**仓库事实**，必须锚在仓库根。
  * 新增此类扩展时把它加进来（并在该文件里用 `cwd: <repoRoot>` 解析配置）。
  */
-const REPO_SCOPED_CONFIG_CONSUMERS = ['extensions/meta/worktree'];
+const REPO_SCOPED_CONFIG_CONSUMERS = [
+	'extensions/meta/worktree',
+	// pi-time-journal：仓库级配置层与 nonGit 登记表覆盖（ADR-0113 D5），锚 repoRoot
+	'extensions/observability/pi-time-journal/config/store',
+	'extensions/observability/pi-time-journal/state/registry',
+];
 
 /** 会话 cwd 值表达式（用作配置锚点 = 违反规则 3） */
 const SESSION_CWD_VALUE = /^(?:process\.cwd\(\)|ctx\.cwd|cwd)(?![\w$.[])/;

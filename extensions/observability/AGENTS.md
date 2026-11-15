@@ -131,3 +131,76 @@ session-analytics/
 npx vitest run test/vitest/extensions/session-analytics-export
 CI=true bash test/e2e/scripts/run-e2e.sh --ext session-analytics
 ```
+
+## pi-time-journal（时间账本）
+
+决策见 [ADR-0113](../../docs/adr/0113-time-journal-data-model-and-scope.md)（`D1`–`D10`）；术语见根
+[`CONTEXT.md`](../../CONTEXT.md) 的「时间账本」节。**本插件回答"精力投向哪、以什么形式"，不是"花了多少 token"。**
+
+### 数据分层
+
+| 层          | 落点                                                                                 | 说明                                                                                    |
+| ----------- | ------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------- |
+| raw（采集） | `~/.pi/agent/extensions-data/pi-time-journal/raw/<YYYY-MM-DD>.events-<writer>.jsonl` | 分钟桶（高频信号计数）+ 点事件（离散语义）。**按天 + 按 writer 分片**，单一写者不需要锁 |
+| 派生        | 内存（不落盘）                                                                       | 每次即时算 → 改口径/登记表可重算历史，无需重采                                          |
+| 导出        | 见下「导出」                                                                         | 四件套，与 `session-analytics` 同契约                                                   |
+
+raw 记录类型是**封闭集**（`collect/types.ts` 的 `KNOWN_TYPES`）：`b` / `prompt` / `appr` / `tool` / `gen` /
+`focus` / `agent_status` / `turn` / `skill` / `label`。加类型要升 `RAW_SCHEMA_VERSION`；读取侧遇到未知 `t`
+只 `warn` 跳过。回填记录带 `origin:"backfill"`（派生层据此标 `precision`）。
+
+### 形式判定（`derive/mode.ts`）
+
+| 序  | 条件                                                                        | 形式           |
+| --- | --------------------------------------------------------------------------- | -------------- |
+| 1   | 该分钟 `keys>0` 或人类主动提交（`interactive`/`rpc`；`extension` 注入不算） | `driving`      |
+| 2   | Agent 活跃 且 有滚动/确认窗/焦点                                            | `supervising`  |
+| 3   | Agent 活跃 且 人零信号                                                      | `autonomous`   |
+| 4   | Agent 不活跃 且 有滚动                                                      | `reviewing`    |
+| 5   | **区间层**：连续只有焦点 ≥ `idleSuspectMinutes`                             | `idle-suspect` |
+
+三个计数互不冒充：`human_episodes`（humanMs>0 的段数）/ `agent_runs`（Agent 分钟按 60s gap 连通）/
+`agent_turns`（journal `turn_end`）。`driving` 的语义是「**我在主动操作**」，不是「我在推它做」——agent 空闲但
+我正在打命令时也不该被静默丢弃（见 ADR-0113 与 `.scratch/pi-time-journal/spec.md` 第 11 节）。
+
+### 导出
+
+- 视图：`project`（一级仓库根 / `__noise__` / `__ungrouped__`）、`worktree`（二级 cwd）、`label`（会话标题）、
+  `mode`、`tool`、`skill`【marker-only，见下】、`model`、`dow`、`tod`、`episode`
+- `daily.csv` 恒 127 行（7/30/90），**只允许整数**（噪声/未归组以分钟数列出，比率进 `run-meta.json`）
+- `breakdown.csv`：`cost` 是**唯一**小数列（USD，固定 6 位）；episode 明细用
+  `key=<date>#<seq>#<project>#<mode>` + `metric=start_ms|end_ms|human_ms|agent_ms` 编码，不新增第五个文件
+- 会话标题按 `L3` 决定**无差别进 HTML 与 CSV**；入快照前规范化开头的 `= + - @ TAB CR`（防表格公式注入，
+  同时保住「同一份快照在 CSV/HTML 里逐值相等」——**不在序列化层中和**）
+- 导出覆盖 **90 天窗口**（不是面板的"今天"）；`scannedAt` 在解析前取定，`exportedAt` 是按键时刻
+- 落点：默认全局；`/time export --project` 显式锚 **repoRoot**，写前探测 git 忽略并在 `run-meta.json` 记 `gitIgnored`
+
+### 命令与键位
+
+| 入口                                          | 作用                                                                      |
+| --------------------------------------------- | ------------------------------------------------------------------------- |
+| `/time`                                       | 面板：项目视图 ⇄ 时间线视图                                               |
+| `/time export [--project]`                    | 导出四件套（非交互回显路径）                                              |
+| `/time purge --before <YYYY-MM-DD>` / `--all` | 删原始分片（**需确认**；删后还清内存缓冲，否则 flush 会把删掉的数据写回） |
+| 面板 `j/k` `enter` `v` `e` `q`                | 移动 / 展开 / 切视图 / 导出 / 退出                                        |
+
+### 已知欠账
+
+- 回填是**整日覆盖**（`RawWriter.replace`）：同一批 journal 复跑得到逐字节相同的分片
+  （实测两次运行字节数完全一致）。若某天在窗口内但这次没有任何记录，旧分片保留原样（不做"空则删除"）。
+- 回填按 `session id` 去重（同一 id 的多个文件视为副本）。**内容相同但 id 不同**的会话仍分别计入
+  ——那是"确实发生过两次"，不是副本（实测 `pi-clone-test-*` 会造出 9 个同内容不同 id 的会话，
+  它们落在 `__noise__` 桶，不影响项目排行）。
+- `skill` 视图是 **marker-only**（回填期从 `<skill name="...">` 抽取），`run-meta.skillDetection` 显式标注；
+  升级到「marker ∪ 目录校验读取」需与 `session-analytics` 共用判据（票 09 的语义层共享）。
+- 无语义层共享：`ParsedSession`（聚合）与 entry 时间线（逐条）各留一份，漂移风险靠共享常量 + 同 fixture 断言缓解。
+- 无 herdr 时「读输出/审视」**结构上不可见**（只能落 `idle-suspect`）；这是 ADR-0113 `D6` 写死的诚实边界，别在文档里粉饰。
+
+### 跑法
+
+```bash
+npx vitest run test/vitest/extensions/pi-time-journal
+npx vitest run test/vitest/extensions/pi-analytics-export
+CI=true bash test/e2e/scripts/run-e2e.sh --ext pi-time-journal
+CI=true bash test/e2e/scripts/run-e2e.sh --ext session-analytics   # 共享层迁移后必须仍绿
+```

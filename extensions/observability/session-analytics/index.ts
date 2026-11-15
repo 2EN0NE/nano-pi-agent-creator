@@ -31,10 +31,14 @@ import { topBorder } from '@zenone/pi-tui-helpers';
 import os from 'node:os';
 import path from 'node:path';
 import fs from 'node:fs/promises';
-import { createReadStream, type Dirent } from 'node:fs';
+import { createReadStream } from 'node:fs';
 import readline from 'node:readline';
 import { factDetails, makeFact } from '@zenone/pi-eventlog';
 import { createLogger } from '@zenone/pi-logger';
+import {
+	parseSessionStartFromFilename,
+	walkSessionFiles as sharedWalkSessionFiles,
+} from '@zenone/pi-analytics-export';
 
 const log = createLogger('session-analytics');
 
@@ -499,15 +503,6 @@ function isFauxModelReference(parts: {
 	return model === 'faux' || model.startsWith('faux-');
 }
 
-function parseSessionStartFromFilename(name: string): Date | null {
-	// Example: 2026-02-02T21-52-28-774Z_<uuid>.jsonl
-	const m = name.match(/^(\d{4}-\d{2}-\d{2})T(\d{2})-(\d{2})-(\d{2})-(\d{3})Z_/);
-	if (!m) return null;
-	const iso = `${m[1]}T${m[2]}:${m[3]}:${m[4]}.${m[5]}Z`;
-	const d = new Date(iso);
-	return Number.isFinite(d.getTime()) ? d : null;
-}
-
 function extractProviderModelAndUsage(obj: any): {
 	api?: any;
 	provider?: any;
@@ -598,57 +593,17 @@ function extractTokensTotal(usage: any): number {
 	return sum > 0 ? sum : 0;
 }
 
+/**
+ * 递归收集会话文件：**共享实现**在 `@zenone/pi-analytics-export`（决策票 06 的 S2）。
+ * 只共享"怎么读"；"怎么理解 entry"仍是本文件的语义投影。
+ */
 async function walkSessionFiles(
 	root: string,
 	startCutoffLocal: Date,
 	signal?: AbortSignal,
 	onFound?: (found: number) => void,
 ): Promise<string[]> {
-	const out: string[] = [];
-	const stack: string[] = [root];
-	while (stack.length) {
-		if (signal?.aborted) break;
-		const dir = stack.pop()!;
-		let entries: Dirent[] = [];
-		try {
-			entries = await fs.readdir(dir, { withFileTypes: true });
-		} catch {
-			continue;
-		}
-
-		for (const ent of entries) {
-			if (signal?.aborted) break;
-			const p = path.join(dir, ent.name);
-			if (ent.isDirectory()) {
-				stack.push(p);
-				continue;
-			}
-			if (!ent.isFile() || !ent.name.endsWith('.jsonl')) continue;
-
-			// Prefer filename timestamp, else fall back to mtime.
-			const startedAt = parseSessionStartFromFilename(ent.name);
-			if (startedAt) {
-				if (localMidnight(startedAt) >= startCutoffLocal) {
-					out.push(p);
-					if (onFound && out.length % 10 === 0) onFound(out.length);
-				}
-				continue;
-			}
-
-			try {
-				const st = await fs.stat(p);
-				const approx = new Date(st.mtimeMs);
-				if (localMidnight(approx) >= startCutoffLocal) {
-					out.push(p);
-					if (onFound && out.length % 10 === 0) onFound(out.length);
-				}
-			} catch {
-				// ignore
-			}
-		}
-	}
-	onFound?.(out.length);
-	return out;
+	return sharedWalkSessionFiles(root, { sinceLocalMidnight: startCutoffLocal, signal, onFound });
 }
 
 /** 解析单个会话文件。导出供单测使用（扩展入口的其余逻辑保持内部）。 */

@@ -224,8 +224,11 @@ touch extensions/auto/my-watcher/index.ts
   pi 版本、插件版本、快照指纹——不允许要求读者去翻旁边的 JSON。
 - **HTML 不变量**：单文件、零外部请求、离线双击可用、不引第三方包（图表手写 CSS/SVG）。
   将来内联 JS 不违反它，但一旦内联数据必须 base64 塞进 `<script type="application/json">`，不得字符串插值。
-- **落点与保留**：`~/.pi/agent/extensions-data/<plugin>/exports/<timestamp>/`（用户级，跨 cwd 统一），
-  滚动保留最近 20 份。模板等私有资源放插件目录内、用 `dirname(import.meta.url)` 定位（ADR-0074 D3）。
+- **落点与保留**：**默认** `~/.pi/agent/extensions-data/<plugin>/exports/<timestamp>/`（用户级，跨 cwd 统一），
+  滚动保留最近 20 份。**例外（ADR-0113 `D9`）**：成员可额外提供**显式触发的项目级导出**，落
+  `<repoRoot>/.pi/extensions-data/<plugin>/exports/<timestamp>/`——**锚 repoRoot 而不是 cwd**（worktree 各自持有 `.pi`，
+  锚 cwd 会把同一份全局账本的导出散成多份互不相见的目录）；两个落点各自计数保留份数。
+  模板等私有资源放插件目录内、用 `dirname(import.meta.url)` 定位（ADR-0074 D3）。
 - **可机检**：每个成员必须配双层断言——vitest（按键 → 注入 `exportsRoot` 指向临时目录、走真实
   写盘，比对产物内容）+ e2e（真实按键 → 断言目录、每日行数、元数据字段、HTML 与 CSV/指纹一致）。
   只有「文件存在」的断言不算。
@@ -362,6 +365,7 @@ store.reload();
 该门禁在 CI `config-compliance` job 与 pre-push 中**阻塞**。新增仓库级配置消费者时，把扩展路径加进 `scripts/check-config-compliance.ts` 的 `REPO_SCOPED_CONFIG_CONSUMERS` 白名单。
 
 > 首个采用者：pi-worktree 的「Worktree 组」声明（2026-09，`CONTEXT.md` 术语 `Worktree 组`）。
+> 后续采用者：pi-time-journal 的仓库级配置层与 `projects.json` 登记表覆盖（ADR-0113 `D5`）。
 
 > ⚠️ **pi-logger 例外**：pi-logger 是其他扩展依赖的基础设施，为避免循环依赖，保留自身配置加载机制，但搜索路径已对齐到标准 `extensions-data/pi-logger/config.json`。
 

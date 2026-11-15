@@ -26,6 +26,7 @@ ADR 编号是全仓库共享的自增序号，但各 worktree 独立取号——
 | 0078   | 0099   | 规则形状：加为规则的可选粒度          | 2026-11-08 |
 | 0079   | 0100   | 模型裁决两侧化（二值分界线）          | 2026-11-09 |
 | 0080   | 0101   | 状态栏只显决策计数（人机归因四桶）    | 2026-11-12 |
+| 0109   | 0113   | 时间账本数据模型、口径与导出作用域    | 2026-11-15 |
 
 ## 保留原号的那些（同组里最早的一份）
 
@@ -128,3 +129,10 @@ smart-context 失败保留（`docs/adr/0103-smart-context-fail-open.md`，先进
 
 已改位置：两份 ADR 的 H1 与相互关系行（各 1 处）、`CONTEXT.md` 两行（快照审查 / 循环目标漂移）、
 `extensions/verification/review/index.ts`（2 处）、`test/vitest/extensions/review-loop-target.test.ts`（2 处）。
+
+## 增补（2026-11-15）
+
+`pi-time-journal`（observability worktree）与 `custom-compaction`（context 侧）同一天各取到 `0109`。
+按「先到先得」：`0109-compaction-policy-model.md` 已在 dev 中，保留原号；
+时间账本那份顺延为 `0113`（当时最大号 `0112` 之后），全仓 27 个文件里的 `ADR-0109` / 链接已同步替换
+——注意 `ADR-0109` 现在**只**指 compaction 策略模型，时间账本一律是 `ADR-0113`。

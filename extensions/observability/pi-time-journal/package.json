@@ -1,0 +1,21 @@
+{
+	"name": "@zenone/pi-time-journal",
+	"version": "0.1.0",
+	"description": "PI extension: local time ledger — how much time went into which project, as human presence vs agent activity",
+	"main": "./index.ts",
+	"type": "module",
+	"pi": {
+		"extensions": [
+			"./index.ts"
+		]
+	},
+	"author": "Arvore",
+	"license": "MIT",
+	"keywords": [
+		"pi-package",
+		"pi",
+		"extension",
+		"observability",
+		"time-tracking"
+	]
+}

@@ -21,6 +21,7 @@
 
 # 目录名:包名 —— selector 目录导出 @zenone/pi-selector（目录名≠包名），所以必须显式映射。
 ZENONE_LOCAL_PACKAGES=(
+	"pi-analytics-export:pi-analytics-export"
 	"pi-config:pi-config"
 	"pi-eventlog:pi-eventlog"
 	"pi-logger:pi-logger"

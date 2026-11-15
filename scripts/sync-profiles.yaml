@@ -73,6 +73,8 @@ profiles:
             - review # /review 代码审查 / 测试覆盖分析（profile 驱动）
             # ── 可观测性 ──
             - session-analytics # 会话分析面板（7/30/90 天用量日历）
+            # 注：pi-time-journal 目前只在 project profile（extensions: '*' 自动覆盖），
+            # 成熟并稳定使用一段时间后再提升到 user-install（两个 profile 必须互斥）。
             # ── TUI 交互 ──
             - _widget-wrangler # /wrangle 统一管理所有 widget/status 显示隐藏
             - questionnaire # 统一问答工具
@@ -147,6 +149,9 @@ profiles:
         prompts: ['*']
         exclude:
             extensions:
+                # 纯库包（无 `pi` manifest，不被 pi 加载）：只作为 `@zenone/*` 依赖经
+                # 仓库根 node_modules 解析。当成扩展同步进 .pi/extensions/ 会被 pi 当扩展加载。
+                - pi-analytics-export
                 # 不常用 / 需特殊 setup（两个 profile 都排除）
                 - pi-rate-limiter
                 - sandbox

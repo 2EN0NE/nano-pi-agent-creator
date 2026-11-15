@@ -7,22 +7,15 @@
  * - 含分隔符 / 引号 / 换行的字段按 RFC4180 引用
  * - 行尾 `\n`，不留 `\r`
  */
-import type { ExportMetric, ExportSnapshot } from './snapshot.ts';
+import { csvField as sharedCsvField, formatCsvNumber } from '@zenone/pi-analytics-export';
+import type { ExportSnapshot } from './snapshot.ts';
 
 export const DAILY_CSV_HEADER = 'window,date,sessions,messages,tokens,cost,tool_calls,skill_calls';
 export const BREAKDOWN_CSV_HEADER = 'window,view,key,metric,value';
 
-/** RFC4180：含 `,` `"` `\n` `\r` 的字段必须引用，内部 `"` 双写。 */
-function csvEscape(value: string): string {
-	if (!/["\n\r,]/.test(value)) return value;
-	return `"${value.replace(/"/g, '""')}"`;
-}
-
-/** 数值序列化：成本保留 6 位小数（避免浮点尾巴），计数一律整数。 */
-export function formatCsvNumber(metric: ExportMetric | 'count', value: number): string {
-	if (metric === 'cost') return value.toFixed(6);
-	return String(Math.round(value));
-}
+/** RFC4180 引用与数值格式都来自共享包，避免两个 observability 成员各写一套。 */
+const csvEscape = sharedCsvField;
+export { formatCsvNumber };
 
 export function renderDailyCsv(snapshot: ExportSnapshot): string {
 	const lines = [DAILY_CSV_HEADER];

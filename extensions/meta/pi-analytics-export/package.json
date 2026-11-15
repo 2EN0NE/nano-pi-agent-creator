@@ -1,0 +1,14 @@
+{
+	"name": "@zenone/pi-analytics-export",
+	"version": "0.1.0",
+	"description": "Shared I/O and framing layer for pi observability exports (walk sessions, atomic snapshot dirs, CSV quoting, fingerprint)",
+	"type": "module",
+	"exports": {
+		".": {
+			"types": "./index.ts",
+			"import": "./index.ts"
+		}
+	},
+	"author": "Arvore",
+	"license": "MIT"
+}

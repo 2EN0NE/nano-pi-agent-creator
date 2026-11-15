@@ -17,6 +17,7 @@
 		"noFallthroughCasesInSwitch": true,
 
 		"paths": {
+			"@zenone/pi-analytics-export": ["./extensions/meta/pi-analytics-export/index.ts"],
 			"@zenone/pi-logger": ["./extensions/meta/pi-logger/api.ts"],
 			"@zenone/pi-logger/types": ["./extensions/meta/pi-logger/types.ts"],
 			"@zenone/pi-selector": ["./extensions/meta/selector/index.ts"],

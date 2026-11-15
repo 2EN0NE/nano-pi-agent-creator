@@ -11,7 +11,7 @@
  */
 import { DOW_NAMES, TOD_BUCKETS } from '../index.ts';
 import type { BreakdownData, BreakdownView, RangeAgg } from '../index.ts';
-import { createHash } from 'node:crypto';
+import { fingerprintOf } from '@zenone/pi-analytics-export';
 
 export type ExportMetric = 'sessions' | 'messages' | 'tokens' | 'cost' | 'calls' | 'errors';
 
@@ -177,5 +177,5 @@ export function buildExportSnapshot(data: BreakdownData): ExportSnapshot {
  * 用稳定序列化（数组顺序即输出顺序）算 sha256，同输入必然同指纹。
  */
 export function snapshotFingerprint(snapshot: ExportSnapshot): string {
-	return createHash('sha256').update(JSON.stringify(snapshot)).digest('hex');
+	return fingerprintOf(snapshot);
 }
