@@ -130,12 +130,8 @@ profiles:
         target: './.pi'
         extensions: '*'
         # 白名单：development/（开发流程）+ tooling/（工具链）
-        # 注：implement / prototype / tdd / code-review / codebase-design /
-        # diagnosing-bugs / domain-modeling / to-tickets 这 8 个**不在本仓维护**，
-        # 唯一来源是 ~/.agents/skills（Matt Pocock 技能包，英文上游，pi 直接扫描该目录）。
-        # 本仓曾保存中文翻译副本 → 与上游同名，pi 启动固定报「name collision」警告（项目副本赢、
-        # 上游被 skipped）。2026-11 选择单源化：删除翻译副本，改用上游。
-        # 代价：新机器 / 未装上游技能包的环境没有这 8 个技能；中文 reading 变为英文。
+        # 注：implement / prototype / tdd 等 Matt Pocock 技能包的翻译副本已删除（单源化改走
+        # ~/.agents/skills 上游），原因与逐项名单见文件末尾 `retiredAssets.skills`。
         skills:
             # development/ — 编码与开发流程
             - github
@@ -213,19 +209,33 @@ profiles:
             prompts: []
 
 # ── 墓碑清单（ADR-0037 修订） ──────────────────────────────────
-# 本仓库曾管理、现已下架/内嵌进其它扩展（名字从源清单消失）的扩展名。
-# 目标目录里残留的同名旧副本会被当作「受管资产」纳入严格剪枝删除，
-# 否则被误判为「第三方资产」永久保留 → 与内嵌后重新注册的同名扩展
-# 重复，导致 `tools:1` / `tools:2` 重名。
-retired:
-    - tools # 内嵌进 preset（preset/tools.ts 注册 /tools）
-    - skills # 内嵌进 preset（preset/skills.ts 注册 /skills）
-    - commands # 内嵌进 preset（preset/commands.ts 注册 /commands）
-    - prompt-editor # 内嵌进 preset（preset/prompt-editor.ts 注册 /prompt）
-    - mode-switcher # ADR-0093：preset 吸收，/mode 已并入 /preset
-    - test-analysis # 并入 review（目录插件）
-    - session-breakdown # 并入 session-analytics
-    - git-checkpoint # ADR-0094：由 pi-rewind 取代
-    - qna # 由 questionnaire 取代
-    - input-transform-streaming # 已改名 DEMO:input-transform-streaming（旧名副本会按第三方资产保留）
+# 本仓库曾管理、现已下架/内嵌进其它扩展（名字从源清单消失）的资产名，按资源类型分组。
+# 目标里残留的同名副本会被当作「受管资产」纳入严格剪枝删除，否则按「第三方资产」永久保留：
+#   extensions → 与内嵌后重新注册的同名扩展重名（`tools:1` / `tools:2`）
+#   skills     → 过期副本与上游同名，pi 每次启动报 `name collision`（项目副本赢、上游被跳过）
+# 这是本清单的唯一真相；profile 段的注释只说明原因，不重复列名单。
+# 旧键 `retired: string[]` 仍可用，等价于 `retiredAssets.extensions`（读入时告警）。
+retiredAssets:
+    extensions:
+        - tools # 内嵌进 preset（preset/tools.ts 注册 /tools）
+        - skills # 内嵌进 preset（preset/skills.ts 注册 /skills）
+        - commands # 内嵌进 preset（preset/commands.ts 注册 /commands）
+        - prompt-editor # 内嵌进 preset（preset/prompt-editor.ts 注册 /prompt）
+        - mode-switcher # ADR-0093：preset 吸收，/mode 已并入 /preset
+        - test-analysis # 并入 review（目录插件）
+        - session-breakdown # 并入 session-analytics
+        - git-checkpoint # ADR-0094：由 pi-rewind 取代
+        - qna # 由 questionnaire 取代
+        - input-transform-streaming # 已改名 DEMO:input-transform-streaming（旧名副本会按第三方资产保留）
+    # 曾由本仓维护的中文翻译副本，2026-11 单源化改走 ~/.agents/skills（Matt Pocock 技能包，英文上游）。
+    # 代价：新机器 / 未装上游技能包的环境没有这些技能；中文 reading 变为英文。
+    skills:
+        - code-review
+        - codebase-design
+        - diagnosing-bugs
+        - domain-modeling
+        - implement
+        - prototype
+        - tdd
+        - to-tickets
 # pi-lens-ignore: YAML:0

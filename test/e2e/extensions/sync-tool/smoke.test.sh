@@ -388,30 +388,43 @@ YAML
   rm -rf "$tmp_root"
 TEST
 
-# ── 用例 26：墓碑清单资产默认剪枝（ADR-0037 修订 1） ──
-test_it "retired tombstone asset is pruned by default" <<'TEST'
+# ── 用例 26：墓碑清单默认剪枝（extensions + skills 一次同步验完，含旧键 retired 兼容） ──
+test_it "retired tombstones are pruned by default (both resource types)" <<'TEST'
   tmp_root=$(mktemp -d)
   target="$tmp_root/target"
   cfg="$tmp_root/sync-profiles.yaml"
-  mkdir -p "$target/extensions"
-  # 预置已下架/内嵌的孤儿 tools.ts（在 retired 清单里）
+  mkdir -p "$target/extensions" "$target/skills/tdd" "$target/skills/third-party-skill"
+  # 残留：两个扩展墓碑（一个走新键 retiredAssets，一个走旧键 retired）+ 一个技能墓碑
   echo 'old' > "$target/extensions/tools.ts"
+  echo 'old' > "$target/extensions/mode-switcher.ts"
+  echo 'name: tdd' > "$target/skills/tdd/SKILL.md"
+  echo 'name: third-party-skill' > "$target/skills/third-party-skill/SKILL.md"
 
   cat > "$cfg" <<YAML
+retiredAssets:
+  extensions:
+    - tools
+  skills:
+    - tdd
+# 旧键 retired 仍须生效（等价于 retiredAssets.extensions）
 retired:
-  - tools
+  - mode-switcher
 profiles:
   retired-test:
     target: '$target'
     extensions: ['quit']
-    skills: []
+    skills: ['e2e-test']
     themes: []
     prompts: []
 YAML
 
   "$ROOT_DIR/node_modules/.bin/tsx" "$SYNC_SCRIPT" --config "$cfg" --profile retired-test 2>&1
-  [[ ! -e "$target/extensions/tools.ts" ]] || { echo "retired tools.ts survived default prune"; exit 1; }
+  [[ ! -e "$target/extensions/tools.ts" ]] || { echo "retired extensions/tools.ts survived default prune"; exit 1; }
+  [[ ! -e "$target/extensions/mode-switcher.ts" ]] || { echo "legacy retired key not mapped to extensions"; exit 1; }
+  [[ ! -e "$target/skills/tdd" ]] || { echo "retired skills/tdd survived default prune"; exit 1; }
+  [[ -f "$target/skills/third-party-skill/SKILL.md" ]] || { echo "third-party skill deleted by default"; exit 1; }
   [[ -f "$target/extensions/quit.ts" ]] || { echo "quit.ts not synced"; exit 1; }
-  echo "Verified: retired tombstone asset pruned by default"
+  [[ -f "$target/skills/e2e-test/SKILL.md" ]] || { echo "e2e-test skill not synced"; exit 1; }
+  echo "Verified: both-type tombstones pruned (incl. legacy retired key), third-party kept, in-profile assets synced"
   rm -rf "$tmp_root"
 TEST

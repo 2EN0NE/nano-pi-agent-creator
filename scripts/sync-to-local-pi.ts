@@ -100,11 +100,14 @@ interface ProfileConfig {
 interface SyncProfilesConfig {
 	profiles: Record<string, ProfileConfig>;
 	/**
-	 * 墓碑清单：本仓库曾管理、现已下架/内嵌（名字从源清单消失）的扩展名。
-	 * 目标目录残留的同名旧副本会被当作「受管资产」纳入严格剪枝删除，
-	 * 否则被误判为「第三方资产」永久保留 → 与内嵌后重新注册的同名扩展
-	 * 重复，导致 `tools:1` / `tools:2` 重名（ADR-0037 修订）。
+	 * 墓碑清单：本仓库曾管理、现已下架/内嵌（名字从源清单消失）的资产名，按资源类型分组。
+	 * 目标里残留的同名副本会被当作「受管资产」纳入严格剪枝删除，否则按「第三方资产」永久保留
+	 * → 与内嵌后重新注册的同名资产重复（扩展：`tools:1`/`tools:2` 重名；技能：pi 启动的
+	 * name collision 警告）。
+	 * 成因与逐项理由见 sync-profiles.yaml 末尾的 `retiredAssets` 注释。
 	 */
+	retiredAssets?: Partial<Record<ResourceType, string[]>>;
+	/** @deprecated 等价于 `retiredAssets.extensions`；读入时自动映射并告警一次。 */
 	retired?: string[];
 }
 
@@ -328,6 +331,27 @@ function writeLog(level: 'INFO' | 'WARN' | 'ERROR', message: string): void {
 // Config Loading (project + global merge, project takes precedence)
 // ══════════════════════════════════════════════════════════════════════════════
 
+/**
+ * 按资源类型 union 墓碑清单（global + project 两份都要生效，不互相覆盖）。
+ * 旧键 `retired: string[]` 只在 extensions 维生效（兼容映射）。
+ */
+function mergeRetiredAssets(
+	base: Partial<Record<ResourceType, string[]>> | undefined,
+	overlay: Partial<Record<ResourceType, string[]>> | undefined,
+	legacy: { base?: string[]; overlay?: string[] } = {},
+): Partial<Record<ResourceType, string[]>> {
+	const out: Partial<Record<ResourceType, string[]>> = {};
+	for (const t of RESOURCE_TYPES) {
+		const names = [
+			...(base?.[t] ?? []),
+			...(overlay?.[t] ?? []),
+			...(t === 'extensions' ? [...(legacy.base ?? []), ...(legacy.overlay ?? [])] : []),
+		];
+		if (names.length > 0) out[t] = names;
+	}
+	return out;
+}
+
 function loadConfig(configPath: string): SyncProfilesConfig {
 	let merged: SyncProfilesConfig = { profiles: {} };
 
@@ -351,10 +375,18 @@ function loadConfig(configPath: string): SyncProfilesConfig {
 			const parsed = yaml.load(raw) as SyncProfilesConfig;
 			if (parsed?.profiles) {
 				// Merge: project-local profiles override global ones with the same name
-				// 墓碑清单 union（project 追加到 global，不覆盖）
+				if (merged.retired?.length || parsed.retired?.length) {
+					console.warn(
+						'Warning: config key `retired` is deprecated — use `retiredAssets.extensions` (mapped automatically).',
+					);
+				}
 				merged = {
 					profiles: { ...merged.profiles, ...parsed.profiles },
-					retired: [...(merged.retired ?? []), ...(parsed.retired ?? [])],
+					// 墓碑清单 union（project 追加到 global，不覆盖）；旧键 retired 映射到 extensions
+					retiredAssets: mergeRetiredAssets(merged.retiredAssets, parsed.retiredAssets, {
+						base: merged.retired,
+						overlay: parsed.retired,
+					}),
 				};
 			}
 		} catch (err) {
@@ -1205,7 +1237,7 @@ async function processProfile(
 	name: string,
 	profile: ProfileConfig,
 	opts: CLIOptions,
-	retiredExtensions: string[],
+	retiredAssets: Partial<Record<ResourceType, string[]>>,
 ): Promise<ProfileSummary> {
 	writeLog('INFO', `Profile "${name}" started`);
 
@@ -1288,14 +1320,17 @@ async function processProfile(
 	// 并入墓碑清单（retired）：已下架/内嵌的扩展名仍视为受管，目标残留会被严格剪枝
 	// 删除，否则被误判为第三方永久保留 → 与内嵌后重新注册的同名扩展重名（tools:1/tools:2）。
 	const sourceInventory: Record<ResourceType, Set<string>> = {
-		extensions: new Set([
-			...resolveSourceItems('extensions', '*', [], PROJECT_ROOT),
-			...retiredExtensions,
-		]),
-		skills: new Set(resolveSourceItems('skills', '*', [], PROJECT_ROOT)),
-		themes: new Set(resolveSourceItems('themes', '*', [], PROJECT_ROOT)),
-		prompts: new Set(resolveSourceItems('prompts', '*', [], PROJECT_ROOT)),
+		extensions: new Set(),
+		skills: new Set(),
+		themes: new Set(),
+		prompts: new Set(),
 	};
+	for (const t of RESOURCE_TYPES) {
+		sourceInventory[t] = new Set([
+			...resolveSourceItems(t, '*', [], PROJECT_ROOT),
+			...(retiredAssets[t] ?? []),
+		]);
+	}
 
 	// 源扩展形态索引（name -> isDirectory）——用于识别「同名单文件 vs 目录」残留（形态冲突）
 	const extSourceForm = new Map<string, boolean>();
@@ -1948,7 +1983,7 @@ async function main(): Promise<void> {
 			writeLog('WARN', `--purge enabled for inline sync to ${opts.inlineTarget}`);
 		}
 
-		await processProfile('(inline)', inlineProfile, opts, []);
+		await processProfile('(inline)', inlineProfile, opts, {});
 		writeLog('INFO', `Inline sync completed (target: ${inlineProfile.target})`);
 		console.log(`  ✨ Inline sync done!`);
 		console.log(`     Log: ${LOG_FILE}`);
@@ -1978,7 +2013,7 @@ async function main(): Promise<void> {
 
 	const summaries: ProfileSummary[] = [];
 	for (const { name, profile } of profiles) {
-		const s = await processProfile(name, profile, opts, config.retired ?? []);
+		const s = await processProfile(name, profile, opts, config.retiredAssets ?? {});
 		summaries.push(s);
 	}
 
