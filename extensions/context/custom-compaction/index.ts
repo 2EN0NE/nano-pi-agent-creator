@@ -1,47 +1,40 @@
 /**
  * Custom Compaction Extension
  *
- * A folder-based extension that replaces Pi's default compaction behavior
- * with profile-based, configurable compaction strategies.
+ * 把 pi 的默认压缩换成**策略驱动**的压缩（ADR-0109 / 0110 / 0111）。
  *
- * Features:
- * - Uses Pi's current model for summarization (no manual API key resolution)
- * - Profile-based configuration (model, trigger strategy, prompt, auto-continue)
- * - Strategy types: context_percent, fixed (absolute token count), reserve (remaining tokens)
- * - Interactive settings panel via /custom-compaction-setting command
- * - Proactive compaction trigger on agent_end
- * - Manual compaction trigger via /custom-compact [profile-name]
- * - Auto-continue after compaction to resume work seamlessly
- *
- * Configuration is persisted in:
- *   ~/.pi/agent/extensions-data/custom-compaction/<sessionId>.json
- * (deterministic path, survives /reload)
+ * 现行模型（本文件是唯一编排点）：
+ * - 配置：`extensions-data/custom-compaction/config.json`，形状 `{ v, methods, policy }`
+ *   （`policy.rows` 是有序条件表、`policy.candidates` 是候选集、`policy.gates` 是硬门）。
+ *   旧形状 `{ profiles, enabledProfileIds, … }` 只在首次读取时迁移一次（留 `.bak-<ts>`）。
+ * - 产物：`extensions-data/custom-compaction/decisions/<date>.jsonl`（14 天轮转），
+ *   记录每次**进入联合评估**的决策：计划、命中行、门、`initiator`、`advisor` 痕迹。
+ * - 决策链：`snapshot`（一次遍历出证据）→ `gates`（G1–G5）→ `policy.decide()`（首命中）
+ *   → `advisor`（可选，只能在计划内重排/插入 wait）→ `runPlan`（有序推进、失败降级）。
+ * - 发起点：`agent_end` / pi 发起（`session_before_compact`）。
+ *   评估点（`message_end` / `tool_execution_end`）只刷新状态栏与 widget，不刷新证据、不发起
+ *   （发起会 abort 当前 run；证据由 `agent_end` 的一次分支遍历产生）。
+ * - 善后：统一在 `session_compact` / `onComplete` 按发起方分流，只入队不主动推进。
  *
  * Usage:
  *   pi --extension custom-compaction
- *   /custom-compaction-setting         (open settings panel)
- *   /custom-compact                    (trigger compaction, pick profile if multiple)
- *   /custom-compact my-profile         (trigger compaction with a specific profile)
+ *   /custom-compaction-setting         (策略面板：决策表 / 方法库 / 设置)
+ *   /custom-compact [method-id]        (手动触发，方法由用户指定)
  */
 
 import type { ExtensionAPI, ExtensionCommandContext } from '@earendil-works/pi-coding-agent';
 import { createLogger } from '@zenone/pi-logger';
 import { showSelect } from '@zenone/pi-selector';
 import { createSessionTreeWithPi } from '@zenone/pi-session-tree';
-import {
-	loadConfig,
-	reloadConfig,
-	setSessionId,
-	getEnabledProfiles,
-	getTriggerGranularity,
-} from './config.js';
+import { loadConfig, reloadConfig, setSessionId } from './config.js';
 import {
 	buildCompactionHandler,
 	setPendingSupplement,
 	setPendingProfile,
+	takePendingAftermath,
 	getAndClearCompactResult,
 } from './compactor.js';
-import { openSettingsPanel } from './settings-panel.js';
+import { openPolicyPanel } from './settings-panel.js';
 import { appendFact, factDetails, makeFact } from '@zenone/pi-eventlog';
 import { resolveContinueDecision, INVISIBLE_CONTINUE_CUSTOM_TYPE } from './continue.js';
 import {
@@ -55,19 +48,57 @@ import {
 	resetLabState,
 	clearRecentCompact,
 } from './lab.js';
-import {
-	type CompactionProfile,
-	type ComplexityLevel,
-	describeTrigger,
-	toModelSpec,
-} from './types.js';
-import { shouldTrigger, selectProfileFromTriggered } from './trigger.js';
+import { type CompactionProfile, describeTrigger, toModelSpec } from './types.js';
 import { updateStatus } from './status.js';
+import { isMethodAvailable } from './mechanisms/index.js';
+import {
+	decide,
+	deriveLegacyView,
+	loadPolicy,
+	reloadPolicy,
+	type DecideInput,
+	type PolicyConfig,
+} from './policy.js';
+import type { CompactionConfig } from './types.js';
+import {
+	appendBaseline,
+	appendDecision,
+	buildDecisionRecord,
+	type DecisionInitiator,
+} from './decisions.js';
+import { buildSnapshot, complexityOf, isEventAccelerated, type SnapshotEntry } from './snapshot.js';
+import { evaluateGates, readGateState, recentDecisionRecords, type GateResult } from './gates.js';
+import { consultAdvisor, type AdvisorRecord } from './advisor.js';
 
 // Auto-register available compaction adapters
 import './mechanisms/smart-compact.js';
 
 const log = createLogger('custom-compaction');
+
+/** 事件上下文的形状（事件处理器第二参） */
+type CtxLike = Parameters<Parameters<ExtensionAPI['on']>[1]>[1];
+
+/** 事件族不可用的告警只打一次（避免每轮评估刷屏） */
+let warnedEventUnavailable = false;
+
+/** 策略配置（首次读取触发一次性迁移，ADR-0109 D11） */
+function policyOf(): PolicyConfig {
+	return loadPolicy(loadConfig);
+}
+
+/**
+ * 策略的 legacy 视图（`deriveLegacyView` 结果按配置对象缓存）。
+ *
+ * 状态栏在每次 message_end 都要刷新，`deriveLegacyView` 每次都重建一遍没必要；
+ * 配置对象只在加载/保存时变化（`loadPolicy` / `savePolicy` 会换引用），所以按引用比即可。
+ */
+let viewCache: { key: PolicyConfig; view: CompactionConfig } | undefined;
+
+function policyLegacyView(): CompactionConfig {
+	const cfg = policyOf();
+	if (viewCache?.key !== cfg) viewCache = { key: cfg, view: deriveLegacyView(cfg) };
+	return viewCache.view;
+}
 
 /** Debounce flag: true while a compaction is in progress */
 let compactingInProgress = false;
@@ -86,228 +117,644 @@ function getLeafId(ctx: { sessionManager?: { getLeafId?: () => string | null } }
 }
 
 /**
- * Execute compaction with the active profile's settings.
+ * pi 的"预检拒绝"：上下文还没到可切分的最小量（`prepareCompaction` 返回 null）。
+ * 这不是失败——下次评估再试即可，**不得**因此进入失败冷却。
  */
-export async function doCompact(
-	pi: ExtensionAPI,
-	ctx: Parameters<Parameters<typeof pi.on>[1]>[1],
+function isNotApplicable(error: string): boolean {
+	const notApplicable = /nothing to compact|already compacted|session too small/i.test(error);
+	if (notApplicable) {
+		// pi 的 onError 只给 message、没有错误码（客观受限）。分类结论必须可查，
+		// 否则“为什么不记失败”无从复现；拿到稳定标识符后换成按码判定。
+		log.info('classified as not-applicable by message: %s', error);
+	}
+	return notApplicable;
+}
+
+/** 宿主发起压缩的发起方归类（`session_compact_failed` 只有 reason，没有 initiator） */
+function hostInitiator(reason: 'manual' | 'threshold' | 'overflow'): DecisionInitiator {
+	if (reason === 'overflow') return 'pi-overflow';
+	if (reason === 'manual') return 'manual';
+	return 'pi-threshold';
+}
+
+/** 单次压缩尝试的结果 */
+interface AttemptResult {
+	ok: boolean;
+	error?: string;
+	/** 成功时的过程指标（G5「连续无效」的判据来源） */
+	metric?: { tokensBefore: number; savedTokens: number; summaryLength: number };
+}
+
+/**
+ * pi 保底线预留的兜底值（`SETTINGS_DEFAULTS.compaction.reserveTokens`）。
+ *
+ * pi 在 `tokens > contextWindow - reserveTokens` 时**每次请求前**都会压，插件无法让它无限推迟，
+ * 所以决定器在越过这条线时不能继续 `wait`（ADR-0110 D3）。
+ */
+const DEFAULT_PI_RESERVE_TOKENS = 16_384;
+
+/**
+ * pi 当前的保底线预留：跟随用户设置（`compaction.reserveTokens` 及其按模型的
+ * `modelOverrides`），而不是写死默认值——写死会让 D3 在用户改过该值时失准
+ * （调小 → 插件在真实保底线之前就白降级成直通；调大 → 不变量只剩宿主兜底）。
+ */
+function piReserveTokens(pi: ExtensionAPI, modelSpec?: string): number {
+	try {
+		const compaction = (
+			pi.getSettings?.() as
+				| {
+						compaction?: {
+							reserveTokens?: number;
+							modelOverrides?: Record<string, { reserveTokens?: number }>;
+						};
+				  }
+				| undefined
+		)?.compaction;
+		const override = modelSpec
+			? compaction?.modelOverrides?.[modelSpec]?.reserveTokens
+			: undefined;
+		const value = override ?? compaction?.reserveTokens;
+		if (typeof value === 'number' && Number.isSafeInteger(value) && value >= 0) return value;
+	} catch (e) {
+		log.warn(
+			'settings unavailable while resolving pi reserve tokens:',
+			e instanceof Error ? e.message : String(e),
+		);
+	}
+	return DEFAULT_PI_RESERVE_TOKENS;
+}
+
+/** 策略派生视图 + 门状态（状态栏共用；ADR-0109 D7/D11） */
+let lastGateNote: string | undefined;
+/** 事件日志是否在记录（关闭时状态栏必须标注，ADR-0109 D9） */
+let eventLogOff = false;
+
+/** 压缩中安全刷新状态栏（ctx 可能已 stale：会话替换/重载） */
+function safeStatusRefresh(ctx: CtxLike): void {
+	try {
+		updateStatus(ctx, compactingInProgress, statusExtras());
+	} catch (e) {
+		log.warn(
+			'ctx unavailable while refreshing status (session replaced):',
+			e instanceof Error ? e.message : String(e),
+		);
+	}
+}
+
+/**
+ * 状态栏上下文：策略派生视图（与决策同源，不再读 legacy 配置）+ 门/事件日志状态。
+ *
+ * ADR-0109 D7：门必须可见（冷却中、间隔未到…）；D9：`PI_EVENTLOG=off` 必须可见。
+ */
+function statusExtras(): Parameters<typeof updateStatus>[2] {
+	let view: CompactionConfig | undefined;
+	try {
+		view = policyLegacyView();
+	} catch (e) {
+		log.warn('policy view unavailable for status:', e instanceof Error ? e.message : String(e));
+	}
+	return { view, gate: lastGateNote, eventLogOff };
+}
+
+/** 门状态 → 状态栏短标签（ADR-0109 D7：门必须可见） */
+function gateNote(gate: GateResult): string | undefined {
+	if (gate.verdict === 'ok') return undefined;
+	if (gate.remainingMessages !== undefined && gate.remainingMessages > 0) {
+		return `gate:${gate.verdict} 剩${gate.remainingMessages}条`;
+	}
+	return `gate:${gate.verdict}`;
+}
+
+/**
+ * 单次压缩：**可 await**，供计划按序推进（ADR-0109 D8）。
+ *
+ * 善后（autoContinue）不在这里做——一次计划只允许一轮续跑，见 `runPlan`（ADR-0110 D6）。
+ */
+function compactOnce(
+	ctx: CtxLike,
 	profile: CompactionProfile,
-	source: 'auto' | 'manual' = 'auto',
-) {
-	if (compactingInProgress) {
-		log.info('Compaction already in progress, skipping');
-		return;
-	}
-
-	compactingInProgress = true;
-	// 立即刷新状态栏 → 「压缩中」状态（避免停留在触发前的陈旧 percent）
-	updateStatus(ctx, compactingInProgress);
-	const triggerProfile = profile;
+	source: 'auto' | 'manual',
+): Promise<AttemptResult> {
 	const startTime = Date.now();
-
-	// 丢弃上次中断压缩残留的过程指标（若上次压缩的 onComplete 未消费），
-	// 避免陈旧结果归因到本次压缩
 	getAndClearCompactResult();
-
 	rememberModel(ctx.model);
-	if (ctx.hasUI) {
-		ctx.ui.notify(`Compaction starting (${describeTrigger(profile.trigger)})`, 'info');
-	}
-
-	// 记录压缩前 leaf 位置（回退信号基准）+ 生效 profile id（record 归因）
-	const leafBefore = getLeafId(ctx);
-	markCompactStart(ctx, profile.id, leafBefore, source);
-
-	// 写入触发决策选中的 profile，供 session_before_compact 拦截阶段读取
-	// （保证压缩机制/prompt/model 与触发决策一致，ADR-0036）
+	markCompactStart(ctx, profile.id, getLeafId(ctx), source);
 	setPendingProfile(profile);
 
-	ctx.compact({
-		onComplete: () => {
-			log.info('Compaction completed successfully');
-			compactingInProgress = false;
-			// 清理 supplement：无论本次是否被消费（如 pass_through/失败回退），
-			// 一次 compaction 结束后都不应残留到下一次
-			setPendingSupplement(undefined);
-			// 对称清理 pendingProfile：若本次 compact() 未触发 session_before_compact
-			//（如「Nothing to compact」把切分点顶到首条），残留 profile 会泄漏到
-			// 下一次无关压缩，用错误的 prompt/model/mechanism 做摘要。
-			setPendingProfile(undefined);
-
-			// 实验信号：记录压缩后 leaf + 过程指标（armId = 生效 profile id）
-			markCompactEnd(ctx, getLeafId(ctx));
-			const result = getAndClearCompactResult();
-			if (result) {
-				void reportProcessMetrics({
-					latencyMs: Date.now() - startTime,
-					savedTokens: result.savedTokens,
-					summaryLength: result.summaryLength,
-				});
-			}
-
-			// 压缩完成 → 立即脱离「压缩中」状态刷新状态栏（否则无后续 turn 时
-			// 会停留在压缩开始写入的 accent 陈旧 usage）。ctx 在压缩后可能已
-			// stale（会话替换/重载）——状态刷新与 UI 通知一并安全降级。
-			try {
-				updateStatus(ctx, compactingInProgress);
-				if (ctx.hasUI) {
-					ctx.ui.notify('Compaction completed', 'info');
-				}
-			} catch (e) {
-				log.warn(
-					'ctx unavailable in onComplete (session replaced):',
-					e instanceof Error ? e.message : String(e),
-				);
-			}
-
-			if (triggerProfile.autoContinue) {
-				const decision = resolveContinueDecision(triggerProfile);
-				if (decision.kind === 'message') {
-					log.info('Auto-continue: sending message:', decision.text);
-					// 可见延续经 sendUserMessage 发出，无法携带 details → 单独落一条事实
-					appendFact(
-						pi,
-						makeFact({
-							kind: 'inject',
-							writer: 'custom-compaction',
-							channel: 'event:session_compact',
-							mode: ctx.mode,
-							detail: {
-								deliveredAs: 'followUp',
-								visible: true,
-								profile: triggerProfile.id,
-							},
-						}),
-					);
-					pi.sendUserMessage(decision.text, {
-						deliverAs: 'followUp',
+	return new Promise<AttemptResult>((resolve) => {
+		let settled = false;
+		const settle = (r: AttemptResult) => {
+			if (settled) return;
+			settled = true;
+			resolve(r);
+		};
+		try {
+			ctx.compact({
+				onComplete: () => {
+					compactingInProgress = false;
+					setPendingSupplement(undefined);
+					setPendingProfile(undefined);
+					markCompactEnd(ctx, getLeafId(ctx));
+					const result = getAndClearCompactResult();
+					if (result) {
+						void reportProcessMetrics({
+							latencyMs: Date.now() - startTime,
+							savedTokens: result.savedTokens,
+							summaryLength: result.summaryLength,
+						});
+					}
+					safeStatusRefresh(ctx);
+					settle({
+						ok: true,
+						metric: result
+							? {
+									tokensBefore: result.tokensBefore,
+									savedTokens: result.savedTokens,
+									summaryLength: result.summaryLength,
+								}
+							: undefined,
 					});
-				} else if (decision.kind === 'invisible') {
-					// 隐形 continue：隐藏 marker 触发 turn，中央过滤（pi-eventlog）摘除，LLM 零文本
-					log.info('Auto-continue: sending invisible marker');
-					const fact = makeFact({
-						kind: 'resume',
-						writer: 'custom-compaction',
-						channel: 'event:session_compact',
-						mode: ctx.mode,
-						detail: {
-							deliveredAs: 'followUp',
-							visible: false,
-							profile: triggerProfile.id,
-						},
-					});
-					void pi.sendMessage(
-						{
-							customType: INVISIBLE_CONTINUE_CUSTOM_TYPE,
-							content: [],
-							display: false,
-							details: factDetails(fact),
-						},
-						{
-							triggerTurn: true,
-							deliverAs: 'followUp',
-						},
-					);
-				}
-			}
-		},
-		onError: (err) => {
-			log.error('Compaction failed:', err.message);
-			compactingInProgress = false;
-			setPendingSupplement(undefined);
-			setPendingProfile(undefined);
-			// 压缩失败不产生可归因信号：清除最近压缩记录，防止后续
-			// detectRollback 把「失败后 leaf 未推进」误判为用户回退不满。
-			clearRecentCompact();
-
-			// 压缩失败 → 同样立即脱离「压缩中」状态刷新（失败后无后续 turn，
-			// 不刷新会一直显示压缩中）。ctx 可能已 stale——与通知一并安全降级。
-			try {
-				updateStatus(ctx, compactingInProgress);
-				if (ctx.hasUI) {
-					ctx.ui.notify(`Compaction failed: ${err.message}`, 'error');
-				}
-			} catch (e) {
-				log.warn(
-					'ctx unavailable in onError (session replaced):',
-					e instanceof Error ? e.message : String(e),
-				);
-			}
-		},
+				},
+				onError: (err: Error) => {
+					log.error('Compaction failed:', err.message);
+					compactingInProgress = false;
+					setPendingSupplement(undefined);
+					setPendingProfile(undefined);
+					// 失败的这次不留善后待办：否则它会挂到下一次无关压缩上
+					takePendingAftermath();
+					clearRecentCompact();
+					safeStatusRefresh(ctx);
+					if (ctx.hasUI) ctx.ui.notify(`Compaction failed: ${err.message}`, 'error');
+					settle({ ok: false, error: err.message });
+				},
+			});
+		} catch (e) {
+			settle({ ok: false, error: e instanceof Error ? e.message : String(e) });
+		}
 	});
 }
 
 /**
- * 触发评估核心（ADR-0036）：启用集 → 触发集 → tiebreak 择一 → doCompact。
- * 由三个触发粒度事件按配置调用（user_turn / agent_turn / tool）。
- * 导出供单元测试直接断言编排行为（事件接线仍通过 stubPi 收集 handler 验证）。
+ * 善后：**唯一**继续来源，只入队不主动推进（ADR-0110 D6）。
+ *
+ * `pi-overflow` 例外：救火后立刻续跑极易再次触顶。
  */
-export async function evaluateProactiveTrigger(
+function applyAftermath(
 	pi: ExtensionAPI,
-	ctx: Parameters<Parameters<typeof pi.on>[1]>[1],
+	ctx: CtxLike,
+	profile: CompactionProfile,
+	initiator: DecisionInitiator,
+): void {
+	if (initiator === 'pi-overflow') return;
+	if (!profile.autoContinue) return;
+	const decision = resolveContinueDecision(profile);
+	if (decision.kind === 'message') {
+		log.info('Auto-continue: sending visible message');
+		appendFact(
+			pi,
+			makeFact({
+				kind: 'inject',
+				writer: 'custom-compaction',
+				channel: 'event:session_compact',
+				mode: ctx.mode,
+				detail: { deliveredAs: 'followUp', visible: true, profile: profile.id },
+			}),
+		);
+		pi.sendUserMessage(decision.text, { deliverAs: 'followUp' });
+	} else if (decision.kind === 'invisible') {
+		log.info('Auto-continue: sending invisible marker');
+		const fact = makeFact({
+			kind: 'resume',
+			writer: 'custom-compaction',
+			channel: 'event:session_compact',
+			mode: ctx.mode,
+			detail: { deliveredAs: 'followUp', visible: false, profile: profile.id },
+		});
+		void pi.sendMessage(
+			{
+				customType: INVISIBLE_CONTINUE_CUSTOM_TYPE,
+				content: [],
+				display: false,
+				details: factDetails(fact),
+			},
+			{ triggerTurn: true, deliverAs: 'followUp' },
+		);
+	}
+}
+
+/**
+ * 按计划推进（静态冻结，ADR-0109 D8）：失败按序换下一个方法，不重新决策。
+ * 计划耗尽 → 记一条失败决策（其时间戳即冷却起点）。
+ */
+async function runPlan(
+	pi: ExtensionAPI,
+	ctx: CtxLike,
+	plan: string[],
+	initiator: DecisionInitiator,
+	usage: DecideInput['usage'],
+	basePlan: string[],
+	sessionId: string | undefined,
+	candidates: string[],
 ): Promise<void> {
-	if (compactingInProgress) return;
+	const legacy = policyLegacyView();
+	// lab 归因（`reportRecompact` 只在 source='auto' 时记不满信号）：手动压缩必须标 manual
+	const source: 'auto' | 'manual' = initiator === 'manual' ? 'manual' : 'auto';
+	compactingInProgress = true;
+	safeStatusRefresh(ctx);
+	try {
+		for (let attempt = 0; attempt < plan.length; attempt++) {
+			const methodId = plan[attempt];
+			const profile = legacy.profiles[methodId];
+			if (!profile) {
+				log.warn('plan references unknown method:', methodId);
+				continue;
+			}
+			log.info(
+				'Compaction attempt:',
+				methodId,
+				`(${attempt + 1}/${plan.length})`,
+				'initiator:',
+				initiator,
+			);
+			const result = await compactOnce(ctx, profile, source);
+			if (result.ok) {
+				// 成功必留痕：adapter / pass-through 没有过程指标（`setCompactResult` 只在
+				// summarize 成功分支调用），不写记录就等于"这次压缩在 jsonl 里不存在"。
+				// `outcome`（G5「连续无效上限」的唯一依据，ADR-0109 D7）只在有指标时写——
+				// 没有指标时有效性未知，不能凭猜写 effective。
+				const metric = result.metric;
+				const record = {
+					...buildDecisionRecord({
+						initiator,
+						decision: {
+							kind: 'compact',
+							plan,
+							reason: `done:${methodId}`,
+							maskedRows: [],
+						},
+						usage,
+						sessionId,
+						candidates,
+					}),
+					basePlan,
+					finalPlan: plan,
+				};
+				if (metric) {
+					record.outcome = {
+						effective: metric.savedTokens > 0,
+						savedRatio:
+							Math.round(
+								(metric.tokensBefore > 0
+									? metric.savedTokens / metric.tokensBefore
+									: 0) * 1000,
+							) / 1000,
+					};
+				}
+				appendDecision(record);
+				// 善后：必须在压缩**完全结束**后（onComplete 之后）执行——
+				// `ctx.compact()` 的 `session_compact` 阶段压缩控制器尚未清除，
+				// `sendUserMessage` 会确定性抛错（见 AGENTS「compact 事件时序」）。
+				// 同时丢弃 compactor 为本次压缩登记的待办，保证只续跑一轮（ADR-0110 D6）。
+				takePendingAftermath();
+				applyAftermath(pi, ctx, profile, initiator);
+				return;
+			}
+			const error = result.error ?? 'unknown';
+			if (isNotApplicable(error)) {
+				// 预检拒绝：不记 failure（否则会触发 60s 冷却，把正常的下一轮评估挡住）
+				appendDecision({
+					...buildDecisionRecord({
+						initiator,
+						decision: {
+							kind: 'wait',
+							plan: [],
+							reason: `not-applicable:${methodId}`,
+							maskedRows: [],
+						},
+						usage,
+						sessionId,
+						candidates,
+					}),
+					basePlan,
+					finalPlan: plan,
+				});
+				log.info('Compaction not applicable yet:', error);
+				return;
+			}
+			appendDecision({
+				...buildDecisionRecord({
+					initiator,
+					decision: {
+						kind: 'wait',
+						plan: [],
+						reason: `failed:${methodId}`,
+						maskedRows: [],
+					},
+					usage,
+					sessionId,
+					candidates,
+				}),
+				basePlan,
+				finalPlan: plan,
+				failure: { methodId, attempt: attempt + 1, error },
+			});
+			// 失败尝试必须写事实（ADR-0109 D8）：pi 只在成功时写 `compaction` 条目，
+			// 失败在 journal 里没有任何痕迹——不上报就等于“插件偷偷换了方法又试一次”。
+			appendFact(
+				pi,
+				makeFact({
+					kind: 'compact',
+					writer: 'custom-compaction',
+					channel: 'event:compact-plan',
+					mode: ctx.mode,
+					detail: {
+						methodId,
+						attempt: attempt + 1,
+						error,
+						willRetry: attempt + 1 < plan.length,
+					},
+				}),
+			);
+		}
+		// 计划耗尽
+		appendDecision({
+			...buildDecisionRecord({
+				initiator,
+				decision: { kind: 'wait', plan: [], reason: 'plan-exhausted', maskedRows: [] },
+				usage,
+				sessionId,
+				candidates,
+			}),
+			basePlan,
+			finalPlan: plan,
+			failure: {
+				methodId: plan[plan.length - 1] ?? '(none)',
+				attempt: plan.length,
+				error: 'plan-exhausted',
+			},
+		});
+		// 计划耗尽 = 整套方法都没成功，且接下来 N 秒不会再试（冷却起点）。
+		// 与失败尝试同源事实：journal 里必须能看到“为什么这轮没压”。
+		appendFact(
+			pi,
+			makeFact({
+				kind: 'compact',
+				writer: 'custom-compaction',
+				channel: 'event:compact-plan',
+				mode: ctx.mode,
+				detail: { plan, error: 'plan-exhausted', exhausted: true, attempts: plan.length },
+			}),
+		);
+	} finally {
+		compactingInProgress = false;
+		safeStatusRefresh(ctx);
+	}
+}
 
+/**
+ * 决策链（ADR-0109 / ADR-0110 D4）：快照 → 门 → 决定器 → 判定模型 → 计划。
+ *
+ * 只在**发起点**调用（`agent_end` / 宿主发起时）。
+ */
+async function dispatchPolicy(
+	pi: ExtensionAPI,
+	ctx: CtxLike,
+	initiator: DecisionInitiator = 'policy',
+): Promise<void> {
 	const contextUsage = ctx.getContextUsage();
-	if (!contextUsage) {
-		log.info('Proactive trigger: getContextUsage() returned undefined');
-		return;
-	}
-	if (contextUsage.tokens === null) {
-		log.info('Proactive trigger: tokens is null');
-		return;
-	}
+	if (!contextUsage || contextUsage.tokens === null) return;
 
-	const contextWindow = ctx.model?.contextWindow;
+	const policyCfg = policyOf();
+	const policy = policyCfg.policy;
+	const usage = {
+		tokens: contextUsage.tokens,
+		percent: contextUsage.percent,
+		window: ctx.model?.contextWindow,
+	};
+	const sessionId = safeSessionId(ctx);
 
-	// 启用集 → 触发集（第一/二道闸）
-	const enabled = getEnabledProfiles();
-	if (enabled.length === 0) return;
-	const usage = contextUsage as { tokens: number; percent: number | null };
-	const triggered = enabled.filter((p) => shouldTrigger(p.trigger, usage, contextWindow));
-	// 「Proactive trigger check:」每次评估都输出（e2e 靠它定位日志，触发与否都要有）
+	const branch = safeBranch(ctx);
+	const snapshot = buildSnapshot({ branch, usage, window: ctx.model?.contextWindow });
+	// 事件族 fail-loud（ADR-0109 D9）：关掉事实写入时，依赖事件的加速条件会永不成立，
+	// 静默的话行为会随环境漂移（测试沙箱默认 PI_EVENTLOG=off）。
+	// 日志 + 状态栏标注（状态栏由 eventLogOff 带到 updateStatus）。
+	eventLogOff = !snapshot.eventRecording;
+	if (eventLogOff && !warnedEventUnavailable) {
+		warnedEventUnavailable = true;
+		log.warn('event log disabled (PI_EVENTLOG=off): event-based acceleration never fires');
+	}
+	const state = readGateState(
+		recentDecisionRecords(200, {}, sessionId),
+		policy.gates.cooldownMs,
+		sessionId,
+	);
+	const gate = evaluateGates({
+		gates: policy.gates,
+		snapshot,
+		state,
+		reentrant: compactingInProgress,
+		modelResolved: ctx.model !== undefined,
+	});
+	// 门必须可见（ADR-0109 D7）：状态栏带短标签，面板/日志用完整 detail。
+	lastGateNote = gateNote(gate);
+
+	// 保留历史日志串（e2e 与排查清单按它定位），策略字段追加在后
 	log.info(
 		'Proactive trigger check:',
 		`${usage.tokens.toLocaleString()} tokens`,
 		usage.percent !== null ? `(${usage.percent.toFixed(1)}%)` : '',
-		'enabled:',
-		enabled.map((p) => p.id),
-		'triggered:',
-		triggered.map((p) => p.id),
+		'candidates:',
+		policy.candidates,
+		'gate:',
+		gate.verdict,
+		gate.detail ? `(${gate.detail})` : '',
+		'initiator:',
+		initiator,
 	);
-	if (triggered.length === 0) return;
 
-	// 复杂度 level（仅在存在复杂度维度路由规则时计算，省开销）
-	const routingRules = loadConfig().routingRules;
-	let complexityLevel: ComplexityLevel | undefined;
-	if (routingRules.some((r) => r.complexity !== undefined)) {
-		try {
-			const tree = createSessionTreeWithPi(
-				ctx.sessionManager as Parameters<typeof createSessionTreeWithPi>[0],
-			);
-			complexityLevel = tree.analyzeComplexity().level;
-		} catch (e) {
-			log.warn('complexity analysis failed:', e instanceof Error ? e.message : String(e));
-		}
+	if (gate.verdict !== 'ok') {
+		appendDecision({
+			...buildDecisionRecord({
+				initiator,
+				decision: {
+					kind: 'wait',
+					plan: [],
+					reason: `gate:${gate.verdict}`,
+					maskedRows: [],
+				},
+				gate: gate.verdict,
+				usage,
+				sessionId,
+				candidates: policy.candidates,
+			}),
+			gate: gate.verdict,
+		});
+		safeStatusRefresh(ctx);
+		return;
 	}
 
-	// 选择算法三层：路由规则 → matchModel 隐式 → tiebreak（ADR-0036）
-	const profile = selectProfileFromTriggered(triggered, {
+	const available = Object.keys(policyCfg.methods).filter((id) =>
+		isMethodAvailable(policyCfg.methods[id]),
+	);
+	let decision = decide(policy, policyCfg.methods, {
+		usage,
 		modelSpec: toModelSpec(ctx.model),
-		complexityLevel,
-		routingRules,
+		complexity: complexityOf(snapshot),
+		eventAccelerated: isEventAccelerated(snapshot),
+		available,
 	});
-	if (!profile) return;
 
-	log.info('Proactive compaction triggered', {
-		type: profile.trigger.type,
-		threshold: profile.trigger.threshold,
-		tokens: contextUsage.tokens,
-		percent: contextUsage.percent,
-		profile: profile.id,
-		enabled: enabled.map((p) => p.id),
+	// D3：`wait` 不越过 pi 的保底线——越过 `contextWindow - reserveTokens` 时强制 passthrough。
+	// 不变量只约束"等着不压"，不覆盖已有计划：有更好的方法就照常用它。
+	const reserveLine =
+		usage.window !== undefined
+			? usage.window - piReserveTokens(pi, toModelSpec(ctx.model))
+			: undefined;
+	if (reserveLine !== undefined && usage.tokens > reserveLine && decision.kind === 'wait') {
+		log.info(
+			'over pi reserve line (%d > window-reserve %d) — forcing passthrough instead of wait',
+			usage.tokens,
+			reserveLine,
+		);
+		decision = {
+			kind: 'compact',
+			plan: ['passthrough'],
+			reason: 'reserve-line:passthrough',
+			maskedRows: [],
+		};
+	}
+
+	// 判定模型（ADR-0111）：只能在 base plan 内重排 / 插入 wait
+	let plan = decision.plan;
+	let advisorRecord: AdvisorRecord = { used: false };
+	if (policy.advisor.enabled && decision.kind === 'compact' && decision.plan.length > 0) {
+		const outcome = await consultAdvisor({
+			registry: ctx.modelRegistry,
+			advisor: policy.advisor,
+			methods: policyCfg.methods,
+			plan: decision.plan,
+			snapshot,
+		});
+		advisorRecord = outcome.record;
+		plan = outcome.plan;
+	}
+
+	// D3 保底线必须压过判定模型（ADR-0110 D3）：`wait` 不得越过 `window - reserveTokens`。
+	// 判定模型可以插入 `wait`，所以这里在它**之后**再判一次；否则不变量只是被推迟
+	// （模型往返 8s 后才违反），且已付一次调用成本。
+	if (plan.length === 0 && reserveLine !== undefined && usage.tokens > reserveLine) {
+		log.warn(
+			'advisor/decider produced wait above pi reserve line (%d > %d) — forcing passthrough',
+			usage.tokens,
+			reserveLine,
+		);
+		plan = ['passthrough'];
+		// 归因必须是 reserve-line：判定模型给的是**计划内合法**的 wait，被保底线否决的
+		// 不是"计划外方法"，写成 out-of-plan 会让 ADR-0111 D5 的事后复现指错方向。
+		if (advisorRecord.used) advisorRecord = { ...advisorRecord, rejected: 'reserve-line' };
+	}
+
+	// 记录必须与**最终计划**一致：判定模型插入 `wait` 时，`decide()` 给出的 kind 仍是
+	// `compact`，直接写下去会出现 `decision:'compact'` + `finalPlan:[]` 的自相矛盾，
+	// 回检技能会把"没压"误计为压缩（ADR-0111 D5）。
+	// 只保留一个改写方向（compact → wait）：`wait → compact` 不可能发生——
+	// 保底线的改写分支已把 decision 置为 compact，而 advisor 只在 compact 时运行。
+	const finalDecision =
+		plan.length === 0 && decision.kind === 'compact'
+			? { ...decision, kind: 'wait' as const, plan: [], reason: 'advisor:wait' }
+			: decision;
+
+	// ADR-0109 D10：只记**进入联合评估**的决策。条件行同时承担"叫进评估"的职责，
+	// 所以「无行命中 + 兜底 wait + 未触发保底线」= 这次根本没进入评估，不落记录——
+	// 否则每轮 `agent_end` 都会写一条 `fallback:wait`，把 jsonl 与回检统计稀释成噪声
+	// （面板的「本次会话尚未进入评估」也会因此永远不可达）。
+	if (
+		plan.length === 0 &&
+		decision.kind === 'wait' &&
+		decision.rowIndex === undefined &&
+		decision.reason === 'fallback:wait'
+	) {
+		safeStatusRefresh(ctx);
+		return;
+	}
+
+	appendDecision({
+		...buildDecisionRecord({
+			initiator,
+			decision: finalDecision,
+			gate: 'ok',
+			usage,
+			sessionId,
+			candidates: policy.candidates,
+		}),
+		finalPlan: plan,
+		advisor: advisorRecord,
 	});
-	await doCompact(pi, ctx, profile, 'auto');
+
+	if (plan.length === 0) {
+		safeStatusRefresh(ctx);
+		return;
+	}
+	// 发起即返回：runPlan 在后台按序推进（完成/失败经 compact 回调推进）。
+	// `void` 不代表可以不处理异常：fire-and-forget 的 rejection 会变成 unhandled rejection。
+	runPlan(pi, ctx, plan, initiator, usage, decision.plan, sessionId, policy.candidates).catch(
+		(e) => log.error('runPlan failed:', e instanceof Error ? e.message : String(e)),
+	);
+}
+
+/**
+ * 手动压缩（`/custom-compact`）：走同一套执行器，但方法由用户指定（不经条件表）。
+ */
+export async function doCompact(
+	pi: ExtensionAPI,
+	ctx: CtxLike,
+	profile: CompactionProfile,
+	source: 'auto' | 'manual' = 'auto',
+): Promise<void> {
+	if (compactingInProgress) {
+		log.debug('Compaction already in progress, skipping');
+		return;
+	}
+	const usage = {
+		tokens: ctx.getContextUsage()?.tokens ?? 0,
+		percent: ctx.getContextUsage()?.percent ?? null,
+		window: ctx.model?.contextWindow,
+	};
+	// 不阻塞调用方：压缩是"发起即返回"的动作（完成/失败经 compact 回调推进）
+	runPlan(
+		pi,
+		ctx,
+		[profile.id],
+		source === 'manual' ? 'manual' : 'policy',
+		usage,
+		[profile.id],
+		safeSessionId(ctx),
+		policyOf().policy.candidates,
+	).catch((e) => log.error('runPlan failed:', e instanceof Error ? e.message : String(e)));
+}
+
+/** 触发评估入口（保留旧名，语义 = 策略发起的决策链） */
+export async function evaluateProactiveTrigger(pi: ExtensionAPI, ctx: CtxLike): Promise<void> {
+	await dispatchPolicy(pi, ctx, 'policy');
+}
+
+// 方法可用性判据统一在 mechanisms/index.ts（两条发起路径共用同一实现）
+
+function safeSessionId(ctx: CtxLike): string | undefined {
+	try {
+		return ctx.sessionManager?.getSessionId?.();
+	} catch {
+		return undefined;
+	}
+}
+
+function safeBranch(ctx: CtxLike): SnapshotEntry[] {
+	try {
+		const branch = ctx.sessionManager?.getBranch?.();
+		return (branch ?? []) as SnapshotEntry[];
+	} catch {
+		return [];
+	}
 }
 
 // ── Extension entry ─────────────────────────────────────────────
@@ -329,17 +776,28 @@ export default function (pi: ExtensionAPI) {
 		} else {
 			reloadConfig();
 		}
-		// 记录当前模型 + 启用集（日志用）
+		// 评估基线（ADR-0109 D10）：使「没有任何决策记录」可被解释为「从未进入评估」
+		appendBaseline({
+			phase: 'start',
+			sessionId: sid,
+			policyId: policyOf().policy.id,
+			candidates: policyOf().policy.candidates,
+			methods: Object.keys(policyOf().methods),
+			gateEnabled: policyOf().policy.gates.enabled,
+			rows: policyOf().policy.rows.length,
+		});
+		// 记录当前模型 + 候选集（日志用；候选集来自策略，不再读 legacy 启用集）
 		const modelSpec = toModelSpec(ctx.model);
 		log.info(
 			'Session start — model:',
 			modelSpec ?? 'unknown',
-			'enabled:',
-			getEnabledProfiles().map((p) => p.id),
+			'candidates:',
+			policyOf().policy.candidates,
 		);
-		// 注册 pi-lab 实验（弱依赖，不可用时降级）；臂 = 当前 config 的 profile id
-		initExperiments(ctx, Object.values(loadConfig().profiles));
-		updateStatus(ctx, compactingInProgress);
+		// 注册 pi-lab 实验（弱依赖，不可用时降级）；臂 = 策略派生视图里的方法
+		// （不再读 legacy 配置：迁移后 legacy 层已被策略结构取代）
+		initExperiments(ctx, Object.values(policyLegacyView().profiles));
+		safeStatusRefresh(ctx);
 	});
 
 	// ── Register /custom-compaction-setting command ───────────
@@ -347,8 +805,19 @@ export default function (pi: ExtensionAPI) {
 		description: '打开自定义压缩设置面板',
 		handler: async (_args, ctx) => {
 			reloadConfig();
-			await openSettingsPanel(ctx);
-			updateStatus(ctx, compactingInProgress);
+			// 策略缓存也必须失效：`loadPolicy` 的缓存不带 mtime 检查，外部（另一会话/手改
+			// config.json）改过策略时，只刷 legacy store 会让面板展示旧策略，
+			// 而面板任一次保存都会把整份陈旧对象写回、覆盖外部改动。
+			reloadPolicy();
+			// 技能可见性检测（ADR-0112 D8）：面板据此给出"技能已装/未装"两态文案
+			const skillNames = new Set(
+				pi
+					.getCommands()
+					.filter((c) => c.source === 'skill')
+					.map((c) => c.name),
+			);
+			await openPolicyPanel(ctx, skillNames);
+			safeStatusRefresh(ctx);
 		},
 	});
 
@@ -357,10 +826,12 @@ export default function (pi: ExtensionAPI) {
 	//   /custom-compact                        — pick profile via selector (Tab to supplement)
 	//   /custom-compact <profile-name>         — compact with the named profile
 	const triggerHandler = async (_args: string, ctx: ExtensionCommandContext) => {
-		const config = loadConfig();
-		const entries = Object.entries(config.profiles);
+		// 方法清单以**策略**为准（legacy 配置层在迁移后已不含 profiles，
+		// 继续读它会让手动压缩静默退化到内置默认）
+		const profiles = policyLegacyView().profiles;
+		const entries = Object.entries(profiles);
 		if (entries.length === 0) {
-			if (ctx.hasUI) ctx.ui.notify('没有可用的压缩配置', 'error');
+			if (ctx.hasUI) ctx.ui.notify('没有可用的压缩方法', 'error');
 			return;
 		}
 
@@ -378,7 +849,10 @@ export default function (pi: ExtensionAPI) {
 			if (match) {
 				chosenProfile = match[1];
 			} else if (ctx.hasUI) {
-				ctx.ui.notify(`未找到配置 "${trimmedName}"`, 'warning');
+				ctx.ui.notify(
+					`未找到方法 "${trimmedName}"（可用：${entries.map(([id]) => id).join(', ')}）`,
+					'warning',
+				);
 			}
 		}
 
@@ -396,11 +870,11 @@ export default function (pi: ExtensionAPI) {
 				}));
 				const result = await showSelect(
 					ctx,
-					'选择 compaction profile  (Tab 可补充说明)',
+					'选择压缩方法  (Tab 可补充说明)',
 					selectOptions,
 				);
 				if (!result) return;
-				chosenProfile = config.profiles[result.value];
+				chosenProfile = profiles[result.value];
 				supplement = result.supplement;
 			} else {
 				return;
@@ -411,13 +885,14 @@ export default function (pi: ExtensionAPI) {
 		if (supplement) setPendingSupplement(supplement);
 		// 重压信号（自动压缩后 30min 内手动重压 = 对上次不满）
 		await reportRecompact();
-		await doCompact(pi, ctx, chosenProfile!, 'manual');
+		if (!chosenProfile) return;
+		await doCompact(pi, ctx, chosenProfile, 'manual');
 	};
 
 	pi.registerCommand('custom-compact', {
 		description:
-			'手动触发压缩。用法：/custom-compact [配置名]。 ' +
-			'不带配置名时，通过选择器挑选（Tab 可补充说明）。',
+			'手动触发压缩。用法：/custom-compact [方法名]。 ' +
+			'不带方法名时，通过选择器挑选（Tab 可补充说明）。',
 		handler: triggerHandler,
 	});
 
@@ -426,7 +901,7 @@ export default function (pi: ExtensionAPI) {
 	// 但不触发 agent_end，widget 若不刷新会停留在旧分支的 percent/tokens。
 	// session_tree 在切换完成后 emit（带 newLeafId/oldLeafId），此处取实时 usage 刷新。
 	pi.on('session_tree', async (_event, ctx) => {
-		updateStatus(ctx, compactingInProgress);
+		safeStatusRefresh(ctx);
 	});
 
 	// ── Proactive trigger: monitor context usage on agent_end ──
@@ -435,7 +910,7 @@ export default function (pi: ExtensionAPI) {
 	// flag is still true when agent_end fires (even though processing is done).
 	// The compactingInProgress flag prevents re-entry.
 	pi.on('agent_end', async (_event, ctx) => {
-		updateStatus(ctx, compactingInProgress);
+		safeStatusRefresh(ctx);
 
 		// 回退信号检测：用户是否回到压缩之前的位置（对最近一次压缩不满）。
 		// 树判断委托 pi-session-tree 的 detectDiverge 基础原语（ADR 0023）。
@@ -448,38 +923,99 @@ export default function (pi: ExtensionAPI) {
 
 		if (compactingInProgress) return;
 
-		// 触发评估（agent_turn 粒度，ADR-0036）
-		if (getTriggerGranularity() === 'agent_turn') {
-			await evaluateProactiveTrigger(pi, ctx);
-		}
-	});
-
-	// ── widget 分子刷新（Ticket 05）+ user_turn 粒度触发评估（Ticket 03）──
-	pi.on('message_end', async (event, ctx) => {
-		// 每次消息结束（user/assistant/toolResult）刷新 widget 分子，
-		// 对齐 pi 原生 footer；流式 message_update 不在此处理（避免逐 token 重绘）
-		updateStatus(ctx, compactingInProgress);
-		if (getTriggerGranularity() === 'user_turn' && event.message?.role === 'user') {
-			await evaluateProactiveTrigger(pi, ctx);
-		}
-	});
-
-	// ── tool 粒度：每次工具执行结束评估 ──
-	pi.on('tool_execution_end', async (_event, ctx) => {
-		if (getTriggerGranularity() !== 'tool') return;
+		// 发起点：agent_end 是"run 已结束"的安全点（ADR-0110 D4）
 		await evaluateProactiveTrigger(pi, ctx);
+	});
+
+	// ── 评估点（便宜）：只刷新状态栏与 widget，不发起压缩，也不产证据（ADR-0110 D4）──
+	// tick 不派发：`ctx.compact()` 首句是 abort()，在评估点发起等于打断当前 run。
+	pi.on('message_end', async (_event, ctx) => {
+		safeStatusRefresh(ctx);
+	});
+
+	// ── 评估点：只刷新状态栏与 widget，不发起（ADR-0110 D4）──
+	// 评估频率（evaluationFrequency）不再决定发起点：策略决策固定发生在 agent_end
+	// （唯一安全的"run 已结束"点），见 ADR-0110 D4。
+	pi.on('tool_execution_end', async (_event, ctx) => {
+		safeStatusRefresh(ctx);
 	});
 
 	// ── Intercept compaction: custom summarization ────────────
 	pi.on('session_before_compact', buildCompactionHandler());
 
 	// ── Cleanup after compaction (belt-and-suspenders) ────────
-	pi.on('session_compact', async () => {
+	pi.on('session_compact', async (_event, ctx) => {
 		compactingInProgress = false;
+		// 善后：唯一继续来源（ADR-0110 D6）。只有**宿主发起**的压缩在这里续跑；
+		// 本插件经 `ctx.compact()` 发起的那次，此处压缩控制器尚未清除
+		// （`sendUserMessage` 会确定性抛错），改由 runPlan 在 onComplete 之后执行。
+		const pending = takePendingAftermath();
+		if (pending && !pending.selfInitiated) {
+			applyAftermath(pi, ctx, pending.profile, pending.initiator);
+		}
+	});
+
+	// ── 宿主发起压缩失败：必须留痕（ADR-0109 D8 / ADR-0110 D7）──
+	// pi 只在成功时写 `compaction` 条目，失败走本事件。本插件经 `ctx.compact()` 发起的那次
+	// 由 `runPlan` 记录（含 not-applicable 分类），这里只补**宿主发起**的那条——
+	// 否则宿主路径的失败在 jsonl 里没有任何痕迹，G5 冷却与回检的失败统计永远是 0。
+	pi.on('session_compact_failed', (event, ctx) => {
+		const pending = takePendingAftermath();
+		if (pending?.selfInitiated) return;
+		// 本插件自己的计划还在推进时，失败由 `runPlan` 记（避免两个写入方各记一条）；
+		// 宿主发起路径不会置这个 flag。
+		if (compactingInProgress) return;
+		// 主动取消（aborted）无归因价值；预检拒绝（Nothing to compact）不是方法失败，
+		// 记成 failure 会让下一次正常评估被 60s 冷却挡住（与 runPlan 同判据）。
+		if (event.aborted) return;
+		const error = event.errorMessage ?? 'unknown';
+		if (isNotApplicable(error)) return;
+
+		const usage = ctx.getContextUsage();
+		const usageSnapshot = {
+			tokens: usage?.tokens ?? 0,
+			percent: usage?.percent ?? null,
+			window: ctx.model?.contextWindow,
+		};
+		const methodId = pending?.profile.id;
+		appendDecision({
+			...buildDecisionRecord({
+				initiator: hostInitiator(event.reason),
+				decision: {
+					kind: 'wait',
+					plan: [],
+					reason: 'failed:host-compaction',
+					maskedRows: [],
+				},
+				usage: usageSnapshot,
+				sessionId: safeSessionId(ctx),
+				candidates: policyOf().policy.candidates,
+			}),
+			basePlan: methodId ? [methodId] : [],
+			failure: { methodId: methodId ?? '(unknown)', attempt: 1, error },
+		});
+		appendFact(
+			pi,
+			makeFact({
+				kind: 'compact',
+				writer: 'custom-compaction',
+				channel: 'event:session_compact_failed',
+				mode: ctx.mode,
+				detail: { methodId, error, reason: event.reason },
+			}),
+		);
 	});
 
 	// ── Cleanup on session shutdown ───────────────────────────
 	pi.on('session_shutdown', async () => {
+		appendBaseline({
+			phase: 'end',
+			policyId: policyOf().policy.id,
+			candidates: policyOf().policy.candidates,
+			methods: Object.keys(policyOf().methods),
+			gateEnabled: policyOf().policy.gates.enabled,
+			rows: policyOf().policy.rows.length,
+		});
 		compactingInProgress = false;
 		setPendingSupplement(undefined);
 		setPendingProfile(undefined);

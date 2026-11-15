@@ -663,6 +663,14 @@ TUI 设计按三轴正交分类，详见 [`docs/tui-interaction-patterns.md`](do
 4. **实现策略**：规则选择 → 组件化（`Container`/`SelectList`）；不规则复杂布局 → 手绘 `render()`。`Focusable` 是横切能力（硬件光标定位），非分类维度。
 5. **编辑类输入必显当前值**：进入编辑/输入 UI 时必须展示当前使用的值，支持"基于现有值修改"。pi 的 `ctx.ui.input(title, placeholder)` **placeholder 不渲染**（pi-mono 的 `ExtensionInputComponent` 忽略该参数），当前值只能放进标题提示（如 `请输入分支名（当前：main，直接回车使用）`）；且空输入回车 = 确认/保留当前值，escape = 取消。详见 [`docs/tui-interaction-patterns.md` 3.3 节](docs/tui-interaction-patterns.md#33-表单编辑)。
 
+6. **键位语义：`Enter` 只进入/编辑，`Space` 才切换状态（强制）**：同一条目上的「进入下一级 / 打开编辑器 / 打开详情」用 `Enter`，「开关 / 勾选 / 加入退出候选集」一律用 `Space`；状态列渲染 `[x]`/`[ ]`，底部提示按键分列写清（`Enter 编辑   Space 开关`）。把切换挂 `Enter` 上属于静默行为变更——用户想进下一级却拨了开关，界面还不会告知。反例：custom-compaction 策略面板的「方法加入候选」「自动压缩开关」曾挂在 `Enter`（2026-11 UAT 反馈后修复）。详见 [`docs/tui-interaction-patterns.md` §3.6](docs/tui-interaction-patterns.md)。
+
+7. **重入保持视图状态，`Esc` 逐级返回（强制）**：面板「执行动作 → 重开面板」的循环里，新实例必须带上一次 `getView()`（tab + 每个 tab 各自的选中项），否则按一下 `Space` 就跳回第一个界面；条目变少要夹紧选中项。`Esc` 一律**逐级返回**（二级页 → 上一层并保留原位置），只有最外层主面板才关闭。反例：策略面板按 `Space` 切候选后跳回决策表（2026-11 UAT）。详见 [`docs/tui-interaction-patterns.md` §3.7](docs/tui-interaction-patterns.md)。
+
+8. **面板必须自解释（强制）**：判据是「第一次打开、没读过文档，能否只看屏幕知道这页在讲什么、选中项是什么、能按什么」。页脚固定三行——本页说明／选中项上下文（含下一个动作）／键位；空态给可执行指引（`按 a 新增`），只读行直说不可编辑；面板里不暴露内部 id 与英文档位（`loss=summarize` → `损失=摘要`，映射放 `labels.ts`）。跨 tab 引用必须可见：A 页引用的东西定义在 B 页时要写明来源，B 页每项显示被引用次数与一句话说明，引用失效在原处标注。反例：策略面板页脚只有键位、预览写 `?% 无命中 base[-] -> wait`、决策表只写方法名而方法库不显示被谁引用（2026-11 UAT 反馈后重做）。详见 [`docs/tui-interaction-patterns.md` §3.8](docs/tui-interaction-patterns.md)。
+
+9. **TUI 是插件能力的完整入口（强制目标）**：面板必须让用户**不读配置文件**就知道插件全部能力并操作其大部分——判据是「无沉默字段」（凡插件支持的配置/能力，面板要么可改、要么给可执行出口）+「出口可执行」（生成模板 / `pasteToEditor` 预填指令、非空不覆盖 / 报路径与生效层），**行内只写"是什么 + 当前值"，操作提示统一由页脚承担**。需要写代码的能力（如 adapter 适配器）不在面板实现，但必须说明并给脚手架（内嵌技能 + `pi.getCommands()` 检测兜底）。跨 tab 的引用要能双向定位，失效引用要能就地修复。详见 [ADR-0112](docs/adr/0112-compaction-panel-as-complete-capability-entry.md)。
+
 > 反例警示：pi-lab 面板曾把「选实验」和「选操作」拍平为每实验内嵌一个 SelectList，导致高度膨胀 + 焦点失效。开发前先读该文档第 6 节反模式清单。
 
 ### TUI 测试强制要求 【强制】

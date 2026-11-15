@@ -12,7 +12,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { randomBytes } from 'node:crypto';
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import {
 	PROFILE_FIELDS,
 	FIELD_TO_PROFILE_KEY,
@@ -307,9 +307,9 @@ describe('manageRoutingRules 增删循环', () => {
 	});
 });
 
-// ── openSettingsPanel 分派（toggle-enable / toggle-granularity）──
+// ── openSettingsPanel 停电闸（review：旧写路径不得可达）────────
 
-describe('openSettingsPanel 分派', () => {
+describe('openSettingsPanel 停电闸', () => {
 	let tmpRoot: string;
 	let userFile: string;
 
@@ -360,39 +360,22 @@ describe('openSettingsPanel 分派', () => {
 		} as unknown as ExtensionCommandContext;
 	}
 
-	it('toggle-enable 分派：启用 alt profile', async () => {
+	it('停电闸：旧面板不再打开任何 UI、不改写配置、明确提示改用策略面板', async () => {
 		writeTwoProfiles();
-		const custom = vi
-			.fn()
-			.mockResolvedValueOnce({ type: 'toggle-enable', profileId: 'alt' })
-			.mockResolvedValueOnce({ type: 'close' });
-
-		await openSettingsPanel(makeOpenCtx(custom));
-		expect(loadConfig().enabledProfileIds).toEqual(['default', 'alt']);
-	});
-
-	it('toggle-granularity 分派：默认 agent_turn → 循环切到 tool', async () => {
-		writeTwoProfiles();
-		const custom = vi
-			.fn()
-			.mockResolvedValueOnce({ type: 'toggle-granularity' })
-			.mockResolvedValueOnce({ type: 'close' });
-
-		await openSettingsPanel(makeOpenCtx(custom));
-		// 循环顺序 user_turn → agent_turn → tool；默认 agent_turn → 下一个是 tool
-		expect(loadConfig().triggerGranularity).toBe('tool');
-	});
-
-	it('toggle-enable 全关保护：停用唯一启用项 → notify warning 且启用集不变', async () => {
-		writeTwoProfiles(); // enabledProfileIds = ['default']
+		const before = readFileSync(userFile, 'utf8');
+		const custom = vi.fn();
 		const notify = vi.fn();
-		const custom = vi
-			.fn()
-			.mockResolvedValueOnce({ type: 'toggle-enable', profileId: 'default' })
-			.mockResolvedValueOnce({ type: 'close' });
 
 		await openSettingsPanel(makeOpenCtx(custom, notify));
-		expect(loadConfig().enabledProfileIds).toEqual(['default']);
-		expect(notify).toHaveBeenCalledWith('至少启用一个 profile，不能全部停用', 'warning');
+
+		// 不弹任何面板（该路径写 legacy 结构，与策略结构同址）
+		expect(custom).not.toHaveBeenCalled();
+		// 用户得到明确指引，而不是"什么都没发生"
+		expect(notify).toHaveBeenCalledWith(
+			'旧设置面板已停用，请使用 /custom-compaction-setting（策略面板）',
+			'warning',
+		);
+		// 配置逐字节不变
+		expect(readFileSync(userFile, 'utf8')).toBe(before);
 	});
 });

@@ -49,7 +49,7 @@ test_it "expect: 设置面板渲染纯横线边框（ADR-0084）" <<'TEST'
   tui_cleanup
 TEST
 
-test_it "expect: Esc 关闭设置面板后输入路径可用，日志无 ERROR" <<'TEST'
+test_it "expect: 面板关闭后输入路径可用（Esc / q 各一次），日志无 ERROR" <<'TEST'
   # wait_for 的标记必须是**覆盖层独有**的（顶边框 `── custom-compaction`）：
   # 用裸 `custom-compaction` 会命中启动横幅 `[Extensions] custom-compaction, mock-llm`，
   # 于是「第二次打开」在面板从未重开时也会通过（空断言）。
@@ -59,7 +59,7 @@ test_it "expect: Esc 关闭设置面板后输入路径可用，日志无 ERROR" 
     send "/custom-compaction-setting\r"
     wait_for {── custom-compaction}
     sleep 1
-    send "\033"
+    send "q"
     sleep 1
     drain_pty 20
     send "/custom-compaction-setting\r"
@@ -73,6 +73,8 @@ test_it "expect: Esc 关闭设置面板后输入路径可用，日志无 ERROR" 
   if [[ "$TUI_EXIT_CODE" -ne 0 && "$TUI_EXIT_CODE" -ne 124 ]]; then
     echo "FAIL: TUI exited with code $TUI_EXIT_CODE"; exit 1
   fi
+  # 两次关闭分别用 q 与 Esc：面板提示行写的是「esc 关闭」，这条路径必须真验
+  # （Esc 路径在 e2e 里失效过，单测的 `handleInput('\x1b')` 覆盖不到 PTY 投递）。
   # 二次打开成功 → 覆盖层确实关闭、主输入未被吞。
   # 只数**覆盖层独有**标记；`── custom-compaction` 在面板关闭时不出现在主视图里。
   # 必须用 `grep -o | wc -l`（数**出现次数**）：fullscreen 的帧之间没有换行（靠 CUP 光标定位），
@@ -91,6 +93,117 @@ test_it "expect: Esc 关闭设置面板后输入路径可用，日志无 ERROR" 
   echo "PASS: 面板可反复开关，且日志无 ERROR"
 
   tui_cleanup
+TEST
+
+# ── Test 6: `/reload` 后仍能从磁盘重建策略（ADR-0109 D7/D10）──
+# reload 会清空全部内存状态；策略只存在磁盘上（config.json + decisions/*.jsonl），
+# 所以判据是「reload 之后面板/决定器读到的是同一份策略」，而不是屏幕无报错。
+# 用带特征值的预置策略（77%）而不是默认值：默认值在迁移路径也会出现，无法区分。
+test_it "expect: /reload 后面板仍读到磁盘上的策略" <<'TEST'
+  local rel=".pi/agent/extensions-data/custom-compaction/config.json"
+  local preset
+  preset=$(mktemp -d /tmp/cc-reload-preset-XXXXXX)
+  mkdir -p "$preset/$(dirname "$rel")"
+  cat > "$preset/$rel" <<'JSON'
+{"v":1,"methods":{"default":{"id":"default","label":"默认摘要","executor":{"kind":"llm","model":"current"},"profile":{"loss":"summarize","cost":"cheap"},"aftermath":{"autoContinue":true}}},"policy":{"id":"policy","label":"重载测试","gates":{"enabled":true,"minMessagesSinceCompact":2,"cooldownMs":60000,"maxConsecutiveIneffective":2},"rows":[{"when":{"minPercent":77},"use":"default"}],"fallback":"wait","candidates":["default"],"advisor":{"enabled":false,"minConfidence":0.7}}}
+JSON
+
+  tui_expect_test "custom-compaction" '
+    send "/reload\r"
+    sleep 6
+    send "/custom-compaction-setting\r"
+    wait_for {── custom-compaction}
+    sleep 1
+    drain_pty 40
+    send "q"
+    sleep 1
+  ' 40 80 "" "$preset"
+
+  if [[ "$TUI_EXIT_CODE" -ne 0 && "$TUI_EXIT_CODE" -ne 124 ]]; then
+    echo "FAIL: TUI exited with code $TUI_EXIT_CODE"; exit 1
+  fi
+
+  local P=0 F=0
+  if strip_ansi <"$TUI_OUTPUT_FILE" | grep -qF "用量 ≥ 77%"; then
+    P=$((P+1)); echo "[PASS] reload 后面板仍读到磁盘策略（用量 ≥ 77%）"
+  else
+    F=$((F+1)); echo "[FAIL] reload 后面板未读到磁盘策略（策略重建失败）"
+  fi
+  # 策略文件必须未被改写（reload 不是迁移/重置的时机）
+  local rows_before rows_after
+  rows_before=$(node -e 'console.log(JSON.stringify(JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).policy.rows))' "$preset/$rel")
+  rows_after=$(node -e 'console.log(JSON.stringify(JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).policy.rows))' "$TUI_TEST_HOME/home/$rel")
+  if [[ "$rows_before" == "$rows_after" ]]; then
+    P=$((P+1)); echo "[PASS] reload 未改写策略文件"
+  else
+    F=$((F+1)); echo "[FAIL] reload 改写了策略文件 ($rows_after)"
+  fi
+
+  rm -rf "$preset"
+  echo "P=$P F=$F"
+  tui_cleanup
+  exit $F
+TEST
+
+# ── Test 5: 面板遮蔽标记 + J 调序写回配置（ADR-0109 D12 / 验证方式）──
+# 判据落在**配置产物**（调序是否真的写进 config.json）；屏幕文本只用于"遮蔽标记出现"。
+# 预置配置走 tui_expect_test 的第 6 参数 preset_home_dir（镜像 $HOME 结构）：
+# 不要自己 export HOME —— tui_expect_test 内部会重建沙箱并覆盖 HOME。
+test_it "expect: 面板显示遮蔽标记，J 调序写回 config.json" <<'TEST'
+  local rel=".pi/agent/extensions-data/custom-compaction/config.json"
+  local preset
+  preset=$(mktemp -d /tmp/cc-panel-preset-XXXXXX)
+  mkdir -p "$preset/$(dirname "$rel")"
+  # 策略：第 2 行是无条件行（不在末尾）→ 第 3 行静态不可达，面板必须标 [被遮蔽]
+  cat > "$preset/$rel" <<'JSON'
+{"v":1,"methods":{"default":{"id":"default","label":"默认摘要","executor":{"kind":"llm","model":"current"},"profile":{"loss":"summarize","cost":"cheap"},"aftermath":{"autoContinue":true}},"passthrough":{"id":"passthrough","label":"直通","executor":{"kind":"passthrough"},"profile":{"loss":"summarize","cost":"free"},"aftermath":{}}},"policy":{"id":"policy","label":"测试策略","gates":{"enabled":true,"minMessagesSinceCompact":2,"cooldownMs":60000,"maxConsecutiveIneffective":2},"rows":[{"when":{"minPercent":90},"use":"default"},{"use":"default"},{"when":{"minPercent":10},"use":"passthrough"}],"fallback":"wait","candidates":["default","passthrough"],"advisor":{"enabled":false,"minConfidence":0.7}}}
+JSON
+
+  # 单引号脚本 + argv 传路径：避免嵌套引号与"$VAR 后紧跟全角标点"两个坑
+  # 比**整行 JSON**（含 when）：前两行 use 相同，只比 use 会看不出调序
+  local rows_of='const c=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));console.log(JSON.stringify(c.policy.rows))'
+  local before
+  before=$(node -e "$rows_of" "$preset/$rel")
+  echo "=== rows before: $before"
+
+  tui_expect_test "custom-compaction" '
+    send "/custom-compaction-setting\r"
+    wait_for {── custom-compaction}
+    sleep 1
+    drain_pty 40
+    send "J"
+    sleep 2
+    drain_pty 40
+    send "q"
+    sleep 1
+  ' 30 80 "" "$preset"
+
+  if [[ "$TUI_EXIT_CODE" -ne 0 && "$TUI_EXIT_CODE" -ne 124 ]]; then
+    echo "FAIL: TUI exited with code $TUI_EXIT_CODE"; exit 1
+  fi
+
+  local P=0 F=0
+  # 1. 遮蔽标记：第 3 行被无条件行遮蔽 → 面板必须显示（不是靠日志文本推断）
+  if strip_ansi <"$TUI_OUTPUT_FILE" | grep -qF "[被遮蔽]"; then
+    P=$((P+1)); echo "[PASS] 面板显示 [被遮蔽] 标记"
+  else
+    F=$((F+1)); echo "[FAIL] 面板未显示 [被遮蔽]（静态可达性判定丢失）"
+  fi
+
+  # 2. 调序写回配置：J 把选中行下移一位 → 沙箱内 config.json 的行序必须变化
+  local cfg="$TUI_TEST_HOME/home/$rel"
+  local after="(missing)"
+  [[ -f "$cfg" ]] && after=$(node -e "$rows_of" "$cfg")
+  echo "=== rows after:  $after"
+  if [[ "$after" != "(missing)" && "$after" != "$before" ]]; then
+    P=$((P+1)); echo "[PASS] J 调序已写回 config.json: $before -> $after"
+  else
+    F=$((F+1)); echo "[FAIL] 调序未写回 config.json ($after)"
+  fi
+
+  rm -rf "$preset"
+  tui_cleanup
+  exit $F
 TEST
 
 # ── Test 4: Invisible continue 完整链路（P0）──────────────────

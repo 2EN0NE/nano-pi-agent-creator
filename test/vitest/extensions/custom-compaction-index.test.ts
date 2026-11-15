@@ -10,7 +10,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { randomBytes } from 'node:crypto';
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import ext, {
 	doCompact,
 	evaluateProactiveTrigger,
@@ -20,6 +20,12 @@ import {
 	__setStoreForTest,
 	setTriggerGranularity,
 } from '../../../extensions/context/custom-compaction/config.js';
+import {
+	__setPolicyPathsForTest,
+	createDefaultPolicyConfig,
+	normalizePolicy,
+	reloadPolicy,
+} from '../../../extensions/context/custom-compaction/policy.js';
 import type { CompactionProfile } from '../../../extensions/context/custom-compaction/types.js';
 import type { ExtensionAPI } from '@earendil-works/pi-coding-agent';
 
@@ -36,6 +42,19 @@ beforeEach(() => {
 	__setStoreForTest(
 		createCompactionStore({ cwd: join(tmpRoot, 'cwd'), homeDir: join(tmpRoot, 'home') }),
 	);
+	// 策略配置也必须隔离：否则 loadPolicy 会把测试配置迁进真实 ~/.pi/agent
+	__setPolicyPathsForTest({
+		userFile,
+		projectFile: join(
+			tmpRoot,
+			'cwd',
+			'.pi',
+			'extensions-data',
+			'custom-compaction',
+			'config.json',
+		),
+		decisionsDir: join(tmpRoot, 'decisions'),
+	});
 });
 
 afterEach(() => {
@@ -61,6 +80,7 @@ function writeConfig(): void {
 			'\n',
 		'utf-8',
 	);
+	reloadPolicy();
 }
 
 /** stub pi：收集 on() 注册的 handler，其余 API 空桩 */
@@ -152,8 +172,13 @@ function makeCompactCtx(usage: { tokens: number; percent: number | null } | null
 }
 
 describe('doCompact 状态刷新（压缩开始/完成/失败）', () => {
-	// pi 桩：autoContinue=false 的 profile 不会走到 sendMessage/sendUserMessage
-	const piStub = { on: vi.fn(), registerCommand: vi.fn() } as unknown as ExtensionAPI;
+	// pi 桩：善后走 runPlan（onComplete 之后），所以 sendMessage/sendUserMessage 必须存在
+	const piStub = {
+		on: vi.fn(),
+		registerCommand: vi.fn(),
+		sendMessage: vi.fn(),
+		sendUserMessage: vi.fn(),
+	} as unknown as ExtensionAPI;
 	// 决策 profile（threshold 仅影响 describeTrigger；渲染以 store 的 default 为准）
 	const profile: CompactionProfile = {
 		id: 'default',
@@ -181,6 +206,7 @@ describe('doCompact 状态刷新（压缩开始/完成/失败）', () => {
 
 		// 完成后：脱离「压缩中」（compactingInProgress=false → 普通态）
 		compactOpts.onComplete!();
+		await new Promise((r) => setTimeout(r, 0));
 		expect(setStatus).toHaveBeenLastCalledWith(
 			'custom-compact',
 			'[text]|compact:default-12%/50%',
@@ -193,11 +219,57 @@ describe('doCompact 状态刷新（压缩开始/完成/失败）', () => {
 
 		await doCompact(piStub, ctx, profile, 'manual');
 		compactOpts.onError!(new Error('mock compaction failure'));
+		await new Promise((r) => setTimeout(r, 0));
 
 		expect(setStatus).toHaveBeenLastCalledWith(
 			'custom-compact',
 			'[text]|compact:default-12%/50%',
 		);
+	});
+
+	it('善后在 onComplete 之后执行，且 session_compact 不重复续跑（一次压缩一轮）', async () => {
+		writeConfig();
+		const { handlers } = stubPi();
+		const compact = vi.fn();
+		const sendMessage = vi.fn();
+		const sendUserMessage = vi.fn();
+		const pi = {
+			on: vi.fn(),
+			registerCommand: vi.fn(),
+			sendMessage,
+			sendUserMessage,
+		} as unknown as ExtensionAPI;
+		const ctx = {
+			hasUI: true,
+			mode: 'tui',
+			ui: {
+				setStatus: vi.fn(),
+				notify: vi.fn(),
+				theme: { fg: (_k: string, s: string) => s },
+			},
+			getContextUsage: () => ({ tokens: 60_000, percent: 60 }),
+			model: { provider: 'openai', id: 'gpt-4o', contextWindow: 100_000 },
+			sessionManager: {
+				getLeafId: () => 'leaf',
+				getSessionId: () => 's1',
+				getBranch: () => [],
+			},
+			compact: (opts: { onComplete?: () => void }) => compact(opts),
+		} as unknown as Parameters<typeof doCompact>[1];
+		await doCompact(pi, ctx, profile, 'manual');
+
+		// 压缩尚未完成：不得已经有续跑（session_compact 阶段不能发 sendUserMessage/sendMessage）
+		expect(sendMessage).not.toHaveBeenCalled();
+		const opts = compact.mock.calls[0][0] as { onComplete: () => void };
+		opts.onComplete();
+		await new Promise((r) => setTimeout(r, 0));
+		expect(sendMessage).toHaveBeenCalledTimes(1);
+
+		// 随后 session_compact 派发：不得二次续跑
+		const sessionCompact = handlers.get('session_compact')?.[0];
+		await sessionCompact!({ type: 'session_compact' }, ctx);
+		expect(sendMessage).toHaveBeenCalledTimes(1);
+		expect(sendUserMessage).not.toHaveBeenCalled();
 	});
 
 	it('压缩完成后 ctx stale（setStatus 抛错）时不向上抛，安全降级', async () => {
@@ -297,35 +369,31 @@ describe('触发粒度事件接线', () => {
 		compactOpts.onComplete!();
 	});
 
-	it('user_turn 粒度：message_end 仅 user 角色触发评估', async () => {
+	it('user_turn 粒度：message_end 只刷新证据，不发起压缩（ADR-0110 D4）', async () => {
 		writeConfig();
 		setTriggerGranularity('user_turn', 'user');
 		const { handlers } = stubPi();
 		const messageEnd = handlers.get('message_end')?.[0];
 		expect(messageEnd).toBeDefined();
 
-		const { ctx, compactOpts } = makeCompactCtx({ tokens: 60_000, percent: 60 });
-		// assistant 消息：仅 widget 刷新，不触发评估
-		await messageEnd!({ type: 'message_end', message: { role: 'assistant' } }, ctx);
-		expect(compactOpts.onComplete).toBeUndefined();
-
-		// user 消息：触发评估 → compact
+		const { ctx, compactOpts, setStatus } = makeCompactCtx({ tokens: 60_000, percent: 60 });
 		await messageEnd!({ type: 'message_end', message: { role: 'user' } }, ctx);
-		expect(compactOpts.onComplete).toBeDefined();
-		compactOpts.onComplete!();
+		// 评估点不得打断 run：不写 compact 回调，但 widget 仍刷新
+		expect(compactOpts.onComplete).toBeUndefined();
+		expect(setStatus).toHaveBeenCalled();
 	});
 
-	it('tool 粒度：tool_execution_end handler 触发评估', async () => {
+	it('tool 粒度：tool_execution_end 只刷新证据，不打断 run（ADR-0110 D4）', async () => {
 		writeConfig();
 		setTriggerGranularity('tool', 'user');
 		const { handlers } = stubPi();
 		const toolEnd = handlers.get('tool_execution_end')?.[0];
 		expect(toolEnd).toBeDefined();
 
-		const { ctx, compactOpts } = makeCompactCtx({ tokens: 60_000, percent: 60 });
+		const { ctx, compactOpts, setStatus } = makeCompactCtx({ tokens: 60_000, percent: 60 });
 		await toolEnd!({}, ctx);
-		expect(compactOpts.onComplete).toBeDefined();
-		compactOpts.onComplete!();
+		expect(compactOpts.onComplete).toBeUndefined();
+		expect(setStatus).toHaveBeenCalled();
 	});
 
 	it('agent_turn 粒度下 message_end 不触发评估（仅 widget 刷新）', async () => {
@@ -337,5 +405,112 @@ describe('触发粒度事件接线', () => {
 		await messageEnd!({ type: 'message_end', message: { role: 'user' } }, ctx);
 		// agent_turn 粒度下 user 消息不触发评估（message_end 里 granularity !== user_turn）
 		expect(compactOpts.onComplete).toBeUndefined();
+	});
+});
+
+// ── 决策记录口径（ADR-0109 D10 / D11，ADR-0110 D7）──────────────
+
+/** 写一份**策略形状**的配置（避免走 legacy 迁移），并让缓存失效 */
+function writePolicy(
+	rows: Array<{ when?: Record<string, number | string | boolean>; use: string }>,
+	over: Record<string, unknown> = {},
+): void {
+	const base = createDefaultPolicyConfig();
+	const cfg = normalizePolicy({
+		...base,
+		policy: { ...base.policy, rows, ...over },
+	} as Parameters<typeof normalizePolicy>[0]);
+	writeFileSync(userFile, JSON.stringify(cfg), 'utf-8');
+	reloadPolicy();
+}
+
+function readDecisions(): Array<Record<string, unknown>> {
+	const dir = join(tmpRoot, 'decisions');
+	if (!existsSync(dir)) return [];
+	const out: Array<Record<string, unknown>> = [];
+	for (const file of readdirSync(dir).filter((f) => f.endsWith('.jsonl'))) {
+		for (const line of readFileSync(join(dir, file), 'utf-8').split('\n')) {
+			if (line.trim()) out.push(JSON.parse(line));
+		}
+	}
+	return out;
+}
+
+describe('策略发起的决策记录口径', () => {
+	const piStub = {
+		on: vi.fn(),
+		registerCommand: vi.fn(),
+		sendMessage: vi.fn(),
+		sendUserMessage: vi.fn(),
+	} as unknown as ExtensionAPI;
+
+	it('未命中任何条件行（低于阈值）时不落记录（ADR-0109 D10）', async () => {
+		writePolicy([{ when: { minPercent: 50 }, use: 'default' }]);
+		await evaluateProactiveTrigger(piStub, makeCompactCtx({ tokens: 20_000, percent: 20 }).ctx);
+		expect(readDecisions()).toEqual([]);
+	});
+
+	it('显式 wait 行命中时仍落记录（弃权是决策）', async () => {
+		writePolicy([{ when: { minPercent: 10 }, use: 'wait' }]);
+		await evaluateProactiveTrigger(piStub, makeCompactCtx({ tokens: 20_000, percent: 20 }).ctx);
+		const records = readDecisions();
+		expect(records).toHaveLength(1);
+		expect(records[0].decision).toBe('wait');
+		expect(records[0].reason).toBe('row:wait');
+		expect(records[0].rows).toEqual([{ index: 0, text: expect.any(String) }]);
+	});
+
+	it('被门抑制时仍落记录（gate 字段区分"没压"的原因）', async () => {
+		writePolicy([{ when: { minPercent: 10 }, use: 'default' }], {
+			gates: {
+				enabled: false,
+				minMessagesSinceCompact: 2,
+				cooldownMs: 60_000,
+				maxConsecutiveIneffective: 2,
+			},
+		});
+		await evaluateProactiveTrigger(piStub, makeCompactCtx({ tokens: 20_000, percent: 20 }).ctx);
+		const records = readDecisions();
+		expect(records).toHaveLength(1);
+		expect(records[0].gate).toBe('disabled');
+		expect(records[0].decision).toBe('wait');
+		expect(records[0].reason).toBe('gate:disabled');
+	});
+});
+
+describe('压缩成功的结果记录', () => {
+	// autoContinue=false：不触发善后，专注断言产物
+	const profile: CompactionProfile = {
+		id: 'default',
+		name: 'Default',
+		model: 'current',
+		trigger: { type: 'context_percent', threshold: 50 },
+		mechanism: { type: 'summarize' },
+		prompt: '',
+		autoContinue: false,
+		injectContinueText: false,
+		autoContinueMessage: '',
+	};
+
+	it('没有过程指标（adapter / 直通）时仍写 done 记录，但不写 outcome', async () => {
+		writePolicy([{ when: { minPercent: 10 }, use: 'default' }]);
+		const piStub = {
+			on: vi.fn(),
+			registerCommand: vi.fn(),
+			sendMessage: vi.fn(),
+			sendUserMessage: vi.fn(),
+		} as unknown as ExtensionAPI;
+		const { ctx, compactOpts } = makeCompactCtx({ tokens: 12_000, percent: 12 });
+
+		await doCompact(piStub, ctx, profile, 'manual');
+		compactOpts.onComplete!();
+		await new Promise((r) => setTimeout(r, 0));
+
+		const done = readDecisions().find((r) => r.reason === 'done:default');
+		expect(done).toBeDefined();
+		expect(done?.decision).toBe('compact');
+		expect(done?.initiator).toBe('manual');
+		// 没有指标 ⇒ 有效性未知，不得凭猜写成有效/无效（G5 只吃带 outcome 的记录）
+		expect(done?.outcome).toBeUndefined();
 	});
 });

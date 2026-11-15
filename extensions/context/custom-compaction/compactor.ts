@@ -22,7 +22,11 @@ import {
 import { createLogger } from '@zenone/pi-logger';
 import type { CompactionProfile } from './types.js';
 import { DEFAULT_COMPACTION_PROMPT } from './types.js';
-import { getAdapter } from './mechanisms/index.js';
+import { getAdapter, isMethodAvailable } from './mechanisms/index.js';
+import { loadConfig } from './config.js';
+import { decide, deriveLegacyView, loadPolicy, type Decision } from './policy.js';
+import { buildSnapshot, complexityOf, isEventAccelerated } from './snapshot.js';
+import { appendDecision, buildDecisionRecord, type DecisionInitiator } from './decisions.js';
 
 const log = createLogger('custom-compaction:compactor');
 
@@ -53,6 +57,37 @@ export function getAndClearPendingSupplement(): string | undefined {
 // （ADR-0036：启用集 → 触发集 → 路由规则择一）。
 
 let _pendingProfile: CompactionProfile | undefined;
+/**
+ * 本次压缩的善后登记（ADR-0110 D6）：谁续跑、按哪个方法续跑。
+ *
+ * `selfInitiated` 决定谁来消费它：
+ * - `true`（本插件经 `ctx.compact()` 发起）→ 由 `runPlan` 在 onComplete 之后执行。
+ *   `session_compact` 阶段压缩控制器尚未清除，`sendUserMessage` 会确定性抛错，
+ *   所以这条路径**必须**晚于 onComplete（见 AGENTS「compact 事件时序」）。
+ * - `false`（宿主 pi 发起：threshold / overflow）→ 由 `session_compact` 执行；
+ *   此时没有插件侧的 `ctx.compact()` 控制器，调用是安全的。
+ */
+let _aftermath: PendingAftermath | undefined;
+
+export interface PendingAftermath {
+	profile: CompactionProfile;
+	initiator: DecisionInitiator;
+	selfInitiated: boolean;
+}
+
+export function setPendingAftermath(
+	profile: CompactionProfile,
+	initiator: DecisionInitiator,
+	selfInitiated: boolean,
+): void {
+	_aftermath = { profile, initiator, selfInitiated };
+}
+
+export function takePendingAftermath(): PendingAftermath | undefined {
+	const pending = _aftermath;
+	_aftermath = undefined;
+	return pending;
+}
 
 export function setPendingProfile(p?: CompactionProfile): void {
 	_pendingProfile = p;
@@ -137,6 +172,117 @@ function resolveModel(profile: CompactionProfile, ctx: ExtensionContext): Model<
 	return ctx.model ?? null;
 }
 
+// ── 宿主发起：就地决策（ADR-0110 D2）────────────────────────────
+
+/** 宿主发起方的归类（ADR-0110 D7） */
+function initiatorOf(event: SessionBeforeCompactEvent): DecisionInitiator {
+	if (event.reason === 'manual') return 'manual';
+	return event.reason === 'overflow' ? 'pi-overflow' : 'pi-threshold';
+}
+
+/**
+ * 宿主（pi）发起的压缩：就地跑决定器选方法（ADR-0110 D2）。
+ *
+ * - overflow：绕过门与条件表，强制 passthrough（D5）——此刻目标是"立刻腾出空间"。
+ * - threshold：按条件表选；未命中则退回 passthrough（宿主已经决定了要压）。
+ *
+ * 注：宿主发起路径**不**咨询判定模型——压缩已在进行中，再等一次模型往返只会放大延迟。
+ */
+function decideForHostInitiated(
+	event: SessionBeforeCompactEvent,
+	ctx: ExtensionContext,
+): CompactionProfile | undefined {
+	const initiator = initiatorOf(event);
+	let policyCfg;
+	try {
+		policyCfg = loadPolicy(loadConfig);
+	} catch (e) {
+		log.warn(
+			'policy load failed in host-initiated path:',
+			e instanceof Error ? e.message : String(e),
+		);
+		return undefined;
+	}
+	const legacy = deriveLegacyView(policyCfg);
+	const sessionId = safeSessionId(ctx);
+	// 用量是决策记录的核心字段：两条路径都必须写真实值（写死 0 会让记录无法解释）
+	const usage = ctx.getContextUsage();
+	const usageSnapshot = {
+		tokens: usage?.tokens ?? 0,
+		percent: usage?.percent ?? null,
+		window: ctx.model?.contextWindow,
+	};
+	const candidates = policyCfg.policy.candidates;
+
+	if (initiator === 'pi-overflow') {
+		const methodId = policyCfg.methods.passthrough ? 'passthrough' : undefined;
+		appendDecision(
+			buildDecisionRecord({
+				initiator,
+				decision: {
+					kind: 'compact',
+					plan: methodId ? [methodId] : [],
+					reason: 'forced:passthrough (overflow)',
+					maskedRows: [],
+				},
+				usage: usageSnapshot,
+				sessionId,
+				candidates,
+			}),
+		);
+		return methodId ? legacy.profiles[methodId] : undefined;
+	}
+
+	const snapshot = buildSnapshot({
+		branch: (event.branchEntries ?? []) as Parameters<typeof buildSnapshot>[0]['branch'],
+		usage: usage ?? null,
+		window: ctx.model?.contextWindow,
+	});
+	// 可用性必须过滤（ADR-0109 D1）：adapter 未注册时若把它选进 plan[0]，
+	// `session_before_compact` 里拿不到 adapter → 交回 pi 默认，计划里的下一个方法不会被尝试。
+	const available = Object.keys(policyCfg.methods).filter((id) =>
+		isMethodAvailable(policyCfg.methods[id]),
+	);
+	const decision = decide(policyCfg.policy, policyCfg.methods, {
+		usage: snapshot.usage,
+		modelSpec: ctx.model ? `${ctx.model.provider}/${ctx.model.id}` : undefined,
+		complexity: complexityOf(snapshot),
+		eventAccelerated: isEventAccelerated(snapshot),
+		available,
+	});
+
+	// 宿主（pi）已经决定了要压（threshold / manual / overflow），所以 `wait` 在这里不能成立
+	// （ADR-0110 D3：`wait` 只在宿主保底线之前有效）。若沿用 `decide()` 的 `wait`，就会一边写
+	// `decision:"wait"` + 空计划、一边用 passthrough 真压——回检会把这次压缩算成"没压"。
+	// 归一成单元素直通计划，并把改写原因写进记录（与 `dispatchPolicy` 的 reserve-line 同族）。
+	const hostForced = decision.kind === 'wait';
+	const plan = hostForced ? ['passthrough'] : decision.plan;
+	const recorded: Decision = hostForced
+		? { ...decision, kind: 'compact', plan, reason: 'forced:passthrough (host-compaction)' }
+		: decision;
+
+	appendDecision(
+		buildDecisionRecord({
+			initiator,
+			decision: recorded,
+			usage: snapshot.usage,
+			sessionId,
+			candidates,
+		}),
+	);
+
+	const picked = plan[0];
+	return picked ? legacy.profiles[picked] : undefined;
+}
+
+function safeSessionId(ctx: ExtensionContext): string | undefined {
+	try {
+		return ctx.sessionManager?.getSessionId?.();
+	} catch {
+		return undefined;
+	}
+}
+
 // ── Compaction handler factory ──────────────────────────────────
 
 /**
@@ -157,17 +303,32 @@ export function buildCompactionHandler() {
 			summary: string;
 			firstKeptEntryId: string;
 			tokensBefore: number;
+			/** 方法身份（供回检按方法归因；pi 会把它持久化进 compaction 条目） */
+			details?: Record<string, unknown>;
 		};
 	} | void> => {
 		log.debug('session_before_compact fired');
 
-		// 使用 doCompact 选中的 profile（触发决策一致，ADR-0036）
-		const profile = getAndClearPendingProfile();
-
+		// 使用策略发起的 profile；为空 = 宿主（pi）发起 → 就地跑决定器（ADR-0110 D2）
+		const pendingProfile = getAndClearPendingProfile();
+		const profile = pendingProfile ?? decideForHostInitiated(event, ctx);
 		if (!profile) {
-			log.warn('No pending profile — falling back to default compaction');
+			log.warn('Host-initiated compaction: no usable method — falling back to pi default');
 			return; // let Pi default handle it
 		}
+		// 善后登记（单一继续来源，ADR-0110 D6）：消费方由「谁发起」决定——
+		// 本插件发起的压缩必须等 onComplete（此时压缩控制器才清除），宿主发起的由 session_compact 执行。
+		//
+		// 例外：`manual`（用户敲 /compact）**不续跑**。pi 的 `compact()` 在 `_emitSessionCompact`
+		// 之后才 `_clearManualCompactionState()`，而 `prompt()` 有硬守卫
+		// `_compactionAbortController !== undefined → throw`，于是可见续跑必然抛错弹框、
+		// 隐形续跑则在控制器未清时进 run（未验证路径）。要续跑请显式 `/continue`。
+		const initiator = initiatorOf(event);
+		const suppressAftermath = initiator === 'manual';
+		if (suppressAftermath) {
+			log.info('Manual compaction: aftermath suppressed（用户可显式 /continue 续跑）');
+		}
+		setPendingAftermath(profile, initiator, pendingProfile !== undefined || suppressAftermath);
 
 		// ── Dispatch by compaction mechanism ──────────
 		switch (profile.mechanism.type) {
@@ -416,6 +577,14 @@ ${conversationText}
 					summary,
 					firstKeptEntryId,
 					tokensBefore,
+					// 方法身份写进会话条目：回检技能按方法归因的唯一依据（ADR-0109 D6 / D11）
+					details: {
+						methodId: profile.id,
+						executor: profile.mechanism.type,
+						...(profile.mechanism.adapterId
+							? { adapterId: profile.mechanism.adapterId }
+							: {}),
+					},
 				},
 			};
 		} catch (error) {

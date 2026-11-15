@@ -176,9 +176,21 @@ export function getConfigLabel(): string {
  * Set the current session ID and re-resolve the active config.
  * Delegates to store.setSessionId — reloads on next get().
  */
+let activeSessionId: string | undefined;
+
 export function setSessionId(sessionId: string): void {
+	activeSessionId = sessionId;
 	store.setSessionId(sessionId);
 	log.info('Session ID set:', sessionId);
+}
+
+/**
+ * 当前会话 id（未进入会话时为 undefined）。
+ *
+ * 决策 jsonl 是跨会话共享的，凡是"只看本会话"的消费者（面板预览、门状态）都要用它过滤。
+ */
+export function getSessionId(): string | undefined {
+	return activeSessionId;
 }
 
 /**

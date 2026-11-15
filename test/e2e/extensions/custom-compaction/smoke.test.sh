@@ -67,7 +67,13 @@ find_cc_log() {
   return 1
 }
 
-cleanup_config() { rm -f "$CONFIG_DIR"/*.json 2>/dev/null || true; }
+# 决策 jsonl（可持久化产物）：ADR-0109 的 e2e 断言必须落在这里，不能 grep 日志文本
+# （pi-logger 默认 info 级，`log.debug` 的判据恒真 → 空断言）。
+find_decisions_jsonl() {
+  ls -t "$CONFIG_DIR"/decisions/*.jsonl 2>/dev/null | head -1
+}
+
+cleanup_config() { rm -f "$CONFIG_DIR"/*.json 2>/dev/null; rm -rf "$CONFIG_DIR/decisions"; }
 
 # GNU timeout 兼容：macOS 无 timeout 命令（CI/ubuntu 有）。无 timeout 时直接运行，
 # pi 在 --no-session 模式下处理完 prompt 即退出，不会无限挂起。
@@ -239,11 +245,22 @@ JSONEOF
   set -e; cd "$ROOT_DIR"
 
   EXT_LOG=$(find_cc_log)
+  DEC=$(find_decisions_jsonl)
   echo "=== Log: $EXT_LOG ==="
+  echo "=== Decisions: $DEC ==="
   P=0; F=0
   grep -qE "SyntaxError|TypeError" "$TEST_HOME/gate.log" 2>/dev/null && { F=$((F+1)); echo "[FAIL] JS errors"; } || { P=$((P+1)); echo "[PASS] No JS errors"; }
-  # alt 未启用（threshold 1 + pass_through）→ 即使 context 超 1% 也不应 dispatch pass_through
-  [ -n "$EXT_LOG" ] && grep -q "Mechanism is \"pass_through\"" "$EXT_LOG" 2>/dev/null && { F=$((F+1)); echo "[FAIL] disabled profile alt dispatched (enabled-set gating broken)"; } || { P=$((P+1)); echo "[PASS] disabled profile alt not dispatched"; }
+  # 断言落在**决策 jsonl**（持久化产物）：未启用的 alt 不得出现在条件行/候选集/计划里
+  if [ -n "$DEC" ] && grep -q '"initiator":"policy"' "$DEC"; then
+    P=$((P+1)); echo "[PASS] decision record written (evaluation happened)"
+  else
+    F=$((F+1)); echo "[FAIL] no policy decision record (evaluation never ran)"
+  fi
+  if [ -n "$DEC" ] && grep -q '"alt"' "$DEC"; then
+    F=$((F+1)); echo "[FAIL] disabled profile alt appeared in decision record (enabled-set gating broken)"
+  else
+    P=$((P+1)); echo "[PASS] disabled profile alt absent from rows/candidates/plan"
+  fi
   exit $F
 TEST
 
@@ -264,8 +281,51 @@ JSONEOF
   echo "=== Log: $EXT_LOG ==="
   P=0; F=0
   grep -qE "SyntaxError|TypeError" "$TEST_HOME/route.log" 2>/dev/null && { F=$((F+1)); echo "[FAIL] JS errors"; } || { P=$((P+1)); echo "[PASS] No JS errors"; }
-  # routingRules 命中 alt（pass_through），覆盖 tiebreak 的 default（summarize）
-  [ -n "$EXT_LOG" ] && grep -q "Mechanism is \"pass_through\"" "$EXT_LOG" 2>/dev/null && { P=$((P+1)); echo "[PASS] routing rule routed to alt (pass_through)"; } || echo "[REVIEW] pass_through not detected (routing rule may not have hit)"
+  # routingRules 命中 alt（pass_through）：决策记录的 basePlan 首位必须是 alt
+  DEC=$(find_decisions_jsonl)
+  echo "=== Decisions: $DEC ==="
+  if [ -n "$DEC" ] && grep -q '"basePlan":\["alt"' "$DEC"; then
+    P=$((P+1)); echo "[PASS] routing rule routed to alt (basePlan[0]=alt)"
+  else
+    F=$((F+1)); echo "[FAIL] routing rule did not route to alt (basePlan[0] != alt)"
+  fi
+  exit $F
+TEST
+
+# ── Test 11: 决策记录字段齐全（ADR-0109 D10 / D23）──────────────
+# 判据必须落在 jsonl：屏幕文本与 debug 日志都不算证据。
+test_it "decision record carries initiator, basePlan, advisor.used, maskedRows" <<'TEST'
+  cleanup_config && mkdir -p "$CONFIG_DIR"
+  cat > "$CONFIG_DIR/config.json" <<'JSONEOF'
+{"enabledProfileIds":["default"],"profiles":{"default":{"id":"default","name":"Default","model":"current","trigger":{"type":"context_percent","threshold":1},"mechanism":{"type":"summarize"},"prompt":"","autoContinue":false,"autoContinueMessage":"继续按目标完成任务，全部验证"}}}
+JSONEOF
+
+  LONG=""; for i in $(seq 1 300); do LONG="${LONG}Line $i: Test data for compaction. "; done
+  cd "$TEST_HOME"
+  set +e
+  timed_run 30 env HOME="$ISOLATED_HOME" "$(which pi)" -a --no-session -e "$ROOT_DIR/extensions/context/custom-compaction" -e "$ROOT_DIR/extensions/meta/pi-logger" -e "$ROOT_DIR/test/e2e/helpers/mock-llm.ts" -p "$LONG" >"$TEST_HOME/record.log" 2>&1 || true
+  set -e; cd "$ROOT_DIR"
+
+  DEC=$(find_decisions_jsonl)
+  echo "=== Decisions: $DEC ==="
+  P=0; F=0
+  if [ -z "$DEC" ]; then
+    echo "[FAIL] no decisions jsonl written"; exit 1
+  fi
+  # 迁移后策略结构生效（旧键不再被读取）
+  grep -q '"methods"' "$CONFIG_DIR/config.json" && { P=$((P+1)); echo "[PASS] config migrated to {methods,policy}"; } || { F=$((F+1)); echo "[FAIL] config not migrated"; }
+  # 每条决策记录必有字段：initiator / gate / basePlan / advisor / maskedRows / reason
+  for field in '"initiator":' '"gate":' '"basePlan":' '"finalPlan":' '"advisor":{"used":false}' '"maskedRows":' '"reason":'; do
+    if grep -q -- "$field" "$DEC"; then
+      P=$((P+1)); echo "[PASS] record field present: ${field}"
+    else
+      F=$((F+1)); echo "[FAIL] record field missing: ${field}"
+    fi
+  done
+  # 会话基线各一行（start/end），使"没有压缩记录"可被解释
+  grep -q '"reason":"baseline:start"' "$DEC" && { P=$((P+1)); echo "[PASS] baseline:start recorded"; } || { F=$((F+1)); echo "[FAIL] baseline:start missing"; }
+  # 决策记录带 sessionId（门状态按会话隔离的前提）
+  grep -q '"sessionId":"' "$DEC" && { P=$((P+1)); echo "[PASS] sessionId recorded"; } || { F=$((F+1)); echo "[FAIL] sessionId missing"; }
   exit $F
 TEST
 

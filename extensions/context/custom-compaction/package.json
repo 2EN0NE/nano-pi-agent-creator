@@ -1,0 +1,29 @@
+{
+	"name": "@zenone/custom-compaction",
+	"version": "0.1.0",
+	"description": "Custom compaction strategies for pi — method library + ordered condition table + decision records",
+	"type": "module",
+	"pi": {
+		"extensions": [
+			"./index.ts"
+		],
+		"skills": [
+			"./skills"
+		]
+	},
+	"exports": {
+		".": {
+			"import": "./index.ts"
+		},
+		"./policy": {
+			"import": "./policy.ts"
+		}
+	},
+	"keywords": [
+		"pi-extension",
+		"compaction"
+	],
+	"devDependencies": {
+		"typescript": "^7.0.2"
+	}
+}

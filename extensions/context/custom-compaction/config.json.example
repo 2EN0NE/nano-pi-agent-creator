@@ -1,29 +1,37 @@
 {
-  "enabledProfileIds": ["default"],
-  "triggerGranularity": "agent_turn",
-  "routingRules": [
-    { "model": "openai/", "targetProfileId": "default" }
-  ],
-  "profiles": {
+  "v": 1,
+  "methods": {
     "default": {
       "id": "default",
-      "name": "Default",
-      "model": "current",
-      "trigger": { "type": "context_percent", "threshold": 20 },
-      "mechanism": { "type": "summarize" },
-      "prompt": "",
-      "autoContinue": true,
-      "injectContinueText": false,
-      "autoContinueMessage": "刚才因上下文压缩打断了工作，如果之前还有没有做完的内容请继续，如果都已经做完了总结下你的成果。注意我这里不是回答你最后的问题或请求，只是打断后的补充。"
+      "label": "默认摘要",
+      "executor": { "kind": "llm", "model": "current" },
+      "profile": {
+        "loss": "summarize",
+        "cost": "cheap",
+        "keeps": "目标、主要结论与未完成项"
+      },
+      "aftermath": { "autoContinue": true }
     },
-    "smart-compact": {
-      "id": "smart-compact",
-      "name": "EESV Smart Compact",
-      "model": "current",
-      "trigger": { "type": "context_percent", "threshold": 70 },
-      "mechanism": { "type": "adapter", "adapterId": "smart_compact" },
-      "prompt": "",
-      "autoContinue": false
+    "passthrough": {
+      "id": "passthrough",
+      "label": "直通（交给 pi 默认摘要）",
+      "executor": { "kind": "passthrough" },
+      "profile": { "loss": "summarize", "cost": "free" },
+      "aftermath": {}
     }
+  },
+  "policy": {
+    "id": "policy",
+    "label": "默认策略",
+    "gates": {
+      "enabled": true,
+      "minMessagesSinceCompact": 2,
+      "cooldownMs": 60000,
+      "maxConsecutiveIneffective": 2
+    },
+    "rows": [{ "when": { "minPercent": 20 }, "use": "default" }],
+    "fallback": "wait",
+    "candidates": ["default", "passthrough"],
+    "advisor": { "enabled": false, "minConfidence": 0.7 }
   }
 }

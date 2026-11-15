@@ -21,7 +21,10 @@ import {
 	createCompactionStore,
 	__setStoreForTest,
 } from '../../../extensions/context/custom-compaction/config.js';
-import type { CompactionProfile } from '../../../extensions/context/custom-compaction/types.js';
+import type {
+	CompactionConfig,
+	CompactionProfile,
+} from '../../../extensions/context/custom-compaction/types.js';
 
 let tmpRoot: string;
 let userFile: string;
@@ -104,6 +107,53 @@ describe('fmtTokens', () => {
 });
 
 // ── updateStatus ───────────────────────────────────────────────
+
+describe('updateStatus 的门与事件日志标注（ADR-0109 D7/D9）', () => {
+	function ctxWith(setStatus: (k: string, v: string | undefined) => void): StatusCtx {
+		return {
+			hasUI: true,
+			ui: { setStatus, theme: { fg: (_key: string, s: string) => `[x]${s}` } },
+			getContextUsage: () => ({ tokens: 12_000, percent: 12 }),
+			model: { provider: 'openai', id: 'gpt-4o', contextWindow: 100_000 },
+		};
+	}
+
+	it('门状态与 eventlog-off 出现在状态栏文本里（不可静默）', () => {
+		writeConfig({ type: 'context_percent', threshold: 50 });
+		const setStatus = vi.fn();
+		updateStatus(ctxWith(setStatus), false, { gate: 'gate:cooldown', eventLogOff: true });
+		const text = String(setStatus.mock.calls.at(-1)?.[1]);
+		expect(text).toContain('gate:cooldown');
+		expect(text).toContain('eventlog-off');
+	});
+
+	it('策略视图优先于 legacy 配置（视图里的阈值显示出来）', () => {
+		writeConfig({ type: 'context_percent', threshold: 50 });
+		const setStatus = vi.fn();
+		const view: CompactionConfig = {
+			profiles: {
+				fromPolicy: {
+					id: 'fromPolicy',
+					name: 'FromPolicy',
+					model: 'current' as const,
+					trigger: { type: 'context_percent' as const, threshold: 80 },
+					mechanism: { type: 'summarize' as const },
+					prompt: '',
+					autoContinue: false,
+					injectContinueText: false,
+					autoContinueMessage: '',
+				},
+			},
+			enabledProfileIds: ['fromPolicy'],
+			triggerGranularity: 'agent_turn' as const,
+			routingRules: [],
+		};
+		updateStatus(ctxWith(setStatus), false, { view });
+		const text = String(setStatus.mock.calls.at(-1)?.[1]);
+		expect(text).toContain('fromPolicy');
+		expect(text).toContain('80%');
+	});
+});
 
 describe('updateStatus', () => {
 	it('does nothing when hasUI is false', () => {
