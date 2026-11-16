@@ -1,0 +1,326 @@
+/**
+ * review — `adr-review` 方案的加载契约与提示词结构回归
+ *
+ * 这层的保护价值：ADR 评审方案**不参与循环修复**（`supportsLoopFixing: false`），
+ * 因此它没有判定结束条件（无 `verdict.json`）——两侧任一处漂移都会静默坏掉：
+ *   - 有 `verdict.json` 却没循环 → 一个内容永不生效、却长得像判据的文件
+ *   - 没 `verdict.json` 却声明支持循环 → 加载期抛错，**整个 review 插件起不来**
+ *
+ * 提示词侧的坑来自实现事实：`parsePromptSections` 只认 13 个白名单分节名，
+ * 且**第一个白名单分节之前的行整段丢弃**。直接拷一份中文小节结构的提示词会得到空 rubric。
+ *
+ * @see extensions/verification/review/profiles/adr-review/prompt.md
+ * @see .scratch/adr-review-profile/spec.md
+ */
+
+import { describe, it, expect } from 'vitest';
+import { existsSync, readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import {
+	assertLoopRules,
+	buildSelectorItems,
+	composeFullPrompt,
+	loadProfiles,
+	buildReviewPrompt,
+	type ReviewProfile,
+	type ReviewTarget,
+} from '../../../extensions/verification/review/index.js';
+
+const REVIEW_DIR = join(
+	dirname(fileURLToPath(import.meta.url)),
+	'../../../extensions/verification/review',
+);
+
+/** 与 index.ts 的 PROMPT_SECTIONS 同源（这里是**外部**断言，故意不复用内部常量） */
+const PROMPT_SECTIONS = [
+	'rubric',
+	'staged',
+	'uncommitted',
+	'localChanges',
+	'baseBranch',
+	'baseBranchFallback',
+	'commit',
+	'commitWithTitle',
+	'pullRequest',
+	'pullRequestFallback',
+	'folder',
+	'summary',
+	'fix',
+];
+
+const profiles = loadProfiles();
+const adrReview = profiles.find((p) => p.id === 'adr-review');
+const codeReview = profiles.find((p) => p.id === 'code-review')!;
+const testAnalysis = profiles.find((p) => p.id === 'test-analysis')!;
+
+function promptMdPath(id: string): string {
+	return join(REVIEW_DIR, 'profiles', id, 'prompt.md');
+}
+
+/** 去掉围栏代码块后逐行扫描（模板示例里的 `## 覆盖声明` 是合法内容，不是分节符） */
+function headingsOutsideFence(md: string): string[] {
+	const out: string[] = [];
+	let inFence = false;
+	for (const line of md.split('\n')) {
+		if (/^\s*```/.test(line)) {
+			inFence = !inFence;
+			continue;
+		}
+		if (inFence) continue;
+		if (/^##\s+/.test(line)) out.push(line.replace(/^##\s+/, '').trim());
+	}
+	return out;
+}
+
+describe('adr-review 方案加载契约', () => {
+	it('注册在 config.json 且身份字段正确', () => {
+		expect(adrReview, '缺失 adr-review 方案').toBeDefined();
+		expect(adrReview!.label).toBe('ADR 评审');
+		expect(adrReview!.verb).toBe('评审');
+		expect(adrReview!.object).toBe('架构决策记录');
+	});
+
+	it('声明不参与循环修复，且没有判定结束条件', () => {
+		expect(adrReview!.supportsLoopFixing).toBe(false);
+		expect(adrReview!.verdict).toBeUndefined();
+		expect(adrReview!.findings).toBeUndefined();
+		expect(adrReview!.findingLine).toBeUndefined();
+	});
+
+	it('不使用 guidelinesFile（约定来源由提示词内的分层承担）', () => {
+		expect(adrReview!.guidelinesFile).toBeUndefined();
+	});
+
+	it('目录契约双向一致：不循环 ⇔ 无 verdict.json', () => {
+		expect(
+			existsSync(join(REVIEW_DIR, 'profiles/adr-review/verdict.json')),
+			'adr-review 不得带 verdict.json（它没有判定结束条件）',
+		).toBe(false);
+		for (const p of [codeReview, testAnalysis]) {
+			expect(
+				existsSync(join(REVIEW_DIR, 'profiles', p.id, 'verdict.json')),
+				`${p.id} 提供循环修复，必须有 verdict.json`,
+			).toBe(true);
+			expect(p.supportsLoopFixing).toBe(true);
+		}
+	});
+
+	// 循环方案的 verdict.json 缺键时 `JSON.parse(...) as T` 不会报错，后果是 hasBlockingFindings
+	// 静默返回 false（循环第一轮就报「无阻塞问题」）。故加载期必须 fail-fast。
+	it('verdict.json 缺规则时加载期抛错（不静默降级）', () => {
+		expect(() => assertLoopRules('fixture', {})).toThrow(
+			/缺少规则: verdict, findings, findingLine/,
+		);
+		expect(() =>
+			assertLoopRules('fixture', {
+				verdict: { safeValues: [], blockingValues: [], headings: [], stopHeadings: [] },
+				findings: { headings: [], boundaryHeadings: [] },
+			}),
+		).toThrow(/缺少规则: findingLine/);
+	});
+
+	it('两个循环方案的 verdict.json 三块规则齐全', () => {
+		for (const p of [codeReview, testAnalysis]) {
+			const raw = readFileSync(join(REVIEW_DIR, 'profiles', p.id, 'verdict.json'), 'utf-8');
+			expect(() => assertLoopRules(p.id, JSON.parse(raw))).not.toThrow();
+		}
+	});
+});
+
+describe('adr-review 提示词结构', () => {
+	const md = adrReview ? adrReview.prompts : undefined;
+
+	it('13 个白名单分节全部存在且非空', () => {
+		for (const sec of PROMPT_SECTIONS) {
+			expect(md!.has(sec), `缺少分节: ${sec}`).toBe(true);
+			expect(md!.get(sec)!.trim().length, `分节为空: ${sec}`).toBeGreaterThan(0);
+		}
+	});
+
+	it('`## ` 标题全部命中白名单（非白名单会被当作正文）', () => {
+		const raw = readFileSync(promptMdPath('adr-review'), 'utf-8');
+		const headings = headingsOutsideFence(raw);
+		expect(headings.length).toBeGreaterThanOrEqual(PROMPT_SECTIONS.length);
+		for (const h of headings) {
+			expect(PROMPT_SECTIONS, `非白名单二级标题会被当成正文: ${h}`).toContain(h);
+		}
+	});
+
+	it('第一个白名单分节之前只有标题行（否则整段被丢弃）', () => {
+		const lines = readFileSync(promptMdPath('adr-review'), 'utf-8').split('\n');
+		const firstIdx = lines.findIndex((l) => {
+			const m = l.match(/^##\s+(.+?)\s*$/);
+			return Boolean(m && PROMPT_SECTIONS.includes(m[1].trim()));
+		});
+		expect(firstIdx).toBeGreaterThanOrEqual(0);
+		const before = lines.slice(0, firstIdx).filter((l) => l.trim().length > 0);
+		for (const line of before) {
+			expect(line, `分节前的内容会被丢弃: ${line}`).toMatch(/^#{1,2}\s+/);
+		}
+	});
+
+	it('输出契约的章节名不带编号（解析器用 ^ 锚定）', () => {
+		const all = [...md!.values()].join('\n');
+		expect(all).not.toMatch(/^#{2,4}\s*\d+[.、]/m);
+		expect(all).not.toMatch(/^#{2,4}\s*[一二三四五六七八九十]+、/m);
+	});
+});
+
+describe('adr-review 判据不可被静默删除', () => {
+	const rubric = () => adrReview!.prompts.get('rubric')!;
+
+	it('硬线四条齐全', () => {
+		for (const item of ['A 决定明确', 'B 理由真实', 'E 影响含具名代价', 'F 状态可见']) {
+			expect(rubric(), `rubric 缺少硬线: ${item}`).toContain(item);
+		}
+	});
+
+	it('两条「不做检查」与默认约定兜底齐全', () => {
+		expect(rubric()).toContain('漏记');
+		expect(rubric()).toContain('ADR 与代码实现的一致性');
+		expect(rubric()).toContain('本次使用默认约定');
+		expect(rubric()).toContain('具名约束');
+		expect(rubric()).toContain('伪理由');
+	});
+
+	it('集合检查的 S1 三条件与 S6 删除行判位置在列', () => {
+		for (const item of [
+			'S1 未裁决矛盾',
+			'S2 重复记录',
+			'S3 链路断裂',
+			'S6 静默改写',
+			'S4 术语漂移',
+			'S5 记录通胀',
+			'S7 依赖顺序没交代',
+		]) {
+			expect(rubric(), `rubric 缺少集合检查项: ${item}`).toContain(item);
+		}
+		expect(rubric()).toMatch(/同主题但不互斥[^\n]*不报\s*P0/);
+	});
+
+	it('fixture: 讨论中档只审 A、F，降级判「待补」而不是「违规」', () => {
+		expect(rubric()).toMatch(/讨论中档\*\*只审 A（决定明确）和 F（状态可见）\*\*/);
+		expect(rubric()).toMatch(/最高只判[\s\S]{0,10}待补/);
+	});
+
+	it('档位只看硬线：软线发现只列出、不改变档位', () => {
+		expect(rubric()).toMatch(/软线四条\*\*（只报不计档[^\n]*不改变该条 ADR 的档位/);
+		expect(rubric()).toMatch(/命中硬线 P0\/P1 → 违规/);
+		expect(rubric()).toMatch(/软线发现[^\n]*只列出、不改变档位/);
+	});
+
+	it('S6 取证命令跟随目标，快照模式声明不判', () => {
+		expect(rubric()).toContain('git diff --staged -- <ADR 目录>');
+		expect(rubric()).toMatch(/`folder` 快照没有 diff，\*\*S6 不判\*\*/);
+		expect(rubric()).not.toContain('<合并基>...HEAD');
+	});
+
+	it('覆盖声明必须写明两项未覆盖', () => {
+		const summary = adrReview!.prompts.get('summary')!;
+		expect(summary).toContain('未覆盖');
+		expect(summary).toContain('漏记');
+		expect(summary).toContain('ADR 与代码实现的一致性');
+	});
+
+	it('fix 段四块结构齐全（白名单 / 窄例外 / 黑名单 / 收尾自检）', () => {
+		const fix = adrReview!.prompts.get('fix')!;
+		for (const part of ['允许的动作', '窄例外', '禁止的动作', '收尾必须报告']) {
+			expect(fix, `fix 段缺少: ${part}`).toContain(part);
+		}
+		expect(fix).toContain('superseded by ADR-00XX');
+		expect(fix).toMatch(/不得出现本次未变更的 ADR 文件/);
+	});
+});
+
+describe('adr-review 目标段组装', () => {
+	/** merge-base 解析失败的桩件 → 目标走 `*Fallback` 段 */
+	const piMergeBaseFails = {
+		exec: async () => ({ stdout: '', stderr: '', code: 1 }),
+	} as never;
+
+	/** merge-base 解析成功的桩件 */
+	const piMergeBaseOk = {
+		exec: async (_command: string, args: string[]) => ({
+			stdout: args[0] === 'rev-parse' ? 'origin/main' : 'abc123def456',
+			stderr: '',
+			code: 0,
+		}),
+	} as never;
+
+	const cases: Array<{ name: string; target: ReviewTarget; pi?: unknown }> = [
+		{ name: 'staged', target: { type: 'staged' } },
+		{ name: 'uncommitted', target: { type: 'uncommitted' } },
+		{ name: 'commit', target: { type: 'commit', sha: 'deadbee' } },
+		{ name: 'commitWithTitle', target: { type: 'commit', sha: 'deadbee', title: 'demo' } },
+		{
+			name: 'baseBranch',
+			target: { type: 'baseBranch', branch: 'main' },
+			pi: piMergeBaseOk,
+		},
+		{
+			name: 'baseBranchFallback',
+			target: { type: 'baseBranch', branch: 'main' },
+			pi: piMergeBaseFails,
+		},
+		{
+			name: 'pullRequest',
+			target: { type: 'pullRequest', prNumber: 7, baseBranch: 'main', title: 'demo' },
+			pi: piMergeBaseOk,
+		},
+		{
+			name: 'pullRequestFallback',
+			target: { type: 'pullRequest', prNumber: 7, baseBranch: 'main', title: 'demo' },
+			pi: piMergeBaseFails,
+		},
+		{ name: 'folder', target: { type: 'folder', paths: ['docs/adr'] } },
+	];
+
+	for (const { name, target, pi } of cases) {
+		it(`${name} 段可组装且已替换模板变量`, async () => {
+			const section = await buildReviewPrompt((pi ?? {}) as never, adrReview!, target);
+			expect(section.trim().length).toBeGreaterThan(0);
+			expect(section).not.toMatch(
+				/\{(?:sha|title|branch|baseBranch|mergeBaseSha|paths|prNumber)\}/,
+			);
+		});
+	}
+
+	it('folder 段说明快照语义（全部 NNNN-*.md 都是这一波）', async () => {
+		const section = await buildReviewPrompt({} as never, adrReview!, {
+			type: 'folder',
+			paths: ['docs/adr'],
+		});
+		expect(section).toContain('docs/adr');
+		expect(section).toContain('NNNN-*.md');
+		expect(section).toMatch(/历史条数记\s*0/);
+	});
+});
+
+describe('review 通用化：连接语与选择器按方案生成', () => {
+	it('连接语使用 verb/object，不再写死 code review', () => {
+		const adr = composeFullPrompt(adrReview!, 'TARGET');
+		expect(adr).toContain('请评审以下范围内的架构决策记录：');
+		expect(adr).not.toContain('Please perform a code review');
+
+		const code = composeFullPrompt(codeReview, 'TARGET');
+		expect(code).toContain('请审查以下范围内的代码变更：');
+	});
+
+	it('选择器：不循环的方案不渲染循环开关', () => {
+		const values = (p: ReviewProfile) =>
+			buildSelectorItems(p, { loopFixingEnabled: false }).map((item) => item.value);
+
+		expect(values(adrReview!)).not.toContain('toggleLoopFixing');
+		expect(values(codeReview)).toContain('toggleLoopFixing');
+		expect(values(testAnalysis)).toContain('toggleLoopFixing');
+	});
+
+	it('选择器：自定义指令开关对所有方案可用', () => {
+		for (const p of [adrReview!, codeReview, testAnalysis]) {
+			expect(
+				buildSelectorItems(p, { loopFixingEnabled: false }).map((i) => i.value),
+			).toContain('toggleCustomInstructions');
+		}
+	});
+});

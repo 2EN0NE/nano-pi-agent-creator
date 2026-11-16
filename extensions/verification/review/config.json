@@ -13,6 +13,13 @@
 			"verb": "分析",
 			"object": "测试覆盖",
 			"guidelinesFile": "TEST_ANALYSIS_GUIDELINES.md"
+		},
+		{
+			"id": "adr-review",
+			"label": "ADR 评审",
+			"verb": "评审",
+			"object": "架构决策记录",
+			"supportsLoopFixing": false
 		}
 	]
 }

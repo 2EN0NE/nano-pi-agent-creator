@@ -1,0 +1,17 @@
+{
+	"name": "pi-extension-review",
+	"private": true,
+	"version": "0.1.0",
+	"type": "module",
+	"pi": {
+		"extensions": [
+			"./index.ts"
+		],
+		"skills": [
+			"./skills"
+		]
+	},
+	"devDependencies": {
+		"typescript": "^7.0.2"
+	}
+}

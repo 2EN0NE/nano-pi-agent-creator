@@ -1,21 +1,26 @@
 /**
- * Review Extension — profile 驱动的代码审查 / 测试覆盖分析（ADR-0087）
+ * Review Extension — profile 驱动的审查（ADR-0087）
  *
  * 合并原 review.ts 与 test-analysis.ts：两者主流程一致，仅提示词与
  * "判定结束条件"不同。差异抽成 **审查方案（profile）**，每个 profile 绑定：
  *   - prompt.md    — 提示词（rubric + 各 target prompt + summary/fix），按 `## <section>` 分节
- *   - verdict.json — 判定结束条件（结论词 / 发现章节标题 / 发现行识别规则）
+ *   - verdict.json — 判定结束条件（结论词 / 发现章节标题 / 发现行识别规则），
+ *                    **只有 `supportsLoopFixing` 的方案才有**
  *
- * `config.json` 是轻量 profile 注册表（id + label + verb + guidelinesFile）。
- * 资源文件用 `import.meta.url` 定位（随插件目录分发，pi-logger 同款模式）。
+ * 现有方案：code-review（代码审查）/ test-analysis（测试覆盖分析）/ adr-review（ADR 评审）。
+ *
+ * `config.json` 是轻量 profile 注册表（id + label + verb + object，可选 guidelinesFile /
+ * supportsLoopFixing）。资源文件用 `import.meta.url` 定位（随插件目录分发，pi-logger 同款模式）。
  *
  * 命令：
  *   - `/review`       — 先选审查方案，再选目标（staged/uncommitted/branch/commit/PR/folder）
  *   - `/review staged` / `/review branch main` / ... — 直接带目标（用最近一次方案）
  *   - `/end-review`   — 完成审查并返回原位置（summary/fix 提示词随当前方案走）
  *
- * 项目级审查指南：<cwd>/.pi 同级目录下的 REVIEW_GUIDELINES.md（code-review）
- * 或 TEST_ANALYSIS_GUIDELINES.md（test-analysis），内容追加到审查提示词。
+ * 项目级审查指南（可选）：声明了 `guidelinesFile` 的方案才加载——<cwd> 向上第一个含 .pi 的
+ * 祖先目录下的该文件名（code-review: REVIEW_GUIDELINES.md；test-analysis:
+ * TEST_ANALYSIS_GUIDELINES.md），内容追加到审查提示词。adr-review 不声明，约定来源由
+ * 提示词内的分层探测承担。
  */
 
 import type {
@@ -93,7 +98,15 @@ interface ProfileConfig {
 	label: string;
 	verb: string;
 	object: string;
-	guidelinesFile: string;
+	/** 项目级审查指南文件名；缺省 = 该方案不加载项目指南文件 */
+	guidelinesFile?: string;
+	/**
+	 * 是否提供循环修复（缺省 true）。
+	 *
+	 * false 的语义是「不允许扩展驱动模型自动改写被审工件」——因此既不提供循环入口，
+	 * 也就不需要判定结束条件（`verdict.json` 不读、不存在）。
+	 */
+	supportsLoopFixing?: boolean;
 }
 
 export interface ReviewProfile {
@@ -101,11 +114,12 @@ export interface ReviewProfile {
 	label: string;
 	verb: string;
 	object: string;
-	guidelinesFile: string;
+	guidelinesFile?: string;
+	supportsLoopFixing: boolean;
 	prompts: Map<string, string>;
-	verdict: VerdictRule;
-	findings: FindingsRule;
-	findingLine: FindingLineRule;
+	verdict?: VerdictRule;
+	findings?: FindingsRule;
+	findingLine?: FindingLineRule;
 }
 
 /** prompt.md 的 section 白名单（`## <section>` 分节，正文内 `## ` 标题不属于分节符） */
@@ -181,24 +195,61 @@ function parsePromptSections(md: string): Map<string, string> {
 	return sections;
 }
 
+/**
+ * 校验 verdict.json 的三块规则齐全。
+ *
+ * `JSON.parse(...) as T` 只做类型断言、不做键校验：少一个键的后果**不是**加载失败，而是
+ * `hasBlockingFindings` 静默返回 false —— 循环修复第一轮就宣告「无阻塞问题」收尾。
+ * 因此声明支持循环修复的方案必须在加载期 fail-fast。
+ */
+export function assertLoopRules(
+	profileId: string,
+	parsed: { verdict?: VerdictRule; findings?: FindingsRule; findingLine?: FindingLineRule },
+): void {
+	const missing = (['verdict', 'findings', 'findingLine'] as const).filter((key) => {
+		const rule = parsed[key];
+		return !rule || typeof rule !== 'object';
+	});
+	if (missing.length > 0) {
+		throw new Error(
+			`profile "${profileId}" 提供循环修复，但 verdict.json 缺少规则: ${missing.join(', ')}`,
+		);
+	}
+}
+
 /** 加载单个 profile 的全部资源 */
 function loadProfile(config: ProfileConfig): ReviewProfile {
 	const dir = join(PLUGIN_DIR, 'profiles', config.id);
 	const promptMd = readFileSync(join(dir, 'prompt.md'), 'utf-8');
-	const verdictRaw = readFileSync(join(dir, 'verdict.json'), 'utf-8');
-	let verdict: { verdict?: VerdictRule; findings?: FindingsRule; findingLine?: FindingLineRule };
-	try {
-		verdict = JSON.parse(verdictRaw) as {
-			verdict?: VerdictRule;
-			findings?: FindingsRule;
-			findingLine?: FindingLineRule;
-		};
-	} catch (error) {
-		throw new Error(
-			`profile "${config.id}" 的 verdict.json 解析失败: ${error instanceof Error ? error.message : String(error)}`,
-		);
-	}
+	const supportsLoopFixing = config.supportsLoopFixing !== false;
 
+	// 判定结束条件（verdict.json）只在提供循环修复时有意义：它是「是否继续下一轮」的规则。
+	// 声明 supportsLoopFixing: false 的方案不应持有该文件，缺省即「没有结束条件」。
+	let verdict: { verdict?: VerdictRule; findings?: FindingsRule; findingLine?: FindingLineRule } =
+		{};
+	if (supportsLoopFixing) {
+		const verdictPath = join(dir, 'verdict.json');
+		let verdictRaw: string;
+		try {
+			verdictRaw = readFileSync(verdictPath, 'utf-8');
+		} catch {
+			throw new Error(
+				`profile "${config.id}" 提供循环修复，但缺少 verdict.json: ${verdictPath}`,
+			);
+		}
+		try {
+			verdict = JSON.parse(verdictRaw) as {
+				verdict?: VerdictRule;
+				findings?: FindingsRule;
+				findingLine?: FindingLineRule;
+			};
+		} catch (error) {
+			throw new Error(
+				`profile "${config.id}" 的 verdict.json 解析失败: ${error instanceof Error ? error.message : String(error)}`,
+			);
+		}
+		assertLoopRules(config.id, verdict);
+	}
 	const prompts = parsePromptSections(promptMd);
 	for (const sec of PROMPT_SECTIONS) {
 		if (!prompts.has(sec)) {
@@ -212,10 +263,11 @@ function loadProfile(config: ProfileConfig): ReviewProfile {
 		verb: config.verb,
 		object: config.object,
 		guidelinesFile: config.guidelinesFile,
+		supportsLoopFixing,
 		prompts,
-		verdict: verdict.verdict as VerdictRule,
-		findings: verdict.findings as FindingsRule,
-		findingLine: verdict.findingLine as FindingLineRule,
+		verdict: verdict.verdict,
+		findings: verdict.findings,
+		findingLine: verdict.findingLine,
 	};
 }
 
@@ -660,8 +712,17 @@ function hasBlockingVerdict(messageText: string, verdictRule: VerdictRule): bool
 }
 
 function hasBlockingFindings(messageText: string, profile: ReviewProfile): boolean {
+	// 只有提供循环修复的方案才有判定结束条件（adr-review 这类不循环的方案 → 永不阻塞）。
+	if (!profile.supportsLoopFixing) return false;
+	// 循环方案的规则由 loadProfile 的 assertLoopRules 在加载期校验，此处缺规则属内部错误：
+	// 宁可炸掉，也不能静默返回 false 让循环「第一轮就宣告无阻塞问题」。
+	const { verdict: verdictRule, findings, findingLine } = profile;
+	if (!verdictRule || !findings || !findingLine) {
+		throw new Error(`profile "${profile.id}" 提供循环修复，但判定规则未加载`);
+	}
+
 	const lines = messageText.split(/\r?\n/);
-	const bounds = getFindingsSectionBounds(lines, profile.findings);
+	const bounds = getFindingsSectionBounds(lines, findings);
 	const candidateLines = bounds ? lines.slice(bounds.start, bounds.end) : lines;
 
 	let inCodeFence = false;
@@ -672,14 +733,14 @@ function hasBlockingFindings(messageText: string, profile: ReviewProfile): boole
 			continue;
 		}
 		if (inCodeFence) continue;
-		if (!isLikelyFindingLine(line, profile.findingLine)) continue;
+		if (!isLikelyFindingLine(line, findingLine)) continue;
 
 		foundTaggedFinding = true;
 		if (/\[(P0|P1|P2)\]/i.test(line)) return true;
 	}
 
 	if (foundTaggedFinding) return false;
-	return hasBlockingVerdict(messageText, profile.verdict);
+	return hasBlockingVerdict(messageText, verdictRule);
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -898,6 +959,16 @@ function fillTemplate(text: string, vars: Record<string, string>): string {
 	return out;
 }
 
+/**
+ * 组装模型真正收到的提示词：rubric + 连接语 + 目标段。
+ *
+ * 连接语按 profile 的 verb/object 生成——旧版写死英文的 code review 连接语，
+ * 会让非代码审查方案（如 ADR 评审）收到误导性字样。
+ */
+export function composeFullPrompt(profile: ReviewProfile, targetPrompt: string): string {
+	return `${profile.prompts.get('rubric')}\n\n---\n\n请${profile.verb}以下范围内的${profile.object}：\n\n${targetPrompt}`;
+}
+
 export async function buildReviewPrompt(
 	pi: ExtensionAPI,
 	profile: ReviewProfile,
@@ -1076,6 +1147,32 @@ function targetPresetItems(profile: ReviewProfile): SelectItem[] {
 	];
 }
 
+/**
+ * 目标选择器的完整条目（目标 + 设置开关）。
+ *
+ * `supportsLoopFixing: false` 的方案不渲染循环开关——它的语义是「不允许扩展驱动模型
+ * 自动改写被审工件」，开关存在但点不动比不显示更糟。
+ */
+export function buildSelectorItems(
+	profile: ReviewProfile,
+	settings: { loopFixingEnabled: boolean; customInstructions?: string },
+): SelectItem[] {
+	const items = targetPresetItems(profile);
+	items.push({
+		value: TOGGLE_CUSTOM_INSTRUCTIONS_VALUE,
+		label: settings.customInstructions ? '移除自定义审查指令' : '添加自定义审查指令',
+		description: settings.customInstructions ? '(当前已设置)' : '(适用于所有审查模式)',
+	});
+	if (profile.supportsLoopFixing) {
+		items.push({
+			value: TOGGLE_LOOP_FIXING_VALUE,
+			label: settings.loopFixingEnabled ? '禁用循环修复' : '启用循环修复',
+			description: settings.loopFixingEnabled ? '(当前已启用)' : '(当前已禁用)',
+		});
+	}
+	return items;
+}
+
 async function showProfileSelector(ctx: ExtensionContext): Promise<ReviewProfile | null> {
 	const items: SelectItem[] = PROFILES.map((p) => ({
 		value: p.id,
@@ -1126,33 +1223,15 @@ async function showTargetSelector(
 	profile: ReviewProfile,
 ): Promise<ReviewTarget | null> {
 	const smartDefault = await getSmartDefault(pi, profile);
-	const presetItems = targetPresetItems(profile);
-	const smartDefaultIndex = presetItems.findIndex((item) => item.value === smartDefault);
+	const smartDefaultIndex = targetPresetItems(profile).findIndex(
+		(item) => item.value === smartDefault,
+	);
 
 	while (true) {
 		const settings = getProfileSettings(profile.id);
-		const customInstructionsLabel = settings.customInstructions
-			? '移除自定义审查指令'
-			: '添加自定义审查指令';
-		const customInstructionsDescription = settings.customInstructions
-			? '(当前已设置)'
-			: '(适用于所有审查模式)';
-		const loopToggleLabel = settings.loopFixingEnabled ? '禁用循环修复' : '启用循环修复';
-		const loopToggleDescription = settings.loopFixingEnabled ? '(当前已启用)' : '(当前已禁用)';
-
-		const items: SelectItem[] = [
-			...presetItems,
-			{
-				value: TOGGLE_CUSTOM_INSTRUCTIONS_VALUE,
-				label: customInstructionsLabel,
-				description: customInstructionsDescription,
-			},
-			{
-				value: TOGGLE_LOOP_FIXING_VALUE,
-				label: loopToggleLabel,
-				description: loopToggleDescription,
-			},
-		];
+		const items = buildSelectorItems(profile, settings);
+		// 该方案不提供循环修复时，残留的 loopFixingEnabled 一律按无效处理（不静默）。
+		const loopRequested = settings.loopFixingEnabled && profile.supportsLoopFixing;
 
 		const result = await ctx.ui.custom<TargetPresetValue | null>((tui, theme, _kb, done) => {
 			const container = new Container();
@@ -1230,7 +1309,7 @@ async function showTargetSelector(
 				break;
 			}
 			case 'commit': {
-				if (settings.loopFixingEnabled) {
+				if (loopRequested) {
 					ctx.ui.notify('循环模式不适用于提交审查', 'error');
 					break;
 				}
@@ -1611,7 +1690,7 @@ export default function reviewExtension(pi: ExtensionAPI) {
 				try {
 					const result = await ctx.navigateTree(firstUserMessage.id, {
 						summarize: false,
-						label: profile.id === 'code-review' ? 'code-review' : 'test-analysis',
+						label: profile.id,
 					});
 					if (result.cancelled) {
 						reviewOriginId = undefined;
@@ -1646,12 +1725,11 @@ export default function reviewExtension(pi: ExtensionAPI) {
 			includeLocalChanges: options?.includeLocalChanges === true,
 		});
 		const hint = getUserFacingHint(profile, target);
-		const projectGuidelines = await loadProjectReviewGuidelines(
-			ctx.cwd,
-			profile.guidelinesFile,
-		);
+		const projectGuidelines = profile.guidelinesFile
+			? await loadProjectReviewGuidelines(ctx.cwd, profile.guidelinesFile)
+			: null;
 
-		let fullPrompt = `${profile.prompts.get('rubric')}\n\n---\n\nPlease perform a code review with the following focus:\n\n${prompt}`;
+		let fullPrompt = composeFullPrompt(profile, prompt);
 
 		const settings = getProfileSettings(profile.id);
 		if (settings.customInstructions) {
@@ -2234,7 +2312,7 @@ export default function reviewExtension(pi: ExtensionAPI) {
 
 	// Register /review
 	pi.registerCommand('review', {
-		description: '审查代码变更 / 分析测试覆盖（PR、未提交、分支、提交或文件夹）',
+		description: '审查代码变更 / 分析测试覆盖 / 评审 ADR（PR、未提交、分支、提交或文件夹）',
 		handler: async (args, ctx) => {
 			if (!ctx.hasUI) {
 				ctx.ui.notify('审查需要交互模式', 'error');
@@ -2300,7 +2378,17 @@ export default function reviewExtension(pi: ExtensionAPI) {
 				}
 
 				const settings = getProfileSettings(profile.id);
-				if (settings.loopFixingEnabled && !isLoopCompatibleTarget(target)) {
+				// 方案声明 supportsLoopFixing: false 时，会话里可能还残留 loopFixingEnabled: true
+				// （旧版本写入，或该方案曾支持循环）。一律按无效处理，但必须留痕。
+				if (settings.loopFixingEnabled && !profile.supportsLoopFixing) {
+					log.info(
+						'Ignoring stale loopFixingEnabled for profile=%s (supportsLoopFixing=false)',
+						profile.id,
+					);
+				}
+				const loopRequested = settings.loopFixingEnabled && profile.supportsLoopFixing;
+
+				if (loopRequested && !isLoopCompatibleTarget(target)) {
 					ctx.ui.notify('循环模式不适用于提交审查', 'error');
 					if (fromSelector) {
 						target = null;
@@ -2309,7 +2397,7 @@ export default function reviewExtension(pi: ExtensionAPI) {
 					return;
 				}
 
-				if (settings.loopFixingEnabled) {
+				if (loopRequested) {
 					await runLoopFixingReview(ctx, profile, target, extraInstruction);
 					return;
 				}
