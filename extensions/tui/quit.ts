@@ -65,6 +65,8 @@ export interface BranchCostInfo {
 export interface SessionCardData {
 	sessionId: string;
 	sessionFile: string;
+	/** 用户重命名后的会话名（未重命名时 undefined） */
+	sessionName?: string;
 	toolCalls: ToolCallRecord;
 	branchLabels: BranchLabelInfo;
 	totalDurationMs: number;
@@ -433,10 +435,12 @@ function buildCardData(
 
 	const sessionId = sessionManager.getSessionId() ?? 'unknown';
 	const sessionFile = sessionManager.getSessionFile() ?? '';
+	const sessionName = sessionManager.getSessionName();
 
 	return {
 		sessionId,
 		sessionFile,
+		sessionName,
 		toolCalls: {
 			total: accumulator.toolTotal,
 			success: accumulator.toolSuccess,
@@ -529,6 +533,14 @@ export function renderCard(
 	// 顶边框（纯横线 + 插件名）：truncate 兜底，避免极窄终端（<8 列）下插件名行溢出
 	lines.push(truncateToWidth(indent + borderColor(topBorder('── quit ', W)), tw));
 	lines.push(row('  ' + accentColor(bold('Session Summary  会话总结卡片'))));
+	// 会话名：仅在用户重命名过（session_info 有名字）时显示
+	if (data.sessionName) {
+		const nameLabel = '会话名称: ';
+		const nameBudget = Math.max(1, W - 4 - visibleWidth(nameLabel));
+		// 宽度感知截断（会话名可能含中文宽字符，按 code unit 切会溢出）
+		const displayName = truncateToWidth(data.sessionName, nameBudget, '…');
+		lines.push(row(`    ${mutedColor(nameLabel)}${fg('accent', displayName)}`));
+	}
 	lines.push(sepLine);
 
 	// 交互摘要

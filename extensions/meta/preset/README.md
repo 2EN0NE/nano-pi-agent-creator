@@ -145,3 +145,20 @@ CLI flag 始终覆盖 preset 值。
 | `model.ts`         | 模型选择（`__modelApi`，复用内置 ModelSelectorComponent） |
 | `commands.ts`      | `/commands` 命令列表（SettingsList 带搜索）               |
 | `prompt-editor.ts` | `/prompt` prompt 组装检查与控制                           |
+
+### `__skillsApi` 只读访问器
+
+preset 的 skills 子模块通过 `globalThis.__skillsApi` 对其他扩展暴露只读面（挂 `globalThis`
+而非 `pi` 对象，与 `__toolsApi` 对齐，避免 Proxy/freeze）：
+
+| 方法                 | 语义                                                                    |
+| -------------------- | ----------------------------------------------------------------------- |
+| `isLoaded()`         | 本会话的技能清单是否已收集；`false` 时下面的名单与判据不可信            |
+| `getSkillNames()`    | pi 收集到的**全部**技能名                                               |
+| `getEnabledSkills()` | 当前**有效**技能名（基础层 ∩ overlay），preset 偏离检测用               |
+| `hasSkillsPolicy()`  | preset 是否**声明过** skills 策略（overlay 存在，含尚未应用的 pending） |
+
+`hasSkillsPolicy()` 的判据是「preset 说了话」，**不是**「有效集 ≠ 全量」：用户用 `/skills`
+手工关掉几个技能属偏好，不构成策略。消费方据此把运行期才发现的技能（如
+`extensions/context/project-subpath-context` 的后代技能）纳入封闭集语义——见
+[ADR-0115](../../../docs/adr/0115-project-subpath-context-and-preset-boundary.md) `D4`。

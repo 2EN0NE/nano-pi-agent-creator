@@ -72,3 +72,36 @@ test_it "expect: 模型用量按 provider/model 归桶" <<'TEST'
 
   tui_cleanup
 TEST
+
+test_it "expect: 重命名后的会话名出现在退出卡片上" <<'TEST'
+  # session-namer 辅助扩展在 session_start 调 pi.setSessionName()，
+  # 等价于用户在会话选择器里按 app.session.rename 重命名（session_info 条目）。
+  export E2E_SESSION_NAME='quit-e2e-renamed'
+
+  tui_expect_test "pi-logger,quit,mock-llm,session-namer" '
+    sleep 1
+  ' 20 110
+
+  unset E2E_SESSION_NAME
+
+  if [[ "$TUI_EXIT_CODE" -ne 0 ]]; then
+    echo "FAIL: /quit 应以 0 退出（实际 ${TUI_EXIT_CODE}）"; exit 1
+  fi
+  tui_assert_contains "会话名称: quit-e2e-renamed" "卡片应显示重命名后的会话名" || exit 1
+
+  tui_cleanup
+TEST
+
+test_it "expect: 未重命名的会话不显示会话名称行" <<'TEST'
+  tui_expect_test "pi-logger,quit,mock-llm" '
+    sleep 1
+  ' 20 110
+
+  if [[ "$TUI_EXIT_CODE" -ne 0 ]]; then
+    echo "FAIL: /quit 应以 0 退出（实际 ${TUI_EXIT_CODE}）"; exit 1
+  fi
+  tui_assert_contains "Session Summary  会话总结卡片" "卡片标题（确认卡片真的打印了）" || exit 1
+  tui_assert_not_contains "会话名称" "未重命名时不应出现会话名称行" || exit 1
+
+  tui_cleanup
+TEST

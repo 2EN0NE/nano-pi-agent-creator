@@ -83,7 +83,7 @@ profiles:
             - btw # 深度集成 pi 内部会话
             - answer # Q&A 提取 + 交互答题
             - quit # /quit 命令 + 会话总结卡片
-            - whimsical # 工作提示词（sigma 维度）
+            - whimsical # working 行俏皮话（事件驱动的当下相，ADR-0109）
             - custom-rename # 新 session 首轮自动命名（/auto-rename 开关）
             - message-time # user/assistant 消息顶部时间注记（三段式日期）
             - plannotator-tui # /plannotator-tui 在 Herdr 面板里评审（依赖 herdr 的 annotate 插件）

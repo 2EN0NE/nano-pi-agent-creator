@@ -64,6 +64,12 @@
 | 模型工具调用    | assistant 消息条目                                                              | **不写**，消费端派生                                                       |
 | 人类输入        | 消息条目                                                                        | **不写**；与插件注入同形 → 归 `unknown`，不追溯、不猜                      |
 
+新增一类（2026-11-15 补，见 ADR-0115 `D5`）：**注入正文本身随 tool result 落 journal** 的插件注入
+（如 `project-subpath-context` 往 `read` 结果里追加 `<system-reminder type="directory-instructions">`）
+**不写**事实——注入文本与时机都已在 journal 里，`grep 'directory-instructions' <session>.jsonl` 可逐条还原，
+再写一条事实只是重复（与「压缩」「模型工具调用」同理）。判据仍是「同一动作在 `/eventlog` 里只出现一次」。
+上表「插件注入 / 续跑 → 写」管的是**注入物不落 journal** 的形态（自己发消息、续跑），二者不重叠。
+
 判据：同一动作在 `/eventlog` 里只出现一次；一次无异常的一轮不产生任何事件条目。
 
 ### D5 `kind` 是闭合枚举，扩展须改包

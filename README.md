@@ -267,15 +267,15 @@ Pi Coding Agent 的扩展在 [extensions](extensions) 目录中，按功能分�
 
 #### 🖥️ [tui/](extensions/tui) — 交互界面
 
-| 扩展                                                        | 说明                                                             | 快捷键          |
-| ----------------------------------------------------------- | ---------------------------------------------------------------- | --------------- |
-| [`answer.ts`](extensions/tui/answer.ts)                     | 逐个回答问题的交互式 TUI                                         | `a`             |
-| [`btw.ts`](extensions/tui/btw.ts)                           | 简易的 `/btw` 侧边聊天弹窗，关闭时可把摘要回注入主会话           |                 |
-| [`files.ts`](extensions/tui/files.ts)                       | 统一的文件浏览器，整合 git 状态、会话引用、reveal/open/edit/diff | `f o, f r, f q` |
-| [`questionnaire.ts`](extensions/tui/questionnaire.ts)       | 问卷工具，支持单选/多标签页                                      |                 |
-| [`split-fork.ts`](extensions/tui/split-fork.ts)             | `/split-fork` 命令，分叉到 Ghostty 分屏新 pi 进程                |                 |
-| [`whimsical.ts`](extensions/tui/whimsical.ts)               | 用随机的 whimsical 句子替换默认思考提示                          |                 |
-| [`session-tree-label/`](extensions/tui/session-tree-label/) | 快捷键给会话树节点打标签（子键 `l` + g/b 标记）                  | `l`             |
+| 扩展                                                        | 说明                                                               | 快捷键          |
+| ----------------------------------------------------------- | ------------------------------------------------------------------ | --------------- |
+| [`answer.ts`](extensions/tui/answer.ts)                     | 逐个回答问题的交互式 TUI                                           | `a`             |
+| [`btw.ts`](extensions/tui/btw.ts)                           | 简易的 `/btw` 侧边聊天弹窗，关闭时可把摘要回注入主会话             |                 |
+| [`files.ts`](extensions/tui/files.ts)                       | 统一的文件浏览器，整合 git 状态、会话引用、reveal/open/edit/diff   | `f o, f r, f q` |
+| [`questionnaire.ts`](extensions/tui/questionnaire.ts)       | 问卷工具，支持单选/多标签页                                        |                 |
+| [`split-fork.ts`](extensions/tui/split-fork.ts)             | `/split-fork` 命令，分叉到 Ghostty 分屏新 pi 进程                  |                 |
+| [`whimsical/`](extensions/tui/whimsical/)                   | working 行显示「Pi 此刻在干什么」的俏皮话（事件驱动，见 ADR-0114） |                 |
+| [`session-tree-label/`](extensions/tui/session-tree-label/) | 快捷键给会话树节点打标签（子键 `l` + g/b 标记）                    | `l`             |
 
 #### 🧩 [context/](extensions/context) — 上下文组装
 

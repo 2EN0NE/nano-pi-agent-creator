@@ -1,0 +1,127 @@
+# project-subpath-context
+
+按文件访问提取**项目子路径上下文**：当工具访问 cwd 之下的某个文件时，把它所在目录链上的后代
+`AGENTS.md`（以及该目录的 `.agents/skills`）取进模型上下文，追加到**那一次的工具结果**里。
+
+> **来源**：fork 自 [`mkusaka/pi-lazy-agents`](https://github.com/mkusaka/pi-lazy-agents) v0.0.3
+> （2026-10-29，MIT，原作者 mkusaka；许可证见同目录 `LICENSE`）。改造点见[与原版的差异](#与原版的差异)，
+> 决策与权衡见 [ADR-0115](../../../docs/adr/0115-project-subpath-context-and-preset-boundary.md)。
+> 本插件不跟随上游：它是一个独立的 vendored fork。
+
+## 为什么需要它
+
+pi 原生只加载 **cwd 及其祖先**的 `AGENTS.md` 与 `.agents/skills`。在分层目录 / monorepo 里，
+「`packages/api/` 的规范只对 `packages/api/` 生效」就无法表达——要么把所有分层规范堆进根文件
+（每个回合都付全文 token），要么让模型改到某个子包时**不知道该子包的规矩**。
+
+```text
+project/
+  AGENTS.md                  # pi 加载（本插件刻意跳过，不重复）
+  src/AGENTS.md              # 本插件在访问 src/ 下文件时加载
+  src/components/AGENTS.md   # 以及这个（父 → 子排序）
+  src/components/button.ts
+```
+
+## 注入形态
+
+读到 `src/components/button.ts` 时，`src/` 与 `src/components/` 的 `AGENTS.md` 会被追加到**那条工具结果**
+的末尾，形如：
+
+```text
+<system-reminder type="directory-instructions">
+The following project instructions were loaded from directories accessed during this session.
+…
+<instruction path="src/components/AGENTS.md" scope="src/components/**">
+…正文…
+</instruction>
+</system-reminder>
+```
+
+选**工具结果**而不是 system prompt 是为了前缀缓存：每条指令一生只发一次，不会因为新增一个后代文件就
+重发整段提示（含根 `AGENTS.md` 的 60KB 量级正文）。系统提示完全不变。
+
+## 配置
+
+两层，项目级覆盖用户级：
+
+```text
+用户级：~/.pi/agent/extensions-data/project-subpath-context/config.json
+项目级：<cwd>/.pi/extensions-data/project-subpath-context/config.json
+```
+
+| 键                 | 默认       | 说明                                                                 |
+| ------------------ | ---------- | -------------------------------------------------------------------- |
+| `enabled`          | `true`     | 整体开关。`false` = 不发现、不注入、不写状态栏                       |
+| `tools`            | `["read"]` | 触发发现的工具。可选 `read` / `edit` / `write`；未知名字被忽略并告警 |
+| `maxFileSizeBytes` | `65536`    | 单文件上限；超限跳过（原因码 `too-large`）                           |
+
+**不可配**的是边界与载体：作用域固定为 cwd 之下、注入固定进工具结果、读到改动必定重读。它们是
+安全/正确性约束而非口味。
+
+改了配置后 `/reload` 生效（`session_start` 时重读，之后走缓存）。
+
+## 命令与状态
+
+- `/subpath` —— 列出当前注册表：`<cwd 相对路径> <mtime> <size> <已发|未发>`；空时一行「当前无子路径上下文」
+- `/subpath on` / `/subpath off` —— 写**用户级**配置的 `enabled`
+- 状态栏 `| subctx:N`：仅当已加载 N>0 个上下文文件时出现
+
+## 与原版的差异
+
+| 方面     | 上游 v0.0.3                             | 本插件                                                                                  |
+| -------- | --------------------------------------- | --------------------------------------------------------------------------------------- |
+| 触发面   | `read` + `edit` + `write` 全开          | 默认只 `read`；`edit`/`write` 可配开                                                    |
+| 失败处置 | `edit`/`write` **不论成败**都并入注册表 | 一律**成功才并入**（失败不该让模型以为规范已看过）                                      |
+| 后代技能 | 总是注入                                | 服从 preset 的 skills 策略：preset 声明过白名单时**整体不注入**；策略未就绪 fail-closed |
+| 配置     | 代码内常量                              | `@zenone/pi-config` 三层合并，三个键可配                                                |
+| 日志     | `console.warn`                          | `@zenone/pi-logger`（`log.warn` 只带固定原因码）                                        |
+| 可观测   | 无                                      | `/subpath` 清单 + 状态栏 + `log.debug('inject …')`                                      |
+| 测试     | bun + `node:test`（585 行）             | vitest（单元）+ 真实 pi e2e（仅 mock LLM）                                              |
+
+## 限制
+
+- **影响下一次推理，不是当前决策**：注入发生在工具结果里，因此作用于模型**看到结果之后**的推理。
+  说明「模型为什么这样调用工具」时不适用。
+- 后代技能**不注册为 `/skill:name` 命令**，也不与 pi 原生技能清单去重——清单里出现的后代技能只能靠
+  `read` 其 `SKILL.md` 来用（沿用上游限制）。
+- 后代 `AGENTS.md` **不判 project trust**（与 pi 原生上下文文件同口径，见 pi `docs/security.md`）；
+  只有后代技能判 trust。
+- 元数据缓存按 `mtime + size`：**同大小且 mtime 未变的改写不会被发现**。
+- 压缩（`session_compact`）与会话树导航（`session_tree`）都会清空「已发集合」重发——二者都会改写历史，原先那条工具结果可能已不在当前分支上；进程重启 / 会话替换 / `/reload` 后从空开始。
+- 作用域只是**给模型的引导**，不是隔离或沙箱；正文发给了模型服务商。
+- 无总 token 预算，也不支持 `AGENTS.override.md`、`CLAUDE.md` 等其他文件名。
+
+## 测试
+
+```bash
+# 单元（发现 / 边界 / 注册表 / 渲染 / 钩子 / 配置 / 策略）
+npx vitest run test/vitest/extensions/project-subpath-context/
+
+# 端到端（真实 pi，只 mock LLM；六个用例 ~15s）
+CI=true bash test/e2e/scripts/run-e2e.sh --ext project-subpath-context
+```
+
+e2e 的判据是 **mock-llm 实际收到的请求**（`MOCK_LLM_DUMP_PAYLOAD`），不是本插件自己的日志：
+
+| 用例                    | 断言                                                                         |
+| ----------------------- | ---------------------------------------------------------------------------- |
+| read 后代文件           | 第二次请求里出现 `<instruction path="sub/AGENTS.md"`，且整个会话**恰好一次** |
+| 读 cwd 之外             | 零注入，日志不含该路径                                                       |
+| 无 preset 策略          | 后代技能名与其 `.agents/skills` 相对路径出现                                 |
+| preset 有 skills 白名单 | 后代技能不出现，上下文文件照常注入                                           |
+| `/subpath`（TUI）       | 列出 `sub/AGENTS.md` 且标记「已发」；空注册表时如实报告                      |
+
+`edit`/`write` 触发面**没有** e2e：`MOCK_LLM_TOOL_SCRIPT` 能发 `write`，但要同时断言文件系统副作用与
+注册表状态，收益低于成本；该路径由 `test/vitest/extensions/project-subpath-context/hooks.test.ts`
+的单元用例覆盖（成功并入 / 失败不并入 / 父目录不存在 / 悬空软链拒绝）。
+
+## 手工验收（UAT）
+
+1. `npx tsx scripts/sync-to-local-pi.ts --profile project`（`project.extensions: '*'`，本插件自动纳入）
+2. 在仓库内任意 gitignored 目录（如 `.scratch/<feature>/uat/`，正好在 cwd 之内）放一个
+   `AGENTS.md`，内容写一句可识别的口令，例如 `CANARY-UAT-RULE`
+3. 启动 `pi`，让它 `read .scratch/<feature>/uat/xxx.ts`
+4. 验收 A：`/subpath` 里出现 `…/uat/AGENTS.md` 且标记「已发」
+5. 验收 B：让模型复述「你刚看到的这个目录的规范」——它应能说出 `CANARY-UAT-RULE`
+6. 验收 C：会话 JSONL 里 `grep -c 'directory-instructions'` 应为注入次数，同文件不会重复
+7. 清理：删掉 UAT 目录，`/subpath off` 可临时关闭本插件

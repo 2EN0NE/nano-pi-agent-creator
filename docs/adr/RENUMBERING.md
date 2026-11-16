@@ -136,3 +136,23 @@ smart-context 失败保留（`docs/adr/0103-smart-context-fail-open.md`，先进
 按「先到先得」：`0109-compaction-policy-model.md` 已在 dev 中，保留原号；
 时间账本那份顺延为 `0113`（当时最大号 `0112` 之后），全仓 27 个文件里的 `ADR-0109` / 链接已同步替换
 ——注意 `ADR-0109` 现在**只**指 compaction 策略模型，时间账本一律是 `ADR-0113`。
+
+## 2026-11-15 撞号处置（wt/tool）
+
+`wt/tool` 携带两份 ADR 时发现 `dev` 已先行占用同号（合并 `dev` 进 worktree 后
+`uniq -d` 报出两组）：`0109`（`0109-compaction-policy-model.md`，压缩策略模型）与
+`0110`（`0110-compaction-host-layer-coordination.md`，压缩与宿主分工）。按「先到先得」，
+`dev` 的两份保留原号，worktree 这两份顺延到 `dev` 当时最大号 `0113` 之后：
+
+| 旧编号 | 新编号 | 主题                                   | 文件                                                  |
+| ------ | ------ | -------------------------------------- | ----------------------------------------------------- |
+| 0109   | 0114   | whimsical 工作提示改为事件驱动的当下相 | `0114-whimsical-event-driven-phases.md`               |
+| 0110   | 0115   | 项目子路径上下文注入 + 后代技能边界    | `0115-project-subpath-context-and-preset-boundary.md` |
+
+**不得批量替换**：`ADR-0109` / `ADR-0110` 在合并后的仓库里另有 compaction 语义（策略模型 / 宿主分工 /
+判定模型可选 / 面板作为能力入口），改号只限「whimsical」与「project-subpath-context」两类归属。
+
+已改位置：两份 ADR 的 H1、`CONTEXT.md`（相 1 行 + 项目子路径上下文 4 行）、`README.md`（whimsical 1 行）、
+`extensions/tui/whimsical/`（3 个文件）、`extensions/context/project-subpath-context/`（8 个源文件 + README）、
+`extensions/meta/preset/{skills.ts,README.md}`、`docs/adr/0107`（补记里的自引用）、
+whimsical 与 project-subpath-context 的 vitest / e2e 共 12 个测试文件。

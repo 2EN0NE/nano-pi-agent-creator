@@ -1,305 +1,249 @@
 /**
- * Whimsical extension — Chinese working messages with sigma-based difficulty.
+ * Whimsical — streaming 期间那行 working 提示，显示「Pi 此刻在干什么」。
  *
- * Displays a context-aware working message based on 4 session metrics:
- * (a) thinking steps count, (b) avg turns per question,
- * (c) user questions, (d) tool types used.
+ * 选句判据是**当下相**（来自 pi 原生事件），不是历史统计异常。契约见
+ * docs/adr/0114-whimsical-event-driven-phases.md。
  *
- * Each metric is compared to historical session data using z-scores.
- * The most anomalous dimension determines the message pool.
+ * 刷新纪律（D3）：相变化立即换句；相不变不刷（一轮里连跑 5 个 read 不得闪 5 次）；
+ * 同一相持续超过 ROTATE_MS 才在同族内慢换。`message_update` 每 token 触发，
+ * 因此只在 `assistantMessageEvent.type` 变化时切相。
+ *
+ * 展示位边界（D4）：只用 `setWorkingMessage`。下列状态**没有展示位**，因此不编文案：
+ * - compaction / 自动重试：pi 换成自己的 indicator，写入被静默忽略；
+ * - abort：`agent_settled` 触发时 indicator 已被 `agent_end` 清掉；
+ * - 工具内弹选择/确认框：fullscreen 下 working 行是**嵌在 editor 里**的（`setEditorWorkingStatusIndicator`），
+ *   而 `showSelector` 会先 `editorContainer.clear()` —— 整行连边框一起消失。
  */
 
 import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent';
 import { createLogger } from '@zenone/pi-logger';
 
-import { computeSigma, pickWorstDimension } from './sigma.js';
-import { MetricsTracker } from './metrics.js';
-import {
-	appendSession,
-	loadSessions,
-	saveLiveState,
-	loadLiveState,
-	deleteLiveState,
-} from './session-store.js';
-import type { SessionMetrics } from './session-store.js';
-import { DIMENSION_KEYS, pickMessage } from './messages.js';
-import type { DimensionKey } from './messages.js';
+import { describeTool, isSamePhase, phaseForDelta } from './activity.js';
+import type { Activity, PhaseKey } from './activity.js';
+import { pickMessage } from './messages.js';
+import type { MessageArgs } from './messages.js';
 
 const log = createLogger('whimsical');
 
 /**
- * Build a lookup of { dimension → historical values } from all past sessions.
+ * 从流式增量的 `partial` 里挖出正在生成的工具名。
+ *
+ * `AssistantMessageEvent` 是联合类型，`done` 那支没有 `partial`，所以不能用
+ * `?.partial?.` 直接取——必须收窄。`toolcall_start` 时 `args` 还是 `{}`，
+ * 拿不到参数，只能拿到 `name`；这够用了，真正的参数在 `tool_execution_start`。
  */
-function buildHistoryLookup(
-	sessions: { metrics: SessionMetrics }[],
-): Record<DimensionKey, number[]> {
-	const history: Record<DimensionKey, number[]> = {
-		thinkingSteps: [],
-		avgTurnsPerQuestion: [],
-		userQuestions: [],
-		toolTypesUsed: [],
-	};
-
-	for (const s of sessions) {
-		history.thinkingSteps.push(s.metrics.thinkingSteps);
-		history.avgTurnsPerQuestion.push(s.metrics.avgTurnsPerQuestion);
-		history.userQuestions.push(s.metrics.userQuestions);
-		history.toolTypesUsed.push(s.metrics.toolTypesUsed);
+function pendingToolName(event: unknown): string | null {
+	const content = (event as { partial?: { content?: unknown } } | undefined)?.partial?.content;
+	if (!Array.isArray(content)) return null;
+	for (let i = content.length - 1; i >= 0; i--) {
+		const block = content[i] as { type?: string; name?: unknown } | undefined;
+		if (block?.type === 'toolCall' && typeof block.name === 'string') return block.name;
 	}
-
-	return history;
+	return null;
 }
 
+/** 同一相内慢换的间隔。见 ADR-0114 D3。 */
+const ROTATE_MS = 5_000;
+
+/** 工具执行超过这个时长切「磨太久」相。见 ADR-0114 D7。 */
+const SLOW_MS = 20_000;
+
 export default function whimsicalExtension(pi: ExtensionAPI) {
-	const tracker = new MetricsTracker();
-	let sessionId: string | undefined;
-	let sessionCwd: string | undefined;
-	let loadedHistory: Record<DimensionKey, number[]> | null = null;
-	let shuttingDown = false;
+	let ctx: ExtensionContext | null = null;
+	let activity: Activity | null = null;
+	let lastRendered: string | null = null;
+	let lastDeltaType = '';
+	let turn = 1;
+	let toolStartedAt = 0;
+	let lastToolPhase: PhaseKey | null = null;
+	let rotateTimer: ReturnType<typeof setInterval> | null = null;
 
-	// Event-driven refresh state (replaces polling tick)
-	let currentCtx: ExtensionContext | null = null;
-	let refreshTimer: ReturnType<typeof setTimeout> | null = null;
-
-	// -------------------------------------------------------------------------
-	// Checkpoint: persist current tracker state to the live file so it
-	// survives extension re-initialization (/reload, pi -r).
-	// -------------------------------------------------------------------------
-	function saveCheckpoint() {
-		if (!sessionId) return;
-		const raw = tracker.exportRawState();
-		saveLiveState({
-			sessionId,
-			timestamp: Date.now(),
-			cwd: sessionCwd ?? '',
-			...raw,
-		});
-	}
-
-	// -------------------------------------------------------------------------
-	// Debounced refresh: coalesces rapid metric changes into a single TUI
-	// update, avoiding unnecessary re-renders during bursts of tool calls
-	// or thinking steps.
-	// -------------------------------------------------------------------------
-	function cancelRefresh() {
-		if (refreshTimer !== null) {
-			clearTimeout(refreshTimer);
-			refreshTimer = null;
+	function stopRotate() {
+		if (rotateTimer !== null) {
+			clearInterval(rotateTimer);
+			rotateTimer = null;
 		}
 	}
 
-	function scheduleRefresh() {
-		cancelRefresh();
-		// Only schedule if we have a ctx to work with (i.e., inside an active turn)
-		if (!currentCtx) return;
-		refreshTimer = setTimeout(() => {
-			refreshTimer = null;
-			if (currentCtx) refreshMessage(currentCtx);
-		}, 300); // 300ms debounce — responsive without overwhelming TUI
+	function startRotate() {
+		if (rotateTimer !== null) return;
+		rotateTimer = setInterval(onRotate, ROTATE_MS);
+		// 不要让这个定时器把进程钉住（pi 退出时不该等它）
+		rotateTimer.unref?.();
 	}
 
-	// -------------------------------------------------------------------------
-	// Core: refresh the working message based on current metrics
-	// -------------------------------------------------------------------------
-	function refreshMessage(ctx: ExtensionContext) {
-		// Guard: don't touch UI after shutdown has started
-		if (!loadedHistory || shuttingDown) return;
+	function buildArgs(): MessageArgs {
+		const elapsed = toolStartedAt > 0 ? Date.now() - toolStartedAt : 0;
+		return {
+			object: activity?.object ?? null,
+			turn,
+			seconds: Math.max(0, Math.round(elapsed / 1000)),
+		};
+	}
 
-		const snapshot = tracker.snapshot();
+	function render(): void {
+		if (!ctx || !activity) return;
 
-		saveCheckpoint(); // Persist mid-session state after any metric change
+		const message = pickMessage(activity.phase, buildArgs(), lastRendered);
+		lastRendered = message;
 
-		// Compute sigma for each dimension
-		const results: Record<
-			DimensionKey,
-			{ mean: number; std: number; zScore: number; level: 0 | 1 | 2 }
-		> = {} as any;
-
-		for (const dim of DIMENSION_KEYS) {
-			const history = loadedHistory[dim];
-			const current =
-				dim === 'avgTurnsPerQuestion'
-					? snapshot.avgTurnsPerQuestion
-					: dim === 'thinkingSteps'
-						? snapshot.thinkingSteps
-						: dim === 'userQuestions'
-							? snapshot.userQuestions
-							: snapshot.toolTypesUsed;
-			results[dim] = computeSigma(history, current);
-		}
-
-		// Pick the most anomalous dimension
-		const worst = pickWorstDimension(results, DIMENSION_KEYS);
-		if (!worst) {
-			ctx.ui.setWorkingMessage('工作中...');
+		try {
+			ctx.ui.setWorkingMessage(message);
+		} catch (error) {
+			// UI 已经收摊（例如 turn_end 之后残留的定时器）——丢弃这一帧即可
+			log.debug('whimsical:render skipped: %s', String(error));
 			return;
 		}
 
-		const msg = pickMessage(worst.dimension as DimensionKey, worst.result.level);
-
-		// Compute max anomaly level across all dimensions (0 = normal, 1 = elevated, 2 = extreme)
-		let maxColorLevel: 0 | 1 | 2 = 0;
-		for (const dim of DIMENSION_KEYS) {
-			const lvl = results[dim].level;
-			if (lvl > maxColorLevel) maxColorLevel = lvl;
-		}
-
-		// Color the message by anomaly level:
-		//   level 0 (|z| < 1)  -> default (no styling, follows the editor border color)
-		//   level 1 (1<=|z|<2) -> warning (yellow, clearly elevated)
-		//   level 2 (|z| >= 2) -> error   (red, extreme)
-		let coloredMsg = msg;
-		let colorName = 'default';
-		if (maxColorLevel === 1) {
-			colorName = 'warning';
-			coloredMsg = ctx.ui.theme.fg('warning', msg);
-		} else if (maxColorLevel === 2) {
-			colorName = 'error';
-			coloredMsg = ctx.ui.theme.fg('error', msg);
-		}
-
-		// Structured info log — fires only when metrics actually change
-		log.info(
-			'whimsical:refresh dimension=%s level=%d zScore=%s colorLevel=%d colorName=%s message=%s thinkingSteps=%d avgTurns=%s questions=%d tools=%d',
-			worst.dimension,
-			worst.result.level,
-			worst.result.zScore.toFixed(3),
-			maxColorLevel,
-			colorName,
-			msg,
-			snapshot.thinkingSteps,
-			snapshot.avgTurnsPerQuestion.toFixed(3),
-			snapshot.userQuestions,
-			snapshot.toolTypesUsed,
+		log.debug(
+			'whimsical:refresh phase=%s obj=%s rendered=%s turn=%d',
+			activity.phase,
+			activity.object ?? '-',
+			message,
+			turn,
 		);
-
-		ctx.ui.setWorkingMessage(coloredMsg);
 	}
 
-	// -------------------------------------------------------------------------
-	// Event Handlers
-	// -------------------------------------------------------------------------
+	/**
+	 * 切换当下相。相同相**不刷新**——只有相变化才急换，同相内交给 `onRotate` 慢换。
+	 */
+	function applyActivity(next: Activity): void {
+		const changed = !isSamePhase(activity, next);
+		activity = next;
+		if (!changed) return;
 
-	// 1. Load historical data and reset tracker at session start.
-	//    Also restore any mid-session live state from a previous extension
-	//    incarnation (survives /reload, pi -r, or any re-initialization).
-	pi.on('session_start', async (_event, ctx) => {
-		log.debug('event: session_start');
-
-		sessionId = ctx.sessionManager.getSessionId();
-		sessionCwd = ctx.cwd;
-		tracker.reset();
-		shuttingDown = false;
-
-		// Restore live state if one exists for this session
-		const live = await loadLiveState(sessionId);
-		if (live) {
-			tracker.importRawState({
-				thinkingSteps: live.thinkingSteps,
-				userQuestions: live.userQuestions,
-				agentTurns: live.agentTurns,
-				toolTypes: live.toolTypes,
-			});
-			log.info(
-				'whimsical:restore sessionId=%s thinkingSteps=%d userQuestions=%d agentTurns=%d toolTypes=%d',
-				sessionId,
-				live.thinkingSteps,
-				live.userQuestions,
-				live.agentTurns,
-				live.toolTypes.length,
-			);
-		}
-
-		// Load historical session data
-		const sessions = await loadSessions();
-		loadedHistory = buildHistoryLookup(sessions);
+		render();
 		log.info(
-			'whimsical:history sessions=%d thinkingSteps=%d avgTurns=%d questions=%d tools=%d',
-			sessions.length,
-			loadedHistory.thinkingSteps.length,
-			loadedHistory.avgTurnsPerQuestion.length,
-			loadedHistory.userQuestions.length,
-			loadedHistory.toolTypesUsed.length,
+			'whimsical:phase phase=%s obj=%s rendered=%s turn=%d',
+			next.phase,
+			next.object ?? '-',
+			lastRendered ?? '-',
+			turn,
 		);
-	});
+	}
 
-	// 2. Track user input (questions) — only human-typed questions
-	pi.on('input', (event, _ctx) => {
-		if (event.source !== 'interactive') return;
-		tracker.incrementUserQuestions();
-		scheduleRefresh();
-	});
+	/** 慢换 / 慢相秒数递增。 */
+	function onRotate(): void {
+		if (!ctx || !activity) return;
 
-	// 3. Track tool executions (for distinct tool types)
-	pi.on('tool_execution_start', (event) => {
-		tracker.recordToolType(event.toolName);
-		scheduleRefresh();
-	});
+		const elapsed = toolStartedAt > 0 ? Date.now() - toolStartedAt : 0;
 
-	// 4. Track thinking steps via message_update events
-	pi.on('message_update', (event) => {
-		if (
-			event.message.role === 'assistant' &&
-			event.assistantMessageEvent?.type === 'thinking_start'
-		) {
-			tracker.incrementThinkingSteps();
-			scheduleRefresh();
+		// 已经在慢相：每次 tick 用真实耗时刷新秒数（D7：不是结束时的 durationMs）
+		if (activity.phase === 'slow') {
+			activity = { phase: 'slow', object: `${Math.round(elapsed / 1000)}s` };
+			render();
+			return;
 		}
-	});
 
-	// 5. On turn_start: set a working message
-	pi.on('turn_start', (_event, ctx) => {
-		log.debug('event: turn_start');
-		currentCtx = ctx;
-		refreshMessage(ctx);
-	});
-
-	// 6. On turn_end: track turns, persist checkpoint, clear message
-	pi.on('turn_end', (_event, ctx) => {
-		log.debug('event: turn_end');
-		tracker.incrementAgentTurns();
-		cancelRefresh();
-		currentCtx = null;
-		saveCheckpoint(); // Persist at turn boundary (safe checkpoint)
-		ctx.ui.setWorkingMessage(); // Reset to default
-	});
-
-	// 7. On session shutdown: persist metrics
-	pi.on('session_shutdown', async (_event, ctx) => {
-		const wsT0 = Date.now();
-		log.debug('event: session_shutdown');
-		shuttingDown = true;
-		cancelRefresh();
-		currentCtx = null;
-		ctx.ui.setWorkingMessage();
-
-		if (sessionId) {
-			const metrics = tracker.toSessionMetrics();
-			const wsT1 = Date.now();
-			await appendSession({
-				sessionId,
-				timestamp: Date.now(),
-				cwd: sessionCwd ?? ctx.cwd,
-				metrics,
-			});
-			const wsT2 = Date.now();
-			await deleteLiveState(sessionId); // Clean up mid-session state
-			const wsT3 = Date.now();
+		// 执行期超阈值：切慢相。只对「动手」相生效——派活本来就可能跑几分钟，
+		// 报「磨了 20 秒」既无信息量，也把「我在等子 agent」这条更重要的信息盖掉了（D7/D8）。
+		if (activity.phase.startsWith('tool.') && elapsed >= SLOW_MS) {
+			activity = { phase: 'slow', object: `${Math.round(elapsed / 1000)}s` };
+			render();
 			log.info(
-				'whimsical:timing:session_shutdown: prep=%dms appendSession=%dms deleteLive=%dms total=%dms',
-				wsT1 - wsT0,
-				wsT2 - wsT1,
-				wsT3 - wsT2,
-				wsT3 - wsT0,
+				'whimsical:phase phase=slow obj=%s rendered=%s turn=%d',
+				activity.object,
+				lastRendered ?? '-',
+				turn,
 			);
-			log.info(
-				'whimsical:persist sessionId=%s thinkingSteps=%d avgTurns=%s questions=%d tools=%d',
-				sessionId,
-				metrics.thinkingSteps,
-				metrics.avgTurnsPerQuestion.toFixed(3),
-				metrics.userQuestions,
-				metrics.toolTypesUsed,
-			);
+			return;
+		}
+
+		render();
+	}
+
+	function enterTurn(context: ExtensionContext, turnIndex: number): void {
+		ctx = context;
+		turn = turnIndex + 1;
+		lastRendered = null;
+		lastDeltaType = '';
+		toolStartedAt = 0;
+		lastToolPhase = null;
+		applyActivity({ phase: 'digest', object: null });
+		startRotate();
+	}
+
+	function leaveTurn(context: ExtensionContext | null): void {
+		stopRotate();
+		toolStartedAt = 0;
+		lastToolPhase = null;
+		activity = null;
+		lastRendered = null;
+		lastDeltaType = '';
+		ctx = null;
+		context?.ui.setWorkingMessage(); // 交还默认文案
+	}
+
+	// ── 生命周期 ────────────────────────────────────────────────────────────
+	pi.on('turn_start', (event, context) => {
+		enterTurn(context, event.turnIndex);
+	});
+
+	pi.on('turn_end', (_event, context) => {
+		leaveTurn(context);
+	});
+
+	pi.on('agent_end', () => {
+		// 兜底：turn_end 漏掉时不让定时器活过 agent 运行
+		stopRotate();
+		toolStartedAt = 0;
+	});
+
+	pi.on('session_shutdown', (_event, context) => {
+		leaveTurn(context);
+	});
+
+	// ── 相来源 ──────────────────────────────────────────────────────────────
+	pi.on('input', (event) => {
+		// 只在真人输入时切相（pi 自己注入的消息不算「你在问」）
+		if (event.source !== 'interactive') return;
+		if (!ctx) return;
+		applyActivity({ phase: 'digest', object: null });
+	});
+
+	pi.on('message_update', (event) => {
+		// 每 token 触发——只在 type 变化时切相，绝不逐帧
+		const type = event.assistantMessageEvent?.type;
+		if (!type || type === lastDeltaType) return;
+		// 一轮之外没有展示位，别为它记一条 rendered=- 的假相变日志
+		if (!ctx) return;
+		lastDeltaType = type;
+
+		const phase = phaseForDelta(type);
+		if (!phase) return;
+
+		applyActivity({
+			phase,
+			object: phase === 'ready' ? pendingToolName(event.assistantMessageEvent) : null,
+		});
+	});
+
+	pi.on('tool_execution_start', (event) => {
+		if (!ctx) return;
+		const next = describeTool(event.toolName, event.args);
+		toolStartedAt = Date.now();
+		lastToolPhase = next.phase === 'slow' ? null : next.phase;
+		applyActivity(next);
+	});
+
+	pi.on('tool_execution_end', (event) => {
+		toolStartedAt = 0;
+		const finishedPhase = lastToolPhase;
+		lastToolPhase = null;
+		if (!ctx) return;
+
+		if (event.isError) {
+			applyActivity({ phase: 'failed', object: event.toolName });
+			return;
+		}
+
+		// 成功结束时**不切相**：同一族连着跑多个工具不该逐次闪（D3 的 key 不变不刷）。
+		// 唯一必须离开的是慢相——工具已经结束了还挂着「磨了 42 秒」就是撒谎（D7）。
+		if (activity?.phase === 'slow') {
+			applyActivity({ phase: finishedPhase ?? 'think', object: null });
 		}
 	});
 }
+
+/** 仅供单测引用，避免未使用告警。 */
+export type { PhaseKey };

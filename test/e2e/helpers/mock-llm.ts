@@ -196,6 +196,23 @@ export default function (pi: ExtensionAPI) {
 	const recordSkills = process.env.MOCK_LLM_RECORD_SKILLS === '1';
 	const INVISIBLE_MARKER = 'custom-compaction:invisible-continue';
 
+	/**
+	 * 把本次请求的 messages 追加到 `MOCK_LLM_DUMP_PAYLOAD`（一行一个请求）。
+	 *
+	 * 供 e2e 断言「模型实际收到了什么」。**需要导出 payload 的分支都要调**（目前是
+	 * `MOCK_LLM_TOOL_SCRIPT` 与 `recordContext` 两支）——历史上它只在 recordContext 分支里，
+	 * 脚本化工具调用（MOCK_LLM_TOOL_SCRIPT）的用例因此拿不到 payload，只能退回 grep
+	 * 自己的日志（自证）。新增驱动分支时请在这里一并接上。
+	 */
+	const dumpMessages = (messages: unknown): void => {
+		if (!dumpPayloadFile || !Array.isArray(messages)) return;
+		try {
+			appendFileSync(dumpPayloadFile, `${JSON.stringify(messages)}\n`);
+		} catch {
+			// 导出失败不阻断请求
+		}
+	};
+
 	// MOCK_LLM_TOOL_SCRIPT：顺序回放脚本（ADR-0045 D3）——多 agent 自主闭环的"外置大脑"。
 	// 优先于其它模式（显式 opt-in）。每次 LLM 请求消费一步；用尽后回落到收尾文本，
 	// 否则 agent 会因 "No more faux responses queued" 卡住。
@@ -207,6 +224,7 @@ export default function (pi: ExtensionAPI) {
 	if (script.length > 0) {
 		let cursor = 0;
 		const scriptLoop = async (context: unknown) => {
+			dumpMessages((context as { messages?: unknown })?.messages);
 			const vars = extractScriptVars((context as { messages?: unknown })?.messages);
 			const step = script[cursor];
 			cursor += 1;
@@ -255,13 +273,7 @@ export default function (pi: ExtensionAPI) {
 			console.log(
 				`[mock-llm-context] has-invisible-marker=${hasMarker} empty-user=${emptyUser} call=${state.callCount}`,
 			);
-			if (dumpPayloadFile && Array.isArray(messages)) {
-				try {
-					appendFileSync(dumpPayloadFile, `${JSON.stringify(messages)}\n`);
-				} catch {
-					// 导出失败不阻断请求
-				}
-			}
+			dumpMessages(messages);
 			faux.appendResponses([loop]);
 			// 前 toolCalls 轮返回 bash 工具调用，让 agent 执行产生多轮 entry，
 			// 供压缩的 findCutPoint 在多条消息之间切分（单条超长 user 消息无法压缩）。

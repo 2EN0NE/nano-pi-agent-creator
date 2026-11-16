@@ -625,6 +625,18 @@ export default function skillsExtension(pi: ExtensionAPI) {
 		isLoaded(): boolean {
 			return skillsKnown;
 		},
+		/**
+		 * preset 是否**声明过** skills 策略（overlay 存在，含尚未应用的 pending）。
+		 *
+		 * 判据是"preset 说了话"，不是"有效集 ≠ 全量"：用户用 `/skills` 手工关掉几个技能
+		 * 属偏好，不构成策略。消费方（project-subpath-context 的后代技能门控，
+		 * ADR-0115 D4）据此把运行期才发现的技能纳入封闭集语义。
+		 *
+		 * 只读：不写基础层、不写 session entry、不触发漂移检测。
+		 */
+		hasSkillsPolicy(): boolean {
+			return skillsOverlay !== undefined || hasPendingOverlay;
+		},
 		/** 本会话可用的技能名列表。 */
 		getSkillNames(): string[] {
 			return allSkills.map((s) => s.name);
