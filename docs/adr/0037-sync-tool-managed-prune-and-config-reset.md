@@ -3,7 +3,7 @@
 - 状态：accepted（2026-09）
 - 相关组件：`scripts/sync-to-local-pi.ts`、`scripts/sync-profiles.yaml`、`scripts/lib/`（bridge-builder / package-manager）
 - 延伸：无（sync 工具此前无专项 ADR）；与 `extensions/meta/pi-config`（ADR-0032 双层路径）相关
-- 术语：见 `CONTEXT.md`「本地同步（sync 工具）」一节（受管资产 / 第三方资产 / 有效集合 / 严格剪枝 / 保护名单）
+- 术语：见 `GLOSSARY.md`「本地同步（sync 工具）」一节（受管资产 / 第三方资产 / 有效集合 / 严格剪枝 / 保护名单）
 
 ## 背景
 

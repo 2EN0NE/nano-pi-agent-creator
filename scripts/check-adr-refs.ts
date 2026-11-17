@@ -51,7 +51,7 @@ const RETIRED_FILE = join(ADR_DIR, 'RETIRED.md');
  */
 const SKELETON_SINCE = '0102';
 const SCAN_ROOTS = ['extensions', 'docs', 'skills', 'test', 'bench', 'scripts', '.github'];
-const SCAN_FILES = ['AGENTS.md', 'CONTEXT.md', 'CHANGELOG.md', 'README.md'];
+const SCAN_FILES = ['AGENTS.md', 'GLOSSARY.md', 'CHANGELOG.md', 'README.md'];
 const SCAN_EXT = /\.(md|ts|tsx|sh|yml|yaml|json|py|mjs|js|cjs)$/;
 const SKIP_DIRS = new Set([
 	'node_modules',

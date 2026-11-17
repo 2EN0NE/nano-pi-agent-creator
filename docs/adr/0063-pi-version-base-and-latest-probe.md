@@ -2,7 +2,7 @@
 
 - 状态：accepted
 
-**决策**：把"我们在哪个 pi 版本上做过适配"显式化为**双层基座**（类型层 = `package.json` devDependency + `package-lock.json`；运行层 = CI 实际安装的 pi），两者**必须同版本**且**显式声明**（不再依赖 `scripts/setup-ci.sh` 的 `PIPELINE:-latest` 默认值）。"跟随 latest"的语义收敛为 **不落后 + 不隐式**：由一条**非阻塞的、schedule 触发的 latest 探测 job**（金丝雀分片）承担"早发现"，失败只产出"需要一次基座提升"的信号、不阻塞主流水线；基座提升是一次**显式提交**（同步抬升 lock / PIPELINE 与本轮兼容性修改）。术语见 `CONTEXT.md` 的「pi 版本基座」节。
+**决策**：把"我们在哪个 pi 版本上做过适配"显式化为**双层基座**（类型层 = `package.json` devDependency + `package-lock.json`；运行层 = CI 实际安装的 pi），两者**必须同版本**且**显式声明**（不再依赖 `scripts/setup-ci.sh` 的 `PIPELINE:-latest` 默认值）。"跟随 latest"的语义收敛为 **不落后 + 不隐式**：由一条**非阻塞的、schedule 触发的 latest 探测 job**（金丝雀分片）承担"早发现"，失败只产出"需要一次基座提升"的信号、不阻塞主流水线；基座提升是一次**显式提交**（同步抬升 lock / PIPELINE 与本轮兼容性修改）。术语见 `GLOSSARY.md` 的「pi 版本基座」节。
 
 ## 动机与实测事实
 

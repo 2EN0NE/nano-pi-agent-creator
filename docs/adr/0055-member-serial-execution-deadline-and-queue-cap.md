@@ -3,7 +3,7 @@
 - 状态：**accepted**（2026-09-14）：人类裁定 `D3` 逾期动作 = ②「标记逾期 + 通知派发人与人类（不自动回落）」、`D4` = 「满则拒绝派发」（默认上限每成员 3，可配、实测再调）、`D6` = **保留两级**（默认 L1）。落地票见文末「落地票」。本 ADR **取代**同日草案《任务优先级与抢占语义》——那份草案的**优先级档位与并发概念已按人类决定放弃**（见「背景」）
 - 相关组件：`extensions/auto/org`（`types.ts` 任务模型、`task.ts` 状态机、`dispatch.ts` 投递、`index.ts` 工具与命令、`board.ts` 看板）、`extensions/auto/control`（abort 通道）
 - 延伸：承接 ADR-0054（投递-触发闭环）；沿用 ADR-0048（授权面：谁能对成员做什么）、ADR-0053（中断语义与据实回报）；实现**抄** `pi-subagents-1`
-- 术语：**新增**（定稿后入 `CONTEXT.md`）：执行槽（execution slot）、占用租约（lease）、完成时限（deadline）、排队上限（queue cap）、逾期（overdue）、显式抢占（explicit preemption）
+- 术语：**新增**（定稿后入 `GLOSSARY.md`）：执行槽（execution slot）、占用租约（lease）、完成时限（deadline）、排队上限（queue cap）、逾期（overdue）、显式抢占（explicit preemption）
 
 ## 背景
 

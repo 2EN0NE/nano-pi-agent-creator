@@ -3,7 +3,7 @@
 - 状态：accepted
 - 日期：2026-11-08
 - 关联：[ADR-0098](0098-permission-gate-endorsement-modes-and-history.md)（形状概念的来源）、[ADR-0030](0030-blocking-tree-and-strategy-management.md)（手动策略）、[ADR-0085](0085-danger-tiering-and-graduated-approval.md)（tier→层级 上限）、[ADR-0060](0060-candidate-key-anchors-on-target-path-class.md)（**明确排除**过「命令形状」作为算法泛化轴）
-- 术语：`CONTEXT.md` 的「规则形状」「形状宽度上限」「规则宽度默认值」「规则出处」「拒绝即记忆」「否决解除」「放行规则的豁免边界」
+- 术语：`GLOSSARY.md` 的「规则形状」「形状宽度上限」「规则宽度默认值」「规则出处」「拒绝即记忆」「否决解除」「放行规则的豁免边界」
 
 ## 背景（用户提出的问题）
 

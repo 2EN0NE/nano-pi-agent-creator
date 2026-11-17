@@ -3,7 +3,7 @@
 - 状态：**accepted**（2026-11-02 grilling 收敛）
 - 相关组件：`extensions/meta/pi-tui-helpers/`（新）、`extensions/accuracy/uv/`（目录化）、31 处扩展 import、`scripts/offline/{collect.mjs,offline.sh,install.sh}`、`scripts/offline/e2e.sh`
 - 相关 ADR：ADR-0084（TUI 纯横线范式与口径统一）、ADR-0069（离线包源码安装）、ADR-0073（deps backup）
-- 术语：见 `CONTEXT.md`「本地包与跨扩展共享（local packages）」节（**共享单元**、**本地包**、**包名引用通则**、**扩展私有代码**）
+- 术语：见 `GLOSSARY.md`「本地包与跨扩展共享（local packages）」节（**共享单元**、**本地包**、**包名引用通则**、**扩展私有代码**）
 
 ## 背景
 

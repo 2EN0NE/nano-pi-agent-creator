@@ -2,7 +2,7 @@
 
 - 状态：accepted
 
-**决策**：pi-worktree 引入**组（Worktree Group）**为一级概念——一份**显式声明的固定花名册**（组名 + 目标分支 `baseRef` + 成员列表 + 合并策略 + env 策略），随**仓库**声明（`<repoRoot>/.pi/extensions-data/pi-worktree/config.json`），支撑三个批量动作：**组创建**（只补建缺失成员）、**组合并**（按花名册顺序逐成员 `rebase → squash merge → 提交`，fail-fast + 可续跑）、**组同步**（成员对齐到目标分支）。批量范围**一次选定**后，后续所有步骤对这批成员**共用同一策略**。TUI 是主入口（溶进现有 switcher），命令 `/worktree group <action>` 是等价辅助入口。术语定义见 `CONTEXT.md` 的 `Worktree Group` 及相邻词条。
+**决策**：pi-worktree 引入**组（Worktree Group）**为一级概念——一份**显式声明的固定花名册**（组名 + 目标分支 `baseRef` + 成员列表 + 合并策略 + env 策略），随**仓库**声明（`<repoRoot>/.pi/extensions-data/pi-worktree/config.json`），支撑三个批量动作：**组创建**（只补建缺失成员）、**组合并**（按花名册顺序逐成员 `rebase → squash merge → 提交`，fail-fast + 可续跑）、**组同步**（成员对齐到目标分支）。批量范围**一次选定**后，后续所有步骤对这批成员**共用同一策略**。TUI 是主入口（溶进现有 switcher），命令 `/worktree group <action>` 是等价辅助入口。术语定义见 `GLOSSARY.md` 的 `Worktree Group` 及相邻词条。
 
 ## 动机与实测事实
 

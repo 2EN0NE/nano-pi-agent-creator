@@ -5,7 +5,7 @@
 - 相关组件：`extensions/meta/preset`（`index.ts` / `tools.ts` / `skills.ts` / `prompt-editor.ts`）、`extensions/auto/org`（动态注册工具的代表方）
 - 修订：取代 ADR-0035 的「默认不锁定、偏离仅提示」默认语义（激活即锁定）；ADR-0093/0032/0033 的字段三态与三级来源仍然有效
 - **部分修订（2026-11-01）**：`tools: []` 的语义由「该维度不限制」改为**空集**（`null`/缺失才是「无规则」），两轴统一——见 **ADR-0071**。本文其余内容（唯一策略声明者 / 激活即锁定 / 封闭集）仍有效；「激活即锁定」已**按维度**化（未声明的维度不锁定，实现契约见 `extensions/meta/preset/README.md` 的「子工具锁定：按维度」与 `__presetGuard`）。
-- 术语：见 `CONTEXT.md`「preset 预设」节（preset 策略源 / 子工具 / 无 preset 状态 / 基础层 / 约束叠加层 / 活动工具集）
+- 术语：见 `GLOSSARY.md`「preset 预设」节（preset 策略源 / 子工具 / 无 preset 状态 / 基础层 / 约束叠加层 / 活动工具集）
 
 ## 背景
 

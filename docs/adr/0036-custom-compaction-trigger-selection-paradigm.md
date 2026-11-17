@@ -3,7 +3,7 @@
 - 状态：superseded by ADR-0109（触发与选择范式部分：启用集→触发集→路由择一 已被「方法库 + 有序条件表 + 门/计划」取代；配置分层最小写入与实验归因部分仍然有效）
 - 相关组件：`extensions/context/custom-compaction`（`config.ts`、`trigger.ts`、`index.ts`、`settings-ui.ts`、`settings-panel.ts`、`status.ts`、`switch.ts`）
 - 延伸：ADR-0021（auto-switch 骨架）、ADR-0084（TUI 视觉规范）、ADR-0035（preset 单选交互范式）
-- 术语：见 `CONTEXT.md`（启用集 / 触发集 / 触发条件 / 触发粒度 / 选择算法 / 路由规则）
+- 术语：见 `GLOSSARY.md`（启用集 / 触发集 / 触发条件 / 触发粒度 / 选择算法 / 路由规则）
 
 ## 背景
 
@@ -23,7 +23,7 @@ profile，`getEffectiveProfile(modelSpec)` 用 `matchModel` 做模型感知覆�
 
 ### 1. 范式：启用集 → per-profile 触发条件 → 触发集 → 路由规则择一
 
-把「单一 active profile」替换为四段式决策链（术语定义见 CONTEXT.md）：
+把「单一 active profile」替换为四段式决策链（术语定义见 GLOSSARY.md）：
 
 ```text
 启用集（Space 勾选，第一道闸）

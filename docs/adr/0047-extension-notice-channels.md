@@ -3,7 +3,7 @@
 - 状态：**accepted**（2026-09-12；D1–D3 待落地）
 - 相关组件：所有扩展（尤其 `extensions/auto/org`）
 - 姊妹决策：ADR-0046（org 上岗自决）
-- 术语：见 `CONTEXT.md`（多 agent 框架节：告知通道 / 卡片）
+- 术语：见 `GLOSSARY.md`（多 agent 框架节：告知通道 / 卡片）
 
 ## 背景
 

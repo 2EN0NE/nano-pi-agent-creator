@@ -3,7 +3,7 @@
 - 状态：**accepted**（2026-11-01 grilling 收敛；落地票见 `.scratch/preset-cwd-policy/issues/`）
 - 相关组件：`extensions/meta/preset`（`index.ts` / `tools.ts` / `README.md`）
 - 修订：**部分修订 ADR-0049**（原引用误写「ADR-0049/0031」，`0031` 在 ADR 侧无可指对象——旧语义载体实为 `preset/README.md`；2026-11-12 勘误） —— 「`tools: []` = 该维度不限制」作废，`skills: []` 的既有语义（全部禁止）保留并成为两轴的统一口径
-- 术语：见 `CONTEXT.md`「preset 预设」节（无 preset 状态 / 约束叠加层 / 默认工具选择）
+- 术语：见 `GLOSSARY.md`「preset 预设」节（无 preset 状态 / 约束叠加层 / 默认工具选择）
 
 ## 背景
 
@@ -53,7 +53,7 @@ preset 激活即锁定子工具（ADR-0049）。`tools: []` 激活后 `/tools` �
 ## 后果
 
 - **代码**：`index.ts` 有 5 处把空数组当“未设置”（`applyPreset`、偏离检测、会话恢复、面板展示、详情展示），必须改为三态判定；`tools.ts` 的 `applyToolsOverlay` 需区分 `null`（撤回）与 `[]`（空集）。
-- **文档**：`preset/README.md` 三态表改写；`CONTEXT.md`「无 preset 状态」里“`tools: []` = 某维度不限制”一句作废。
+- **文档**：`preset/README.md` 三态表改写；`GLOSSARY.md`「无 preset 状态」里“`tools: []` = 某维度不限制”一句作废。
 - **测试**：三态各一条单测（`undefined` / `[]` / 非空），并加一条回归：未声明 `tools` 的 preset（`implement`）仍为默认工具选择。
 
 ## 验证

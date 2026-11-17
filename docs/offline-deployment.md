@@ -2,7 +2,7 @@
 
 一条命令打包、一条命令安装。目标机：**无网络、无 sudo、2019 年前后的 Linux x64**。
 决策与取舍见 [`ADR-0069`](adr/0069-offline-bundle-source-install-and-degradation.md)；
-术语见 [`CONTEXT.md`](../CONTEXT.md)「离线部署（offline bundle）」。
+术语见 [`GLOSSARY.md`](../GLOSSARY.md)「离线部署（offline bundle）」。
 
 ---
 

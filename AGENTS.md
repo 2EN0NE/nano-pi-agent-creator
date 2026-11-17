@@ -372,7 +372,7 @@ store.reload();
 `const anchor = opts?.cwd ?? repoRootFor() ?? process.cwd();` 然后
 `resolveConfigPaths(p, withHome({ ...opts, cwd: anchor }))`；直接写 `{ cwd: ctx.cwd }` 会被判成会话级（正确拦截）。
 
-> 首个采用者：pi-worktree 的「Worktree 组」声明（2026-09，`CONTEXT.md` 术语 `Worktree 组`）。
+> 首个采用者：pi-worktree 的「Worktree 组」声明（2026-09，`GLOSSARY.md` 术语 `Worktree 组`）。
 > 后续采用者：pi-time-journal 的仓库级配置层与 `projects.json` 登记表覆盖（ADR-0113 `D5`）。
 
 > ⚠️ **pi-logger 例外**：pi-logger 是其他扩展依赖的基础设施，为避免循环依赖，保留自身配置加载机制，但搜索路径已对齐到标准 `extensions-data/pi-logger/config.json`。
@@ -431,7 +431,7 @@ store.reload();
 - **限制权只有两个来源：preset 与三个子工具**。其它扩展 / 实验**不得**用 `pi.setActiveTools()` 或写 `disabledTools` 去缩减活动工具集，只能观测/记录；`registerTool` 的动态注册不算限制（属 pi 的基础启用行为，在封闭集 preset 下由 overlay 遮罩）。`tool-range` 实验按 B2：默认只记录，用户显式报名后才按其臂收紧活动集（不落长期状态），preset 激活时退避（ADR-0050 / ADR-0065）。**唯一已登记的例外：org 的自门控**——`/org off` 用 `setActiveTools()` 移出**自己注册的** org 工具（pi 无 `unregisterTool`，这是撤回自有工具的唯一手段；与"限制他人工具"不同型），见 ADR-0065「已知限制」与 ADR-0070 `D11`；该例外与封闭集 preset 叠加时是否真冲突**尚未实测**，降级前必须先补实测。
 - **必须有语义级 e2e 保护**（仅"无报错 / 退出码"不算）：① 激活带 `tools` 的 preset 后 `/tools` 视图 == preset 白名单；② 清除 preset 后工具/技能恢复无限制（`bash` 可调用）；③ `/reload` 后不复活已清除的 preset；④ 动态注册工具在激活的封闭集 preset 下不可用；⑤ **resume 复位**：已清除 → 工具回到默认工具选择；仍激活 → 保持白名单（探针 `test/e2e/helpers/tools-probe.ts`）。
 
-> 术语见 `CONTEXT.md`「preset 预设」节；决策与实现契约见 `docs/adr/0049-preset-hard-policy-source-and-subtool-lock.md`、`docs/adr/0071-preset-tools-empty-array-means-empty-set.md`、`docs/adr/0072-cwd-preset-policy-chain.md`、`docs/adr/0050-active-toolset-ownership-and-restriction-authority.md`；**工具权威与复位语义以 `docs/adr/0065-tool-authority-and-default-tool-selection.md` 为准**（它修正了 0049 的"两层"假设与 0050 的"两个来源"）。
+> 术语见 `GLOSSARY.md`「preset 预设」节；决策与实现契约见 `docs/adr/0049-preset-hard-policy-source-and-subtool-lock.md`、`docs/adr/0071-preset-tools-empty-array-means-empty-set.md`、`docs/adr/0072-cwd-preset-policy-chain.md`、`docs/adr/0050-active-toolset-ownership-and-restriction-authority.md`；**工具权威与复位语义以 `docs/adr/0065-tool-authority-and-default-tool-selection.md` 为准**（它修正了 0049 的"两层"假设与 0050 的"两个来源"）。
 
 ### 测试辅助扩展（跨扩展交互测试）
 
@@ -1346,4 +1346,4 @@ bash scripts/offline/e2e.sh
 
 ### Domain docs
 
-单上下文仓库：根目录 `CONTEXT.md` + `docs/adr/`。详见 `docs/agents/domain.md`。
+单上下文仓库：根目录 `GLOSSARY.md` + `docs/adr/`。详见 `docs/agents/domain.md`。

@@ -2,7 +2,7 @@
 
 - 状态：**accepted**（2026-10-28 grilling 收敛；D1–D12 全部定案，实施项见 `.scratch/org-own-org-and-presence-refresh/issues/`）
 - 相关组件：`extensions/auto/org`（`board.ts` 看板、`index.ts` 命令面与状态栏、`presence.ts` 巡检、`orgstore.ts` 注册表）
-- 术语：见 [`CONTEXT.md`](../../CONTEXT.md)「多 agent 框架」节的 **所属组织（own orgs）**
+- 术语：见 [`GLOSSARY.md`](../../GLOSSARY.md)「多 agent 框架」节的 **所属组织（own orgs）**
 - 延伸：修订 ADR-0039（看板交互与身份）的 org tab 部分；修订 ADR-0043 `D3`（状态栏 `z` 的计数口径，见 D12）；承接 ADR-0040 D4/D5（感知四态与「感知与动作分离」）
 - 相关：ADR-0065（工具权威）、ADR-0066（`systemPromptOptions` 与 prompt cache）、ADR-0067（0.85→1.4 变更面）、ADR-0068 D8（`ctx.mode === 'tui'` 判据）
 
@@ -47,7 +47,7 @@ ADR-0067 只核对过「org 的 `before_agent_start` 无 `event.prompt` 依赖�
 
 - 一个 org 内 `dir → 成员` 是 **1:1**：`joinOrg`（`orgstore.ts:303`）对同目录同名同角色幂等返回，同名不同目录抛错，写入前 `filter(m => m.name !== name || realDir(m.dir) !== dir)` 去重。
 - `member.dir` 写入时已 `realDir()` 归一，精确匹配不存在软链/相对路径误判。
-- **跨 org 不唯一**：`joinOrg` 只读目标 org、无跨 org 守卫；`findOrgsForDir`（`orgstore.ts:203`）本身就返回数组；CONTEXT.md「子领域 agent」也明写「可同时加入多个 org」。故「所属」天然是**集合**，且可为空集。
+- **跨 org 不唯一**：`joinOrg` 只读目标 org、无跨 org 守卫；`findOrgsForDir`（`orgstore.ts:203`）本身就返回数组；GLOSSARY.md「子领域 agent」也明写「可同时加入多个 org」。故「所属」天然是**集合**，且可为空集。
 
 **排除的两个候选**（记录理由，避免以后重开）：
 

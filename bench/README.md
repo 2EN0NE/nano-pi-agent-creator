@@ -2,7 +2,7 @@
 
 移植自 pi-fabric 的 DeepSWE 风格 paired benchmark，量化「某个插件是否有用」——固定任务 + 固定模型下，对比「无插件 vs 有插件」两个配置臂的**边际价值**（解决率 / token / 成本 / 耗时 / 行为）。
 
-与 pi-lab 互补：pi-lab 管会话内变体（同一插件不同参数，在线 A/B），bench 管环境级装/卸扩展（离线配对）。详见 `docs/adr/0026`、`0027`、`0028`，术语见 `CONTEXT.md`「bench 评测体系」。
+与 pi-lab 互补：pi-lab 管会话内变体（同一插件不同参数，在线 A/B），bench 管环境级装/卸扩展（离线配对）。详见 `docs/adr/0026`、`0027`、`0028`，术语见 `GLOSSARY.md`「bench 评测体系」。
 
 ## 目录结构
 
@@ -258,4 +258,4 @@ bench 只能量化「装/卸扩展」在**真实 repo 编码任务**上的边际
 
 ## 案例库自动补充（后续阶段）
 
-Pi 会话按 template 生成 `tasks/<slug>/` 三件套 → 冒烟（无/有两臂任一维度出现可观测 delta 才入库）→ 入库。冒烟门槛见 CONTEXT.md「冒烟门槛」。
+Pi 会话按 template 生成 `tasks/<slug>/` 三件套 → 冒烟（无/有两臂任一维度出现可观测 delta 才入库）→ 入库。冒烟门槛见 GLOSSARY.md「冒烟门槛」。

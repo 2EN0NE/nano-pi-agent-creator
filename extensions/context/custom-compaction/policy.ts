@@ -724,7 +724,7 @@ function looksLikeLegacy(raw: unknown): boolean {
  *
  * `loadPolicy` 按 `[projectFile, userFile]` 首命中**整份采用**，所以写路径必须与它同判据：
  * 否则项目级策略存在时，面板编辑写进用户级文件，重启后被项目级整体遮蔽——编辑静默消失
- * （`CONTEXT.md`「活跃层 / 分层最小写入」）。
+ * （`GLOSSARY.md`「活跃层 / 分层最小写入」）。
  */
 export function activePolicyScope(
 	opts: { cwd?: string; homeDir?: string } = {},

@@ -267,7 +267,7 @@ export interface ExperimentSummary {
 /**
  * 信号源提取器：把原始信号转成带 armId 的实验事件。
  * 异步信号（TAG/日志）无法由 pi-lab 推断 arm，故 armId 归因是 extractor 的职责：
- * 信号里须显式携带 armId（label/日志格式约定见 CONTEXT.md）。
+ * 信号里须显式携带 armId（label/日志格式约定见 GLOSSARY.md）。
  */
 export type SignalExtractor = (rawData: unknown) => Array<{
 	armId: string;

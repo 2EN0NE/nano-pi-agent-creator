@@ -135,7 +135,7 @@ CI=true bash test/e2e/scripts/run-e2e.sh --ext session-analytics
 ## pi-time-journal（时间账本）
 
 决策见 [ADR-0113](../../docs/adr/0113-time-journal-data-model-and-scope.md)（`D1`–`D10`）；术语见根
-[`CONTEXT.md`](../../CONTEXT.md) 的「时间账本」节。**本插件回答"精力投向哪、以什么形式"，不是"花了多少 token"。**
+[`GLOSSARY.md`](../../GLOSSARY.md) 的「时间账本」节。**本插件回答"精力投向哪、以什么形式"，不是"花了多少 token"。**
 
 ### 数据分层
 

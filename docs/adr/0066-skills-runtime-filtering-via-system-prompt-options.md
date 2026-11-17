@@ -2,7 +2,7 @@
 
 - 状态：**accepted**（2026-10-25）
 - 相关组件：`extensions/meta/preset/skills.ts`（`/skills` 与 preset 的 skills overlay）、`extensions/meta/preset/prompt-editor.ts`（相邻的 force 路径）
-- 术语：见 `CONTEXT.md`「preset 预设」节
+- 术语：见 `GLOSSARY.md`「preset 预设」节
 
 ## 背景
 

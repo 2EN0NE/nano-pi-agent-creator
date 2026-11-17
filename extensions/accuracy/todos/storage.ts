@@ -215,7 +215,7 @@ export function getTodoStatus(todo: TodoFrontMatter): string {
 	return todo.status || 'open';
 }
 
-// ── 术语中文化映射（统一词汇，见 CONTEXT.md「todos 待办插件」节）──
+// ── 术语中文化映射（统一词汇，见 GLOSSARY.md「todos 待办插件」节）──
 
 /** 状态显示名：open→待办、done→已完成、close→已关闭（未知回退为待办）。 */
 export function todoStatusLabel(status: string): string {

@@ -2,8 +2,8 @@
 
 - 状态：**accepted**（2026-09-11）
 - 相关组件：`extensions/auto/org`（`index.ts` 生命周期、`orgstore.ts`、`board.ts`、`manifest.ts`）、`scripts/sync-to-local-pi.ts`（内嵌技能分发）、扩展 manifest 的 `pi.skills`
-- 延伸：落实 ADR-0041 `D2` 的"技能门控"；向 `CONTEXT.md` 补术语
-- 术语：见 `CONTEXT.md`（多 agent 框架节：在岗简报 / 成员简介 / 在岗）
+- 延伸：落实 ADR-0041 `D2` 的"技能门控"；向 `GLOSSARY.md` 补术语
+- 术语：见 `GLOSSARY.md`（多 agent 框架节：在岗简报 / 成员简介 / 在岗）
 
 ## 背景
 

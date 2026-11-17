@@ -23,7 +23,7 @@ import type { Task } from './types.js';
 export type PresenceState = 'sleeping' | 'working' | 'delivered' | 'idle';
 
 /**
- * 四态中文词 —— **唯一映射**（CONTEXT.md「可感知状态」）。
+ * 四态中文词 —— **唯一映射**（GLOSSARY.md「可感知状态」）。
  *
  * 词表口径（务必遵守）：睡眠 / 空闲 / 工作中 / 待验收。
  * _避免_：在线、离线、上线、下线（易与 socket 语义混淆，ADR-0040 D5）。

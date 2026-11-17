@@ -1004,7 +1004,7 @@ export default function (pi: ExtensionAPI) {
 	});
 
 	// ── 文本视图 ─────────────────────────────────────────────────────────────
-	// 词表统一（CONTEXT.md「可感知状态」）：睡眠 / 空闲 / 工作中 / 待验收
+	// 词表统一（GLOSSARY.md「可感知状态」）：睡眠 / 空闲 / 工作中 / 待验收
 	function stateLabel(online: boolean, busy: boolean, receivable: boolean): string {
 		if (!online) return PRESENCE_WORDS.sleeping;
 		if (!receivable) return `${PRESENCE_WORDS.sleeping}（进程在·未开 --session-control）`;

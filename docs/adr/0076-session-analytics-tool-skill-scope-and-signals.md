@@ -2,7 +2,7 @@
 
 - 状态：**accepted**（2026-11-03）
 - 相关组件：`extensions/observability/session-analytics.ts`（`BreakdownView` / `MeasurementMode` / `parseSessionFile`）
-- 术语：见 `CONTEXT.md`「session-analytics（会话用量看板）」节
+- 术语：见 `GLOSSARY.md`「session-analytics（会话用量看板）」节
 
 ## 背景
 

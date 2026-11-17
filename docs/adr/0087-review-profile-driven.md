@@ -15,5 +15,5 @@
 - profile 语义确立：**审查方案（Profile）** = 提示词 + 判定结束条件的组合。`/review` 下先选 profile、再选 target（staged/uncommitted/branch/commit/PR/folder）。
 - 判定结束条件收敛为三层声明式 schema（`verdict` / `findings` / `findingLine`），review 的二态结论（correct / needs attention）与 test-analysis 的三态结论（protected / gaps found / unprotected）用同一组 `safeValues` / `blockingValues` 表达，枚举拒绝在 `safeValues+blockingValues` 总数 > 1 时自动启用。
 - profile id 采用 `code-review` / `test-analysis`，避开命令名 `/review`。
-- `CONTEXT.md` 新增「review 审查方案（profile）」词汇区；`Profile` 中文映射扩为三义（配置/预设/审查方案）。
+- `GLOSSARY.md` 新增「review 审查方案（profile）」词汇区；`Profile` 中文映射扩为三义（配置/预设/审查方案）。
 - 迁移注意：删除的 `extensions/verification/review.ts` 与 `test-analysis.ts` 不会被 sync 工具自动清理（sync 默认不删除目标文件）。存量安装需用 `--purge` 或手动删除 `~/.pi/agent/extensions/` 下的旧 `review.ts`/`test-analysis.ts`，否则会与新的 `review/` 目录插件重复注册 `/review`、`/test-analysis` 命令。

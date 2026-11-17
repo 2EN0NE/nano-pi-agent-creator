@@ -4,8 +4,8 @@
 
 ## 探索之前先读这些
 
-- 仓库根目录的 **`CONTEXT.md`**，或
-- 仓库根目录的 **`CONTEXT-MAP.md`**（如果存在）——它按上下文（context）各指向一份 `CONTEXT.md`。挑与当前主题相关的那些读。
+- 仓库根目录的 **`GLOSSARY.md`**，或
+- 仓库根目录的 **`GLOSSARY-MAP.md`**（如果存在）——它按上下文（context）各指向一份 `GLOSSARY.md`。挑与当前主题相关的那些读。
 - **`docs/adr/`** —— 读与你要动的这块区域相关的 ADR。多上下文仓库还要看 `src/<context>/docs/adr/` 里的上下文级决策。
 
 上述文件不存在时，**静默继续**。不要报告"缺文件"，也不要在开工前先提议创建它们。`/domain-modeling` 技能（经 `/grill-with-docs` 与 `/improve-codebase-architecture` 抵达）会在术语或决策真正被定下来时按需创建。
@@ -16,33 +16,37 @@
 
 ```text
 /
-├── CONTEXT.md
+├── GLOSSARY.md
 ├── docs/adr/
 │   ├── 0001-event-sourced-orders.md
 │   └── 0002-postgres-for-write-model.md
 └── src/
 ```
 
-多上下文仓库（根目录存在 `CONTEXT-MAP.md`）：
+多上下文仓库（根目录存在 `GLOSSARY-MAP.md`）：
 
 ```text
 /
-├── CONTEXT-MAP.md
+├── GLOSSARY-MAP.md
 ├── docs/adr/                          ← 系统级决策
 └── src/
     ├── ordering/
-    │   ├── CONTEXT.md
+    │   ├── GLOSSARY.md
     │   └── docs/adr/                  ← 上下文级决策
     └── billing/
-        ├── CONTEXT.md
+        ├── GLOSSARY.md
         └── docs/adr/
 ```
 
-**本仓：单上下文。** 根目录 `CONTEXT.md` + `docs/adr/`，没有 `CONTEXT-MAP.md`。
+**本仓：单上下文。** 根目录 `GLOSSARY.md`（2026-11-17 由旧名 `CONTEXT.md` 改名，`git mv` 保留历史；
+老文档/老会话里出现的 `CONTEXT.md` 都指这一份）+ `docs/adr/`，没有 `GLOSSARY-MAP.md`。
+
+改名的原因：上游 `/domain-modeling` 只认 `GLOSSARY.md` 且**不读本文件**——留着旧名它会看不见词表，
+另行新建一份，把词汇劈成两半。
 
 ## 用术语表里的词汇
 
-当你的产出要指名某个领域概念时（issue 标题、重构提案、假设、测试名），用 `CONTEXT.md` 里定义的术语。不要漂移到术语表明确回避的同义词上。
+当你的产出要指名某个领域概念时（issue 标题、重构提案、假设、测试名），用 `GLOSSARY.md` 里定义的术语。不要漂移到术语表明确回避的同义词上。
 
 如果你需要的概念还没进术语表，这本身是个信号——要么你在发明项目不用的语言（重新考虑），要么这是个真实的空白（记下来交给 `/domain-modeling`）。
 

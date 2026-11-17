@@ -4,7 +4,7 @@
 - 相关组件：`extensions/auto/org`（`index.ts` / `onduty.ts` / `board.ts` / `capability.ts`）、`extensions/auto/control`（`switch.ts` / `index.ts`）
 - 延伸：**修订 ADR-0043 `D1`（在岗入口）与 `D4`（门控面随判据更新）**；细化 ADR-0041 `D2`
 - 姊妹决策：ADR-0047（告知通道分层）
-- 术语：见 `CONTEXT.md`（多 agent 框架节：在岗 / 可上岗 / 在岗入口 / 在岗判据）
+- 术语：见 `GLOSSARY.md`（多 agent 框架节：在岗 / 可上岗 / 在岗入口 / 在岗判据）
 
 ## 背景
 
@@ -68,4 +68,4 @@ org 不再跟随 `control:socket` 自动收放岗。`control:socket` 的语义�
 
 - **正向**：control 与 org 的耦合收敛为「必要条件提供者 ← 消费者」单向关系；未在岗不再污染 LLM 上下文；`/control` 的语义回到「会话控制 socket 开关」。
 - **负向**：新增一个状态（可上岗/待上岗）与一个用户动作（`/org on`）；术语、看板、测试需同步。
-- **注意**：`CONTEXT.md` 需新增术语「可上岗」并修订「在岗入口」「在岗判据」「在岗 / 存活 / 忙碌」。
+- **注意**：`GLOSSARY.md` 需新增术语「可上岗」并修订「在岗入口」「在岗判据」「在岗 / 存活 / 忙碌」。

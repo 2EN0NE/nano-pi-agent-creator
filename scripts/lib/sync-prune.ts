@@ -4,7 +4,7 @@
  * 纯逻辑 / 渲染部分从 sync-to-local-pi.ts 抽出，供 vitest 直接单测
  * （sync-to-local-pi.ts 底部会执行 main()，无法被安全 import）。
  *
- * 术语见 CONTEXT.md「本地同步（sync 工具）」：受管资产 / 第三方资产 /
+ * 术语见 GLOSSARY.md「本地同步（sync 工具）」：受管资产 / 第三方资产 /
  * 有效集合 / 严格剪枝 / 保护名单。
  */
 

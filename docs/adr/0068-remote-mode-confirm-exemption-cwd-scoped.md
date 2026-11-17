@@ -9,7 +9,7 @@
 - 延伸：**修订** ADR-0051 `D6`（其原结论为「不引入确认超时/无人值守降级」「不把无人值守抽象成通用机制」，
   且其残余风险 3 断言「死锁面只收敛在 permission-gate 一处」——本 ADR 实测证伪）；承接 ADR-0090（通道无关
   外部确认）、ADR-0085（危险分级）、ADR-0030（阻断确认树）、ADR-0094（pi-rewind 覆盖边界）
-- 术语：**远端豁免模式** / **可询问拦截** / **硬拦截** / **在场判定** / **声明式默认** / **豁免运维面** / **占用者显示名**（见 `CONTEXT.md`）
+- 术语：**远端豁免模式** / **可询问拦截** / **硬拦截** / **在场判定** / **声明式默认** / **豁免运维面** / **占用者显示名**（见 `GLOSSARY.md`）
 
 ## 背景
 
@@ -333,5 +333,5 @@ const isAttended = (ctx: ExtensionContext) => ctx.hasUI && !isArmed();
 
 - `extensions/security/permission-gate/README.md`「远端豁免模式」节（消费者视角）
 - `extensions/meta/selector/README.md`（D5 语义与 API）
-- `CONTEXT.md`「permission-gate 权限门禁」表（新增 5 个术语）
+- `GLOSSARY.md`「permission-gate 权限门禁」表（新增 5 个术语）
 - wechatbot 仓库 `pi-agent/docs/adr/`：桥侧实现与命令面（**本轮不动**，属另一仓库）

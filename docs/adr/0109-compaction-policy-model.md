@@ -3,7 +3,7 @@
 - 状态：accepted
 - 日期：2026-11-14
 - 关系：取代 ADR-0036（触发与选择范式）的「启用集 → 触发集 → 路由规则择一」模型；延伸 ADR-0017、ADR-0021
-- 涉及路径：`extensions/context/custom-compaction/`、`CONTEXT.md`（术语）
+- 涉及路径：`extensions/context/custom-compaction/`、`GLOSSARY.md`（术语）
 
 ## 背景
 

@@ -66,9 +66,9 @@ ADR 编号是全仓库共享的自增序号，但各 worktree 独立取号——
 
 | 位置                                                           | 原写法                          | 修正为                              | 依据                                                        |
 | -------------------------------------------------------------- | ------------------------------- | ----------------------------------- | ----------------------------------------------------------- |
-| `CONTEXT.md`「人机归因」                                       | `ADR-0080 D2`                   | `ADR-0101 D2`                       | 决策计数四桶 = 0101；同一行 `0079→0100` 已改，`0080` 漏改   |
-| `CONTEXT.md`「拒绝即记忆」                                     | `ADR-0077 实测`                 | `ADR-0098 实测`                     | 4/4 历史拒绝数据出自背书历史形状（0098）                    |
-| `CONTEXT.md`「路径补全输入」                                   | `ADR-0076`                      | `ADR-0074`                          | PathInput 住 `@zenone/pi-tui-helpers` = 0074 D2（既有指错） |
+| `GLOSSARY.md`「人机归因」                                      | `ADR-0080 D2`                   | `ADR-0101 D2`                       | 决策计数四桶 = 0101；同一行 `0079→0100` 已改，`0080` 漏改   |
+| `GLOSSARY.md`「拒绝即记忆」                                    | `ADR-0077 实测`                 | `ADR-0098 实测`                     | 4/4 历史拒绝数据出自背书历史形状（0098）                    |
+| `GLOSSARY.md`「路径补全输入」                                  | `ADR-0076`                      | `ADR-0074`                          | PathInput 住 `@zenone/pi-tui-helpers` = 0074 D2（既有指错） |
 | `docs/adr/0099-*.md`（4 处）                                   | `ADR-0077 D1/D2`、`ADR-0079 D3` | `ADR-0098 D1/D2`、`ADR-0100 D3`     | veto / 豁免类 / 替用户拒绝均在背书-裁决系列                 |
 | `docs/adr/0101-*.md:6`                                         | `ADR-0076/0077`                 | `ADR-0097/0098`                     | 「模型裁决的来路」= 背书（0097）+ 模式化（0098）            |
 | `docs/adr/0101-*.md:52`                                        | `ADR-0079 D5`                   | `ADR-0100 D5`                       | 非人工判断不统计 = 0100 D5                                  |
@@ -109,7 +109,7 @@ smart-context 失败保留（`docs/adr/0103-smart-context-fail-open.md`，先进
 四件套 / 快照指纹」→ `0104`；谈「不可恢复占位符 / 摘要缺失 / 失败保留」→ 仍是 `0103`（smart-context）。
 
 已改位置（各 1 处，`extensions/observability/AGENTS.md` 为 2 处）：`AGENTS.md` 规则节指针、
-`CONTEXT.md`「分析导出」行、`extensions/observability/AGENTS.md`、
+`GLOSSARY.md`「分析导出」行、`extensions/observability/AGENTS.md`、
 `extensions/observability/session-analytics/index.ts`、`export/{html,write,runner}.ts`。
 
 ## 2026-11-13 撞号处置（wt/verification，同日第二批）
@@ -127,7 +127,7 @@ smart-context 失败保留（`docs/adr/0103-smart-context-fail-open.md`，先进
 两级准则 / 快照审查」→ `0105`；谈「循环目标漂移 / 有效审查目标」→ `0106`；谈「不可恢复占位符 /
 摘要缺失」→ 仍是 `0103`（smart-context）；谈「分析导出 / 快照产物」→ 仍是 `0104`（session-analytics）。
 
-已改位置：两份 ADR 的 H1 与相互关系行（各 1 处）、`CONTEXT.md` 两行（快照审查 / 循环目标漂移）、
+已改位置：两份 ADR 的 H1 与相互关系行（各 1 处）、`GLOSSARY.md` 两行（快照审查 / 循环目标漂移）、
 `extensions/verification/review/index.ts`（2 处）、`test/vitest/extensions/review-loop-target.test.ts`（2 处）。
 
 ## 增补（2026-11-15）
@@ -152,7 +152,7 @@ smart-context 失败保留（`docs/adr/0103-smart-context-fail-open.md`，先进
 **不得批量替换**：`ADR-0109` / `ADR-0110` 在合并后的仓库里另有 compaction 语义（策略模型 / 宿主分工 /
 判定模型可选 / 面板作为能力入口），改号只限「whimsical」与「project-subpath-context」两类归属。
 
-已改位置：两份 ADR 的 H1、`CONTEXT.md`（相 1 行 + 项目子路径上下文 4 行）、`README.md`（whimsical 1 行）、
+已改位置：两份 ADR 的 H1、`GLOSSARY.md`（相 1 行 + 项目子路径上下文 4 行）、`README.md`（whimsical 1 行）、
 `extensions/tui/whimsical/`（3 个文件）、`extensions/context/project-subpath-context/`（8 个源文件 + README）、
 `extensions/meta/preset/{skills.ts,README.md}`、`docs/adr/0107`（补记里的自引用）、
 whimsical 与 project-subpath-context 的 vitest / e2e 共 12 个测试文件。

@@ -2,7 +2,7 @@
 
 - 状态：**accepted**（2026-10-27 grilling 收敛）
 - 相关组件：`scripts/offline.sh`（pack）、`scripts/offline/install.sh`（随包分发的独立安装器）、`scripts/offline/probe.mjs`（加载探针）
-- 术语：见 `CONTEXT.md`「离线部署（offline bundle）」节
+- 术语：见 `GLOSSARY.md`「离线部署（offline bundle）」节
 
 ## 背景
 

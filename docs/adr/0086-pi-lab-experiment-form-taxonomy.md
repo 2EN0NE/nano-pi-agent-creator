@@ -50,7 +50,7 @@ ADR-0023 确立了「能力变体」口径（臂 = 工具集切或参数切，�
 ## 后果
 
 - 新插件接入 pi-lab 前，先回答「用户对该维度有无明确偏好」，据此选定 select / record 形态，再判定臂来源（代码实现 vs 配置状态）。
-- CONTEXT.md 新增「实验形态分类学」小节，与现有 pi-lab 术语表合并，`select 型`/`record 型`/`臂来源`成为共享词汇。
+- GLOSSARY.md 新增「实验形态分类学」小节，与现有 pi-lab 术语表合并，`select 型`/`record 型`/`臂来源`成为共享词汇。
 - custom-compaction 的「只 record 不 select」不再被视为特例，而是 record 型的规范形态；edit 的「select + 日志信号」是 select 型的规范形态。
 - tools / preset / mode-switcher 的后续接入按此分类学落地（见各自 TODO）。
 

@@ -3,7 +3,7 @@
 - 状态：**accepted**（2026-11-02 grilling 收敛）
 - 相关组件：`scripts/offline/install.sh`（`replace_dir` / `installed-bundle.json`）
 - 相关 ADR：ADR-0069（D7 代码类整体替换、D8 配置备份式替换）
-- 术语：见 `CONTEXT.md`「离线部署（offline bundle）」节（**依赖备份（deps backup）**、**目标机改写（target-side patch）**、**包内建（in-bundle fix）**）
+- 术语：见 `GLOSSARY.md`「离线部署（offline bundle）」节（**依赖备份（deps backup）**、**目标机改写（target-side patch）**、**包内建（in-bundle fix）**）
 
 ## 背景
 
@@ -34,7 +34,7 @@ replace_dir "$PAYLOAD/deps/git"          "$AGENT_DIR/git"          "第三方插
 ## 考虑过的选项
 
 - **(b) 把 `npm`/`git` 纳入 `CONFIG_ITEMS` 备份后替换**：能回填，但把「代码类」塞进「配置类」通道，体积成本高（几百 M 复制），且 `--restore-config` 的语义会变成「可以回滚代码版本」，与 ADR-0069 D7 冲突。
-- **(c) 定义为「继承类文件」（不读不写）**：会形成「目标机旧插件 + 包内新插件」混合态。`CONTEXT.md` 已明确 bundle 与源机第三方插件版本强绑定，混合态不可复现、不可观测。
+- **(c) 定义为「继承类文件」（不读不写）**：会形成「目标机旧插件 + 包内新插件」混合态。`GLOSSARY.md` 已明确 bundle 与源机第三方插件版本强绑定，混合态不可复现、不可观测。
 - **(d) 检测到既有 `npm`/`git` 就 fail-fast，要求 `--adopt-from-existing`**：拦截过重。迁移安装本来就意味着一次接管，多数用户不会预先准备该 flag。
 - **(a) 同盘 `mv` 到 `.deps-backup-<ts>/`**：零拷贝成本（同文件系统 rename），把「永久删除」降级为「可回滚」，且事实被打印出来。
 
