@@ -54,9 +54,11 @@ const LENGTH_ALIGN_RE = /\.(?:padEnd|repeat)\s*\([^)]*\.length\b/g;
 // 根因（实测）：终端按键编码不统一 —— Ghostty 走 Kitty keyboard protocol，Esc 发 `\x1b[27u`；
 // tmux/screen 发 `\x1b`。硬编码比较会让同一个键在部分终端**完全收不到**（现象：面板卡死、Esc 没反应）。
 // 一律用 matchesKey(data, Key.xxx)（docs/tui-design-principles.md §8 按键规则）。
+// 变量名不限于 `data`：`handleInput(input)` 这类形参叫 input/ch/s/str/key 的写法同样要抓
+// （曾经只认 `data`，`input === '\x1b'` 能静默绕过门禁）。
 // 豁免：同一行已有 matchesKey(...) 或 key === '...' 的规范化兜底。
 const HARDCODED_KEY_RE =
-	/\bdata\s*===\s*'(?:\\x1b(?:\[[A-Za-z0-9;~]*)?|\\r|\\n|\\t|\\x03|Escape|Arrow(?:Up|Down|Left|Right))'/g;
+	/\b(?:data|input|ch|s|str|key|char|c)\s*===\s*'(?:\\x1b(?:\[[A-Za-z0-9;~]*)?|\\r|\\n|\\t|\\x03|Escape|Arrow(?:Up|Down|Left|Right))'/g;
 
 // 存量欠账：先登记以阻止**新增**，迁移到 matchesKey 后删除对应条目。
 const LEGACY_KEY_LITERAL_FILES = new Set([
@@ -322,7 +324,7 @@ function main(): void {
 		'  box-corner: 方角/圆角边框（┌┐└┘╭╮╰╯），纯横线范式禁用（改用 topBorder/bottomBorder）',
 	);
 	console.log(
-		"  hardcoded-key-literal: 用 data === '\\x1b'/\\r 等原始字节判键，改用 matchesKey(data, Key.xxx)（终端编码不统一）",
+		"  hardcoded-key-literal: 用 data/input === '\\x1b'/\\r 等原始字节判键，改用 matchesKey(data, Key.xxx)（终端编码不统一）",
 	);
 	console.log(
 		'  expect-poll-without-drain: 等待循环只 sleep 不读 PTY → pi 会同步阻塞在 write（循环内调用 drain_pty 20）',

@@ -35,6 +35,12 @@ All notable changes to mitsupi are documented here.
 - **形态变化**：`session-analytics` 由单文件变为目录插件（新增 `package.json` 与 `export/` 子模块）。
   已同步过的目标机由 sync 工具的形态冲突清理（`findExtensionFormConflicts`）删除旧的同名单文件。
 
+### 功能增强
+
+- **`smart-context` 新增 `toolResults` 配置**（默认 `with-recovery`）：工具结果折叠现在一律登记原文并附
+  `recover_context("<id>")`，`bash` / `grep` 的输出可随时取回；设为 `none` 可让工具结果保持逐字原文
+  （消息级压缩不受影响）。不提供「折叠但不可恢复」档。当前生效值在 `/smart-context` 状态行可见。
+
 ### 修复
 
 - **压缩摘要缺失不再删正文（ADR-0103）**：`smart-context` 的压缩管线在摘要器不可用时（分类器 provider/model
@@ -77,6 +83,9 @@ All notable changes to mitsupi are documented here.
 - **打包器不再长时间无输出**：`offline.sh` 增加阶段行（序号 + 累计耗时）与慢命令心跳——拷贝运行时/依赖、
   下载、容器编译、压缩期间每 10s 打印一次"进行中（已用 Ns）"，下载回退链会显示"正在试第几个源"。
   此前静默数分钟，容易被当成卡死。
+- **工具结果折叠不再不可逆**（ADR-0103 补正）：`tool_result` 钩子、历史工具消息的结构折叠与
+  `[unchanged]/[delta]` 标记此前都是无指针的有损替换 —— `bash` / `grep` 输出被折叠或去重后永久丢失
+  （重跑命令未必得到同一份输出）。四条路径现在都登记原文 + 带恢复指针，且「加提示后没有净收益就不替换」。
 
 ### 测试
 
@@ -133,6 +142,23 @@ All notable changes to mitsupi are documented here.
 - **删除 `test/helpers/` 遗留副本**（`mock-llm.ts` / `tui-functions.sh`）：`ci-watch` 的默认 mock 曾指向
   这份没有 `MOCK_LLM_TOOL_SCRIPT` 能力的旧版（与 `test/e2e/helpers/` 必然漂移）。现全仓只认
   `test/e2e/helpers/`：`ci-watch` 默认路径、`bench/find-extension.sh` 与 bench smoke 夹具、各处注释一并对齐。
+
+### 工程与 CI
+
+- **TUI 键位门禁覆盖面补全**：`hardcoded-key-literal` 不再只认形参名 `data`（`input` / `ch` / `s` / `str` /
+  `key` 等同形写法同样拦下）——此前 `input === '\x1b'` 能静默绕过检查。
+- **ADR 链接门禁扫到根文档**：`lint:adr` 的相对链接检查从 `docs/` 扩到 `AGENTS.md` / `README.md` /
+  `CONTEXT.md` / `CHANGELOG.md`（代码块与行内代码里的示例链接不算），并修掉根文档里 4 处真死链
+  （含一处 `.pi/skills/…` 只在本地存在的路径）。
+- **配置锚点门禁补登 `custom-compaction`**：项目级策略层锚 `repoRoot` 这件事现在被门禁保护
+  （此前代码对、门禁不管，退回 `ctx.cwd` 不会告警）。
+- **扩展参考文档不再过期**：新增 `npm run docs:extensions`，CI 跑生成器后 `git diff --exit-code` 阻塞过期生成物
+  （此前 4 个新插件缺席也无人发现）。
+- **`eslint` 忽略清单与 `.gitignore` 的临时目录边界对齐**（`tmp/` `temp/` `.scratch/`）：临时脚本不再把
+  `npm run lint` 变成 300+ 条 error。
+- **提交边界提醒（不改写历史）**：本批有两个提交的边界与内容不符 —— 一个 `feat(context)` 混装了三件互不相关的
+  特性，一个 `test(e2e)` 夹带了 6 个生产文件改动。回滚/排查时请按文件而非按提交边界操作；后续提交遵守
+  「1 特性 = 1 提交、提交类型与内容一致」。
 
 ## v0.3.0 (2026-10-20)
 

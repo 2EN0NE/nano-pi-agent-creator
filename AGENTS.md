@@ -9,7 +9,7 @@
 
 ### 2. 完成任务后，要把端到端集成测试完成，同步到该去的地方让用户测试
 
-详见技能 [`e2e-test`](skills/e2e-test/SKILL.md)，测试基础设施在 [`test/`](test/)。
+详见技能 [`e2e-test`](skills/tooling/e2e-test/SKILL.md)，测试基础设施在 [`test/`](test/)。
 
 #### 测试分层原则
 
@@ -117,6 +117,8 @@ cat test/results/$LATEST/summary.md
 
 > CI `config-compliance` job 里 **`npm run lint:config:anchor` 是阻塞项**（仓库级配置必须显式锚仓库根，见
 > 「[项目级配置的解析锚点](#项目级配置的解析锚点仓库级-vs-目录级强制判断)」）；历史欠账较多的 `lint:config`（规则 1/2）仍为 WARN。
+> 同一 job 还有一步**生成物过期检查**：`npm run docs:extensions && git diff --exit-code -- docs/extensions-reference.md`
+> —— 该文档自称「自动生成、勿手改」，不重跑生成器就会悄悄落后（2026-11 实测 4 个新插件缺席）。
 
 **① pre-commit：提交前轻量校验（`.husky/pre-commit`）**
 
@@ -237,7 +239,7 @@ touch extensions/auto/my-watcher/index.ts
 
 > 实现细则（CSV 列定义、窗口口径、键位、保留实现）见 [`extensions/observability/AGENTS.md`](extensions/observability/AGENTS.md)。
 > 该文件**不会被 pi 自动加载**（context file 只从 cwd 及其祖先取），所以必须有上面这条指针。
-> 决策与否掉的选项见 [ADR-0104](docs/adr/0103-analytics-export-artifacts.md)。
+> 决策与否掉的选项见 [ADR-0104 analytics-export-artifacts](docs/adr/0104-analytics-export-artifacts.md)。
 
 ### 日志接入要求
 
@@ -363,6 +365,12 @@ store.reload();
 | 或显式声明目录作用域（偏好类配置才允许） | 调用点上方写 `// config-scope: session-cwd`                 |
 
 该门禁在 CI `config-compliance` job 与 pre-push 中**阻塞**。新增仓库级配置消费者时，把扩展路径加进 `scripts/check-config-compliance.ts` 的 `REPO_SCOPED_CONFIG_CONSUMERS` 白名单。
+
+**门禁的实际判定口径（踩过）**：它只看**调用点可见的 `cwd:` 实参**——先把锚点抽成变量再传
+（`const anchored = …; resolveConfigPaths(p, withHome(anchored))`）会让门禁**看不见锚点**，于是
+「加进白名单」和「真的被保护」不是一回事。写法应是
+`const anchor = opts?.cwd ?? repoRootFor() ?? process.cwd();` 然后
+`resolveConfigPaths(p, withHome({ ...opts, cwd: anchor }))`；直接写 `{ cwd: ctx.cwd }` 会被判成会话级（正确拦截）。
 
 > 首个采用者：pi-worktree 的「Worktree 组」声明（2026-09，`CONTEXT.md` 术语 `Worktree 组`）。
 > 后续采用者：pi-time-journal 的仓库级配置层与 `projects.json` 登记表覆盖（ADR-0113 `D5`）。
@@ -518,7 +526,7 @@ HOME="$test_home/home" pi -a --no-session -p "hi"
 完整链路用例参考：`test/e2e/extensions/custom-compaction/tui-expect.smoke.test.sh`
 的「invisible continue full chain」用例。
 
-详见 [e2e-test 技能的 Mock LLM 测试章节](.pi/skills/e2e-test/SKILL.md#mock-llm-测试)。
+详见上文「[Mock LLM 测试辅助扩展](#mock-llm-测试辅助扩展)」一节。
 
 #### TUI 模式测试
 
@@ -568,7 +576,7 @@ bash test/e2e/scripts/run-e2e.sh --ext quit    # 同时跑 smoke + tui
 > `tui_expect_test` 的沙箱/就绪门/收尾兜底，pi 1.0 起 fullscreen 后长期失败。多轮 expect/send 一律写成
 > `test_it ... <<'TEST'` 里的命令块。
 
-完整文档见 [`test/README.md`](test/README.md) 和 [`skills/e2e-test/SKILL.md`](skills/e2e-test/SKILL.md)。
+完整文档见 [`test/README.md`](test/README.md) 和 [`skills/tooling/e2e-test/SKILL.md`](skills/tooling/e2e-test/SKILL.md)。
 
 ### TUI 设计约定
 
@@ -1025,7 +1033,11 @@ ls docs/adr | sed -E 's/^([0-9]{4}).*/\1/' | sort | uniq -d
 > 至少让读者能自己判断指的是哪一份。
 >
 > 历史映射（哪份旧号改成了哪个新号）记在 [`docs/adr/RENUMBERING.md`](docs/adr/RENUMBERING.md)：
-> 老提交、老文档里的 `ADR-0023` 之类要按那张表读。截至 2026-11-12 的最大号是 `0101`。
+> 老提交、老文档里的 `ADR-0023` 之类要按那张表读。**当前最大号现查**（不写死在文档里，写死必过期）：
+
+```bash
+ls docs/adr | sed -E 's/^([0-9]{4}).*/\1/' | sort -n | tail -1
+```
 
 **写错了怎么改（引用层 vs 论证层）**：ADR 是 append-only 的决策记忆，但「索引」与「论证」不是一回事。
 
@@ -1042,7 +1054,9 @@ ls docs/adr | sed -E 's/^([0-9]{4}).*/\1/' | sort | uniq -d
 **门禁 `npm run lint:adr`**（`scripts/check-adr-refs.ts`，CI `config-compliance` job 与 pre-push 阻塞）：
 
 - **ERROR（永远阻塞）**：编号唯一 / H1 为 `# ADR-00XX: <标题>` / 全仓引用可达 / `ADR-XXXX D<n>` 锚点可定位 /
-  `docs/` 相对链接可达 / 墓碑与现存编号连续无空洞 / 状态行与状态词合法 / 有「决策」章节 / **任何已声明章节不得为空壳**。
+  `docs/` **与根文档**（AGENTS/README/CONTEXT/CHANGELOG）的 `.md` 相对链接可达（代码块与行内代码里的示例链接
+  不算——否则模板占位符 `[ADR-0078](0078-*.md)` 会变永久假红）/ 墓碑与现存编号连续无空洞 / 状态行与状态词合法 /
+  有「决策」章节 / **任何已声明章节不得为空壳**。
 - **WARNING（`npm run lint:adr:strict` 才阻塞）**：缺「背景」「考虑过的选项」「后果」。
 - **INFO（永不改退出码）**：章节用了历史别名（`决定`/`被否掉的替代方案`），只提示改名。
 - **作用域是编号门槛**（`SKELETON_SINCE = 0102`）而**不是 git diff**：CI 的 `actions/checkout` 默认

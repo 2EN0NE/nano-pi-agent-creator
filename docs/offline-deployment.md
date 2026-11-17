@@ -301,3 +301,6 @@ docker run --rm -it -v "$PWD/tmp/offline:/bundle:ro" -v "$PWD/tmp/home:/home/u" 
   （备份可回填）——这是用户在 grilling 中明确选择的语义（ADR-0069 D8）。
 - **bundle 与源机第三方插件版本强绑定**：升级插件版本必须重新 pack。
 - **`--arch local`** 是给源机自测用的，不是交付物。
+- **PDF 评审（`doc-review`）另需系统 poppler**：`pdftotext` 不在 bundle 里，缺它时该插件只支持
+  markdown/文本评审，PDF 走优雅降级（抛中文提示，不崩）。要 PDF 评审请在目标机装
+  `apt install poppler-utils` / `brew install poppler`（老 Linux 无 sudo 时由管理员预装）。

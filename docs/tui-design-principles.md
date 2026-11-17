@@ -419,7 +419,8 @@ if (matchesKey(data, Key.enter) || matchesKey(data, Key.return)) confirm();
 
 - **① 的验证**：`expect(new Set(各视图行数).size).toBe(1)`，并断言 `≤ 视口高度 - 6`（header/状态栏/输入框）。
 - **② 的门禁**：`scripts/check-tui-compliance.ts` 的 `hardcoded-key-literal` 规则会拦住新增的
-  `data === '\x1b' / '\r' / '\x1b[A' / 'Escape' / 'ArrowUp'` 等比较（存量文件登记在
+  `data === '\x1b' / '\r' / '\x1b[A' / 'Escape' / 'ArrowUp'` 等比较（变量名不限 `data`——
+  `input` / `ch` / `s` / `str` / `key` 等同形写法同样被抓；存量文件登记在
   `LEGACY_KEY_LITERAL_FILES`，迁移后删除条目）。
 - **③ 的注意**：主视图不传 overlay 时，**必须**先满足 ①——高度不恒定会把输入 dock 挤出视口，
   这正是「为了修卡死而误改成浮窗」的由来；正确解法是修高度，不是换浮窗。

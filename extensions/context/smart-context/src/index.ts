@@ -9,6 +9,7 @@ import { createSummarizer } from './compression/haiku-summarize.js';
 import { getDiagnostics } from './host-ai.js';
 import {
 	resolveProfile,
+	resolveToolResultsMode,
 	builtinProfiles,
 	configFilePath,
 	clearCache,
@@ -21,7 +22,13 @@ export default function (pi: ExtensionAPI) {
 	const router = createRouter(pi);
 	const store = createContentStore();
 	const summarizer = createSummarizer();
-	const compressor = createCompressor({ store, summarizer });
+	// 配置锚会话 cwd；`tool_result` 事件不带 ctx，只能记最近一次的 cwd
+	let activeCwd = process.cwd();
+	const compressor = createCompressor({
+		store,
+		summarizer,
+		toolResultsMode: () => resolveToolResultsMode(activeCwd),
+	});
 
 	let enabled = true;
 	const debug = process.env.SMART_CONTEXT_DEBUG === '1';
@@ -35,6 +42,7 @@ export default function (pi: ExtensionAPI) {
 
 	// ── 首次安装：输出默认配置文件，让用户可以看到完整策略并可编辑 ──
 	pi.on('session_start', async (_event, ctx) => {
+		activeCwd = ctx.cwd;
 		const cfgPath = configFilePath(ctx.cwd);
 		if (!cfgPath) return;
 		try {
@@ -138,6 +146,7 @@ export default function (pi: ExtensionAPI) {
 	});
 
 	pi.on('context', async (event, ctx) => {
+		activeCwd = ctx.cwd;
 		// 关闭时不碰 provider 请求（ADR-0103 D6：单开关同时管路由与压缩）
 		if (!enabled) {
 			log.debug('Compression skipped (disabled)');
@@ -243,7 +252,8 @@ export default function (pi: ExtensionAPI) {
 					`已节省 ${s.totalSaved} 字符（${s.ratio}% 平均）| 轮次 ${s.turnsProcessed} | ` +
 					`分类器 ${s.haikuCalls} 次调用 / ${s.haikuCacheHits} 次缓存 | ` +
 					`摘要：${unavailable ? `不可用（${unavailable}）` : '可用'} | ` +
-					`可恢复 ${s.storedItems}`,
+					`可恢复 ${s.storedItems} | ` +
+					`工具结果：${resolveToolResultsMode(ctx.cwd)}`,
 				unavailable ? 'warning' : 'info',
 			);
 		},

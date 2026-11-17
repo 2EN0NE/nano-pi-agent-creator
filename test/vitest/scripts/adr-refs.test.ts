@@ -125,7 +125,7 @@ describe('ADR 门禁', () => {
 			join(dir, 'AGENTS.md'),
 			[`- 断引用：${ref(9999)}`, `- 未锚定：${ref(1)} D2`].join('\n'),
 		);
-		// 坏链接要放在 docs/ 下才进链接检查范围
+		// docs/ 下的相对链接（规则 5）
 		writeFileSync(join(dir, 'docs', 'notes.md'), '[x](adr/0404-nope.md)\n');
 
 		const { code, out } = run(dir);
@@ -135,6 +135,45 @@ describe('ADR 门禁', () => {
 		expect(out).toMatch(/\[adr-ref-dangling\] \d+ 处/);
 		expect(out).toMatch(/\[adr-ref-unanchored\] \d+ 处/);
 		expect(out).toMatch(/\[adr-link-broken\] \d+ 处/);
+	});
+
+	it('规则 5 覆盖仓库根文档：AGENTS.md 里的死链会被抓到', () => {
+		const { dir, adr } = makeFixture();
+		writeFileSync(join(adr, adrFile(1, 'ok')), COMPLIANT(1, '合规样本'));
+		// 文本编号合法、链接文件名指向不存在的文件（ADR 重编号的典型漏改）
+		const missing = adrFile(9, 'missing');
+		writeFileSync(
+			join(dir, 'AGENTS.md'),
+			`# AGENTS\n\n> 见 [${ref(1)}](docs/adr/${missing})\n`,
+		);
+
+		const { code, out } = run(dir);
+		expect(code).toBe(1);
+		expect(out).toMatch(/adr-link-broken/);
+		expect(out).toContain(missing);
+	});
+
+	it('规则 5 不把代码块/行内代码里的示例链接当死链', () => {
+		const { dir, adr } = makeFixture();
+		writeFileSync(join(adr, adrFile(1, 'ok')), COMPLIANT(1, '合规样本'));
+		const missing = adrFile(9, 'missing');
+		writeFileSync(
+			join(dir, 'AGENTS.md'),
+			[
+				'# AGENTS',
+				'',
+				`模板占位符：\`[示例](${missing})\` 只改一处会留坏链。`,
+				'',
+				'```md',
+				`[示例](docs/adr/${missing})`,
+				'```',
+				'',
+			].join('\n'),
+		);
+
+		const { code, out } = run(dir);
+		expect(code).toBe(0);
+		expect(out).not.toMatch(/\[adr-link-broken\] \d+ 处/);
 	});
 
 	it('骨架三级：缺「考虑过的选项」只 WARN（不阻塞），缺状态行/决策章节是 ERROR', () => {

@@ -16,7 +16,8 @@
  *                          2026-11-12 去重就因为漏掉 `.py` 留下 5 处指错）
  *   4. adr-ref-unanchored— `ADR-XXXX D<n>` / `ADR-XXXX 决策 <n>` 必须在目标 ADR 里有对应锚点
  *                          （锚点形态：`### D5`、`**D5 …**`、表首列 `| D5 |`、`### 决策 5`）
- *   5. adr-link-broken   — docs/ 下的 markdown 相对链接必须可达
+ *   5. adr-link-broken   — `docs/` 与仓库根文档（AGENTS/README/CONTEXT/CHANGELOG）的 markdown
+ *                          相对链接必须可达（只看 `.md` 目标；代码块/行内代码里的示例链接不算）
  *   6. adr-number-retired— `docs/adr/RETIRED.md` **必须存在**（缺文件即报错：墓碑是「编号不
  *                          回收」的唯一凭据，缺失会让整条规则静默失效）；墓碑 ∪ 现存编号在
  *                          `[最小号, 最大号]` 内必须连续无空洞（更小的前导空洞不查）；登记
@@ -452,10 +453,26 @@ function checkDecisionAnchors(file: string, text: string): void {
 	}
 }
 
-/** 规则 5：docs/ 下的 markdown 相对链接必须可达 */
+/**
+ * 规则 5 的扫描范围：`docs/` 与仓库根文档。
+ *
+ * 为什么必须含根文档：ADR 重编号会同时改「文本编号」与「链接文件名」，只扫 `docs/`
+ * 时根目录 `AGENTS.md` 里的死链无人拦（2026-11-17 实测：`[ADR-0104](0103-…md)` 一直绿）。
+ */
+function isDocLinkScope(file: string): boolean {
+	return file.startsWith('docs/') || SCAN_FILES.includes(file);
+}
+
+/** 把 fenced code block 与行内代码替换成等长空白（保留换行），避免把示例/模板里的链接当真链。 */
+function blankCodeSpans(text: string): string {
+	const blank = (m: string): string => m.replace(/[^\n]/g, ' ');
+	return text.replace(/```[\s\S]*?```/g, blank).replace(/`[^`\n]*`/g, blank);
+}
+
+/** 规则 5：docs/ 与根文档的 markdown 相对链接必须可达 */
 function checkDocLinks(file: string, text: string): void {
-	if (!file.startsWith('docs/')) return;
-	for (const m of text.matchAll(MD_LINK)) {
+	if (!isDocLinkScope(file)) return;
+	for (const m of blankCodeSpans(text).matchAll(MD_LINK)) {
 		const target = m[1];
 		if (/^(https?:|mailto:)/.test(target)) continue;
 		if (existsSync(resolve(dirname(file), target))) continue;

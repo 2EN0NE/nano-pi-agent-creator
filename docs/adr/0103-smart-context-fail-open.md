@@ -153,3 +153,12 @@
 - 2026-11-13 初版（grilling 收敛）：确立 D1–D6，否决 B / C / D 三个方向。
 - 2026-11-13 代码评审后补正：D5 补齐漏计的三种形态（`trim` 的两条路径 + `delta`），并把「形态覆盖面必须与
   改写路径一一对应」写成判据；D4 明确覆盖 stub 路径；D6 补上 `tool_result` 入口；新增 D7（测臂 e2e 不许假绿）。
+- 2026-11-17 工具结果路径补正（ADR 评审 P0）：`tool_result` 钩子（`compressToolResult`）与「历史工具消息结构折叠」
+  （`maybeTrimLargeToolOutput` / `compressToolMessage`）此前都是**无指针的有损替换**——D1 的可恢复契约只在
+  消息级成立，bash/grep 输出被折叠后无法取回（重跑命令未必得到同一份输出）。现四条有损路径（含
+  `stages/delta.ts` 的 `[unchanged]/[delta]` 标记，管线注入 `store.put` 使其可恢复）一律登记原文 +
+  附 `recover_context("<id>")`，且「加提示后没有净收益就不替换」。另新增用户级配置
+  `toolResults: with-recovery | none`（默认 `with-recovery`；`none` = 完全不折叠工具结果，消息级压缩不受影响）；
+  **不提供「折叠但不可恢复」档**——那正是本条要消灭的形态。判据：
+  `test/vitest/extensions/smart-context-tool-recovery.test.ts`（对 HEAD 版本 3 例红、修后全绿）与
+  `test/vitest/extensions/smart-context-tool-results-mode.test.ts`（忽略模式时 2 例红）。

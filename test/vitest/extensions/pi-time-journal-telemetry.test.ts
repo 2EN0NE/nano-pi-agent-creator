@@ -11,11 +11,14 @@ import os from 'node:os';
 import path from 'node:path';
 import { createTelemetryAdapterConformance } from '@earendil-works/pi-telemetry/testing';
 import {
-	TJ_TELEMETRY_SCHEMA,
-	createConformanceFixture,
+	__setTelemetryContractUnavailableForTest,
 	recordTelemetry,
 	splitModel,
 } from '../../../extensions/observability/pi-time-journal/derive/telemetry.js';
+import {
+	TJ_TELEMETRY_SCHEMA,
+	createConformanceFixture,
+} from '../../../extensions/observability/pi-time-journal/derive/telemetry-contract.js';
 import {
 	buildSnapshot,
 	sortSnapshot,
@@ -106,6 +109,30 @@ describe('投影', () => {
 		expect(result.turns).toBe(2);
 	});
 
+	it('契约包缺失 → 降级：spans=0、contract 自述 unavailable，聚合值仍正确', async () => {
+		const recs = records();
+		const timelines = buildTimelines(recs, { group, config: DEFAULT_CONFIG });
+		try {
+			__setTelemetryContractUnavailableForTest(true);
+			const degraded = await recordTelemetry({ records: recs, timelines });
+			expect(degraded.contract).toBe('unavailable');
+			expect(degraded.spans).toBe(0);
+			// 数字不因缺包退化成 0（tokens/cost/turns 只依赖 records）
+			expect(degraded.tokens).toBe(321);
+			expect(degraded.cost).toBeCloseTo(0.0123, 6);
+			expect(degraded.turns).toBe(2);
+		} finally {
+			__setTelemetryContractUnavailableForTest(false);
+		}
+	});
+
+	it('契约包可用时自述 pi-telemetry（降级开关不会粘住）', async () => {
+		const recs = records();
+		const timelines = buildTimelines(recs, { group, config: DEFAULT_CONFIG });
+		const result = await recordTelemetry({ records: recs, timelines });
+		expect(result.contract).toBe('pi-telemetry');
+	});
+
 	it('与 CSV 的 model 视图逐值相等（同一份 records、两个投影）', async () => {
 		const recs = records();
 		const timelines = buildTimelines(recs, { group, config: DEFAULT_CONFIG });
@@ -180,7 +207,7 @@ describe('与 session-analytics 同源同值', () => {
 		expect(parsed).not.toBeNull();
 
 		const text = fs.readFileSync(file, 'utf8');
-		const backfill = parseSessionText(text, day);
+		const backfill = parseSessionText(text);
 		const recs = backfill!.records;
 		const timelines = buildTimelines(recs, { group, config: DEFAULT_CONFIG });
 		const telemetry = await recordTelemetry({ records: recs, timelines });

@@ -36,11 +36,20 @@ export interface ModelProfile {
 	};
 }
 
+/**
+ * 工具结果压缩策略（与模型路由正交，不随 profile 变化）：
+ * - `with-recovery`（默认）：折叠但登记原文 + 附 `recover_context("id")`；
+ * - `none`：完全不折叠工具结果（bash/grep 输出保持逐字原文）。
+ */
+export type ToolResultsMode = 'with-recovery' | 'none';
+
 export interface SmartContextConfig {
 	/** Active profile name (defaults to "balanced") */
 	activeProfile?: string;
 	/** Named profiles keyed by name */
 	profiles?: Record<string, ModelProfile>;
+	/** 工具结果压缩策略（默认 with-recovery） */
+	toolResults?: ToolResultsMode;
 
 	// ── Legacy flat config (backward compatible) ──
 	classifier?: ModelRef;
@@ -264,6 +273,21 @@ export function clearCache(): void {
 export function configFilePath(cwd: string = process.cwd()): string | null {
 	const paths = resolveConfigPaths('smart-context', { cwd });
 	return paths.projectFile;
+}
+
+/**
+ * 解析工具结果压缩策略。
+ *
+ * 未知值一律降级成默认 `with-recovery`（fail-safe 方向是「可恢复」，不是「不可恢复」），
+ * 并写一条 warn —— 静默接受拼错的配置，等于让用户以为关掉了压缩。
+ */
+export function resolveToolResultsMode(cwd: string = process.cwd()): ToolResultsMode {
+	const { raw } = loadConfigRaw(cwd);
+	const value = raw.toolResults;
+	if (value === undefined) return 'with-recovery';
+	if (value === 'with-recovery' || value === 'none') return value;
+	log.warn('toolResults 取值非法（%s），按 with-recovery 处理', String(value));
+	return 'with-recovery';
 }
 
 export function defaultProfile(): ModelProfile {

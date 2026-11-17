@@ -7,7 +7,22 @@ interface Message {
 	[key: string]: any;
 }
 
-export function deltaCompress(msg: Message, hashStore: Map<string, string>): Message | null {
+/**
+ * 恢复指针的登记点：由管线注入 `store.put`。
+ *
+ * 不注入时保持旧行为（只打标记、不给指针）——但那样 bash/grep 的原文就永久丢了，
+ * 与 ADR-0103 D1「凡出现 recover_context 必可恢复」同一纪律，故管线总会注入。
+ */
+export interface DeltaRecovery {
+	/** 登记原文，返回 id。 */
+	put: (text: string) => string;
+}
+
+export function deltaCompress(
+	msg: Message,
+	hashStore: Map<string, string>,
+	recovery?: DeltaRecovery,
+): Message | null {
 	const text = extractToolText(msg);
 	if (!text || text.length < 200) return null;
 
@@ -18,7 +33,13 @@ export function deltaCompress(msg: Message, hashStore: Map<string, string>): Mes
 	const previousHash = hashStore.get(`${id}:hash`);
 
 	if (previousHash === hash) {
-		const stub = `[unchanged from previous call — ${text.length} chars]`;
+		const stub = withRecovery(
+			`[unchanged from previous call — ${text.length} chars]`,
+			text,
+			recovery,
+		);
+		// 加指针后没有净收益就保留原文（不产出比原文更长的「压缩」）
+		if (stub.length >= text.length) return null;
 		return replaceContent(msg, stub);
 	}
 
@@ -26,15 +47,24 @@ export function deltaCompress(msg: Message, hashStore: Map<string, string>): Mes
 		const previousText = hashStore.get(`${id}:text`) ?? '';
 		const diff = computeLineDiff(previousText, text);
 		if (diff && diff.length < text.length * 0.5) {
+			const marker = withRecovery(`[delta from previous]\n${diff}`, text, recovery);
 			hashStore.set(`${id}:hash`, hash);
 			hashStore.set(`${id}:text`, text);
-			return replaceContent(msg, `[delta from previous]\n${diff}`);
+			// 同上：加指针后不再省字符就保留原文（下一轮会命中 unchanged 分支）
+			if (marker.length >= text.length) return null;
+			return replaceContent(msg, marker);
 		}
 	}
 
 	hashStore.set(`${id}:hash`, hash);
 	hashStore.set(`${id}:text`, text);
 	return null;
+}
+
+/** 标记 + 恢复指针（未注入 store 时退化为「只打标记」）。 */
+function withRecovery(marker: string, text: string, recovery?: DeltaRecovery): string {
+	if (!recovery) return marker;
+	return `${marker}\n[full original: recover_context("${recovery.put(text)}")]`;
 }
 
 function extractToolText(msg: Message): string | null {

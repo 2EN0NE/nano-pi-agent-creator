@@ -135,3 +135,10 @@ keystroke 只落时间戳与计数（不落内容）；prompt 只落 `len` + `sr
 只追加，不改写已有条目：
 
 - 2026-11-15 初版：`D1`–`D10` 由 `.scratch/pi-time-journal/` 的 9 张决策票收敛。
+- 2026-11-17 D8 依赖形态补正（ADR 评审 P1）：实测 `@earendil-works/pi-telemetry` **不是 pi 运行时提供的包**
+  （`pi-coding-agent` 不依赖它、jiti 别名表里也没有它），安装态下从扩展目录向上解析不到 —— 静态 import 会让
+  `/time-journal export` 抛 `MODULE_NOT_FOUND`（npm 也不会为 `file:` 软链依赖安装 peer/普通依赖，故
+  「在扩展 package.json 声明依赖」这条修法无效，已实测）。改为**动态加载 + fail-open**：契约实现移入
+  `derive/telemetry-contract.ts`（静态依赖该包），由 `derive/telemetry.ts` 动态 import；取不到时记一条 warn
+  并降级为「只算聚合值」，`run-meta.json` 的 `telemetry.contract` / `conformance` 如实写 `unavailable`
+  （不再自称 `passed`）。判据不变：契约包可用时一致性套件通过。

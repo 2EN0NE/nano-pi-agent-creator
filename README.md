@@ -124,6 +124,8 @@ import {
 - **ESLint** — `npm run lint`
 - **Vitest** — `npm test`（单元测试）
 - **E2E Tests** — `bash test/e2e/scripts/run-e2e.sh`（集成测试，使用 mock-llm 自动注入，无需 API Key）
+- **生成文档过期** — `npm run docs:extensions` 后 `git diff --exit-code -- docs/extensions-reference.md`
+  （`docs/extensions-reference.md` 是自动生成的，不重跑生成器就会被判过期）
 - **Semgrep** — ERROR 级别阻塞，WARNING 参考
 
 ### Git Hooks（husky v9）

@@ -73,7 +73,7 @@ function journal(cwd = '/repo/wt/a'): string {
 
 describe('parseSessionText', () => {
 	it('映射成 prompt / gen / tool / turn / label，全部标 backfill', () => {
-		const parsed = parseSessionText(journal(), '2026-11-15');
+		const parsed = parseSessionText(journal());
 		expect(parsed).not.toBeNull();
 		const types = parsed!.records.map((r) => r.t);
 		expect(types).toEqual(['prompt', 'gen', 'tool', 'turn', 'label']);
@@ -81,20 +81,20 @@ describe('parseSessionText', () => {
 	});
 
 	it('prompt 来源记 unknown（journal 里人打字与插件注入同形），且不落正文', () => {
-		const parsed = parseSessionText(journal(), '2026-11-15');
+		const parsed = parseSessionText(journal());
 		const prompt = parsed!.records.find((r) => r.t === 'prompt');
 		expect(prompt).toMatchObject({ src: 'unknown', len: 'please fix the build'.length });
 		expect(JSON.stringify(parsed!.records)).not.toContain('please fix the build');
 	});
 
 	it('缺 durationMs 的老会话只计数，不编造 gen 跨度', () => {
-		const parsed = parseSessionText(journal(), '2026-11-15');
+		const parsed = parseSessionText(journal());
 		expect(parsed!.genMissing).toBe(1);
 		expect(parsed!.records.filter((r) => r.t === 'gen')).toHaveLength(1);
 	});
 
 	it('tool 记录的 ts 是开始时刻（ts - ms），保证跨度可还原', () => {
-		const parsed = parseSessionText(journal(), '2026-11-15');
+		const parsed = parseSessionText(journal());
 		const tool = parsed!.records.find((r) => r.t === 'tool') as Extract<
 			RawRecord,
 			{ t: 'tool' }

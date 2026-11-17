@@ -248,6 +248,7 @@ describe('meta 与 html', () => {
 		scope: { kind: 'global', root: '/data' },
 		labelNormalized: snap.labelNormalized,
 		skillDetection: 'marker-only',
+		episodeKeyEscaped: snap.episodeKeyEscaped,
 	});
 
 	it('scannedAt 与 exportedAt 分离；指纹 = sha256(snapshot)', () => {

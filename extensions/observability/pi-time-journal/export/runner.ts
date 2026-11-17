@@ -139,9 +139,10 @@ export async function runExport(req: ExportRequest): Promise<ExportResult> {
 		episodeKeyEscaped: snapshot.episodeKeyEscaped,
 		skillDetection: 'marker-only',
 		telemetry: {
-			contract: 'pi-telemetry',
+			// 缺契约包时如实自述（fail-open，见 derive/telemetry.ts）：不能自称 passed
+			contract: telemetry.contract,
 			schema: 'pi.tj',
-			conformance: 'passed',
+			conformance: telemetry.contract === 'pi-telemetry' ? 'passed' : 'unavailable',
 			spans: telemetry.spans,
 			tokens: telemetry.tokens,
 			cost: Number(telemetry.cost.toFixed(6)),

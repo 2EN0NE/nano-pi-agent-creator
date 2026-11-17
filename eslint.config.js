@@ -10,6 +10,11 @@ export default [
 			'.husky/**',
 			'**/package-lock.json',
 			'.pi/**',
+			// 与 .gitignore 的「临时产物」边界对齐：跑完即弃的脚本不该让 npm run lint 变红
+			// （否则临时调试脚本一落盘就 300+ 条 error，真正的代码问题被淹没）
+			'tmp/**',
+			'temp/**',
+			'.scratch/**',
 		],
 	},
 	prettierConfig,

@@ -75,6 +75,8 @@ const REPO_SCOPED_CONFIG_CONSUMERS = [
 	// pi-time-journal：仓库级配置层与 nonGit 登记表覆盖（ADR-0113 D5），锚 repoRoot
 	'extensions/observability/pi-time-journal/config/store',
 	'extensions/observability/pi-time-journal/state/registry',
+	// custom-compaction：项目级策略层（ADR-0112 D7），锚 repoRoot
+	'extensions/context/custom-compaction/policy',
 ];
 
 /** 会话 cwd 值表达式（用作配置锚点 = 违反规则 3） */

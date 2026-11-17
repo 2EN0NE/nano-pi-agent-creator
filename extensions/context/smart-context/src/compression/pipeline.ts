@@ -1,3 +1,4 @@
+import type { ToolResultsMode } from '../config.js';
 import type { CompressorStats } from './types.js';
 import type { ContentStore } from './store.js';
 import type { Summarizer } from './haiku-summarize.js';
@@ -53,6 +54,9 @@ const AGGRESSIVE_PROFILE: AggressionProfile = {
 	compressDespiteCache: true,
 };
 
+/** 恢复指针标记：出现即代表原文已登记到 store（避免链路反复叠加指针） */
+const RECOVER_MARK = 'recover_context(';
+
 const SMALL_CONTEXT_WINDOW = 200_000;
 const HIGH_USAGE_RATIO = 0.6;
 
@@ -86,15 +90,22 @@ function resolveProfile(ctx: any): AggressionProfile {
 	return isWindowTight(ctx) ? AGGRESSIVE_PROFILE : BALANCED_PROFILE;
 }
 
+// 工具结果压缩策略（`with-recovery` | `none`）的词汇单一定义在 config.ts：
+// 之所以只有两档：报告曾建议三档（含"折叠但不可恢复"），那正是不可逆丢失的形态，
+// 不再提供（省 token 的收益不值得牺牲可审计性）。
+
 interface CompressorDeps {
 	store: ContentStore;
 	// 管线只用到 summarize / getStats；getUnavailable / resetSession 归 index.ts 与
 	// `/smart-context` 状态行消费（ADR-0103 D5），不必让测试桩实现它们。
 	summarizer: Pick<Summarizer, 'summarize' | 'getStats'>;
+	/** 每次压缩时读一次（配置可能被外部修改）；默认 with-recovery。 */
+	toolResultsMode?: () => ToolResultsMode;
 }
 
 export function createCompressor(deps: CompressorDeps) {
 	const { store, summarizer } = deps;
+	const toolResultsMode = (): ToolResultsMode => deps.toolResultsMode?.() ?? 'with-recovery';
 
 	const state = {
 		turnsProcessed: 0,
@@ -154,8 +165,14 @@ export function createCompressor(deps: CompressorDeps) {
 			}
 
 			if (isToolResult(msg)) {
+				if (toolResultsMode() === 'none') {
+					result[i] = msg;
+					continue;
+				}
 				if (!cacheActive || profile.compressDespiteCache) {
-					const delta = deltaCompress(msg, state.previousToolHashes);
+					const delta = deltaCompress(msg, state.previousToolHashes, {
+						put: (text) => store.put(text, msg.role, state.turnsProcessed),
+					});
 					if (delta) {
 						state.forms.delta++;
 						result[i] = delta;
@@ -265,9 +282,18 @@ export function createCompressor(deps: CompressorDeps) {
 		structural = deduplicateLines(structural);
 		structural = compactJson(structural);
 		if (structural.length < text.length * (1 - profile.minSavingsRatio)) {
-			state.stableCompressions.set(stableKey, structural);
+			// 结构折叠同样是有损替换：必须留恢复指针，否则 bash/grep 这类
+			// 「重跑也拿不回同一份输出」的结果就永久丢失（与消息级摘要同等纪律）。
+			const id = store.makeId(text);
+			const marked = text.includes(RECOVER_MARK)
+				? structural
+				: `${structural}\n[full original: recover_context("${id}")]`;
+			// D4：加提示后没有净收益就不替换（否则等于「压缩反而更长」）
+			if (marked.length >= text.length) return null;
+			store.put(text, msg.role, state.turnsProcessed);
+			state.stableCompressions.set(stableKey, marked);
 			state.forms.trim++;
-			return replaceText(msg, structural);
+			return replaceText(msg, marked);
 		}
 
 		const id = store.makeId(text);
@@ -287,6 +313,7 @@ export function createCompressor(deps: CompressorDeps) {
 		toolName: string,
 		content: ContentBlock[],
 	): ContentBlock[] | undefined {
+		if (toolResultsMode() === 'none') return undefined;
 		const textBlock = content.find((c) => c.type === 'text' && c.text);
 		if (!textBlock || !textBlock.text || textBlock.text.length < 500) return undefined;
 
@@ -303,9 +330,17 @@ export function createCompressor(deps: CompressorDeps) {
 
 		if (text.length >= originalLen) return undefined;
 
+		// 工具结果折叠是**有损**替换：必须登记原文 + 留恢复指针（与消息级摘要同一纪律）。
+		// 对 bash/grep 尤其重要——重跑命令未必能拿到同一份输出（时序/副作用/非确定性）。
+		const id = store.makeId(textBlock.text);
+		const marked = `${text}\n[full original: recover_context("${id}")]`;
+		// D4：加上恢复提示后没有净收益就不替换（否则等于「压缩反而更长」）
+		if (marked.length >= originalLen) return undefined;
+
+		store.put(textBlock.text, 'tool', state.turnsProcessed);
 		state.forms.trim++;
 
-		const saved = originalLen - text.length;
+		const saved = originalLen - marked.length;
 		log.debug(
 			'Tool result compressed | tool=%s original=%s saved=%s ratio=%s%%',
 			toolName,
@@ -316,7 +351,7 @@ export function createCompressor(deps: CompressorDeps) {
 
 		return content.map((c) => {
 			if (c.type === 'text' && c.text === textBlock.text) {
-				return { ...c, text };
+				return { ...c, text: marked };
 			}
 			return c;
 		});
@@ -366,8 +401,15 @@ export function createCompressor(deps: CompressorDeps) {
 			text = deduplicateLines(text);
 			text = compactJson(text);
 			if (text.length >= original.length) return block;
+			// 同样是有损替换：留恢复指针（已在指针就不再叠加，避免链路累积）
+			const id = store.makeId(original);
+			const marked = original.includes(RECOVER_MARK)
+				? text
+				: `${text}\n[full original: recover_context("${id}")]`;
+			if (marked.length >= original.length) return block;
+			store.put(original, msg.role, state.turnsProcessed);
 			changed = true;
-			return { ...block, text };
+			return { ...block, text: marked };
 		});
 
 		if (!changed) return msg;

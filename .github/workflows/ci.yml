@@ -96,7 +96,7 @@ jobs:
     # ── Config 合规门禁 + ADR 引用门禁 ──
     # 规则 1/2（手写路径 / raw JSON）尚有历史欠账 → WARN 不阻塞；
     # 规则 3（仓库级配置的解析锚点，AGENTS.md【强制判断】）无历史欠账 → **阻塞**。
-    # ADR 门禁（编号唯一 / H1 合规 / 引用可达 / D 锚点可定位 / docs 链接可达）无欠账 → **阻塞**。
+    # ADR 门禁（编号唯一 / H1 合规 / 引用可达 / D 锚点可定位 / docs 与根文档链接可达）无欠账 → **阻塞**。
     config-compliance:
         name: Config & ADR Compliance
         runs-on: ubuntu-latest
@@ -113,6 +113,12 @@ jobs:
               run: npm run lint:config:anchor
             - name: Check config compliance (warning, non-blocking)
               run: npm run lint:config
+            # 生成物过期就红：该文档自称「自动生成」，
+            # 不跑生成器就会悄悄落后（2026-11 实测 4 个新插件缺席）。
+            - name: Generated extension docs are up to date (blocking)
+              run: |
+                  npm run docs:extensions
+                  git diff --exit-code -- docs/extensions-reference.md
 
     # ── SAST ──
     semgrep:

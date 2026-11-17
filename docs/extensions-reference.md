@@ -63,8 +63,12 @@
 
 **快捷键**
 
-- `c` （子键） — agent 停止时继续
-- `shift+alt+enter` （降级键） — agent 停止时继续
+- `c` （子键） — agent 停止时继续（隐形续跑）
+- `shift+alt+enter` （降级键） — agent 停止时继续（隐形续跑）
+
+**命令**
+
+- `/continue` — 隐形续跑：不向模型注入任何文本
 
 ### control
 
@@ -197,7 +201,7 @@ CLI 桥接（用于 shell 脚本/后台任务）：
 **命令**
 
 - `/custom-compaction-setting` — 打开自定义压缩设置面板
-- `/custom-compact` — 手动触发压缩。用法：/custom-compact [配置名]。 不带配置名时，通过选择器挑选（Tab 可补充说明）。
+- `/custom-compact` — 手动触发压缩。用法：/custom-compact [方法名]。 不带方法名时，通过选择器挑选（Tab 可补充说明）。
 
 ### goal
 
@@ -212,6 +216,14 @@ CLI 桥接（用于 shell 脚本/后台任务）：
 - `get_goal` — 获取当前线程的目标，包括状态、预算、token 与已用时间，以及剩余 token 预算。
 - `create_goal` — 仅当用户或系统/开发者指令明确要求时才创建目标；不要从普通任务推断目标。仅当明确请求 token 预算时才设置 token_budget。若存在未完成目标则失败；若前一个目标已完成则被替换。
 - `update_goal` — 更新现有目标。仅用此工具将目标标记为已达成或确实被阻塞。仅当目标真正达成且没有剩余必需工作时，才将 status 设为 complete。仅当相同的阻塞条件已连续重复至少三个目标轮次且 agent 陷入僵局时，才将 status 设为 blocked。不要仅仅因为预算即将耗尽或你正在停止工作就将目标标记为完成。
+
+### project-subpath-context
+
+路径: `extensions/context/project-subpath-context/index.ts`
+
+**命令**
+
+- `/subpath` — 查看/切换项目子路径上下文（后代 AGENTS.md 与后代技能）
 
 ### resources-tree
 
@@ -232,7 +244,7 @@ CLI 桥接（用于 shell 脚本/后台任务）：
 
 **命令**
 
-- `/smart-context-toggle` — 启用或禁用 smart-context 模型路由
+- `/smart-context-toggle` — 启用或禁用 smart-context（模型路由 + 压缩）
 - `/smart-context` — 显示 smart-context 压缩统计与当前配置
 - `/smart-context-profile` — 列出或切换 smart-context 配置（balanced、fast、quality 或 custom）。 用法：/smart-context-profile → 列出配置
   /smart-context-profile balanced → 切换到 'balanced'
@@ -274,6 +286,14 @@ CLI 桥接（用于 shell 脚本/后台任务）：
 **命令**
 
 - `/config` — 查看插件配置文件状态。用法：/config [插件名]
+
+### pi-eventlog
+
+路径: `extensions/meta/pi-eventlog/index.ts`
+
+**命令**
+
+- `/eventlog` — 显示本会话的事件流水与介入归类
 
 ### pi-lab
 
@@ -380,6 +400,14 @@ CLI 桥接（用于 shell 脚本/后台任务）：
 - `/worktree` — 管理 git worktree。使用 /worktree 打开交互面板。
 
 ## observability/ — observability
+
+### pi-time-journal
+
+路径: `extensions/observability/pi-time-journal/index.ts`
+
+**命令**
+
+- `/time` — 时间账本：/time 面板（项目 ⇄ 时间线，← → 切日，t 切窗口）· /time export [--project] · /time purge · /time registry
 
 ### session-analytics
 
@@ -546,11 +574,20 @@ CLI 桥接（用于 shell 脚本/后台任务）：
 
 - `ci_watch` — 监控 GitHub PR 或分支的 CI 状态，等待完成并报告结果。如果 CI 失败，返回失败日志供修复。支持 PR 编号（如 12）或分支名（如 main）。
 
+### doc-review
+
+路径: `extensions/verification/doc-review/index.ts`
+
+**命令**
+
+- `/doc-review` — 评审文稿（技术文章 / 全文提炼）：大文档分块 + 可选循环修复
+- `/end-doc-review` — 结束文稿评审并返回原位置
+
 ### review
 
 路径: `extensions/verification/review/index.ts`
 
 **命令**
 
-- `/review` — 审查代码变更 / 分析测试覆盖（PR、未提交、分支、提交或文件夹）
+- `/review` — 审查代码变更 / 分析测试覆盖 / 评审 ADR（PR、未提交、分支、提交或文件夹）
 - `/end-review` — 完成审查并返回原位置

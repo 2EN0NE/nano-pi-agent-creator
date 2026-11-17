@@ -697,8 +697,12 @@ export function policyPaths(opts?: { cwd?: string; homeDir?: string }): {
 	if (injectedPaths) {
 		return { userFile: injectedPaths.userFile, projectFile: injectedPaths.projectFile };
 	}
-	const anchored = opts?.cwd ? opts : { ...opts, cwd: repoRootFor() ?? process.cwd() };
-	const paths = resolveConfigPaths(POLICY_PLUGIN_NAME, withHome(anchored));
+	// 项目级层锚仓库根（ADR-0112 D7）：显式 cwd 优先，否则 repoRoot → cwd。
+	// `cwd:` 实参的值必须是**已推导好的锚点**，不能直接写 `ctx.cwd` ——
+	// `scripts/check-config-compliance.ts` 的门禁（REPO_SCOPED_CONFIG_CONSUMERS）按调用点
+	// 可见的 `cwd:` 实参判定，写成 `{ cwd: ctx.cwd }` 会被判成会话级锚点。
+	const anchor = opts?.cwd ?? repoRootFor() ?? process.cwd();
+	const paths = resolveConfigPaths(POLICY_PLUGIN_NAME, withHome({ ...opts, cwd: anchor }));
 	return { userFile: paths.userFile, projectFile: paths.projectFile };
 }
 
@@ -884,6 +888,7 @@ export function normalizePolicy(raw: PolicyConfig): PolicyConfig {
 /** 决策记录目录（`extensions-data/custom-compaction/decisions/`） */
 export function decisionsDir(opts?: { cwd?: string; homeDir?: string }): string {
 	if (injectedPaths) return injectedPaths.decisionsDir;
-	const paths = resolveConfigPaths(POLICY_PLUGIN_NAME, withHome(opts));
-	return join(paths.userDir, 'decisions');
+	// 走 policyPaths（已锚仓库根）取用户级目录，避免这里再出现一个「未锚定」的
+	// resolveConfigPaths 调用点（门禁只看调用点可见的 cwd: 实参）。
+	return join(dirname(policyPaths(opts).userFile), 'decisions');
 }

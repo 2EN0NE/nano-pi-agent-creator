@@ -38,6 +38,17 @@ npm run lint:fix
 npm run lint:staged
 ```
 
+#### 一次跑完所有门禁（可选）
+
+```bash
+npm run check   # format:check → typecheck → semgrep:ci → lint → lint:tui → lint:adr → lint:config:anchor → lint:config
+```
+
+> ⚠️ `npm run check` 里的 `semgrep:ci` 需要**本机已安装 semgrep**（`brew install semgrep` /
+> `pipx install semgrep`）。未安装时该步以 exit 127 失败（`semgrep: command not found`），
+> 这不是代码问题。本地不想装 semgrep 就逐个跑其余门禁：
+> `npm run format:check && npm run typecheck && npm run lint && npm run lint:tui && npm run lint:adr && npm run lint:config:anchor`
+
 ## 🔧 Pre-commit Hook
 
 提交代码时，Husky 会自动运行 `.husky/pre-commit` 脚本，执行 `npm run lint:staged`，对暂存的文件进行 ESLint 检查。
