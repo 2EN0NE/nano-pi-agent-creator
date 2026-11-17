@@ -61,9 +61,20 @@ const usable = available.some((m) => m.id === jev?.id);
 实测反例（避免误判）：`findOfType('classifier', 'openai', 'gpt-6-luna')` **有值**，但
 `getAvailableOfType('classifier', 'openai')` 返回 `[]`——说明当前环境没有该 provider 的凭证。
 
-##### 15.3.2 尝试：一次最小冒烟（不启动 pi，只验传输层）
+##### 15.3.2 尝试：一次最小冒烟
 
-先把 `<BASE_URL>` / `<MODEL_ID>` / `<KEY_ENV>` 换成你环境的实际值；若拿不到，说明这门能力在你环境**尚未配置**（走 15.4）。
+**首选：用技能内的探针**（`skills/tooling/pi-classifier-doctor/scripts/probe.mjs`）。它起一个真实 pi 进程
+（`-ne -e <探针> --no-session`），在 `session_start` 里用**真实 modelRegistry** 逐个试打所有 classifier，
+拿到结果即退出、不发 LLM 请求，且不假设任何安装路径（只要求 `pi` 在 PATH）：
+
+```bash
+node scripts/probe.mjs            # 人类可读；--json 机读；PI_BIN=... 指定二进制
+```
+
+它验证的是 **pi 实际会走的那条路**（`models.json` 的 `$ENV` 插值 → 凭证解析 → 传输层 → 网关）。
+
+**备选：不启动 pi，只验传输层**（需要手写 baseUrl/模型 id/环境变量名）。若拿不到这些值，说明这门能力在你环境
+**尚未配置**（走 15.4）。
 
 ```bash
 PI_AI="$HOME/.pi/agent/install/releases/$(cat "$HOME/.pi/agent/install/current-version")/node_modules/@earendil-works/pi-ai"
@@ -89,10 +100,27 @@ node /tmp/classifier-probe.mjs
 | 观测                                                    | 结论                                                        |
 | ------------------------------------------------------- | ----------------------------------------------------------- |
 | `stopReason === "stop"`，`answers.<id>.type` 与题型一致 | 可用；再连跑 3–5 次看概率波动是否落在你能接受的范围         |
-| `stopReason === "error"` + 401                          | 凭证缺失/无效：`apiKey` 的 `$ENV` 在 pi 进程环境里取不到    |
+| `stopReason === "error"` + 401                          | 凭据不可用，两种成因见下方「401 的两副面孔」                |
 | `stopReason === "error"` + 422（`at least 1 item`）     | `choice.criteria` 传了空对象                                |
 | `stopReason === "error"` + 400（invalid request）       | 题型写错（只允许 `bool`/`choice`/`score`）或 payload 不合法 |
 | 客户端 0ms 报 `does not support image input`            | 该模型的 catalog 条目没有 `image` 输入，不是网关问题        |
+
+##### 401 的两副面孔（2026-11-17 实测补记）
+
+`401 Invalid token` 只说明**网关拒绝了这个 token**，有两种完全不同的成因，别一律归到「环境变量没继承」：
+
+| 成因                                              | 判据                                                                   | 修法                                                        |
+| ------------------------------------------------- | ---------------------------------------------------------------------- | ----------------------------------------------------------- |
+| `$ENV` 在 pi 进程里**取不到**                     | 探针报 `[CRED]`（连试打都没有）；或 `apiKey` 里写的是字面量而非 `$ENV` | GUI/Dock 启动不继承 shell → `/login` 或写进配置文件         |
+| `$ENV` **取到了，但这把 key 已失效**（吊销/轮换） | 探针报 401 带 request id；`getAvailableOfType` **仍把模型列为可用**    | 换 key；用「同 host 换路径 / 换一把已知可用的 key」对照确证 |
+
+**第二条是本仓真实事故的成因**：同一台机器上两处各持一把同网关 key（`~/.zshrc` 的 `$ENV` 与某本地代理
+`config.yaml` 里硬编码的那把）。代理侧那把仍是好的 → **chat 及 `/model` 全部正常**，于是没人想到
+`models.json` 里 `apiKey: "$LEIHUO_API_KEY"` 指向的那把已经死了；受害的只有直连网关的两条路：
+判定模型（本文件）与任何直连该网关的扩展。
+
+**为什么一直没报错**：`getAvailableOfType()` 只判「凭证能否解析出来」，不校验有效性；
+两个消费方（permission-gate 背书 / custom-compaction advisor）又都是 fail-open → 静默退回默认路径。
 
 **一份实测记录（示例环境，仅供量级参考）**：Pi 1.4.0 运行时，`typesafe` provider 以 `models.json` 覆盖方式指向一台
 System One 兼容网关（`apiKey` 用 `$ENV` 插值）：
@@ -294,18 +322,18 @@ codemode 路径下 classifier 用量计入工具结果与会话用量（每脚�
 
 #### 15.7 坑与边界
 
-| 现象                                         | 原因 / 处理                                                                                                  |
-| -------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| 401 / `stopReason: "error"`                  | `apiKey` 的 `$ENV` 在 pi 进程环境里取不到。终端启动继承 shell；GUI/Dock 启动不继承 → `/login` 或 Keychain 化 |
-| 带图 400（服务端拒绝）                       | **catalog 声明 image ≠ 服务端支持 image**。要图像判定，先单独发一次带图请求验证                              |
-| 客户端 0ms 报 `does not support image input` | 该模型 catalog 条目只有 `input: ["text"]`（不同 pi-ai 版本 catalog 数据不同，见 15.8），请求根本没发出去     |
-| 422 `Dictionary should have at least 1 item` | `choice.criteria` 传了空对象。给 2–6 个语义清晰的选项                                                        |
-| 400 `Invalid request`（未知题型）            | 题型只允许 `bool` / `choice` / `score`，写错类型直接在服务端 400                                             |
-| `bool` 不传 `criteria` 也能通                | 服务端不强制，但**判定质量依赖 criteria 语义**，别省                                                         |
-| 概率小幅漂移                                 | 同 state + 固定 criteria 浮动很小（量级见 15.3.3）；换措辞会改变分布 → criteria 冻结 + 阈值固定              |
-| 会话成本显示很低/为 0                        | 取决于 catalog 计价（自建/代理常为 0）。token 仍计入会话用量                                                 |
-| classifier 不在 `/model`                     | 正常现象，不是配置失败                                                                                       |
-| `state` 过长                                 | catalog `contextWindow` 常见 64000；自行截断（范例用 16000 字符）                                            |
+| 现象                                         | 原因 / 处理                                                                                                                                                                                        |
+| -------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 401 / `stopReason: "error"`                  | 凭据不可用，**两副面孔**：① `$ENV` 在 pi 进程里取不到（终端启动继承 shell；GUI/Dock 不继承 → `/login` 或 Keychain 化）② `$ENV` 取到了但那把 key 已被网关吊销/轮换（详见 15.3.3「401 的两副面孔」） |
+| 带图 400（服务端拒绝）                       | **catalog 声明 image ≠ 服务端支持 image**。要图像判定，先单独发一次带图请求验证                                                                                                                    |
+| 客户端 0ms 报 `does not support image input` | 该模型 catalog 条目只有 `input: ["text"]`（不同 pi-ai 版本 catalog 数据不同，见 15.8），请求根本没发出去                                                                                           |
+| 422 `Dictionary should have at least 1 item` | `choice.criteria` 传了空对象。给 2–6 个语义清晰的选项                                                                                                                                              |
+| 400 `Invalid request`（未知题型）            | 题型只允许 `bool` / `choice` / `score`，写错类型直接在服务端 400                                                                                                                                   |
+| `bool` 不传 `criteria` 也能通                | 服务端不强制，但**判定质量依赖 criteria 语义**，别省                                                                                                                                               |
+| 概率小幅漂移                                 | 同 state + 固定 criteria 浮动很小（量级见 15.3.3）；换措辞会改变分布 → criteria 冻结 + 阈值固定                                                                                                    |
+| 会话成本显示很低/为 0                        | 取决于 catalog 计价（自建/代理常为 0）。token 仍计入会话用量                                                                                                                                       |
+| classifier 不在 `/model`                     | 正常现象，不是配置失败                                                                                                                                                                             |
+| `state` 过长                                 | catalog `contextWindow` 常见 64000；自行截断（范例用 16000 字符）                                                                                                                                  |
 
 ---
 
@@ -325,7 +353,9 @@ codemode 路径下 classifier 用量计入工具结果与会话用量（每脚�
 - 网关/服务端是否支持 `temperature`（logit 缩放）等调参——未测。
 - 长 `state`（>10K tokens）下的延迟与稳定性——未测。
 - 不同 `criteria` 措辞对概率分布的系统性影响——只做过单点对比，未做校准曲线。
-- 是否把某条判定接进真实流程（门禁/路由/e2e 衡量）——**尚未落地任何代码**，本文档只固化「存在性 + 验证方法 + 配置方法 + 边界」。
+- 是否把某条判定接进真实流程（门禁/路由/e2e 衡量）——**已局部落地**（2026-11-17 补记）：`permission-gate` 的
+  `modelEndorsement`（危险命令背书，fail-open 退回确认树）与 `custom-compaction` 的 `policy.advisor`
+  （压缩策略建议，默认关闭）都已接入 `classify()`。仍待做：路由类用法、概率校准、e2e 衡量。
 
 ---
 

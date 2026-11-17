@@ -104,6 +104,7 @@ profiles:
         skills:
             # 基础
             - commit
+            - pi-classifier-doctor # 判定模型（决策模型）诊断：探针 + 判据表 + 双源 key 陷阱
             # research/ — 信息获取与研究
             - native-web-search
             - web-browser

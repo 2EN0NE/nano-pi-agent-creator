@@ -960,7 +960,10 @@ Pi 除 chat 外还有两类非对话模型：`classifier`（`bool` / `choice` / 
 **有条目 ≠ 能用**（内置 catalog 多数 classifier 无凭证）：准入先查 `getAvailableOfType('classifier', provider)`，没配就 `return` 走原逻辑（fail-open）；`classify()` 永不 reject，失败只落 `stopReason: "error"`。
 
 > 校验代码、`registerProvider` 接自建判定服务、`models.json` 覆盖 `baseUrl`、坑清单与实测记录见
-> [`docs/pi-ext-knowledge/classifier-models-jev.md`](docs/pi-ext-knowledge/classifier-models-jev.md)。
+> [`skills/tooling/pi-classifier-doctor/references/classifier-models.md`](skills/tooling/pi-classifier-doctor/references/classifier-models.md)（原 `docs/pi-ext-knowledge/classifier-models-jev.md`，随技能走以便离线包分发）。
+> 「决策模型坏了」的排障入口 = 技能 `pi-classifier-doctor`：`node scripts/probe.mjs` 起真实 pi 进程试打所有 classifier。
+> 两个隐形陷阱：① `getAvailableOfType` 只判「凭证能否解析」，**不校验 key 是否还有效**；② 消费方（背书/advisor）都是 fail-open
+> → key 被轮换后全程静默，只有真打一次才暴露（详见该技能 §0/§3）。
 
 ### 16. `before_agent_start`：`systemPromptOptions` 可变、`systemPrompt` 是懒渲染
 
