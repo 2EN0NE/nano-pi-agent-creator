@@ -21,6 +21,42 @@ pi-worktree 把 git worktree 变成**硬约束隔离开发**工具：切换 work
 - **命名**：`/worktree create --name <n>` 可指定名字；缺省时自动从黄道恒星名池分配（如 `Aries-Hamal`）。分支固定为 `wt/<name>`，与路径名统一。
 - **硬约束切换**：`/worktree use <name>` 通过会话切换把 cwd 变成 worktree 路径，无 prompt 软约束，模型无法绕过。
 
+## 通用地基（git 语义，插件之外）
+
+插件只是编排层；以下 git 事实是判断「能不能这么干」的依据。
+
+- **共享对象库**：所有 worktree 共用同一个 `.git` 对象库（不复制历史），提交在任何 worktree 里都立刻对其它 worktree 可见。
+- **一分支一 worktree**：同一个分支同时只能被一个 worktree checkout。想只读对照另一分支又不占用它，用 `git worktree add --detach <路径> <提交>`。
+- **元数据在 `.git/worktrees/`**：目录被手动删掉后，记录不会自动消失，会留下"幽灵 worktree"。
+
+原生命令兜底（插件没提供的场景才用；能做的话优先走 `/worktree`）：
+
+| 任务              | 命令                                         |
+| ----------------- | -------------------------------------------- |
+| 机器可读列表      | `git worktree list --porcelain`              |
+| 删除（正常路径）  | `git worktree remove <路径>`                 |
+| 清理幽灵记录      | `git worktree prune [--dry-run]`             |
+| 目录被手动移动后  | `git worktree repair [<路径>]`               |
+| 防止被 prune 删掉 | `git worktree lock <路径>` / `unlock <路径>` |
+| 迁移目录          | `git worktree move <旧> <新>`                |
+
+故障三连：
+
+| 症状                              | 处置                                                       |
+| --------------------------------- | ---------------------------------------------------------- |
+| 目录被 `rm -rf` 掉了，`list` 还在 | `git worktree prune`（清元数据）；**下次用 remove，别 rm** |
+| 目录被 `mv` 了，`list` 路径失效   | `git worktree repair`（在仓库内跑）                        |
+| "branch is already checked out"   | `git worktree list` 定位持有者，去那个目录干活             |
+
+跨 worktree 取用（在 A 里参考 B 的实现）：
+
+```bash
+git diff <分支A>..<分支B> -- <路径>        # 分支级比较（任意 worktree 都行）
+diff -r <worktreeA>/src <worktreeB>/src     # 目录级比较
+git checkout <分支B> -- <文件>              # 只取某个文件（会覆盖当前改动，先确认）
+git cherry-pick <提交>                      # 只取某个提交
+```
+
 ## 生命周期编排（标准流程）
 
 1. **创建**：`/worktree create [--name <n>]` —— 指定 `--name` 时用指定名（分支 `wt/<n>`），缺省则自动分配恒星名；创建后立即切入新 worktree（TUI 会询问 node_modules 策略与会话策略）。
@@ -81,6 +117,81 @@ pi-worktree 把 git worktree 变成**硬约束隔离开发**工具：切换 work
 | `rebase-ff`     | worktree 内先变基再 fast-forward，主干完全线性、无 merge commit |
 
 冲突时留在目标分支，解决后 `/worktree continue`，放弃则 `/worktree abort`。
+
+## agent 侧操作契约（模型调用不到 `/worktree`）
+
+`/worktree` 是 **slash command，不是 tool** —— 模型无法直接调用。agent 需要动 worktree 时只能走等价 git 操作，并必须遵守以下契约；否则会造出插件看不见的「幽灵状态」，或把成员的脏状态搞成组操作的前置障碍。
+
+### 1. 先判位置，绝不 worktree 套 worktree
+
+```bash
+git rev-parse --absolute-git-dir                            # 本处 git dir（绝对）
+git rev-parse --path-format=absolute --git-common-dir       # 共享 git dir（绝对）
+git rev-parse --show-superproject-working-tree              # 非空 = submodule，按普通仓库处理
+```
+
+- 两者**不同且非 submodule** = 已在 linked worktree 里 → **就地干活**，不要再建一个。
+- **坑（会误判）**：`--git-dir` 常返绝对路径，而 `--git-common-dir` 在子目录下可能返**相对**路径。裸字符串比较会把普通仓库误判成「已隔离」。两边都解析成绝对再比。
+- 要新建 worktree，**优先用插件**（`/worktree create`、面板、组创建）：路径约定、`.pi` / node_modules 策略、软链的本地 exclude 登记都由它负责。自己 `git worktree add` 会漏掉这些，插件之后看不见、也管不了那个目录。
+
+### 2. 等价操作：对齐成员分支
+
+```bash
+git -C <worktree 路径> merge --ff-only <集成分支>   # 成员无领先提交时：不改工作树文件
+```
+
+- **禁止**用 `git reset --hard` / `git clean -fd` / 自动 stash / 自动 commit 来"先清理再对齐"。脏成员要么先问用户，要么先确认该成员**无领先提交**再用 `--ff-only`（ff 不触碰工作树文件，脏的 lockfile 会原样留着）。
+- **一分支一 worktree**：目标分支已被别处 checkout 时不要强造第二个 worktree；需要只读对照就 `--detach` 同一提交，并说明这是临时的。
+- 插件的 `/worktree group sync` 对**脏成员会锁定跳过**（`getDirtyCount > 0`）。所以"全组对齐"跑不动时，先看是不是各成员的 `package-lock.json` 之类被改了，而不是绕过护栏。
+
+### 3. 不擅自装依赖
+
+在 worktree 里 **不要** 跑 `npm install` / `pip install` / `cargo build` 之类。本仓依赖复用交给创建时的 node_modules 策略（`cp -al` 硬链 / symlink）。擅自 install 会改 `package-lock.json` → 成员变脏 → 组候选被锁死（实测：6 个成员的 `M package-lock.json` 就是这么来的）。
+
+### 4. 已有 ref / PR 的隔离
+
+checkout 到**本地分支**再建 worktree，不要 detached `FETCH_HEAD`（会让后续提交成孤儿）：
+
+```bash
+git fetch origin pull/<n>/head:pr-<n>
+git worktree add <repo>-worktrees/pr-<n> pr-<n>
+```
+
+### 5. 对齐/创建后跑一次轻量基线
+
+优先用仓库文档化的快检（本仓：`npm run typecheck`；改了扩展再跑受影响 e2e）。结果分三档并如实报告：
+
+| 档位                | 处理                                                         |
+| ------------------- | ------------------------------------------------------------ |
+| `CLEAN`             | 继续                                                         |
+| `KNOWN_PREEXISTING` | 既有失败，原样记录后继续 —— **不要顺手修**（会污染本次改动） |
+| `UNEXPECTED`        | 停下问用户，别把环境问题当代码问题查                         |
+
+基线只是**起点证据**，不替代最终验证（改了扩展仍要按 e2e 规范跑该模块）。
+
+### 6. 每个 worktree 的 `.pi` 是独立真目录，要各自同步
+
+`.pi` 被 gitignore，每个 worktree 各持一份：`extensions/` 是**创建时同步进去的副本**（不随 dev 前进自动更新），`node_modules/@zenone/*` 是指回**本 worktree 源码**的相对软链。dev 上的插件/技能有变动后，**在该 worktree 目录内**跑：
+
+```bash
+npx tsx scripts/sync-to-local-pi.ts --profile project
+```
+
+- 不要从主仓库往别的 worktree 灌 —— 会把主仓代码写进他人分支的 `.pi`，在那个 worktree 里测到的是错的插件版本。
+- 也不要图省事把 `.pi` 软链到主仓：那会让所有 worktree 共用同一份插件代码（`node_modules/@zenone/*` 全部指回主仓），worktree 的隔离前提失效。
+- 插件**新建** worktree 时默认软链 `.pi`（`symlinkTargetIds` 含 `pi`），在**本仓**这是不合适的（worktree 的作用就是让不同分支的插件代码各自生效）；创建时按需关掉该软链。
+
+**隔离边界（别把 worktree 当全隔离）**：worktree 只隔离「文件 + git 状态」。以下仍是全局共享，并行操作时要自己避让：`~/.pi/agent/`（全局扩展、`sessions/`、`logs/`）、`~/.pi/agent/extensions-data/**`（用户级配置；跑 e2e 未隔离 HOME 时会互相污染）、固定端口 / 本地数据库 / 包管理器缓存 / 容器名。
+
+### 7. 删除前先列「会一起消失的 ignored 文件」
+
+`git worktree remove` 会**静默删掉** ignored 文件。本仓的 `.pi`（含 extensions / logs / extensions-data / todos / tmp）与 `.env*` 都在这个范围内：
+
+```bash
+git -C <worktree 路径> status --ignored --porcelain
+```
+
+把清单交给用户确认，**不要只报"工作区干净"**（`status --porcelain` 看不到 ignored 文件，会让人误以为没有东西会丢）。
 
 ## 安全护栏（必须遵守）
 

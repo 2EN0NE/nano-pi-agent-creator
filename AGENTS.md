@@ -994,6 +994,12 @@ Pi 除 chat 外还有两类非对话模型：`classifier`（`bool` / `choice` / 
 worktree(特性分支)  --squash-->  dev(集成主干)  --merge-->  main(发布分支)
 ```
 
+> **agent 并行开发：先读 `worktree` 技能**（源 `extensions/meta/worktree/skills/worktree/`，安装于
+> `~/.pi/agent/skills/worktree/`）。三条最容易踩的：① `/worktree` 是 slash command **不是 tool**，agent 只能用
+> 等价 git 操作；② 动手前先判是否已在 linked worktree，**不要套娃建 worktree**；③ 禁用 `reset --hard` /
+> `clean -fd` / 自动 stash / 擅自 `npm install`，删除前用 `status --ignored` 列出会静默丢失的 `.pi`、`.env*`。
+> 另：每个 worktree 的 `.pi` 是独立真目录，dev 变动后需在该 worktree 内 `sync --profile project`。
+
 ### 合并规则（强制）
 
 | 边界           | 方式                 | 约束                                                                   |
