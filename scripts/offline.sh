@@ -351,6 +351,29 @@ mkdir -p "$PAYLOAD/source/prompts"
 # ── 5. 依赖快照 + 配置 ──────────────────────────────────────────────
 AGENT_DIR="${PI_AGENT_DIR:-$HOME/.pi/agent}"
 [ -d "$AGENT_DIR" ] || die "找不到 agent 目录：$AGENT_DIR"
+# 依赖快照是"活快照"：pi 装/更新 npm 插件是就地写目录（npm install --prefix），没有整体
+# rename 交换。若此刻正好落在某个插件的安装窗口，bundle 会带一个被截断的包——加载照常成功，
+# 用户触发具体功能时才静默失效（plannotator 的首屏 CSS 就是"文件尾截断 → 静默 200 空 body"）。
+# 所以在动辄十几分钟的拷贝之前先断言源机是完整的，并让用户自行决定要不要等 pi 空闲。
+phase "校验依赖快照完整性（verify-offline）"
+VERIFY_RC=0
+node "$SCRIPT_DIR/verify-offline.mjs" --agent-dir "$AGENT_DIR" \
+	--report "$WORK/verify-offline-source.json" || VERIFY_RC=$?
+case "$VERIFY_RC" in
+0) say "依赖树完整" ;;
+1)
+	die "依赖树里有被截断的打包资源（明细见上）。这批文件拷进 bundle 后，
+  目标机的插件会「加载成功但功能静默失效」——通常是打包时 pi 正在安装/更新插件。
+  处理：退出所有 pi 会话（等它们空闲）后重跑 pack；个别包损坏时先手动重装该包。"
+	;;
+2)
+	die "verify-offline.mjs 参数/环境错误（退出码 2，不是发现截断）"
+	;;
+*)
+	die "verify-offline.mjs 自身异常（退出码 ${VERIFY_RC}，不是发现截断；见上方输出）"
+	;;
+esac
+
 phase "复制依赖快照（node_modules / npm / git）"
 mkdir -p "$PAYLOAD/deps"
 if [ -d "$AGENT_DIR/node_modules" ]; then
@@ -580,6 +603,9 @@ fi
 # ── 10. 随包脚本 ────────────────────────────────────────────────────
 cp "$SCRIPT_DIR/install.sh" "$PAYLOAD/install.sh"
 cp "$SCRIPT_DIR/probe.mjs" "$PAYLOAD/probe.mjs"
+# 依赖树完整性自检：安装期自动跑一次，装完也能手动复查（它查的是"文件是否被截断"，
+# 与 probe.mjs 的"能否加载"互补——被截断的包加载一定成功）。
+cp "$SCRIPT_DIR/verify-offline.mjs" "$PAYLOAD/verify-offline.mjs"
 chmod 755 "$PAYLOAD/install.sh"
 mkdir -p "$PAYLOAD/tools"
 
@@ -640,6 +666,7 @@ pi 离线包 $BUNDLE_VERSION （${ARCH}）
 安装日志： ~/.pi/agent/logs/offline-install-<时间戳>.log
 加载报告： ~/.pi/agent/load-report.json
 装的是哪个包： ~/.pi/agent/installed-bundle.json
+完整性自检： node <安装前缀>/verify-offline.mjs   # 默认前缀 ~/.local/share/pi-offline，见安装输出的「完成」段
 
 升级 / 回填配置 / 排障：见 docs/offline-deployment.md
 EOF

@@ -236,6 +236,20 @@ bash install.sh pi-offline-<版本>-x64.tar.gz --prune-unknown-extensions --remo
 | `node` 能找到但执行报错                 | `~/.local/bin/node` 是指向已删旧运行时的悬空软链 | `rm ~/.local/bin/node`，或重跑安装加 `--remove-legacy-runtime`                                             |
 | 目标机原有的第三方插件"不见了"          | 它们的旧目录已整体换成 bundle 快照               | 到 `~/.pi/agent/.deps-backup-<ts>/` 里找回（`manifest.json` 列了包名清单）；确认无需回滚后 `rm -rf` 该目录 |
 | 某扩展加载正常但功能不生效              | 私有资源缺失（如 uv 的 `shims/`）                | `load-report.json` 的 `staticResourceFailures` 会点名；重跑安装修好                                        |
+| 插件网页能打开但**完全没有样式**        | 打包时源机插件目录处于安装窗口，HTML 被截断      | `offline-verify.json` 会点名被截断的资源；重新 pack（先让 pi 空闲），本机无法自愈                          |
+
+**依赖树完整性（`verify-offline.mjs`）**：`probe.mjs` 只能证明"能加载"——被**截断**的插件包加载一定成功
+（入口完好），只会在用户触发具体功能时静默失效。所以安装流程末尾多跑一步 `verify-offline.mjs`，对
+"单文件打包型 UI"（HTML 里藏 `<!--plannotator:packed-assets-->` 索引 + 资源原文的那种）逐个比对索引
+声明的切片长度，结果落 `~/.pi/agent/offline-verify.json`，脚本本身装到 `$PREFIX/verify-offline.mjs`
+可随时复查。典型受害场景：`pack` 时 pi 正在 `npm install` 某个插件（**就地写目录，没有原子交换**），
+rsync 抓到半截 `review-editor.html` → 服务器 `slice()` 静默钳位、回 `200`+空 body，而 **CSS 恰好是
+文件里最后一块** → 页面能开、有内容、零样式。`pack` 侧同样会用同一个脚本做**打包前门禁**（有截断则
+直接 `die`），所以正常流程下这种包不会被产出来。可自证的有两类：① 索引里某个资源的切片长度对不上；
+② 页面引用了 `/assets/…` 但 pack 索引整个不见了（拷贝只拿到 marker 之前的前缀 → 白屏）。
+盲区：截断点落在首个 `/assets/` 引用之前（文件只剩前几 KB）时它无法自证。
+退出码是契约：`0` 通过 / `1` 发现截断 / `2` 参数或环境错误 / `3` 脚本自身异常——后两者**不是**
+“资源被截断”，否则崩溃会被误诊成要去重新 pack。
 
 **依赖备份（`.deps-backup-<ts>/`）**：升级时目标机既有的 `node_modules` / `npm` / `git` 会被整体替换，
 旧内容**移入**该目录而不是删除（ADR-0073），并在其 `manifest.json` 与 `installed-bundle.json` 的
@@ -300,6 +314,13 @@ docker run --rm -it -v "$PWD/tmp/offline:/bundle:ro" -v "$PWD/tmp/home:/home/u" 
 - **配置以 bundle 为准**：离线机上改的 `settings.json` / `extensions-data` 升级后会被替换
   （备份可回填）——这是用户在 grilling 中明确选择的语义（ADR-0069 D8）。
 - **bundle 与源机第三方插件版本强绑定**：升级插件版本必须重新 pack。
+- **第三方插件是"活快照"**：`npm/` `git/` 直接 rsync 源机现状，`pack` 不会替你等 pi 空闲。打包前会跑
+  `verify-offline.mjs` 断言文件没被截断，但它只覆盖"单文件打包型 UI"这类可自证的资源；最稳妥仍是在所有
+  pi 会话空闲时 pack。
+- **浏览器不在契约内**：`@plannotator/*` 的网页样式是 **Tailwind v4** 产物（大量 `oklch()` / `color-mix()` /
+  `@property` / `@layer`），需要 Chrome ≥111、Safari ≥16.4、Firefox ≥128。内网/离线机器的老浏览器会让
+  「页面能打开、JS 正常、整片没样式」——这与上一条的截断**症状相同但根因不同**，先用 `verify-offline.mjs`
+  排除截断，再去升浏览器。
 - **`--arch local`** 是给源机自测用的，不是交付物。
 - **PDF 评审（`doc-review`）另需系统 poppler**：`pdftotext` 不在 bundle 里，缺它时该插件只支持
   markdown/文本评审，PDF 走优雅降级（抛中文提示，不崩）。要 PDF 评审请在目标机装

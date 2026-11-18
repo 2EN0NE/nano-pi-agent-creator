@@ -297,6 +297,71 @@ else
 	bad "中止信息带上下文（du -sk 失败）" "见 $WORK/install-neg.log"
 fi
 
+# ── 1e. 依赖树完整性自检：装进前缀、安装期跑过、能发现截断 ──────
+step "依赖树完整性自检（verify-offline）"
+assert_file "$PREFIX_INSTALL/verify-offline.mjs" "verify-offline.mjs 已装到前缀（可随时复查）"
+assert_file "$AGENT/offline-verify.json" "offline-verify.json 已写入（安装期跑过）"
+if grep -q "=== 依赖树完整性（verify-offline） ===" "$WORK/install-1.log"; then
+	ok "安装日志有依赖树完整性段"
+else
+	bad "安装日志有依赖树完整性段" "见 $WORK/install-1.log"
+fi
+# 负例：在 npm 树里塞一个尾部截断的打包型 UI，装好的自检必须退 1 并点名
+VUI="$AGENT/npm/node_modules/acme-e2e/ui"
+mkdir -p "$VUI"
+VERIFY_FIXTURE="$VUI/plannotator.html" node <<'JS'
+const fs = require('fs');
+const marker = '<plaintext hidden><!--plannotator:packed-assets-->';
+const page =
+	'<!doctype html><html><head><link rel="stylesheet" href="/assets/style-AA.css"></head><body></body></html>';
+const css = 'body{margin:0}'.repeat(100);
+const index = JSON.stringify({ '/assets/style-AA.css': { type: 'text/css', start: 0, end: css.length } });
+const full = `${page}${marker}${index}\n${css}`;
+fs.writeFileSync(process.env.VERIFY_FIXTURE, full.slice(0, full.length - 50));
+JS
+VRC=0
+node "$PREFIX_INSTALL/verify-offline.mjs" --agent-dir "$AGENT" \
+	--report "$WORK/verify-neg.json" >"$WORK/verify-neg.log" 2>&1 || VRC=$?
+assert_eq "$VRC" "1" "自检：注入截断后退出码 1（不是 0/2/3）"
+if grep -q "被截断" "$WORK/verify-neg.log"; then
+	ok "自检：点名被截断的资源"
+else
+	bad "自检：点名被截断的资源" "见 $WORK/verify-neg.log"
+fi
+rm -rf "$VUI"
+
+# ── 1f. 自检崩溃/环境错误不得报「通过」，且不得复用陈旧报告 ──────────
+step "安装负例：自检失败不得报通过"
+STUBBIN="$WORK/stubbin"
+mkdir -p "$STUBBIN"
+REAL_NODE="$(command -v node)"
+# 只让 verify-offline.mjs 退 2（参数/环境错误），其余调用透传真 node
+cat >"$STUBBIN/node" <<SH
+#!/bin/sh
+case "\$1" in */verify-offline.mjs) echo "simulated verify failure" >&2; exit 2 ;; esac
+exec "$REAL_NODE" "\$@"
+SH
+chmod 755 "$STUBBIN/node"
+VNEG_HOME="$WORK/verify-neg-home"
+mkdir -p "$VNEG_HOME/.pi/agent"
+printf '{"stale":true}\n' >"$VNEG_HOME/.pi/agent/offline-verify.json"
+if (cd "$WORK" && HOME="$VNEG_HOME" PATH="$STUBBIN:$PATH" bash "$INSTALL_SH" "$BUNDLE") >"$WORK/install-verify-neg.log" 2>&1; then
+	ok "自检失败不阻断安装（退出码 0）"
+else
+	bad "自检失败不阻断安装（退出码 0）" "见 $WORK/install-verify-neg.log"
+fi
+if grep -q "自检未完成（退出码 2）" "$WORK/install-verify-neg.log"; then
+	ok "自检异常时报「未完成」，而非「发现截断」"
+else
+	bad "自检异常时报「未完成」，而非「发现截断」" "见 $WORK/install-verify-neg.log"
+fi
+if grep -q "通过（报告" "$WORK/install-verify-neg.log"; then
+	bad "自检异常时不得报「通过」" "见 $WORK/install-verify-neg.log"
+else
+	ok "自检异常时不得报「通过」"
+fi
+assert_no_file "$VNEG_HOME/.pi/agent/offline-verify.json" "陈旧 offline-verify.json 未被留下来冒充本次结果"
+
 # ── 2. 模拟离线机被使用过：改配置 / 写历史 ─────────────────────────
 step "模拟离线机使用痕迹"
 printf '{"providers":{"my-local":{}}}\n' >"$AGENT/models.json"

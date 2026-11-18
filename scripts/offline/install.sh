@@ -1144,6 +1144,33 @@ else
 	warn "探针未完成（${PROBE_OK}）→ 本次安装没有可加载性证据，load-report.json 不反映本次结果"
 fi
 
+# 依赖树完整性：probe.mjs 只能证明"能加载"，被截断的包加载一定成功（入口完好），
+# 要在用户触发具体功能时才静默失效。这里查文件级完整性，明细落 offline-verify.json。
+step "依赖树完整性（verify-offline）"
+if [ -f "$PAYLOAD/verify-offline.mjs" ]; then
+	cp "$PAYLOAD/verify-offline.mjs" "$PREFIX/verify-offline.mjs"
+	# 上一次安装的报告必须先删：本脚本若崩溃，后面的分支会把旧报告当成本次结论
+	# （与上面 load-report.json 的处理同因，见 AGENTS.md 离线清单"报告不得跨安装复用"）。
+	rm -f "$AGENT_DIR/offline-verify.json"
+	VERIFY_RC=0
+	node "$PREFIX/verify-offline.mjs" --agent-dir "$AGENT_DIR" \
+		--report "$AGENT_DIR/offline-verify.json" >"$STAGE/verify.log" 2>&1 || VERIFY_RC=$?
+	cat "$STAGE/verify.log"
+	if [ "$VERIFY_RC" -eq 1 ]; then
+		warn "依赖树里有被截断的打包资源（明细见上，报告 $AGENT_DIR/offline-verify.json）。"
+		warn "  这些插件的加载不受影响，但相关功能会静默失效（典型：网页能打开但没有样式）。"
+		warn "  根因在打包侧（源机插件目录当时正处于安装/更新窗口），需重新 pack；本机无法自愈。"
+	elif [ "$VERIFY_RC" -eq 0 ]; then
+		say "通过（报告 $AGENT_DIR/offline-verify.json）"
+	else
+		warn "自检未完成（退出码 ${VERIFY_RC}）→ 无法确认依赖树完整性，本次没有结论。"
+		warn "  这不是「发现截断」（那会退 1），而是脚本参数/环境错误（2）或自身异常；"
+		warn "  排查：node $PREFIX/verify-offline.mjs --agent-dir $AGENT_DIR"
+	fi
+else
+	warn "bundle 里没有 verify-offline.mjs（旧包）→ 跳过依赖树完整性检查"
+fi
+
 INSTALL_OK=1
 
 # ── 旧版 restore 运行时：可选清理（不默认删，老机器上可能还有别的脚本在用它） ──
@@ -1179,6 +1206,7 @@ printf '  隔离的扩展  : %s 个\n' "$(printf '%s' "$DISABLED_JSON" | node -p
 [ -n "$BACKUP_DIR" ] && printf '  配置备份    : %s\n' "$BACKUP_DIR"
 printf '  安装日志    : %s\n' "$LOG"
 printf '  加载报告    : %s/load-report.json\n' "$AGENT_DIR"
+printf '  完整性报告  : %s/offline-verify.json（复查：node %s/verify-offline.mjs）\n' "$AGENT_DIR" "$PREFIX"
 printf '\n'
 if [ -n "$BACKUP_DIR" ]; then
 	printf '注意：本次是替换安装（升级/迁移），你的旧配置已备份到上面的目录；\n'
