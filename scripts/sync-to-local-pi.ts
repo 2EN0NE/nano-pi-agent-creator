@@ -43,6 +43,11 @@ import { join, dirname, basename, resolve, isAbsolute, relative } from 'node:pat
 import { fileURLToPath } from 'node:url';
 import * as yaml from 'js-yaml';
 import { isNpmPackageDir } from './lib/utils.js';
+import {
+	findPairwiseOverlaps,
+	selectFromInventory,
+	scanExtensionsRecursively,
+} from './lib/sync-scan.js';
 import { PackageManager } from './lib/package-manager.js';
 import { BridgeBuilder } from './lib/bridge-builder.js';
 import {
@@ -464,47 +469,6 @@ function safeRealpath(p: string): string | null {
 }
 
 /**
- * Recursively scan a directory for extension items (.ts files, directories with index.ts,
- * or npm-package directories with package.json containing "pi" field).
- * Skips node_modules and hidden directories.
- */
-function scanExtensionsRecursively(dir: string, depth: number): string[] {
-	if (depth > 6) return [];
-	const results: string[] = [];
-	let entries: Dirent[];
-	try {
-		entries = readdirSync(dir, { withFileTypes: true });
-	} catch {
-		return [];
-	}
-	for (const entry of entries) {
-		// Skip hidden, node_modules, and category directories at top level (tui/, auto/, etc.)
-		if (entry.name.startsWith('.')) continue;
-		if (entry.name === 'node_modules') continue;
-
-		const fullPath = join(dir, entry.name);
-
-		if (entry.isFile() && entry.name.endsWith('.ts')) {
-			results.push(entry.name.slice(0, -3)); // remove .ts
-		} else if (entry.isDirectory()) {
-			// If it has an index.ts, it's an extension directory
-			if (existsSync(join(fullPath, 'index.ts')) || isNpmPackageDir(fullPath)) {
-				results.push(entry.name);
-			} else if (existsSync(join(fullPath, 'package.json'))) {
-				// 含 package.json 的非扩展目录 = 纯库/资源包（如 @zenone/pi-state，
-				// pi 字段为空、无 index.ts）：其内部模块（api.ts/types.ts）不是独立
-				// 扩展，跳过不递归——否则 '*' 全量同步会把它们当单文件扩展拷进目标
-				// 顶层，被 pi 自动发现加载时报 "does not export a valid factory function"。
-			} else {
-				// Otherwise recurse into it (it's a category directory like tui/, auto/, etc.)
-				results.push(...scanExtensionsRecursively(fullPath, depth + 1));
-			}
-		}
-	}
-	return results;
-}
-
-/**
  * Recursively scan the skills directory tree for skill directories (dirs with SKILL.md).
  * Supports category subdirectories (development/, research/, etc.) — similar to
  * scanExtensionsRecursively but for directory-based skills.
@@ -773,30 +737,13 @@ function resolveSourceItems(
 		}
 	}
 
-	// Normalize ["*"] to "*" for cleaner wildcard handling
-	let effectiveNames = names;
-	if (Array.isArray(effectiveNames) && effectiveNames.length === 1 && effectiveNames[0] === '*') {
-		effectiveNames = '*';
-	}
-
-	// Filter by names list
-	let selected: string[];
-	if (effectiveNames === '*') {
-		selected = [...available];
-	} else if (Array.isArray(effectiveNames)) {
-		selected = effectiveNames.filter((n) => available.includes(n));
-		const missing = effectiveNames.filter((n) => !available.includes(n));
-		for (const m of missing) {
+	// 有效集合的唯一定义在 lib（profile 互斥门禁复用同一实现）
+	if (Array.isArray(names)) {
+		for (const m of names.filter((n) => n !== '*' && !available.includes(n))) {
 			console.warn(`  Warning: ${type} "${m}" not found in ${sourceDir}`);
 		}
-	} else {
-		selected = [];
 	}
-
-	// Apply exclude list
-	if (exclude && exclude.length > 0) {
-		selected = selected.filter((n) => !exclude.includes(n));
-	}
+	const selected = selectFromInventory(available, names, exclude);
 
 	return selected.sort();
 }
@@ -1787,25 +1734,22 @@ function printFinalSummaryTable(
 		`  ${'TOTAL'.padEnd(18)} ${String(totalResources).padStart(9)} ${String(totalNew).padStart(5)} ${String(totalUpdated).padStart(7)} ${String(totalStale).padStart(7)} ${String(totalNpm).padStart(5)}`,
 	);
 
-	// Extension overlap detection
-	const extSets = summaries.map((s) => new Set(s.extensionNames));
-	if (extSets.length >= 2) {
-		const overlap = [...extSets[0]].filter((name) => extSets.every((set) => set.has(name)));
+	// Extension overlap detection（两两配对，不是「所有 profile 的交集」）
+	const overlaps = findPairwiseOverlaps(summaries);
+	if (summaries.length >= 2) {
 		console.log();
-		if (overlap.length > 0) {
+		if (overlaps.length > 0) {
 			console.log(
-				`  ⚠⃣  Extension overlap: ${overlap.length} extension(s) synced to multiple profiles`,
+				`  ⚠  Extension overlap: ${overlaps.length} extension(s) synced to multiple profiles`,
 			);
-			const names = overlap.sort();
-			if (names.length <= 8) {
-				console.log(`      ${names.join(', ')}`);
-			} else {
-				console.log(
-					`      ${names.slice(0, 8).join(', ')} ... and ${names.length - 8} more`,
-				);
+			for (const { name, profiles: owners } of overlaps.slice(0, 8)) {
+				console.log(`      ${name} → ${owners.join(', ')}`);
+			}
+			if (overlaps.length > 8) {
+				console.log(`      ... and ${overlaps.length - 8} more`);
 			}
 		} else {
-			console.log(`  ✅ No extension overlap between profiles`);
+			console.log(`  OK  No extension overlap between profiles`);
 		}
 	}
 
