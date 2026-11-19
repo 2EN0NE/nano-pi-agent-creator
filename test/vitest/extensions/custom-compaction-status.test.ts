@@ -118,13 +118,13 @@ describe('updateStatus 的门与事件日志标注（ADR-0109 D7/D9）', () => {
 		};
 	}
 
-	it('门状态与 eventlog-off 出现在状态栏文本里（不可静默）', () => {
+	it('门状态与 journal-off 出现在状态栏文本里（不可静默）', () => {
 		writeConfig({ type: 'context_percent', threshold: 50 });
 		const setStatus = vi.fn();
-		updateStatus(ctxWith(setStatus), false, { gate: 'gate:cooldown', eventLogOff: true });
+		updateStatus(ctxWith(setStatus), false, { gate: 'gate:cooldown', journalOff: true });
 		const text = String(setStatus.mock.calls.at(-1)?.[1]);
 		expect(text).toContain('gate:cooldown');
-		expect(text).toContain('eventlog-off');
+		expect(text).toContain('journal-off');
 	});
 
 	it('策略视图优先于 legacy 配置（视图里的阈值显示出来）', () => {

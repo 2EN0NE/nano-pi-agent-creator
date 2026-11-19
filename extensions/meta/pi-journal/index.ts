@@ -1,12 +1,12 @@
 /**
- * pi-eventlog — 会话事件日志（扩展入口）。
+ * pi-journal — 会话事实流水（扩展入口）。
  *
  * 三件职责（ADR-0108）：
  *   1. **中央隐形 marker 过滤**：全仓唯一的 `context` 过滤实现。判据是结构
  *      （空 content + display:false），不依赖任何跨模块登记表。
  *   2. **harness 痕迹翻译**：把 journal 里「看得见但要算才看得懂」的东西固化成一条事实
  *      （本轮自动重试的 attempts、run 被中止）。压缩**不写**事实——条目自带触发者。
- *   3. `/eventlog` 只读面：本会话事实流水 + 两轴归类计数。
+ *   3. `/journal` 只读面：本会话事实流水 + 两轴归类计数。
  *
  * 不负责：插件自己的动作（各自 `appendFact`）、跨会话分析器（后续独立插件）。
  */
@@ -26,12 +26,12 @@ import {
 } from './api.js';
 import type { CollectedFact, FactKind } from './types.js';
 
-const log = createLogger('eventlog');
+const log = createLogger('journal');
 
 const KINDS: FactKind[] = ['resume', 'inject', 'recover', 'compact', 'abort', 'hold', 'notify'];
 
 export default function (pi: ExtensionAPI) {
-	log.info('Extension loaded — 会话事件日志就位');
+	log.info('Extension loaded — 会话事实流水就位');
 
 	/** 已被计入事实的 context_edit 条目 id（避免同一轮结算两次）。 */
 	let countedEdits = new Set<string>();
@@ -68,7 +68,7 @@ export default function (pi: ExtensionAPI) {
 	});
 
 	// ── 3. 只读面 ────────────────────────────────────────────────────────
-	pi.registerCommand('eventlog', {
+	pi.registerCommand('journal', {
 		description: '显示本会话的事件流水与介入归类',
 		handler: async (_args, ctx) => {
 			// SAFETY: 会话条目的 union 覆盖 custom_message / custom / compaction / context_edit /
@@ -89,7 +89,7 @@ export default function (pi: ExtensionAPI) {
  */
 export function existingOmitEditIds(ctx: ExtensionContext): Set<string> {
 	try {
-		// SAFETY: 同 /eventlog handler——只读 ReadableEntry 声明的字段。
+		// SAFETY: 同 /journal handler——只读 ReadableEntry 声明的字段。
 		const entries = ctx.sessionManager.getEntries() as unknown as ReadableEntry[];
 		return new Set(
 			entries
@@ -121,7 +121,7 @@ function translateHarnessTraces(
 	if (!isFactRecordingEnabled()) return;
 	let entries: ReadableEntry[];
 	try {
-		// SAFETY: 同 /eventlog handler——只读取 ReadableEntry 声明的字段，其余条目类型由 type 分支过滤。
+		// SAFETY: 同 /journal handler——只读取 ReadableEntry 声明的字段，其余条目类型由 type 分支过滤。
 		entries = ctx.sessionManager.getEntries() as unknown as ReadableEntry[];
 	} catch (err) {
 		log.warn(
@@ -165,7 +165,7 @@ function translateHarnessTraces(
 
 function renderReport(facts: readonly CollectedFact[]): string {
 	if (facts.length === 0) {
-		return '[eventlog] 本会话暂无事件条目（PI_EVENTLOG=off 时不记录）';
+		return '[journal] 本会话暂无事件条目（PI_JOURNAL=off 时不记录）';
 	}
 
 	const byKind = new Map<FactKind, number>();
@@ -181,7 +181,7 @@ function renderReport(facts: readonly CollectedFact[]): string {
 	}
 
 	const lines: string[] = [];
-	lines.push(`[eventlog] 本会话事件条目：${facts.length}`);
+	lines.push(`[journal] 本会话事件条目：${facts.length}`);
 	lines.push('  动作：');
 	for (const kind of KINDS) {
 		const n = byKind.get(kind);

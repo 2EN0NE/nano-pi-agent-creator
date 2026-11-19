@@ -26,7 +26,7 @@ import {
 	type OverlayHandle,
 	type TUI,
 } from '@earendil-works/pi-tui';
-import { appendFact, makeFact } from '@zenone/pi-eventlog';
+import { appendFact, makeFact } from '@zenone/pi-journal';
 import { bottomBorder, topBorder } from '@zenone/pi-tui-helpers';
 import { selectPanel } from '@zenone/pi-tui-helpers';
 

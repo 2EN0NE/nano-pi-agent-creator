@@ -23,7 +23,7 @@
 ZENONE_LOCAL_PACKAGES=(
 	"pi-analytics-export:pi-analytics-export"
 	"pi-config:pi-config"
-	"pi-eventlog:pi-eventlog"
+	"pi-journal:pi-journal"
 	"pi-logger:pi-logger"
 	"pi-session-tree:pi-session-tree"
 	"pi-state:pi-state"

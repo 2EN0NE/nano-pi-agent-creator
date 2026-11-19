@@ -61,7 +61,7 @@ import { promises as fs } from 'node:fs';
 import * as net from 'node:net';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { factDetails, makeFact } from '@zenone/pi-eventlog';
+import { factDetails, makeFact } from '@zenone/pi-journal';
 import { createLogger } from '@zenone/pi-logger';
 import {
 	type ControlOverride,

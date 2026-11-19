@@ -1,7 +1,7 @@
 /**
  * pi-worktree — 命令处理器
  */
-import { appendFact, makeFact } from '@zenone/pi-eventlog';
+import { appendFact, makeFact } from '@zenone/pi-journal';
 import { createLogger } from '@zenone/pi-logger';
 import { basename } from 'node:path';
 import { spawnSync, spawn, execSync } from 'node:child_process';

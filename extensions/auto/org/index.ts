@@ -6,7 +6,7 @@ import { Type } from 'typebox';
 import { existsSync } from 'node:fs';
 import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { factDetails, makeFact } from '@zenone/pi-eventlog';
+import { factDetails, makeFact } from '@zenone/pi-journal';
 import { createLogger } from '@zenone/pi-logger';
 import type {
 	ExtensionAPI,

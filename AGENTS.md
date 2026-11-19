@@ -272,19 +272,19 @@ log.error('错误');
 
 日志输出由 pi-logger 的配置文件统一管控（`pi-logger.json`），扩展本身无需关心输出目的地和级别过滤。详细说明见 [pi-logger 内嵌技能](extensions/meta/pi-logger/skills/pi-logger/SKILL.md)
 
-### 埋点要求（会话事件日志）
+### 埋点要求（会话事实流水）
 
 任何**自动推进或注入**的扩展（自己发消息、自己续跑、自己重试、替人做决定的守卫）**必须埋点**：用
-`@zenone/pi-eventlog` 的 `makeFact()` 记一条事实，让「这次动作不是我要求的」在事后可辨。
+`@zenone/pi-journal` 的 `makeFact()` 记一条事实，让「这次动作不是我要求的」在事后可辨。
 
 - **触发型**（有 `custom_message`）：事实放进该消息的 `details`（`factDetails(fact)`），零额外节点。
 - **非触发型**（`sendUserMessage` 或纯状态转移）：`appendFact(pi, fact)`，落一条隐形 `eventlog:fact` 条目。
 - **不要**写 `initiator` / `executor`：事实层只记 `kind` + `writer` + `channel` + `mode`，「谁发起 / 谁执行」是消费端派生（允许 `unknown`）。见 ADR-0107。
 - **不要**重记 journal 已有痕迹的东西（压缩触发者、重试的 `context_edit` 链、模型工具调用）——单一真相见 ADR-0107 `D4` 的普查表。
-- **隐形 marker 不自己过滤**：`content: []` + `display: false` 的 marker 由 `pi-eventlog` 的中央 `context` handler 统一摘除，不要在插件里再挂一个（ADR-0108）。
-- 测试沙箱默认 `PI_EVENTLOG=off`（`pi-home-guard.sh` / `sandbox.ts` / `tui-runner.ts` 已注入）；要验证埋点的用例显式 `PI_EVENTLOG=on`。
+- **隐形 marker 不自己过滤**：`content: []` + `display: false` 的 marker 由 `pi-journal` 的中央 `context` handler 统一摘除，不要在插件里再挂一个（ADR-0108）。
+- 测试沙箱默认 `PI_JOURNAL=off`（`pi-home-guard.sh` / `sandbox.ts` / `tui-runner.ts` 已注入）；要验证埋点的用例显式 `PI_JOURNAL=on`。
 
-> **已知欠账**：没有静态门禁校验「新增自动化是否埋点」（静态判断不可靠）。靠 code review 与 `/eventlog` 里
+> **已知欠账**：没有静态门禁校验「新增自动化是否埋点」（静态判断不可靠）。靠 code review 与 `/journal` 里
 > 出现的 `unknown` 占比发现缺口。
 
 ### 扩展的配置文件设计
@@ -1271,7 +1271,8 @@ bash scripts/offline/e2e.sh
 
 **职责切分**：`scripts/offline.sh`（pack，源机、需联网）、`scripts/offline/collect.mjs`（清单）、
 `scripts/offline/native-audit.mjs`（实测 glibc 下限）、`scripts/offline/install.sh`（随包分发的安装器，
-**不依赖仓库**）、`scripts/offline/probe.mjs`（加载探针）、`scripts/offline/e2e.sh`（本机沙箱预演）。
+**不依赖仓库**）、`scripts/offline/probe.mjs`（加载探针）、`scripts/offline/verify-offline.mjs`
+（依赖树完整性，见第 21 条）、`scripts/offline/e2e.sh`（本机沙箱预演）。
 
 **自动化保护**：CI `offline-e2e` job 每次 PR/push 跑本脚本（`--arch local`，无需网络，用最小 agent 目录 ~90s）；
 `test/vitest/scripts/offline-collect-manifest.test.ts` 钉住 `@zenone/*` import 闭包不变量。
@@ -1340,6 +1341,37 @@ bash scripts/offline/e2e.sh
 20. **e2e 沙箱必须在仓库之外**：Node 解析裸模块会逐级上溯，沙箱在仓库内时缺失链接会被 `$REPO_ROOT/node_modules`
     掩盖（曾让 `@zenone/pi-state` 未打包一路 PASS）。空间不足用 `PI_OFFLINE_E2E_WORK` 指到大盘；
     脚本对 `/`、`$HOME`、仓库根及其祖先目录 fail-fast（它会 `rm -rf` 该目录）。
+21. **依赖快照是"活快照"，打包/安装两端都要断言文件完整性**（2026-11）：`node_modules/` `npm/` `git/` 拷的是
+    源机现状（rsync `-a`，无 rsync 时 tar 管道保 excludes，见第 10 条），而 pi 装插件是
+    `npm install <specs> --prefix <installRoot>`（`dist/core/package-manager.js`）——**就地写目录，没有原子
+    交换**。pack 落在某个插件的安装窗口里，bundle 就可能带一个**被截断的包**：入口完好、加载照常成功，只在
+    用户触发具体功能时静默失效。最典型的受害形态是"单文件打包型 UI"——`<plaintext hidden><!--plannotator:packed-assets-->`
+    这个 marker 之后跟一行索引 JSON，再接全部资源原文（`generated/packed-app.ts` 按
+    `bundle.slice(dataAt+start, dataAt+end)` 切资源）：截断时切片**静默钳位**，回 `200` + 自洽
+    `Content-Length`，既不 404 也不报错；plannotator 当前构建把 **CSS 排在最后一块**（`review-editor.html`
+    与 `plannotator.html` 实测），于是表现成「网页能打开、内容正常、零样式」。别和另一条码路混淆：marker
+    本身被截掉时 `openPackedApp` 走 `markerAt < 0` 分支，`/assets/*` 一律回 **404**（页面本体照发、无样式）。
+    - **两个脚本分工不可互替**：`probe.mjs` 判「能否加载」，但它只 import `extensions/` 树的扩展入口（每
+      个子进程 + 超时）；对 `agentDir/npm/node_modules` 只有一处用途——`nativeSpecs()` 的原生包 require
+      测试（硬编码 7 个 npm 包 + `node_modules/tree-sitter-bash`）。第三方插件的入口与资源文件**都不在它
+      判定范围内**。`verify-offline.mjs` 判「文件是否被截断」：扫 `npm/node_modules`、`node_modules`、
+      `git`、`extensions` 四棵树，只认带 marker 的打包型 UI。截断落在**入口以外的资源**上时加载必然成功，所以探针全绿
+      不代表能工作。
+    - **退出码是契约**：`0` 通过 / `1` 发现截断 / `2` 参数或环境错 / `3` 脚本自身异常（`uncaughtException`
+      单独捕获——node 默认的退 1 会和「发现截断」撞车）。`1` 只能表示发现截断，调用方不得把非 0/非 1 当
+      截断，否则脚本崩溃会被误诊成"资源坏了，去重新 pack"。
+    - **pack 侧 `die`、install 侧只 `warn`**：前者产物坏必须拦在出厂前；后者装完无法自愈（根因在打包侧），
+      按 ADR-0069 D6「任何单项失败都不得让 pi 无法启动」只报告。**故意不自动禁用**——禁用只会让用户连页面
+      都打不开，而坏包在目标机修不好。
+    - **报告不得跨安装复用**：跑前先 `rm -f offline-verify.json`（与第 8 条同因），否则脚本崩溃时会把上一次
+      的结论当成本次结论。
+    - **已知盲区**：截断点落在首个 `/assets/…` 引用之前（文件只剩前几 KB）无法自证，只能人工看；散装
+      `dist/*.css` 型 UI（不打包进单文件）完全不在判定范围内；浏览器也不在契约内——plannotator 的样式是
+      **Tailwind v4** 产物（大量 `@property` / `color-mix()` / `oklch()`），官方要求 Chrome ≥111 /
+      Safari ≥16.4 / Firefox ≥128，老浏览器会「页面能开、JS 正常、整片没样式」，与截断**症状相同但根因
+      不同**：先跑 `verify-offline.mjs` 排除截断，再去升浏览器。
+    - **回归保护**：`test/vitest/scripts/offline-verify-offline.test.ts`（误报与退出码语义）+ `e2e.sh` 的
+      1e/1f 段（装进前缀、安装期跑过、注入截断后退 1 并点名、异常不得报通过、陈旧报告不得复用）。
 
 ## Agent skills
 

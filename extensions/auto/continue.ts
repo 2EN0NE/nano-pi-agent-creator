@@ -5,14 +5,14 @@ import type {
 	ExtensionContext,
 } from '@earendil-works/pi-coding-agent';
 import { createLogger } from '@zenone/pi-logger';
-import { factDetails, makeFact } from '@zenone/pi-eventlog';
+import { factDetails, makeFact } from '@zenone/pi-journal';
 
 const log = createLogger('continue');
 
 /**
  * 隐形续跑的 customType。
  *
- * `content: []` + `display: false` 使它成为「隐形 marker」：pi-eventlog 的中央过滤
+ * `content: []` + `display: false` 使它成为「隐形 marker」：pi-journal 的中央过滤
  * 按这个结构判据把它从每次模型请求里摘掉，模型看不到任何新增文本。
  */
 const CONTINUE_MARKER = 'continue';

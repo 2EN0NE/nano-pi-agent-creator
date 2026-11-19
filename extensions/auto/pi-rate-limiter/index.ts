@@ -43,7 +43,7 @@ import type {
 } from '@earendil-works/pi-coding-agent';
 import { getSettingsListTheme, DynamicBorder } from '@earendil-works/pi-coding-agent';
 import { Container, type SettingItem, SettingsList, Text } from '@earendil-works/pi-tui';
-import { appendFact, makeFact } from '@zenone/pi-eventlog';
+import { appendFact, makeFact } from '@zenone/pi-journal';
 import { TitleBar } from '@zenone/pi-tui-helpers';
 import { AdaptiveLearner } from './adaptive-learner.js';
 import { GlobalRateLimiter } from './global-state.js';

@@ -27,7 +27,7 @@ import type {
 	ExtensionCommandContext,
 	ExtensionContext,
 } from '@earendil-works/pi-coding-agent';
-import { appendFact, makeFact } from '@zenone/pi-eventlog';
+import { appendFact, makeFact } from '@zenone/pi-journal';
 import { createLogger } from '@zenone/pi-logger';
 import { type GitMergeConfig, getDefaultConfig, loadConfig, saveConfig } from './config.js';
 

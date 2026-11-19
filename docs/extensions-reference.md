@@ -287,13 +287,13 @@ CLI 桥接（用于 shell 脚本/后台任务）：
 
 - `/config` — 查看插件配置文件状态。用法：/config [插件名]
 
-### pi-eventlog
+### pi-journal
 
-路径: `extensions/meta/pi-eventlog/index.ts`
+路径: `extensions/meta/pi-journal/index.ts`
 
 **命令**
 
-- `/eventlog` — 显示本会话的事件流水与介入归类
+- `/journal` — 显示本会话的事件流水与介入归类
 
 ### pi-lab
 

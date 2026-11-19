@@ -42,7 +42,7 @@ export interface StatusExtras {
 	/** 门状态短标签（ADR-0109 D7：门必须可见） */
 	gate?: string;
 	/** 事件日志已关闭（ADR-0109 D9：必须标注，否则行为随环境漂移） */
-	eventLogOff?: boolean;
+	journalOff?: boolean;
 }
 
 export function updateStatus(
@@ -151,7 +151,7 @@ export function updateStatus(
 	// 静默的门等于"行为随环境漂移"。
 	const notes: string[] = [];
 	if (extras.gate) notes.push(extras.gate);
-	if (extras.eventLogOff) notes.push('eventlog-off');
+	if (extras.journalOff) notes.push('journal-off');
 	const suffix = notes.length > 0 ? ` ${notes.join(',')}` : '';
 
 	let statusText: string;

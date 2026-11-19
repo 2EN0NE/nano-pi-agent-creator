@@ -26,7 +26,7 @@ import {
 import { TitleBar } from '@zenone/pi-tui-helpers';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
-import { factDetails, makeFact } from '@zenone/pi-eventlog';
+import { factDetails, makeFact } from '@zenone/pi-journal';
 import { createLogger } from '@zenone/pi-logger';
 import { resolveConfigPaths } from '@zenone/pi-config';
 

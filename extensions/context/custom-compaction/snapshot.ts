@@ -5,11 +5,11 @@
  * 各维度各扫一遍会让一次评估变成多次全扫，维度和频率一涨就不可用。
  */
 
-import { collectFacts, isFactRecordingEnabled, type ReadableEntry } from '@zenone/pi-eventlog';
-import type { FactKind } from '@zenone/pi-eventlog/types';
+import { collectFacts, isFactRecordingEnabled, type ReadableEntry } from '@zenone/pi-journal';
+import type { FactKind } from '@zenone/pi-journal/types';
 import type { ComplexityLevel } from './types.js';
 
-/** 结构形条目：直接复用 pi-eventlog 的读取形状（只声明读到的字段，不依赖 pi 内部类型） */
+/** 结构形条目：直接复用 pi-journal 的读取形状（只声明读到的字段，不依赖 pi 内部类型） */
 export type SnapshotEntry = ReadableEntry;
 
 export interface ContextSnapshot {

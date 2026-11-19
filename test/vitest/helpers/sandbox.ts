@@ -360,7 +360,7 @@ export function runPi(testHome: string, prompt: string, timeoutMs = 60_000): PiR
 		PI_PRESET_CHAIN: process.env.PI_PRESET_CHAIN ?? 'off',
 		// 会话事件日志（ADR-0108）：默认关事实写入，避免埋点改变 journal 节点形状；
 		// 隐形 marker 过滤不受该开关影响。要测埋点的用例自行设 on。
-		PI_EVENTLOG: process.env.PI_EVENTLOG ?? 'off',
+		PI_JOURNAL: process.env.PI_JOURNAL ?? 'off',
 	};
 
 	try {

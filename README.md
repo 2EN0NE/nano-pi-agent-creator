@@ -350,7 +350,7 @@ Pi Coding Agent 的扩展在 [extensions](extensions) 目录中，按功能分�
 | [`skills.ts`](extensions/meta/skills.ts)                 | `/skills` 交互式启停技能，持久化配置                           |        |
 | [`tools.ts`](extensions/meta/tools.ts)                   | `/tools` 交互式启停工具，支持 MCP 延迟注册                     |        |
 | [`pi-logger/`](extensions/meta/pi-logger/)               | 统一日志基础设施，所有扩展通过 `createLogger()` 接入           |        |
-| [`pi-eventlog/`](extensions/meta/pi-eventlog/)           | 会话事件日志（埋点事实 + 隐形 marker 中央过滤 + `/eventlog`）  |        |
+| [`pi-journal/`](extensions/meta/pi-journal/)             | 会话事实流水（埋点事实 + 隐形 marker 中央过滤 + `/journal`）   |        |
 | [`_widget-wrangler/`](extensions/meta/_widget-wrangler/) | `/wrangle` 统一管理所有 widget/status 显示隐藏                 | `w`    |
 
 ### Pi Coding Agent Themes

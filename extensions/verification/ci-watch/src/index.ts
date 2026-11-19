@@ -6,7 +6,7 @@ import type {
 import { DynamicBorder } from '@earendil-works/pi-coding-agent';
 import { Type } from 'typebox';
 import { execSync } from 'node:child_process';
-import { appendFact, makeFact } from '@zenone/pi-eventlog';
+import { appendFact, makeFact } from '@zenone/pi-journal';
 import { createLogger } from '@zenone/pi-logger';
 import { createConfigStore } from '@zenone/pi-config';
 import type { ConfigStore } from '@zenone/pi-config';

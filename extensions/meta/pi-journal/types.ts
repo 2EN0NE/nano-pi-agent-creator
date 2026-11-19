@@ -1,19 +1,28 @@
 /**
- * pi-eventlog — 事件条目的 schema 与派生类型。
+ * pi-journal — 事件条目的 schema 与派生类型。
  *
  * 分层（ADR-0107）：
- *   事实层 = EventlogFact（机械记录，不可辩驳、不可重算）
+ *   事实层 = JournalFact（机械记录，不可辩驳、不可重算）
  *   判断层 = InterventionClass（消费端从事实派生，永不写回会话）
  *
  * 事实层**不含发起方/执行方身份**——「谁按下的」在 journal 里不是一等事实
  * （插件 sendUserMessage 与人手打字完全同形），写进历史就等于把推断固化。
  */
 
-/** 非触发型事实的 custom entry 类型（appendEntry）。 */
-export const EVENTLOG_FACT_TYPE = 'eventlog:fact';
+/**
+ * 非触发型事实的 custom entry 类型（appendEntry）。
+ *
+ * ⚠ 值 `'eventlog:fact'` 是**历史遗留契约**（改名前的插件名）：它已随历史会话 JSONL
+ * 落盘，改值会让旧会话里的事实读不出来。改名只动符号，不动值。
+ */
+export const FACT_ENTRY_TYPE = 'eventlog:fact';
 
-/** 触发型事实挂在 custom_message 的 details 下的键（不额外加节点）。 */
-export const EVENTLOG_DETAILS_KEY = 'eventlog';
+/**
+ * 触发型事实挂在 custom_message 的 details 下的键（不额外加节点）。
+ *
+ * ⚠ 值 `'eventlog'` 同样是历史遗留契约，消费端（`details.eventlog.writer`）依赖它。
+ */
+export const FACT_DETAILS_KEY = 'eventlog';
 
 /** 发生了什么动作。闭合枚举：语义要稳定，扩展须改本包。 */
 export type FactKind =
@@ -44,7 +53,7 @@ export type FactChannel =
 export type FactMode = 'tui' | 'rpc' | 'json' | 'print' | 'unknown';
 
 /** 一条事件条目（事实层）。 */
-export interface EventlogFact {
+export interface JournalFact {
 	v: 1;
 	kind: FactKind;
 	/** 插件 id；harness 侧写 'harness'。 */
@@ -68,7 +77,7 @@ export interface InterventionClass {
 }
 
 /** 事实 + 它在 journal 里的位置（消费端展示用）。 */
-export interface CollectedFact extends EventlogFact {
+export interface CollectedFact extends JournalFact {
 	/** 承载它的条目标识；触发型事实的 id 属于那条 custom_message。 */
 	entryId: string;
 	/** 事实来源：会话条目自带的，还是从既有痕迹翻译出来的（不写回）。 */

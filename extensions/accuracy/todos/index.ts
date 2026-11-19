@@ -2,7 +2,7 @@
  * Todo extension -- file-based todo management with TUI panel, widget, and tool support.
  */
 import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent';
-import { appendFact, makeFact } from '@zenone/pi-eventlog';
+import { appendFact, makeFact } from '@zenone/pi-journal';
 import { createLogger } from '@zenone/pi-logger';
 import {
 	getTodosDir,

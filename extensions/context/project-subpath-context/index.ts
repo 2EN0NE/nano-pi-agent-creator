@@ -8,7 +8,7 @@
  *
  * 来源：fork 自 mkusaka/pi-lazy-agents v0.0.3（MIT），改造点见 README「与原版的差异」。
  *
- * 埋点说明（ADR-0115 D5）：本插件**不写** pi-eventlog 事实。注入文本随 tool result
+ * 埋点说明（ADR-0115 D5）：本插件**不写** pi-journal 事实。注入文本随 tool result
  * 落 journal，`grep 'directory-instructions' <session>.jsonl` 即可还原「谁在何时被注入了
  * 什么」——按 ADR-0107 D4「能从 journal 既有痕迹读出的不重记」，再写一条事实只是重复。
  * 可观测改由 `/subpath` 与 `log.debug('inject …')` 承担。

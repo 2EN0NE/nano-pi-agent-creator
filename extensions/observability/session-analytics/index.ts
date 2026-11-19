@@ -33,7 +33,7 @@ import path from 'node:path';
 import fs from 'node:fs/promises';
 import { createReadStream } from 'node:fs';
 import readline from 'node:readline';
-import { factDetails, makeFact } from '@zenone/pi-eventlog';
+import { factDetails, makeFact } from '@zenone/pi-journal';
 import { createLogger } from '@zenone/pi-logger';
 import {
 	parseSessionStartFromFilename,

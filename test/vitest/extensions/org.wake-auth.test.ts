@@ -210,7 +210,7 @@ describe('/org wake — 允许路径的结果回报（ADR-0048 D3/D6）', () => 
 
 describe('org 消息带事件日志事实（ADR-0107）', () => {
 	it('命令回执带 writer=org / channel=injected 的事实', async () => {
-		process.env.PI_EVENTLOG = 'on';
+		process.env.PI_JOURNAL = 'on';
 		try {
 			await runCmd(chiefDir, 'wake worker-a');
 			expect(sentMessages).toHaveLength(1);
@@ -218,7 +218,7 @@ describe('org 消息带事件日志事实（ADR-0107）', () => {
 				eventlog: { v: 1, kind: 'inject', writer: 'org', channel: 'injected' },
 			});
 		} finally {
-			delete process.env.PI_EVENTLOG;
+			delete process.env.PI_JOURNAL;
 		}
 	});
 });

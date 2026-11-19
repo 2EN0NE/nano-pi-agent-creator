@@ -1,5 +1,5 @@
 /**
- * pi-eventlog — 写入与读取 API。
+ * pi-journal — 写入与读取 API。
  *
  * 设计要点（ADR-0107）：
  *   1. **无全局桥**：非触发型事实由持有 `pi` 的插件直接 `appendEntry`，纯函数只提供
@@ -13,10 +13,10 @@
 
 import type { ExtensionAPI } from '@earendil-works/pi-coding-agent';
 import {
-	EVENTLOG_DETAILS_KEY,
-	EVENTLOG_FACT_TYPE,
+	FACT_DETAILS_KEY,
+	FACT_ENTRY_TYPE,
 	type CollectedFact,
-	type EventlogFact,
+	type JournalFact,
 	type Executor,
 	type FactMode,
 	type Initiator,
@@ -37,7 +37,7 @@ const OFF_VALUES = new Set(['off', '0', 'false', 'no']);
  * （marker 不过滤会变成空 user 消息进上下文），不是可观测性问题。
  */
 export function isFactRecordingEnabled(): boolean {
-	const raw = process.env.PI_EVENTLOG?.trim().toLowerCase();
+	const raw = process.env.PI_JOURNAL?.trim().toLowerCase();
 	if (!raw) return true;
 	return !OFF_VALUES.has(raw);
 }
@@ -46,7 +46,7 @@ export function isFactRecordingEnabled(): boolean {
 // 运行模式（进程级，跨 jiti 模块实例共享）
 // ============================================================================
 
-const MODE_KEY = '__pi_eventlog_mode__';
+const MODE_KEY = '__pi_journal_mode__';
 
 /**
  * 绑定当前进程的运行模式。
@@ -73,14 +73,14 @@ export function currentMode(): FactMode {
 
 /** 组装一条事实；缺省字段由调用方上下文补齐。 */
 export function makeFact(input: {
-	kind: EventlogFact['kind'];
+	kind: JournalFact['kind'];
 	writer: string;
-	channel: EventlogFact['channel'];
+	channel: JournalFact['channel'];
 	/** 省略 → 取进程级已绑定的 mode（见 bindMode）。 */
-	mode?: EventlogFact['mode'];
+	mode?: JournalFact['mode'];
 	detail?: Record<string, unknown>;
-}): EventlogFact {
-	const fact: EventlogFact = {
+}): JournalFact {
+	const fact: JournalFact = {
 		v: 1,
 		kind: input.kind,
 		writer: input.writer,
@@ -95,22 +95,22 @@ export function makeFact(input: {
  * 非触发型事实：落一条隐形 `custom` 条目（不进模型上下文，无 renderer 即不渲染）。
  *
  * 触发型事实**不要**用这个——把它放进你自己那条 custom_message 的
- * `details[EVENTLOG_DETAILS_KEY]`（见 `factDetails()`）。
+ * `details[FACT_DETAILS_KEY]`（见 `factDetails()`）。
  */
-export function appendFact(pi: ExtensionAPI, fact: EventlogFact): void {
+export function appendFact(pi: ExtensionAPI, fact: JournalFact): void {
 	if (!isFactRecordingEnabled()) return;
-	pi.appendEntry(EVENTLOG_FACT_TYPE, fact);
+	pi.appendEntry(FACT_ENTRY_TYPE, fact);
 }
 
 /**
  * 把触发型事实包成 `details` 载荷。
  *
- * 受 `PI_EVENTLOG` 开关约束（与 `appendFact` 同口径）：关掉时返回空对象，
+ * 受 `PI_JOURNAL` 开关约束（与 `appendFact` 同口径）：关掉时返回空对象，
  * 否则「只关写入」名不副实——事实会随插件消息的 `details` 一起进 journal。
  */
-export function factDetails(fact: EventlogFact): Record<string, unknown> {
+export function factDetails(fact: JournalFact): Record<string, unknown> {
 	if (!isFactRecordingEnabled()) return {};
-	return { [EVENTLOG_DETAILS_KEY]: fact };
+	return { [FACT_DETAILS_KEY]: fact };
 }
 
 // ============================================================================
@@ -177,14 +177,14 @@ export interface ReadableEntry {
 }
 
 /** 从任意 `details` 载荷里取触发型事实。 */
-export function readFactFromDetails(details: unknown): EventlogFact | undefined {
+export function readFactFromDetails(details: unknown): JournalFact | undefined {
 	if (!details || typeof details !== 'object') return undefined;
-	const payload = (details as Record<string, unknown>)[EVENTLOG_DETAILS_KEY];
-	return isEventlogFact(payload) ? payload : undefined;
+	const payload = (details as Record<string, unknown>)[FACT_DETAILS_KEY];
+	return isJournalFact(payload) ? payload : undefined;
 }
 
 /** 事实校验（写入端与读取端共用的唯一判据）。 */
-export function isEventlogFact(value: unknown): value is EventlogFact {
+export function isJournalFact(value: unknown): value is JournalFact {
 	if (!value || typeof value !== 'object') return false;
 	const f = value as Record<string, unknown>;
 	return (
@@ -205,8 +205,8 @@ export function isEventlogFact(value: unknown): value is EventlogFact {
 export function collectFacts(entries: readonly ReadableEntry[]): CollectedFact[] {
 	const facts: CollectedFact[] = [];
 	for (const entry of entries) {
-		if (entry.type === 'custom' && entry.customType === EVENTLOG_FACT_TYPE) {
-			if (isEventlogFact(entry.data))
+		if (entry.type === 'custom' && entry.customType === FACT_ENTRY_TYPE) {
+			if (isJournalFact(entry.data))
 				facts.push({ ...entry.data, entryId: entry.id, source: 'entry' });
 			continue;
 		}
@@ -254,7 +254,7 @@ export function collectFacts(entries: readonly ReadableEntry[]): CollectedFact[]
  * `abort` 单独判 unknown：人类按 ESC 与插件 `ctx.abort()` 在事件层**无法区分**，
  * 猜成 human 会把插件主动中止算成人类介入。
  */
-export function deriveClass(fact: EventlogFact): InterventionClass {
+export function deriveClass(fact: JournalFact): InterventionClass {
 	const executor: Executor = fact.writer === 'harness' ? 'harness' : 'plugin';
 	if (fact.writer === 'harness') {
 		const initiator: Initiator = fact.kind === 'abort' ? 'unknown' : 'harness';
@@ -263,7 +263,7 @@ export function deriveClass(fact: EventlogFact): InterventionClass {
 	return { initiator: deriveInitiator(fact), executor };
 }
 
-function deriveInitiator(fact: EventlogFact): Initiator {
+function deriveInitiator(fact: JournalFact): Initiator {
 	if (fact.channel === 'shortcut') return 'human';
 	if (fact.channel === 'command') return fact.mode === 'tui' ? 'human' : 'unknown';
 	if (fact.channel === 'tool') return 'model';

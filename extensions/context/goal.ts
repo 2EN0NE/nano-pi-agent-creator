@@ -27,10 +27,10 @@ import { randomUUID } from 'node:crypto';
 
 import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent';
 import { Type } from 'typebox';
-import { factDetails, makeFact } from '@zenone/pi-eventlog';
+import { factDetails, makeFact } from '@zenone/pi-journal';
 import { createLogger } from '@zenone/pi-logger';
 import { isAttended } from '@zenone/pi-selector';
-import type { FactChannel } from '@zenone/pi-eventlog/types';
+import type { FactChannel } from '@zenone/pi-journal/types';
 
 const log = createLogger('goal');
 

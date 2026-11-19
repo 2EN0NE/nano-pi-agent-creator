@@ -3,7 +3,8 @@
 - 状态：accepted
 - 日期：2026-11-13
 - 关系：补充 ADR-0107（事实层的载体与采集面）；取代 `custom-compaction` 自带的 `context` 过滤（该文件内的过滤函数已删除）
-- 涉及路径：`extensions/meta/pi-eventlog/`、`extensions/context/custom-compaction/`、`extensions/auto/continue.ts`
+- 涉及路径：`extensions/meta/pi-journal/`、`extensions/context/custom-compaction/`、`extensions/auto/continue.ts`
+- 勘误（2026-11-19）：插件 `pi-eventlog` 改名 `pi-journal`（[ADR-0116](0116-session-journal-naming.md)），本文正文中的旧名不改写；环境变量 `PI_EVENTLOG` 已改为 `PI_JOURNAL`，语义（只关写入、不影响过滤）不变。
 
 ## 背景
 

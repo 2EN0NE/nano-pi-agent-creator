@@ -1,12 +1,12 @@
 /**
- * pi-eventlog — 事实层 / 中央过滤 / 派生归类 的纯函数测试
+ * pi-journal — 事实层 / 中央过滤 / 派生归类 的纯函数测试
  *
  * Covers（ADR-0107 / ADR-0108）：
  *   - isInvisibleMarkerMessage / filterInvisibleMarkers：结构判据（空 content + display:false）
  *     只吃掉隐形 marker，不误伤可见延续提示
  *   - collectFacts：触发器事实（custom_message.details）+ 隐形账本（custom）+ 压缩派生
  *   - deriveClass：两轴归类的规则表（含 unknown 与 model）
- *   - isFactRecordingEnabled：PI_EVENTLOG 开关只关事实写入
+ *   - isFactRecordingEnabled：PI_JOURNAL 开关只关事实写入
  */
 import { describe, it, expect, afterEach } from 'vitest';
 import {
@@ -16,19 +16,19 @@ import {
 	deriveClass,
 	filterInvisibleMarkers,
 	factDetails,
-	isEventlogFact,
+	isJournalFact,
 	isFactRecordingEnabled,
 	isInvisibleMarkerMessage,
 	makeFact,
 	readFactFromDetails,
 	type ReadableEntry,
-} from '@zenone/pi-eventlog';
-import { EVENTLOG_DETAILS_KEY, EVENTLOG_FACT_TYPE } from '@zenone/pi-eventlog/types';
+} from '@zenone/pi-journal';
+import { FACT_DETAILS_KEY, FACT_ENTRY_TYPE } from '@zenone/pi-journal/types';
 
-const MODE_KEY = '__pi_eventlog_mode__';
+const MODE_KEY = '__pi_journal_mode__';
 afterEach(() => {
 	delete (globalThis as Record<string, unknown>)[MODE_KEY];
-	delete process.env.PI_EVENTLOG;
+	delete process.env.PI_JOURNAL;
 });
 
 // ── 隐形 marker 中央过滤 ────────────────────────────────────────
@@ -100,7 +100,7 @@ describe('filterInvisibleMarkers', () => {
 
 // ── 事实的读写 ─────────────────────────────────────────────────
 
-describe('isEventlogFact / factDetails / readFactFromDetails', () => {
+describe('isJournalFact / factDetails / readFactFromDetails', () => {
 	it('合法事实通过校验', () => {
 		const fact = makeFact({
 			kind: 'resume',
@@ -108,15 +108,15 @@ describe('isEventlogFact / factDetails / readFactFromDetails', () => {
 			channel: 'command',
 			mode: 'tui',
 		});
-		expect(isEventlogFact(fact)).toBe(true);
+		expect(isJournalFact(fact)).toBe(true);
 	});
 
 	it('缺字段 / 版本不符的对象不合法', () => {
 		expect(
-			isEventlogFact({ v: 2, kind: 'resume', writer: 'x', channel: 'command', mode: 'tui' }),
+			isJournalFact({ v: 2, kind: 'resume', writer: 'x', channel: 'command', mode: 'tui' }),
 		).toBe(false);
-		expect(isEventlogFact({ kind: 'resume' })).toBe(false);
-		expect(isEventlogFact(null)).toBe(false);
+		expect(isJournalFact({ kind: 'resume' })).toBe(false);
+		expect(isJournalFact(null)).toBe(false);
 	});
 
 	it('触发型事实能从 details 读回（零额外节点）', () => {
@@ -134,14 +134,14 @@ describe('isEventlogFact / factDetails / readFactFromDetails', () => {
 		expect(readFactFromDetails(undefined)).toBeUndefined();
 	});
 
-	it('EVENTLOG_DETAILS_KEY 与 TYPE 是稳定契约', () => {
-		expect(EVENTLOG_DETAILS_KEY).toBe('eventlog');
-		expect(EVENTLOG_FACT_TYPE).toBe('eventlog:fact');
+	it('FACT_DETAILS_KEY 与 FACT_ENTRY_TYPE 是稳定契约（值保留历史遗留写法）', () => {
+		expect(FACT_DETAILS_KEY).toBe('eventlog');
+		expect(FACT_ENTRY_TYPE).toBe('eventlog:fact');
 	});
 
-	it('PI_EVENTLOG=off 时 factDetails 不附带事实（“只关写入”不得漏掉随消息走的形态）', () => {
+	it('PI_JOURNAL=off 时 factDetails 不附带事实（“只关写入”不得漏掉随消息走的形态）', () => {
 		const fact = makeFact({ kind: 'inject', writer: 'goal', channel: 'command', mode: 'tui' });
-		process.env.PI_EVENTLOG = 'off';
+		process.env.PI_JOURNAL = 'off';
 		expect(factDetails(fact)).toEqual({});
 		expect(readFactFromDetails(factDetails(fact))).toBeUndefined();
 	});
@@ -158,19 +158,19 @@ describe('makeFact 的 mode 默认值', () => {
 
 describe('isFactRecordingEnabled', () => {
 	it('默认开启', () => {
-		delete process.env.PI_EVENTLOG;
+		delete process.env.PI_JOURNAL;
 		expect(isFactRecordingEnabled()).toBe(true);
 	});
 
 	it('off/0/false/no 关闭事实写入（大小写与空白容忍）', () => {
 		for (const value of ['off', '0', 'false', 'no', ' OFF ']) {
-			process.env.PI_EVENTLOG = value;
+			process.env.PI_JOURNAL = value;
 			expect(isFactRecordingEnabled()).toBe(false);
 		}
 	});
 
 	it('其它值（含 on）不关闭', () => {
-		process.env.PI_EVENTLOG = 'on';
+		process.env.PI_JOURNAL = 'on';
 		expect(isFactRecordingEnabled()).toBe(true);
 	});
 });
@@ -194,7 +194,7 @@ describe('collectFacts', () => {
 
 	it('读取非触发型事实（custom 条目）', () => {
 		const entries: ReadableEntry[] = [
-			{ type: 'custom', id: 'e2', customType: EVENTLOG_FACT_TYPE, data: fact },
+			{ type: 'custom', id: 'e2', customType: FACT_ENTRY_TYPE, data: fact },
 		];
 		expect(collectFacts(entries)).toEqual([{ ...fact, entryId: 'e2', source: 'entry' }]);
 	});
@@ -359,13 +359,13 @@ function fire(handlers: Map<string, Handler[]>, event: string, payload: unknown,
 	for (const handler of handlers.get(event) ?? []) handler(payload, ctx);
 }
 
-describe('pi-eventlog 扩展：harness 痕迹翻译', () => {
+describe('pi-journal 扩展：harness 痕迹翻译', () => {
 	it('续会话不把历史重试重算（session_start 建基线）', async () => {
-		process.env.PI_EVENTLOG = 'on';
-		const { default: eventlogExtension } =
-			await import('../../../extensions/meta/pi-eventlog/index.js');
+		process.env.PI_JOURNAL = 'on';
+		const { default: journalExtension } =
+			await import('../../../extensions/meta/pi-journal/index.js');
 		const { pi, handlers, appended } = makeFakePi();
-		eventlogExtension(pi as never);
+		journalExtension(pi as never);
 
 		// 历史：上一次运行留下的失败尝试（assistant + 它的 omit 编辑）
 		const history: ReadableEntry[] = [
@@ -396,7 +396,7 @@ describe('pi-eventlog 扩展：harness 痕迹翻译', () => {
 			makeCtx(withRetry),
 		);
 		expect(appended).toHaveLength(1);
-		expect(appended[0].type).toBe(EVENTLOG_FACT_TYPE);
+		expect(appended[0].type).toBe(FACT_ENTRY_TYPE);
 		expect(appended[0].data).toMatchObject({
 			kind: 'recover',
 			writer: 'harness',
@@ -405,11 +405,11 @@ describe('pi-eventlog 扩展：harness 痕迹翻译', () => {
 	});
 
 	it('aborted=true 落一条 abort（发起方留给派生层判 unknown）', async () => {
-		process.env.PI_EVENTLOG = 'on';
-		const { default: eventlogExtension } =
-			await import('../../../extensions/meta/pi-eventlog/index.js');
+		process.env.PI_JOURNAL = 'on';
+		const { default: journalExtension } =
+			await import('../../../extensions/meta/pi-journal/index.js');
 		const { pi, handlers, appended } = makeFakePi();
-		eventlogExtension(pi as never);
+		journalExtension(pi as never);
 		fire(handlers, 'session_start', {}, makeCtx([]));
 
 		fire(handlers, 'agent_settled', { type: 'agent_settled', aborted: true }, makeCtx([]));

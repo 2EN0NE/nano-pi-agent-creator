@@ -34,7 +34,7 @@ export interface PromptRecord {
 	ts: number;
 	/**
 	 * `unknown` 只出现在回填数据里：journal 里人手打字与插件注入同形，
-	 * 判不出来就记 unknown，不猜（与 pi-eventlog 的同一纪律）。
+	 * 判不出来就记 unknown，不猜（与 pi-journal 的同一纪律）。
 	 */
 	src: 'interactive' | 'rpc' | 'extension' | 'unknown';
 	len: number;

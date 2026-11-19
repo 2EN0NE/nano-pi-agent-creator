@@ -2,7 +2,7 @@
  * Invisible continue — resume the agentic loop after compaction without
  * injecting a visible user message.
  *
- * 隐形 marker 的**过滤**已集中到 `@zenone/pi-eventlog`（ADR-0108）：全仓唯一的
+ * 隐形 marker 的**过滤**已集中到 `@zenone/pi-journal`（ADR-0108）：全仓唯一的
  * `context` 过滤实现，判据是结构（空 content + display:false），因此本插件只需
  * 发出结构合规的 marker，不再自带过滤逻辑。
  *

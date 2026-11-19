@@ -40,7 +40,7 @@ profiles:
             # ── 基础设施（其他扩展依赖） ──
             - selector # @zenone/pi-selector
             - pi-logger # @zenone/pi-logger  ⚠ flag: --log-level
-            - pi-eventlog # @zenone/pi-eventlog 会话事件日志（埋点 + 隐形 marker 过滤）
+            - pi-journal # @zenone/pi-journal 会话事实流水（埋点 + marker 过滤）
             - pi-config # @zenone/pi-config 统一配置模块
             - pi-shortcuts # leader-key 快捷键中枢（被多个全局扩展弱依赖）
             - pi-session-tree # 会话树查询服务（custom-compaction 强依赖）
@@ -161,6 +161,7 @@ profiles:
                 - _widget-wrangler
                 - selector
                 - pi-logger
+                - pi-journal # 已放 user-install（会话事实流水）：漏排除会重复注册
                 - pi-config
                 - pi-shortcuts
                 - pi-session-tree
@@ -231,6 +232,7 @@ retiredAssets:
         - test-analysis # 并入 review（目录插件）
         - session-breakdown # 并入 session-analytics
         - git-checkpoint # ADR-0094：由 pi-rewind 取代
+        - pi-eventlog # ADR-0116 改名 pi-journal（旧目录残留会双装）
         - qna # 由 questionnaire 取代
         - input-transform-streaming # 已改名 DEMO:input-transform-streaming（旧名副本会按第三方资产保留）
     # 曾由本仓维护的中文翻译副本，2026-11 单源化改走 ~/.agents/skills（Matt Pocock 技能包，英文上游）。

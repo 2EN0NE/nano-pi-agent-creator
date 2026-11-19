@@ -15,8 +15,8 @@ import {
 	type ExtensionContext,
 } from '@earendil-works/pi-coding-agent';
 import { Container, type SelectItem, SelectList, Text } from '@earendil-works/pi-tui';
-import { factDetails, makeFact } from '@zenone/pi-eventlog';
-import type { FactChannel } from '@zenone/pi-eventlog/types';
+import { factDetails, makeFact } from '@zenone/pi-journal';
+import type { FactChannel } from '@zenone/pi-journal/types';
 import { createLogger } from '@zenone/pi-logger';
 import { isAttended } from '@zenone/pi-selector';
 import { TitleBar } from '@zenone/pi-tui-helpers';

@@ -1,7 +1,7 @@
 {
-	"name": "@zenone/pi-eventlog",
+	"name": "@zenone/pi-journal",
 	"version": "0.1.0",
-	"description": "Session eventlog for pi — append-only intervention facts in the session journal, invisible-marker filtering, and harness trace translation",
+	"description": "Session journal of intervention facts for pi — append-only facts in the session journal, invisible-marker filtering, and harness trace translation",
 	"type": "module",
 	"pi": {
 		"extensions": [

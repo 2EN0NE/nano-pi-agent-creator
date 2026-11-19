@@ -10,7 +10,7 @@
 
 import * as fs from 'node:fs';
 import type { ExtensionAPI } from '@earendil-works/pi-coding-agent';
-import { factDetails, makeFact } from '@zenone/pi-eventlog';
+import { factDetails, makeFact } from '@zenone/pi-journal';
 import { createLogger } from '@zenone/pi-logger';
 
 const log = createLogger('file-trigger');

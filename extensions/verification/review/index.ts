@@ -29,7 +29,7 @@ import type {
 	ExtensionCommandContext,
 	SessionEntry,
 } from '@earendil-works/pi-coding-agent';
-import { appendFact, makeFact } from '@zenone/pi-eventlog';
+import { appendFact, makeFact } from '@zenone/pi-journal';
 import { createLogger } from '@zenone/pi-logger';
 import { DynamicBorder, BorderedLoader } from '@earendil-works/pi-coding-agent';
 import { TitleBar } from '@zenone/pi-tui-helpers';

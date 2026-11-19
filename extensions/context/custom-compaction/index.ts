@@ -35,7 +35,7 @@ import {
 	getAndClearCompactResult,
 } from './compactor.js';
 import { openPolicyPanel } from './settings-panel.js';
-import { appendFact, factDetails, makeFact } from '@zenone/pi-eventlog';
+import { appendFact, factDetails, makeFact } from '@zenone/pi-journal';
 import { resolveContinueDecision, INVISIBLE_CONTINUE_CUSTOM_TYPE } from './continue.js';
 import {
 	initExperiments,
@@ -187,7 +187,7 @@ function piReserveTokens(pi: ExtensionAPI, modelSpec?: string): number {
 /** 策略派生视图 + 门状态（状态栏共用；ADR-0109 D7/D11） */
 let lastGateNote: string | undefined;
 /** 事件日志是否在记录（关闭时状态栏必须标注，ADR-0109 D9） */
-let eventLogOff = false;
+let journalOff = false;
 
 /** 压缩中安全刷新状态栏（ctx 可能已 stale：会话替换/重载） */
 function safeStatusRefresh(ctx: CtxLike): void {
@@ -204,7 +204,7 @@ function safeStatusRefresh(ctx: CtxLike): void {
 /**
  * 状态栏上下文：策略派生视图（与决策同源，不再读 legacy 配置）+ 门/事件日志状态。
  *
- * ADR-0109 D7：门必须可见（冷却中、间隔未到…）；D9：`PI_EVENTLOG=off` 必须可见。
+ * ADR-0109 D7：门必须可见（冷却中、间隔未到…）；D9：`PI_JOURNAL=off` 必须可见。
  */
 function statusExtras(): Parameters<typeof updateStatus>[2] {
 	let view: CompactionConfig | undefined;
@@ -213,7 +213,7 @@ function statusExtras(): Parameters<typeof updateStatus>[2] {
 	} catch (e) {
 		log.warn('policy view unavailable for status:', e instanceof Error ? e.message : String(e));
 	}
-	return { view, gate: lastGateNote, eventLogOff };
+	return { view, gate: lastGateNote, journalOff };
 }
 
 /** 门状态 → 状态栏短标签（ADR-0109 D7：门必须可见） */
@@ -536,12 +536,12 @@ async function dispatchPolicy(
 	const branch = safeBranch(ctx);
 	const snapshot = buildSnapshot({ branch, usage, window: ctx.model?.contextWindow });
 	// 事件族 fail-loud（ADR-0109 D9）：关掉事实写入时，依赖事件的加速条件会永不成立，
-	// 静默的话行为会随环境漂移（测试沙箱默认 PI_EVENTLOG=off）。
-	// 日志 + 状态栏标注（状态栏由 eventLogOff 带到 updateStatus）。
-	eventLogOff = !snapshot.eventRecording;
-	if (eventLogOff && !warnedEventUnavailable) {
+	// 静默的话行为会随环境漂移（测试沙箱默认 PI_JOURNAL=off）。
+	// 日志 + 状态栏标注（状态栏由 journalOff 带到 updateStatus）。
+	journalOff = !snapshot.eventRecording;
+	if (journalOff && !warnedEventUnavailable) {
 		warnedEventUnavailable = true;
-		log.warn('event log disabled (PI_EVENTLOG=off): event-based acceleration never fires');
+		log.warn('event log disabled (PI_JOURNAL=off): event-based acceleration never fires');
 	}
 	const state = readGateState(
 		recentDecisionRecords(200, {}, sessionId),
@@ -765,7 +765,7 @@ export default function (pi: ExtensionAPI) {
 	// Load config on startup
 	loadConfig();
 
-	// 隐形 continue 的过滤已集中到 @zenone/pi-eventlog（ADR-0108）：全仓唯一的
+	// 隐形 continue 的过滤已集中到 @zenone/pi-journal（ADR-0108）：全仓唯一的
 	// context 过滤实现。本插件只负责发出结构合规的 marker（content:[] + display:false）。
 
 	// ── On session start/reload: set session ID, track model, load session-specific config ──

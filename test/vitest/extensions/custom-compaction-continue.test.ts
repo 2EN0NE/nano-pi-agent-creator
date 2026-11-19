@@ -3,7 +3,7 @@
  *
  * Covers:
  *   - INVISIBLE_CONTINUE_CUSTOM_TYPE：隐形 marker 的 customType（结构判据由
- *     @zenone/pi-eventlog 的中央过滤统一覆盖，见 pi-eventlog.test.ts）
+ *     @zenone/pi-journal 的中央过滤统一覆盖，见 pi-journal.test.ts）
  *   - resolveContinueDecision：三态 continue 决策（none / invisible / message）
  */
 import { describe, it, expect } from 'vitest';
