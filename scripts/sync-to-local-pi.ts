@@ -49,6 +49,7 @@ import {
 	scanExtensionsRecursively,
 } from './lib/sync-scan.js';
 import { PackageManager } from './lib/package-manager.js';
+import type { LinkReconcileSummary } from './lib/package-manager.js';
 import { BridgeBuilder } from './lib/bridge-builder.js';
 import {
 	classifyDeletionCandidates,
@@ -1177,6 +1178,22 @@ interface ProfileSummary {
 }
 
 /**
+ * 汇报本地包链接的校正结果（死链清理 / 链接修复）。无变更时静默。
+ */
+function logLinkReconcile(fix: LinkReconcileSummary, targetDir: string, dryRun: boolean): void {
+	if (fix.removedDead === 0 && fix.repaired === 0 && fix.skippedNonLink === 0) return;
+
+	const parts: string[] = [];
+	if (fix.removedDead > 0) parts.push(`removed ${fix.removedDead} dead link(s)`);
+	if (fix.repaired > 0) parts.push(`repaired ${fix.repaired}`);
+	if (fix.skippedNonLink > 0) parts.push(`skipped ${fix.skippedNonLink} non-link dir(s)`);
+
+	const dryNote = dryRun ? '[dry-run] ' : '';
+	console.log(`      🔗 ${dryNote}Local package links: ${parts.join(', ')}`);
+	writeLog('INFO', `Reconciled node_modules/@zenone links at ${targetDir}: ${parts.join(', ')}`);
+}
+
+/**
  * Sync a single profile: resolve resources, copy files, run npm install, log results.
  */
 
@@ -1362,6 +1379,15 @@ async function processProfile(
 	// (e.g. ci-watch) can resolve @zenone/* peer/dev deps from root node_modules.
 	const localPackages = pm.scanLocalPackages();
 	if (localPackages.size > 0) {
+		// 链接漂移修复：npm install 的 mtime 缓存看不出这类问题——分支切换后源码目录
+		// 改名/消失，node_modules/@zenone 里留下死链、新包名链接缺失，而 package.json
+		// 无变化 → 每次都被判定 up-to-date 跳过。这里用纯 symlink 操作幂等修好。
+		logLinkReconcile(
+			pm.reconcileLocalPackageLinks(localPackages),
+			targetDir,
+			Boolean(opts.dryRun),
+		);
+
 		const depChange = pm.writeRootPackageJson(localPackages);
 
 		if (depChange.added > 0 || depChange.removed > 0) {

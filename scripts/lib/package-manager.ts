@@ -11,14 +11,18 @@
 
 import {
 	existsSync,
+	lstatSync,
 	mkdirSync,
 	readFileSync,
 	readdirSync,
+	realpathSync,
+	rmSync,
 	statSync,
+	symlinkSync,
 	writeFileSync,
 	type Dirent,
 } from 'node:fs';
-import { join, dirname } from 'node:path';
+import { join, dirname, relative, resolve } from 'node:path';
 import { execSync, exec } from 'node:child_process';
 import { promisify } from 'node:util';
 
@@ -46,6 +50,15 @@ export interface ExtensionInstallSummary {
 	skipped: number;
 	failed: number;
 	results: NpmInstallResult[];
+}
+
+export interface LinkReconcileSummary {
+	/** 被删除的死链数（指向已消失目标的符号链接） */
+	removedDead: number;
+	/** 新建或改正的链接数 */
+	repaired: number;
+	/** 同名实体目录（非符号链接）——不擅自处理，交给 npm install */
+	skippedNonLink: number;
 }
 
 export interface PackageManagerOptions {
@@ -322,7 +335,110 @@ export class PackageManager {
 		}
 	}
 
+	/**
+	 * 校验并修复 `node_modules/@zenone/` 下的本地包链接（幂等，纯 symlink 操作，不跑 npm）。
+	 *
+	 * 为什么需要：`_shouldSkipNpmInstall()` 只按 mtime 判断 node_modules 是否最新，
+	 * 而「package.json 没变、但链接已漂移」这种状态永远修不好——分支切换
+	 * （`git reset --hard` / `git checkout`）后源码目录改名或消失，node_modules 里
+	 * 就留下指向已不存在目标的死链，同时新包名的链接从未建立。表现是 pi 启动时
+	 * `Cannot find module '@zenone/pi-journal'`，而 sync 一路打印 up-to-date。
+	 *
+	 * 安全边界：
+	 *   - 只动 `@zenone/` 目录，且只删**符号链接**（实体目录不删，交给 npm install）
+	 *   - 只为 `localPackages` 声明的包建链接，且目标必须真实存在（不造悬空链接）
+	 *   - 已正确解析到同一目标的链接不动
+	 */
+	reconcileLocalPackageLinks(localPackages: Map<string, string>): LinkReconcileSummary {
+		const zenoneDir = join(this.targetDir, 'node_modules', '@zenone');
+		let repaired = 0;
+		let skippedNonLink = 0;
+
+		const removedDead = this._pruneDeadZenoneLinks(zenoneDir);
+
+		for (const [pkgName, pkgPath] of localPackages) {
+			if (!pkgName.startsWith('@zenone/')) continue;
+			const outcome = this._ensureZenoneLink(
+				zenoneDir,
+				pkgName.slice('@zenone/'.length),
+				resolve(this.targetDir, pkgPath),
+			);
+			if (outcome === 'repaired') repaired++;
+			else if (outcome === 'skipped-non-link') skippedNonLink++;
+		}
+
+		return { removedDead, repaired, skippedNonLink };
+	}
+
 	// ── 内部方法 ────────────────────────────────────────────────
+
+	/** 删除 `@zenone/` 下指向已消失目标的符号链接（实体目录不动）。返回删除数。 */
+	private _pruneDeadZenoneLinks(zenoneDir: string): number {
+		if (!existsSync(zenoneDir)) return 0;
+
+		let entries: string[];
+		try {
+			entries = readdirSync(zenoneDir);
+		} catch {
+			return 0;
+		}
+
+		let removed = 0;
+		for (const entry of entries) {
+			const linkPath = join(zenoneDir, entry);
+			if (!this._isSymlink(linkPath)) continue;
+			if (existsSync(linkPath)) continue; // 目标存在 = 有效链接
+			if (!this.dryRun) rmSync(linkPath, { force: true });
+			removed++;
+		}
+		return removed;
+	}
+
+	/**
+	 * 确保单个 `@zenone/*` 包在 `node_modules/@zenone/<name>` 有正确链接。
+	 *
+	 * 不做/不做的边界：目标不存在 → 跳过（不造悬空链接）；同名实体目录 → 跳过
+	 * （可能来自 registry 安装，交给 npm install 判定）。
+	 */
+	private _ensureZenoneLink(
+		zenoneDir: string,
+		shortName: string,
+		expectedTarget: string,
+	): 'ok' | 'repaired' | 'skipped-non-link' {
+		if (!existsSync(expectedTarget)) return 'ok';
+
+		const linkPath = join(zenoneDir, shortName);
+		const isLink = this._isSymlink(linkPath);
+		if (!isLink && existsSync(linkPath)) return 'skipped-non-link';
+		if (isLink && existsSync(linkPath) && this._sameRealPath(linkPath, expectedTarget)) {
+			return 'ok';
+		}
+
+		if (!this.dryRun) {
+			mkdirSync(zenoneDir, { recursive: true });
+			if (isLink) rmSync(linkPath, { force: true });
+			symlinkSync(relative(zenoneDir, expectedTarget), linkPath, 'dir');
+		}
+		return 'repaired';
+	}
+
+	/** 目标路径本身是否为符号链接（不跟随）。 */
+	private _isSymlink(p: string): boolean {
+		try {
+			return lstatSync(p).isSymbolicLink();
+		} catch {
+			return false;
+		}
+	}
+
+	/** 两个路径解析后是否指向同一实体（用于判定链接是否已正确）。 */
+	private _sameRealPath(a: string, b: string): boolean {
+		try {
+			return realpathSync(a) === realpathSync(b);
+		} catch {
+			return false;
+		}
+	}
 
 	/**
 	 * 递归扫描目录查找 @zenone/* 包。
