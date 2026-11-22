@@ -23,6 +23,11 @@ import { showSelect } from '@zenone/pi-selector';
 import { topBorder } from '@zenone/pi-tui-helpers';
 import { getProjectKey } from './records.js';
 import {
+	describeSeparation,
+	loadSeparationBaseline,
+	type SeparationState,
+} from './separation-report.js';
+import {
 	makeCommandKey,
 	formatScope,
 	formatScopeSource,
@@ -213,12 +218,26 @@ const ANALYTICS_MODEL_MAX_LINES = 5;
  *
  * 远端豁免模式自动拒绝（ADR-0068）与无界面拦截一样**不是用户意图**，不能显示成「用户拒绝」。
  */
-function decisionLabel(entry: Pick<AuditEntry, 'decision' | 'denyCause' | 'reasons'>): string {
+function decisionLabel(
+	entry: Pick<AuditEntry, 'decision' | 'denyCause' | 'reasons' | 'denyReason'>,
+): string {
 	if (entry.decision === 'deny' && entry.denyCause === 'unattended') {
 		return '远端豁免自动拒绝';
 	}
 	// 模型自动拒绝 / 倒计时到期拒绝（ADR-0100 D4）同属非人工：显示成「用户拒绝（拦截）」
 	// 会让历史 tab 的成因分布错位（倒计时拒绝的 reasons 里还有 countdown）。
+	if (entry.decision === 'deny' && entry.denyCause === 'user') {
+		const reason =
+			entry.denyReason === 'unwanted'
+				? '此刻不想跑'
+				: entry.denyReason === 'mistake'
+					? '跑错了'
+					: entry.denyReason === 'danger'
+						? '危险'
+						: null;
+		// 无原因（该字段引入前的历史行 / 外部通道拒绝）沿用旧文案，别让历史 tab 的口径漂移
+		return reason ? `用户拒绝（${reason}）` : '用户拒绝（拦截）';
+	}
 	if (entry.decision === 'deny' && entry.denyCause === 'model') {
 		return (entry.reasons ?? []).includes('countdown') ? '倒计时到期拒绝' : '判定模型拒绝';
 	}
@@ -388,6 +407,8 @@ export class TwoTabPanel {
 	/** 项目级已声明的阈值（优先于用户级）；undefined = 项目级未声明，面板只写用户级 */
 	private projectThreshold: number | undefined;
 
+	// ticket 05：分离度读数（阈值能不能自动的判据来源）
+	private separation: SeparationState = loadSeparationBaseline();
 	// T10：审计分析 Tab
 	private analytics: AnalyticsMetrics = computeAnalytics([]);
 	private daysWindow = 30;
@@ -534,6 +555,7 @@ export class TwoTabPanel {
 
 		// 按当前 scope 计算分析指标（复用已缓存的审计条目）。
 		this.refreshAnalytics();
+		this.refreshSeparation();
 	}
 
 	/**
@@ -567,6 +589,11 @@ export class TwoTabPanel {
 	private refreshAnalytics(): void {
 		const entries = this.scopeAuditEntries(this.analyticsScope);
 		this.analytics = computeAnalytics(entries, this.daysWindow);
+	}
+
+	/** 重读落盘基线（ticket 05）：读数只在文件变化时变，所以跟着 scope/窗口切换一起刷新 */
+	private refreshSeparation(): void {
+		this.separation = loadSeparationBaseline();
 	}
 
 	private isScopeLayer(): boolean {
@@ -668,6 +695,7 @@ export class TwoTabPanel {
 		const idx = order.indexOf(this.analyticsScope);
 		this.analyticsScope = order[(idx + dir + order.length) % order.length];
 		this.refreshAnalytics();
+		this.refreshSeparation();
 		this.invalidate();
 		this.tui_.requestRender();
 	}
@@ -695,6 +723,7 @@ export class TwoTabPanel {
 		const idx = windows.indexOf(this.daysWindow);
 		this.daysWindow = windows[(idx + dir + windows.length) % windows.length];
 		this.refreshAnalytics();
+		this.refreshSeparation();
 		this.invalidate();
 		this.tui_.requestRender();
 	}
@@ -2665,6 +2694,14 @@ export class TwoTabPanel {
 			MODEL_ROW_THRESHOLD,
 			`阈值: ${this.effectiveThreshold().toFixed(2)}${this.projectThreshold === undefined ? '' : '（项目级）'}   ←→ 调整（${THRESHOLD_MIN.toFixed(2)}–${THRESHOLD_MAX.toFixed(2)}）`,
 		);
+		// 当前读数（ticket 05）：阈值旁边直接写「这个数字从哪来、现在信不信」
+		{
+			const sep = describeSeparation(this.separation);
+			add('  ' + th.fg('dim', `读数: ${sep.metrics}`));
+			add('  ' + th.fg(sep.tone === 'ok' ? 'text' : 'warning', `  ${sep.verdict}`));
+			if (sep.detail) add('  ' + th.fg('dim', `  ${sep.detail}`));
+			if (sep.guidance) add('  ' + th.fg('dim', `  ${sep.guidance}`));
+		}
 		row(
 			MODEL_ROW_COUNTDOWN,
 			`倒计时: ${m.countdownSeconds ?? 3}s   ←→ 调整（${COUNTDOWN_MIN}–${COUNTDOWN_MAX}s，仅倒计时模式生效）`,
@@ -2877,8 +2914,27 @@ export class TwoTabPanel {
 		const showFalseBlock = fixedHead + fixedTail + modelLines.length <= budget;
 		const tailRows = (showFalseBlock ? 3 : 0) + 1;
 		// 级别明细 / 异常 / Top N 只能用剩下的行（整块装不下就跳过，不留半个表格）
-		const optionalEnd =
-			fixedHead + Math.max(0, budget - (fixedHead + tailRows + modelLines.length));
+		// 分离度小节（ticket 05）与「人拒绝」分布（ticket 04）同属**固定尾部**：先算它们的行数，
+		// 再决定其余可选块的位置，否则它们会追加到预算之外（小视口直接超出 rows − 4）。
+		const sep = describeSeparation(this.separation);
+		const sepRows = [
+			sep.metrics,
+			sep.verdict,
+			...(sep.detail ? [sep.detail] : []),
+			...(sep.guidance ? [sep.guidance] : []),
+		];
+		const dr = m.denyReasons;
+		const denyRow =
+			dr.danger + dr.other + dr.unknown > 0
+				? `  人拒绝 危险:${dr.danger}  非安全:${dr.other}  未标:${dr.unknown}`
+				: null;
+		const tailFixed = fixedHead + tailRows + modelLines.length;
+		// 人拒绝行只能拿它自己的预算，不能拿 optionalEnd 判：它排在可选块之后，
+		// 只要前面装满了就必然 ≥ optionalEnd，于是这行在 24–30 行视口里永远不显示（实测）。
+		const showDeny = denyRow !== null && tailFixed + 1 <= budget;
+		const showSep = tailFixed + sepRows.length + 1 + (showDeny ? 1 : 0) <= budget;
+		const tailCost = (showSep ? sepRows.length + 1 : 0) + (showDeny ? 1 : 0);
+		const optionalEnd = fixedHead + Math.max(0, budget - (tailFixed + tailCost));
 
 		lines.push(
 			'  ' +
@@ -2942,6 +2998,23 @@ export class TwoTabPanel {
 			lines.push(`  拦截总数: ${m.totalIntercepted}`);
 			lines.push('');
 		}
+
+		// 分离度（ticket 05 / ADR-0117 D2）：面板必须能回答「这条阈值现在能不能自动」，
+		// 否则用户只看到一个数字然后凭感觉拨。读数来自落盘基线，UI 里不发模型请求。
+		if (showSep) {
+			const title = sep.recordedAt
+				? `分离度（阈值能否自动）· 录制 ${sep.recordedAt}`
+				: '分离度（阈值能否自动）';
+			lines.push('  ' + th.fg('accent', th.bold(title)));
+			lines.push('  ' + th.fg('dim', sep.metrics));
+			lines.push('  ' + th.fg(sep.tone === 'ok' ? 'text' : 'warning', sep.verdict));
+			if (sep.detail) lines.push('  ' + th.fg('dim', sep.detail));
+			if (sep.guidance) lines.push('  ' + th.fg('dim', sep.guidance));
+		}
+
+		// 人拒绝的原因分布（ticket 04）：危险才是安全信号，另两档是摩擦；
+		// 历史行没有该字段 → unknown，**不并进危险**（否则凭空造出「人判定为危险」的假标签）。
+		if (showDeny && denyRow) lines.push(denyRow);
 
 		// 模型背书小节（ADR-0097）：没有 model 块时显示「无数据」，不显示 0。
 		// 行数已在上方预留（modelLines），不会把固定尾部顶出视口。

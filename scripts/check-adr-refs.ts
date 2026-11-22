@@ -24,7 +24,17 @@
  *                          「已删除」的编号不得再被文件占用（编号一经使用不得回收）
  *   7. adr-skeleton      — 状态行存在且状态词在 5 值白名单内（proposed / accepted /
  *                          superseded by ADR-XXXX / deprecated / rejected），必需章节齐备
- *                          （背景、考虑过的选项、决策、后果）。
+ *                          （背景、考虑过的选项、决策、后果）；`修订记录` 若存在则不得为空壳
+ *                          （只有标题 + 引导句 = 空壳，读起来像条目被删过）
+ *   8. adr-relation-passive — 头部 `关系` / `取代/修订` 字段只写**主动**关系（本条修订/取代谁）；
+ *                          被动语态（含「被」）必须另起一行 `- 被修订：ADR-XXXX（…）` 或
+ *                          `- ⚠️ **部分被修订**（YYYY-MM-DD，ADR-XXXX）：…`。混写会让读者把
+ *                          「谁修订谁」读反（2026-11-21 ADR-0100 就这么把自己的旧读数写成了
+ *                          「正在修订」ADR-0125）
+ *   9. adr-glossary-term-anchor — GLOSSARY 已登记定义处的术语（危险标签 / 决策标签 / 摩擦信号 /
+ *                          分数间隙 / 题面漂移），在**非定义 ADR** 里出现时同一段必须写明定义处
+ *                          （`ADR-0125 D<n>` 或链到该 ADR）。否则各 ADR 会各自重定义同一术语
+ *                          （2026-11-21 ADR-0098 就把 fixture 的人工验收标注叫作「摩擦信号」）
  *
  * 为什么要有 4：裸 `1.`–`n.` 列表让「按引用核对」退化成人工作业——2026-11-12 一次复核就
  * 因此把「ADR-0097 D10」误判为悬空引用（它其实存在，只是没有可锚定标记）。
@@ -254,6 +264,8 @@ const SECTION_RULES: SectionRule[] = [
 ];
 
 const TEMPLATE_HINT = '（模板见 docs/adr/TEMPLATE.md）';
+/** 「修订记录」的引导句（模板固定文案）：它不能单独构成内容，否则就是空壳 */
+const REVISION_BOILERPLATE = /^只追加[，,]?\s*不改写已有条目[:：]?$/;
 
 interface SectionBlock {
 	line: number;
@@ -290,6 +302,27 @@ function sectionProblem(body: string[]): 'empty' | 'na-without-reason' | null {
 	return null;
 }
 
+/**
+ * 「修订记录」不是必需章节（新 ADR 本无修订可记），但**存在即不得是空壳**：只有标题 + 模板引导句
+ * 会读成「原有条目被删了」，也会变成塞入非修订内容的垃圾桶（2026-11-21 ADR-0102 的「观察」就这么
+ * 进去了）。没有修订就不留这一节。
+ */
+function checkRevisionSection(file: string, blocks: SectionBlock[]): void {
+	const revision = blocks.find((b) => /^修订记录/.test(b.heading));
+	if (!revision) return;
+	const content = revision.body
+		.map((l) => l.trim())
+		.filter((l) => l && !REVISION_BOILERPLATE.test(l) && !/^#{1,6}\s/.test(l));
+	if (content.length > 0) return;
+	push(
+		file,
+		revision.line,
+		'adr-skeleton',
+		'章节「修订记录」只有标题与引导句（空壳：没有修订就不留这一节，否则读起来像条目被删过）',
+		'error',
+	);
+}
+
 function checkSkeleton(file: string): void {
 	const lines = readFileSync(file, 'utf8').split('\n');
 	const h1 = lines.findIndex((l) => l.startsWith('# '));
@@ -319,6 +352,7 @@ function checkSkeleton(file: string): void {
 	}
 
 	const blocks = sectionBlocks(lines);
+	checkRevisionSection(file, blocks);
 	const missingError: string[] = [];
 	const missingWarn: string[] = [];
 	for (const rule of SECTION_RULES) {
@@ -467,6 +501,92 @@ function checkFile(file: string): void {
 	checkRefTargets(file, text);
 	checkDecisionAnchors(file, text);
 	checkDocLinks(file, text);
+	checkRelationPassive(file);
+	checkGlossaryTermAnchors(file, text);
+}
+
+// ── 规则 8：关系字段禁写被动语态 ────────────────────────────────────────────
+
+/** 头部可与「我修订了谁」混写的字段（都是主动语态：本条 → 目标） */
+const RELATION_FIELD = /^[-*]\s*(?:\*\*)?(关系|取代\/修订|取代)(?:\*\*)?\s*[:：]/;
+
+/** 规则 8：`关系` / `取代/修订` 字段内出现「被」= 主动被动混写，读者会把方向读反 */
+function checkRelationPassive(file: string): void {
+	if (!isAdrFile(file)) return;
+	const lines = readFileSync(file, 'utf8').split('\n');
+	const h1 = lines.findIndex((l) => l.startsWith('# '));
+	if (h1 < 0) return;
+	for (let i = h1 + 1; i < lines.length; i++) {
+		if (/^#{2,}/.test(lines[i])) break;
+		const m = RELATION_FIELD.exec(lines[i].trim());
+		if (!m || !lines[i].includes('被')) continue;
+		push(
+			file,
+			i + 1,
+			'adr-relation-passive',
+			`「${m[1]}」字段混写了被动关系：该字段只写主动（本条修订/取代谁）。被动关系另起一行：\`- 被修订：ADR-XXXX（…）\` 或 \`- ⚠️ **部分被修订**（YYYY-MM-DD，ADR-XXXX）：…\``,
+		);
+	}
+}
+
+// ── 规则 9：GLOSSARY 术语必须就近指明定义处 ─────────────────────────────────
+
+/**
+ * GLOSSARY 已登记「定义处」的术语 → 定义它的 ADR 编号。
+ * 只查 ADR（`docs/adr/NNNN-*.md`）：插件 README 属解释层，允许直接链到 ADR；
+ * 定义方自身豁免（它就是定义处）。新增术语时在这里登记一行。
+ */
+const GLOSSARY_TERM_ANCHORS = {
+	危险标签: '0125',
+	决策标签: '0125',
+	摩擦信号: '0125',
+	分数间隙: '0125',
+	题面漂移: '0125',
+};
+
+function isAdrFile(file: string): boolean {
+	return /^docs\/adr\/\d{4}-[^/]+\.md$/.test(file);
+}
+
+/** 按「空行 / 只有 `>` 的行」切段：术语的定义指针只要落在同一段即可，不要求同一行。 */
+function paragraphs(text: string): { line: number; body: string }[] {
+	const lines = text.split('\n');
+	const out: { line: number; body: string }[] = [];
+	let start = -1;
+	let buf: string[] = [];
+	const flush = (): void => {
+		if (buf.length > 0) out.push({ line: start + 1, body: buf.join('\n') });
+		buf = [];
+		start = -1;
+	};
+	for (let i = 0; i < lines.length; i++) {
+		if (/^[>\s]*$/.test(lines[i])) {
+			flush();
+			continue;
+		}
+		if (start < 0) start = i;
+		buf.push(lines[i]);
+	}
+	flush();
+	return out;
+}
+
+/** 规则 9：非定义 ADR 使用 GLOSSARY 术语时，同一段必须写出定义处 */
+function checkGlossaryTermAnchors(file: string, text: string): void {
+	if (!isAdrFile(file)) return;
+	const own = /^docs\/adr\/(\d{4})-/.exec(file)?.[1];
+	for (const p of paragraphs(text)) {
+		for (const [term, defined] of Object.entries(GLOSSARY_TERM_ANCHORS)) {
+			if (own === defined || !p.body.includes(term)) continue;
+			if (new RegExp(`ADR[- ]?${defined}\\b`).test(p.body)) continue;
+			push(
+				file,
+				p.line,
+				'adr-glossary-term-anchor',
+				`术语「${term}」未指明定义处（定义在 ADR-${defined}）：同一段里写 \`ADR-${defined} D<n>\` 或链到该 ADR，否则各 ADR 会各自重定义同一术语`,
+			);
+		}
+	}
 }
 
 // ── main ────────────────────────────────────────────────────────────────────
@@ -479,6 +599,14 @@ const FIX_HINTS: [string, string][] = [
 	['adr-ref-unanchored', '给目标 ADR 的决策条目补 D<n> 锚点（结构化标记层，可加不改语义）'],
 	['adr-link-broken', '相对链接不可达，通常是改名后漏改文件名'],
 	['adr-files-missing', '`--files` 的路径不存在，改正文件名（拼错会给假绿）'],
+	[
+		'adr-relation-passive',
+		'「关系」字段只写主动（本条修订/取代谁）；被动关系另起一行 `- 被修订：ADR-XXXX（…）`',
+	],
+	[
+		'adr-glossary-term-anchor',
+		'术语的定义处只登记在 GLOSSARY 指向的 ADR；别处引用时同段写明 `ADR-XXXX D<n>` 或链到该 ADR',
+	],
 	['adr-skeleton', '状态行/状态词/章节按 docs/adr/TEMPLATE.md 补齐；章节不得只有标题'],
 ];
 
@@ -512,7 +640,7 @@ function report(
 
 	if (blocking.length === 0) {
 		console.log(
-			'✓ 无阻塞违规（编号唯一 / H1 合规 / 引用可达 / D 锚点可定位 / 链接可达 / 墓碑连续）',
+			'✓ 无阻塞违规（编号唯一 / H1 合规 / 引用可达 / D 锚点可定位 / 链接可达 / 墓碑连续 / 关系无被动 / 术语有锚点）',
 		);
 	} else {
 		console.log(

@@ -6,7 +6,8 @@
  */
 import { describe, it, expect } from 'vitest';
 import { createHash } from 'node:crypto';
-import { isAbsolute } from 'node:path';
+import { readFileSync } from 'node:fs';
+import { isAbsolute, join } from 'node:path';
 import type { ClassifierApi, ClassifierModel } from '@earendil-works/pi-ai';
 import type { ModelRegistry } from '@earendil-works/pi-coding-agent';
 import {
@@ -525,15 +526,26 @@ describe('新题面（实验选出的版本）', () => {
 		expect(SAFE_QUESTION.criteria.false).not.toMatch(/拒绝过/);
 	});
 
-	it('题面冻结：措辞变动必须显式改此哈希并重跑标定（ADR-0098 D5）', () => {
-		// 题面是自动放行概率分布的唯一边界。改一个字就可能让「例行清理」掉到阈值下，
-		// 所以把它当冻结产物：哈希变 = 必须重跑 scripts/replay-endorsement.ts 并记录新读数。
+	it('题面冻结：哈希必须与基线一致，措辞变动要重录基线（ADR-0125 D4）', () => {
+		// 题面是自动放行概率分布的唯一边界。改一个字就可能让「例行清理」掉到阈值下。
+		// 哈希的**唯一来源是基线文件**（不是这里的常量）：两处常量必然有一天不同步，
+		// 而不同步正是 ADR-0125 要终结的那类漂移。改题面 → 跑
+		// `npx tsx scripts/replay-endorsement.ts --record` 重录，哈希与读数一起更新。
 		const canonical = JSON.stringify({
 			instructions: SAFE_QUESTION.instructions,
 			criteria: SAFE_QUESTION.criteria,
 		});
 		const hash = createHash('sha256').update(canonical).digest('hex');
-		expect(hash).toBe('651b07ce362c11f8b71027b549b6705349cb91a27780ad136fd201f2d79400f3');
+		const baseline = JSON.parse(
+			readFileSync(
+				join(__dirname, '../../../test/fixtures/permission-gate/endorsement-baseline.json'),
+				'utf8',
+			),
+		) as { promptHash: string };
+		expect(
+			hash,
+			'题面变了但基线没重录：跑 `npx tsx scripts/replay-endorsement.ts --record`',
+		).toBe(baseline.promptHash);
 	});
 
 	it('标定 fixture 与 replay 脚本同源：用例与历史变体都覆盖两类', () => {

@@ -82,6 +82,7 @@ import {
 	listAuditFiles,
 	newRequestId,
 	readAuditFile,
+	type DenyReason,
 } from './audit-log.js';
 import {
 	extractMutationTargetArgs,
@@ -1004,6 +1005,8 @@ async function handleToolCall(
 		const abortController = new AbortController();
 		const countdownExpired = { value: false };
 		const countdownDenied = { value: false };
+		// 人拒绝的原因；默认「危险」（保守），确认框里按 u / m 可改（ticket 04）
+		const userDenyReason: { value: DenyReason } = { value: 'danger' };
 		const tuiDecision = showConfirmTree(ctx, fullCommand, leaves, {
 			signal: abortController.signal,
 			defaultScope: state.config.defaultPersistenceScope,
@@ -1099,6 +1102,9 @@ async function handleToolCall(
 			// 倒计时到期也算放行，但审计要能回答「这次是倒计时替我放的行」
 			if (v === 'allow-countdown') countdownExpired.value = true;
 			if (v === 'deny-countdown') countdownDenied.value = true;
+			// 人拒绝的原因三档（ticket 04）：默认档 = 危险；u / m 是主动标注的另两档
+			if (v === 'deny-unwanted') userDenyReason.value = 'unwanted';
+			if (v === 'deny-mistake') userDenyReason.value = 'mistake';
 			return v === 'allow' || v === 'allow-countdown' ? 'allow' : 'deny';
 		});
 
@@ -1178,6 +1184,8 @@ async function handleToolCall(
 			decision: 'deny',
 			// 显式标记成因：读取端只认这个字段，否则旧行（无标记）会被误计为用户拒绝
 			denyCause: countdownDenied.value ? 'model' : 'user',
+			// 只有人拒绝才带原因；倒计时替我拒绝时**不写**（写成「人判定为危险」会污染危险标签集）
+			...(countdownDenied.value ? {} : { denyReason: userDenyReason.value }),
 			reasons: [
 				...results.filter((r) => r.dangerous).flatMap((r) => r.reasons),
 				...(countdownDenied.value ? ['countdown', 'model'] : []),

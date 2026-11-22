@@ -7,6 +7,9 @@
  *
  * 为什么不让人手抄模板：结构合规靠「生成」比靠「记忆 + 门禁补漏」可靠——手抄容易漏状态行、
  * 漏「考虑过的选项」、编号取错，而这三样正是门禁要反复抓的东西（见 ADR-0102）。
+ *
+ * 生成物**去掉**模板末尾的「修订记录」空节：新 ADR 没有修订可记，留个空壳会被 `adr-skeleton`
+ * 拦下（也只会在那里塞进非修订内容）。模板保留该节是为了示范「真发生修订时怎么写」。
  */
 
 import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
@@ -56,7 +59,10 @@ function main(): void {
 		.replace(/^- 日期：YYYY-MM-DD$/m, `- 日期：${today()}`)
 		.replace(/^- 可选：涉及路径.*\n/m, '')
 		// 修订记录里的示例行是格式示范，成品不该带着占位符（否则作者会误以为那是待填内容）
-		.replace(/^- YYYY-MM-DD 部分修订.*\n/m, '');
+		.replace(/^- YYYY-MM-DD 部分修订.*\n/m, '')
+		// 新 ADR 本来就没有修订可记：只留标题 + 引导句就是空壳（`adr-skeleton` 会拦），
+		// 也会变成塞入非修订内容的垃圾桶。真发生修订时按「ADR 写作要点」再补这一节。
+		.replace(/\n*## 修订记录\n\n只追加，不改写已有条目：\n?/, '\n');
 
 	writeFileSync(file, body.endsWith('\n') ? body : `${body}\n`);
 	console.log(`✔ 已创建 ${file}`);

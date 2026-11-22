@@ -3,6 +3,7 @@
 - 状态：accepted
 - 日期：2026-11-04
 - 关联：[ADR-0097](0097-permission-gate-model-endorsement.md)（本 ADR **修订**其单模式设计与题面）、[ADR-0085](0085-danger-tiering-and-graduated-approval.md)、[ADR-0068](0068-remote-mode-confirm-exemption-cwd-scoped.md)
+- ⚠️ **部分被修订**（2026-11-21，[ADR-0125](0125-adjudication-danger-labels-and-gap.md)）：背景表与 D3 的阈值/标签口径失效（阈值 `0.80` → `0.70`、人决策标签 → 危险标签）；D5 的读数去向改由 ADR-0125 D4 承载（D5 末句「把新读数记入本 ADR」已被该节注记取代）。
 - 补充/取代关系：ADR-0097 的 D1（单向放宽）、D2（调用点）、D4（豁免类）、D5（不入沉淀）、D7（冲烟开启）**继续有效**；本文新增模式维度、题面版本、历史与确定性否决。
 
 ## 背景（实测驱动）
@@ -187,8 +188,24 @@
 （fixture：`test/fixtures/permission-gate/endorsement-cases.json`，6 条实测用例：3 背书 + 3 拒绝），
 把新读数记入本 ADR。
 
+> **2026-11-21 注记（读数口径，取代本节末句「把新读数记入本 ADR」）**：本节与 D3 各表的「阈值 0.80」「误放行（用户拒绝过）/
+> 精确率 / 召回率」属**单侧背书时代口径**——阈值已由 ADR-0100 D1 改为两侧共用的 `0.70`，标签口径
+> 已由 ADR-0125 D1 废弃（人在确认框里的决策混入意图，与安全不同轴，不是危险标签）。这些读数只作
+> 历史记录：不得用于重算余量，不得作为校准或准入依据；今后新读数记入 ADR-0125 D4 的冻结基线文件
+> （`test/fixtures/permission-gate/endorsement-baseline.json`），不再记回本 ADR。
+>
 > 回放需要本机判定模型凭证，不进 CI；因此 CI 能保护到的只有「题面没被静默改」与「fixture 结构没坏」，
 > 概率分布本身仍靠人工重跑。ADR-0097 的 20 条历史回放集未入库，已不可复核；本 fixture 是可复现的验收子集。
+>
+> **2026-11-21 补充（不改上面两条的规则，只补现状）**：① 「不进 CI」仍成立；CI 侧**将**只校验
+> **冻结基线**（题面哈希 + 已录读数 + 间隙重算）——题面哈希已钉成常量（见 ②），已录读数与间隙
+> 重算仍**待落地**（见下句与 ADR-0125 D4 ①②③），实时回放仍需本机凭证。
+> ② 「CI 能保护『题面没被静默改』」**已有实现**：`test/vitest/extensions/model-endorsement.test.ts:529`
+> 把 `SHA-256(JSON({instructions, criteria}))` 钉成常量，`npm test` / CI `unit-tests` 会跑到。
+> 未落地的是**「读数仍可信」那一半**——基线文件、`--record`、离线间隙断言（ADR-0125 D4 ①②③）；
+> 落地前不得把「读数可信」当成已有防线。
+> ③ 本 fixture 的 `expect` 是**人验收口径**，按 ADR-0125 D1 不得作为准入基线；它也**不属于**
+> ADR-0125 D5 的「摩擦信号」——摩擦信号需带 `denyReason`（ADR-0125 D5），本 fixture 无此字段。
 
 ### D6 模式为 off 时提示可用模型
 

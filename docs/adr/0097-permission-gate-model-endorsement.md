@@ -1,6 +1,7 @@
 # ADR-0097: permission-gate 模型背书：单向放宽、不入沉淀、无人值守不启用
 
 - 状态：accepted
+- ⚠️ **部分被修订**（2026-11-09，[ADR-0100](0100-model-adjudication-two-sided.md) D1）：默认阈值 `0.80` → `0.70`（两侧共用），判定由「单向放宽」改为二值裁决。本文「背景」与「后果」里的 `0.80` 及相关读数属单侧背书时代口径，不得用于重算余量或据此配置。
 
 permission-gate 增加「模型背书」模式：在即将弹确认树的那一步，用**判定模型**（classifier，本机为 `typesafe/jev-latest`）
 对整条命令行问一道 bool「是否可安全自动放行」。概率 ≥ 阈值（默认 0.80）→ 自动放行，审计 `decision: auto` 并带 `model` 块；

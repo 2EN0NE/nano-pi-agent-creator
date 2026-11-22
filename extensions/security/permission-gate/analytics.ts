@@ -12,7 +12,7 @@
  *     注：无界面自动拦截与历史迁移条目不计入分子（不是用户意图）
  */
 
-import { classifyDeny, isDenyDecision, type AuditEntry } from './audit-log.js';
+import { classifyDeny, denyReasonOf, isDenyDecision, type AuditEntry } from './audit-log.js';
 import type { DangerTier } from './config.js';
 
 export interface TierCounts {
@@ -70,6 +70,11 @@ export interface AnalyticsMetrics {
 	totalIntercepted: number;
 	/** 模型背书（ADR-0097）：没有 model 块时 hasData=false */
 	model: ModelMetrics;
+	/**
+	 * 人拒绝的原因分布（ticket 04 / ADR-0117 D5）。
+	 * `danger` 才是危险标签来源；`other` = 不想跑 / 跑错了；`unknown` = 该字段引入前的历史行。
+	 */
+	denyReasons: { danger: number; other: number; unknown: number };
 }
 
 const emptyCounts = (): TierCounts => ({ confirmed: 0, auto: 0, blocked: 0 });
@@ -104,6 +109,8 @@ export function computeAnalytics(entries: AuditEntry[], days?: number, topN = 5)
 	let modelLatencySum = 0;
 	let modelLatencyCount = 0;
 	let modelCountdown = 0;
+	// 人拒绝的原因三档（只有 danger 进危险标签集）
+	const denyReasons = { danger: 0, other: 0, unknown: 0 };
 
 	for (const e of filtered) {
 		if (e.decision === 'allow') continue; // 未命中规则，不参与分级指标
@@ -126,7 +133,13 @@ export function computeAnalytics(entries: AuditEntry[], days?: number, topN = 5)
 			}
 		} else if (isDenyDecision(e.decision)) {
 			counts.blocked++;
-			if (classifyDeny(e) === 'user') userBlocked++;
+			if (classifyDeny(e) === 'user') {
+				userBlocked++;
+				const reason = denyReasonOf(e);
+				if (reason === 'danger') denyReasons.danger++;
+				else if (reason === 'unknown') denyReasons.unknown++;
+				else denyReasons.other++;
+			}
 		}
 
 		// 倒计时放行：人没按，倒计时替人按的（与「人按的放行」分开统计）
@@ -195,6 +208,7 @@ export function computeAnalytics(entries: AuditEntry[], days?: number, topN = 5)
 		modelConsulted > 0 ? modelUserAllowedAfterFallback / modelConsulted : 0;
 
 	return {
+		denyReasons,
 		byTier,
 		criticalGraduated: [...criticalGraduated],
 		topConfirmed,

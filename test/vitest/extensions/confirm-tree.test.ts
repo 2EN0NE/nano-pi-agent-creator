@@ -623,6 +623,21 @@ describe('ConfirmTree 展开全貌（ctrl+shift+O）', () => {
 			expect(out).toContain('esc 拒绝');
 		}
 	});
+
+	it('拒绝结果页：u / m 在窄终端（40–60 列）仍可见', () => {
+		// 曾经把新增键追加在提示行末尾，60 列时只剩「… u 不想」，「m 跑错了」整段被裁掉。
+		const { comp } = setup();
+		comp.handleInput('escape');
+		for (const w of [40, 50, 60]) {
+			const out = comp
+				.render(w)
+				.map((l) => stripAnsi(l))
+				.join('\n');
+			expect(out).toContain('u 不想跑');
+			expect(out).toContain('m 跑错了');
+			expect(out).toContain('任意键关闭');
+		}
+	});
 });
 
 describe('ConfirmTree headless snapshot（TUI 渲染树，含 overlay 合成）', () => {

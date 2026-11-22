@@ -67,6 +67,4 @@ review 的循环修复（`runLoopFixingReview`）流程是：审查 pass → 若
 - 代价 / 已知限制：第二轮起可能把修复产生的未跟踪文件纳入发现（D3 已知情接受）；跨目标的报告需读者注意 D4 的提示与日志。
 - 验证方式：`degradeLoopTarget()` 为纯函数导出，单测钉住 `staged → uncommitted`、其余目标原样返回（含 `commit` / `folder`）；`log.info('Loop pass %d effective target: %s')` 在 `test/results/**` 之外的运行日志（`.pi/logs/review_*.log`）中可查；仅「无报错 / 退出码 0」不算验证。
 
-## 修订记录
-
-只追加，不改写已有条目：
+> （2026-11-21：删除此前留空的「修订记录」节——空壳按 `adr-skeleton` 判违规；真发生修订时按 `docs/adr/TEMPLATE.md` 补回此节，并在此记录。）

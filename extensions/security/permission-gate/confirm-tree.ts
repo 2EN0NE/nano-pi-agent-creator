@@ -46,10 +46,16 @@ export interface ConfirmTreeLeaf {
 }
 
 /**
- * 'allow-countdown' = 倒计时到期触发的放行（等价 enter）。
- * 单独成值是为了让审计能区分「人按的放行」与「倒计时替他放的行」（ADR-0098 D5）。
+ * 确认结果。
+ *
+ * - `allow` / `deny`：人按的放行 / 拒绝。`deny` 是**默认档（记「危险」）**，
+ *   `deny-unwanted` / `deny-mistake` 是另两档原因的主动标注（ticket 04 / ADR-0117 D5）——
+ *   三档都是**一次按键**，默认不多一步。
+ * - `allow-countdown` / `deny-countdown`：倒计时到期触发（等价 enter / esc），
+ *   单独成值是为了让审计能区分「人按的」与「倒计时替他按的」（ADR-0098 D5）。
  */
-export type ConfirmTreeDecision = 'allow' | 'deny' | 'allow-countdown' | 'deny-countdown';
+export type ConfirmTreeDecision =
+	'allow' | 'deny' | 'deny-unwanted' | 'deny-mistake' | 'allow-countdown' | 'deny-countdown';
 
 /** 持久化层级（定义在 scopes.ts，与 graduated 沉淀层级共用同一张表） */
 export type { StrategyScope };
@@ -702,11 +708,12 @@ export class ConfirmTree {
 		}
 		// 视口预算：标题 + 空行 + 提示行是必需的，其余按优先级装填（装不下的整行跳过）
 		const budget = Math.max(1, rows - 3);
+		// 键位顺序按「窄终端先保什么」排：原因三档更短且是新增语义，放前面；
+		// `← 收窄` 放最后（同义说明已在 body 里，被截掉的代价最小）。
 		const hint = th.fg(
 			'dim',
-			this.onNarrowVeto && !r.narrowed
-				? '  ← 收窄为「仅这一条命令」  任意键关闭'
-				: '  任意键关闭',
+			'  u 不想跑  m 跑错了  任意键关闭（记危险）' +
+				(this.onNarrowVeto && !r.narrowed ? '  ← 收窄' : ''),
 		);
 		return [
 			title,
@@ -770,6 +777,16 @@ export class ConfirmTree {
 
 		// 拒绝结果页：← 收窄为「仅这一条命令」（改写落盘），其余任意键关闭并返回 deny
 		if (this.denyResult) {
+			// 原因三档：默认档 = 危险（任意键关闭即可，不增加一步）；
+			// 人明确知道「不是危险」时按一个键直接归档，避免把意图噪声算进危险标签集。
+			if (key === 'u') {
+				this.finish('deny-unwanted');
+				return;
+			}
+			if (key === 'm') {
+				this.finish('deny-mistake');
+				return;
+			}
 			if (key === 'left' && !this.denyResult.narrowed && this.onNarrowVeto) {
 				this.onNarrowVeto();
 				this.denyResult = { narrowed: true };

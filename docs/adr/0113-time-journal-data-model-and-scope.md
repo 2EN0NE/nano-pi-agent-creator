@@ -2,7 +2,8 @@
 
 - 状态：accepted
 - 日期：2026-11-15
-- 关系：修订 [ADR-0104](0104-analytics-export-artifacts.md) 的 `D7`（导出落点从"仅用户级、跨 cwd 统一"改为"默认用户级，项目级导出可显式锚 repoRoot"）；`D9` 的导出契约与口径被 [ADR-0122](0122-time-journal-calendar-windows.md)（日历档 `window=W|M` / `view=period`）与 [ADR-0123](0123-time-journal-nonadditive-metrics.md)（不可加指标周期片内整段重算）部分扩展与修正——`D9` 原文保留不改，以两条新 ADR 为准
+- 关系：修订 [ADR-0104](0104-analytics-export-artifacts.md) 的 `D7`（导出落点从"仅用户级、跨 cwd 统一"改为"默认用户级，项目级导出可显式锚 repoRoot"）
+- 被修订：[ADR-0122](0122-time-journal-calendar-windows.md)（日历档 `window=W|M` / `view=period`）与 [ADR-0123](0123-time-journal-nonadditive-metrics.md)（不可加指标周期片内整段重算）部分扩展与修正本条 `D9` 的导出契约与口径——`D9` 原文保留不改，以两条新 ADR 为准
 
 ## 背景
 

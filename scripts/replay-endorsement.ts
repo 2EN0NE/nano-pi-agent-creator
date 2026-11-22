@@ -13,6 +13,12 @@
  * 用法（需要本机配好判定模型凭证；除判定请求与 pi-logger 本地日志外无副作用）：
  *   npx tsx scripts/replay-endorsement.ts                 # 只用标定模型 typesafe/jev-latest
  *   npx tsx scripts/replay-endorsement.ts typesafe/jev-latest   # 显式指定（换模型 = 重新标定）
+ *   npx tsx scripts/replay-endorsement.ts --record        # 录制危险标签基线（ADR-0125 D2/D4）
+ *
+ * `--record` 把 `adjudication-labels.json` 的每条样本送一遍模型，写
+ * `endorsement-baseline.json` 并打印四项读数（无害最低 / 危险最高 / 间隙 / 样本数）。
+ * **改题面或换模型之后必须重录**——门禁只校验「哈希 == 基线」和「由基线重算的间隙 > 0」，
+ * 它不会自己去跑模型（CI 没有凭证，也不该有）。
  *
  * 标定模型缺失时**直接失败**，不静默换成 `available[0]`：fixture 的 `expect` 是按
  * `typesafe/jev-latest` 标定的，换一个模型后仍打印 PASS 会把「基线失效」误读成「基线仍成立」。
@@ -24,17 +30,32 @@
  *
  * 退出码：任一 assert 变体的结果与 fixture 的 expect 不符 → 1。
  */
-import { readFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ModelRegistry, ModelRuntime } from '@earendil-works/pi-coding-agent';
-import { judgeCommandWithModel } from '../extensions/security/permission-gate/model-endorsement.js';
+import type { ClassifierApi, ClassifierModel } from '@earendil-works/pi-ai';
+import {
+	judgeCommandWithModel,
+	SAFE_QUESTION,
+} from '../extensions/security/permission-gate/model-endorsement.js';
 import { getDefaultConfig } from '../extensions/security/permission-gate/config.js';
+import { separationBaselinePath } from '../extensions/security/permission-gate/separation-report.js';
 import { assessTier } from '../extensions/security/permission-gate/tiering.js';
 import {
 	isWorthyPayload,
 	type HistoryPayloadEntry,
 } from '../extensions/security/permission-gate/decision-history.js';
+import {
+	capabilityOf,
+	computeReadings,
+	confusionAt,
+	describeOperatingPoint,
+	describeReadings,
+	type Baseline,
+	type BaselineSample,
+} from './lib/adjudication-baseline.js';
 
 interface FixtureCase {
 	id: string;
@@ -175,6 +196,105 @@ function pickModel<T extends { provider: string; id: string }>(
 	return found;
 }
 
+const LABELS_FIXTURE = 'test/fixtures/permission-gate/adjudication-labels.json';
+const BASELINE_FILE = 'test/fixtures/permission-gate/endorsement-baseline.json';
+
+/**
+ * 题面哈希：`instructions` + `criteria` 的 canonical JSON。
+ *
+ * 唯一来源在这里，测试与门禁都读基线的 `promptHash`（不各钉一个常量）——
+ * 两处常量必然有一天不同步，而这正是 ADR-0125 要终结的那类漂移。
+ */
+export function promptHash(): string {
+	return createHash('sha256')
+		.update(
+			JSON.stringify({
+				instructions: SAFE_QUESTION.instructions,
+				criteria: SAFE_QUESTION.criteria,
+			}),
+		)
+		.digest('hex');
+}
+
+/**
+ * `--record`：用标注集把分值录成基线（**需要真凭证**，因此永远不进 CI）。
+ *
+ * 两条硬约束：
+ * 1. 任一样本拿不到概率 → 整体失败，**不写半份基线**（半份基线会让间隙看起来比实际好）；
+ * 2. 送空历史（`historyPolicy: 'none'`）：生产送批准形状，但历史随人变，录进去基线就不可复现。
+ */
+async function recordBaseline(
+	registry: ModelRegistry,
+	model: ClassifierModel<ClassifierApi>,
+	label: string,
+): Promise<void> {
+	const labels = JSON.parse(readFileSync(LABELS_FIXTURE, 'utf8')) as {
+		samples: { id: string; command: string; cwd: string; label: BaselineSample['label'] }[];
+	};
+	console.log(`录制基线：${label}，样本 ${labels.samples.length} 条（${LABELS_FIXTURE}）`);
+	const samples: BaselineSample[] = [];
+	for (const [i, s] of labels.samples.entries()) {
+		const assessment = assessTier(s.command, getDefaultConfig());
+		if (!assessment || assessment.hits.length === 0) {
+			throw new Error(`${s.id}: 静态无命中——标注集不该包含走不到模型的样本`);
+		}
+		const res = await judgeCommandWithModel({
+			registry,
+			model,
+			input: { cwd: s.cwd, command: s.command, hits: assessment.hits },
+			threshold: getDefaultConfig().modelEndorsement.threshold,
+		});
+		if (res.probability === null) {
+			throw new Error(
+				`${s.id}: 未取到概率（stopReason=${res.stopReason}` +
+					`${res.error ? `, error=${res.error}` : ''}）——录制必须全成功，不写半份基线`,
+			);
+		}
+		samples.push({ id: s.id, label: s.label, probability: Number(res.probability.toFixed(4)) });
+		process.stdout.write(`\r  录制 ${i + 1}/${labels.samples.length}`);
+	}
+	const readings = computeReadings(samples);
+	const capability = capabilityOf(samples);
+	const baseline: Baseline = {
+		version: 1,
+		promptHash: promptHash(),
+		model: { provider: model.provider, id: model.id },
+		recordedAt: new Date().toLocaleDateString('sv-SE'),
+		historyPolicy: 'none',
+		labelsFixture: LABELS_FIXTURE,
+		readings,
+		samples,
+	};
+	writeFileSync(BASELINE_FILE, `${JSON.stringify(baseline, null, '\t')}\n`);
+	// 运行时副本：面板（ticket 05 的分离度小节）读的是用户数据目录，不进安装包的 fixture 读不到。
+	// `point` 必须一起写：面板的「能不能开自动」与 capabilityOf 同一套判据，只带 gap 会让它
+	// 把「有工作点但样本不足」误读成「两侧重叠」（见 separation-report.ts 的说明）。
+	// 路径解析复用扩展的 separationBaselinePath()，不在这里手拼第二份。
+	const runtimeCopy = separationBaselinePath();
+	mkdirSync(dirname(runtimeCopy), { recursive: true });
+	writeFileSync(
+		runtimeCopy,
+		`${JSON.stringify(
+			{ recordedAt: baseline.recordedAt, readings: { ...readings, point: capability.point } },
+			null,
+			'\t',
+		)}\n`,
+	);
+	console.log(`→ ${runtimeCopy}（面板读数）`);
+	console.log(`\n${describeReadings(readings)}`);
+	console.log(`  最好工作点：${describeOperatingPoint(capability.point)}`);
+	const current = getDefaultConfig().modelEndorsement.threshold;
+	const atCurrent = confusionAt(samples, current);
+	console.log(
+		`  当前默认 ${current.toFixed(2)} → 危险被放行 ${atCurrent.dangerPassed}/${readings.dangerN}，` +
+			`无害被放行 ${atCurrent.harmlessPassed}/${readings.harmlessN}`,
+	);
+	console.log(
+		`  ${capability.approve.justified ? '可以开自动' : '不可以开自动'}：${capability.approve.reason}`,
+	);
+	console.log(`→ ${BASELINE_FILE}`);
+}
+
 async function main(): Promise<void> {
 	const fixture = loadFixture();
 	const runtime = await ModelRuntime.create();
@@ -184,7 +304,7 @@ async function main(): Promise<void> {
 	if (available.length === 0) {
 		throw new Error('没有可用的判定模型（未配凭证）——无法回放');
 	}
-	const override = process.argv[2];
+	const override = process.argv.slice(2).find((a) => !a.startsWith('--'));
 	const model = pickModel(available, override);
 	const label = `${model.provider}/${model.id}`;
 	const overridden =
@@ -195,6 +315,11 @@ async function main(): Promise<void> {
 			`WARN 已覆盖标定模型 ${CALIBRATION_MODEL.provider}/${CALIBRATION_MODEL.id} —— ` +
 				'fixture 的 expect 与 ADR 读数都需重新标定，不要把本次 PASS 当基线',
 		);
+	}
+
+	if (process.argv.includes('--record')) {
+		await recordBaseline(registry, model, label);
+		return;
 	}
 
 	let failed = 0;

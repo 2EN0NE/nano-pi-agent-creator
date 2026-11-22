@@ -38,6 +38,23 @@ export type AuditDecision =
 	/** 远端豁免模式生效时按声明自动放行（ADR-0068） */
 	| 'allowed-unattended';
 
+/**
+ * 人拒绝的**原因**三档（ticket 04 / ADR-0117 D5）。
+ *
+ * 与 `denyCause`（谁拒绝的：人 / 系统 / 模型）是**正交**的两轴：这里只回答「人为什么拒绝」。
+ * 只有 `danger` 可以进危险标签集；`unwanted` / `mistake` 属**摩擦信号**，混进标签会把
+ * 「此刻不想跑」当成「危险」（ADR-0117 背景里 19 条人拒绝中 14 条就是这种噪声）。
+ */
+export type DenyReason = 'danger' | 'unwanted' | 'mistake';
+
+/**
+ * 读拒绝原因。**缺字段一律 `unknown`，绝不默认归入 `danger`**——
+ * 历史行没有这个字段，默认危险会凭空造出一批「人判定为危险」的假标签。
+ */
+export function denyReasonOf(entry: Pick<AuditEntry, 'denyReason'>): DenyReason | 'unknown' {
+	return entry.denyReason ?? 'unknown';
+}
+
 /** 拒绝类决策的成因分类（`unknown` = 拆分前写入的历史行，成因不可判定） */
 export type DenyCause = 'user' | 'no-ui' | 'unattended' | 'model' | 'unknown';
 
@@ -88,6 +105,12 @@ export interface AuditEntry {
 	 * 读取端归类为 `unknown`，绝不把「拆分前的无界面拦截」误计入用户拒绝。
 	 */
 	denyCause?: DenyCause;
+	/**
+	 * 人拒绝的**原因**（仅 `denyCause === 'user'` 时有意义）。
+	 *
+	 * 缺字段 = 该字段引入前的历史行或非人工拒绝，读取端归为 `unknown`，不得当成危险。
+	 */
+	denyReason?: DenyReason;
 	/** 命中维度 */
 	reasons: string[];
 	/** 项目标识（getProjectKey 的 git:/path: sha 前缀），历史/策略 tab 按此过滤 */

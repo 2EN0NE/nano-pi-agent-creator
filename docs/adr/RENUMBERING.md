@@ -199,3 +199,19 @@ whimsical 与 project-subpath-context 的 vitest / e2e 共 12 个测试文件。
 `extensions/context/resources-tree/`（`composition` / `context-inventory` / `header` / `index` / `state` /
 `widget/{context,core,detail}`）、该扩展的 7 个 vitest 文件与 1 个 e2e 文件。
 `dev` 自己的 `ADR-0117`（ADR 索引）与 `ADR-0120`（文档分层）未改动。
+
+## 2026-11-22：`wt/security` 的危险标签 ADR（0117 → 0125）
+
+`wt/security` 新增「模型裁决用危险标签」ADR 时取了 `0117`，与 `dev` 上先到的
+`0117-adr-index-and-retrievability.md`（另有 `wt/verification` 的 0117 已顺延为 0121）撞号。
+该分支的 ADR 尚未进入 `dev` / `main`、也无仓库外引用，符合「重编号只允许撞号且目标文件未进入发布版」
+的例外，按先到先得顺延到当时最大号 `0124` 之后。
+
+| 旧编号 | 新编号 | 主题                         | 文件                                         |
+| ------ | ------ | ---------------------------- | -------------------------------------------- |
+| 0117   | 0125   | 模型裁决的验收基线是危险标签 | `0125-adjudication-danger-labels-and-gap.md` |
+
+已改位置：ADR 自身 H1 与自引用、`docs/adr/0098` / `0100` / `0102`、`GLOSSARY.md`、
+`extensions/security/permission-gate/README.md`、`scripts/check-adr-refs.ts`（含术语定义处映射）、
+`scripts/replay-endorsement.ts`、6 个 vitest 文件与 `adr-refs.test.ts` 的注释。
+`dev` 自己的 `ADR-0117`（ADR 索引）与 `ADR-0120`（文档分层）未改动。

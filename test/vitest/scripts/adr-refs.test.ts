@@ -315,6 +315,66 @@ describe('ADR 门禁', () => {
 		expect(out).not.toContain('无阻塞违规');
 	});
 
+	it('关系字段禁被动：`关系` 里的「被 ADR-XXXX」要红，另起一行的 `- 被补充：` 才通过', () => {
+		const { dir, adr } = makeFixture();
+		// 先建被引用的 0002：否则会因断引用（adr-ref-dangling）而红，测试就失去区分力
+		writeFileSync(join(adr, adrFile(2, 'other')), COMPLIANT(2, '另一份'));
+		const withRelation = (extra: string): string =>
+			COMPLIANT(1, 'rel').replace('- 日期：2026-11-12', `- 日期：2026-11-12\n${extra}`);
+
+		writeFileSync(
+			join(adr, adrFile(1, 'rel')),
+			withRelation(`- 关系：延伸 ${ref(2)}；被 ${ref(2)} 互补（混写的经典形态）`),
+		);
+		const bad = run(dir, ['--error', '--files', adrFile(1, 'rel')]);
+		expect(bad.code).toBe(1);
+		expect(bad.out).toMatch(/\[adr-relation-passive\] \d+ 处/);
+		expect(bad.out).not.toMatch(/\[adr-ref-dangling\] \d+ 处/);
+
+		// 被动关系另起一行 → 通过（沿用 ADR-0043 的「部分被修订」先例）
+		writeFileSync(
+			join(adr, adrFile(1, 'rel')),
+			withRelation(`- 关系：延伸 ${ref(2)}\n- 被补充：${ref(2)}（互补）`),
+		);
+		expect(run(dir, ['--error', '--files', adrFile(1, 'rel')]).code).toBe(0);
+	});
+
+	it('修订记录不得是空壳：只有标题 + 导引句要红，有真实条目才通过', () => {
+		const { dir, adr } = makeFixture();
+		// 编号 ≥ 0102 才进骨架作用域（骨架规则按编号门槛收窄，见 ADR-0102 D3）
+		writeFileSync(
+			join(adr, adrFile(103, 'hollow-rev')),
+			`${COMPLIANT(103, '空壳修订记录')}\n## 修订记录\n\n只追加，不改写已有条目：\n`,
+		);
+		const bad = run(dir, ['--error', '--files', adrFile(103, 'hollow-rev')]);
+		expect(bad.code).toBe(1);
+		expect(bad.out).toContain('只有标题与引导句');
+
+		writeFileSync(
+			join(adr, adrFile(103, 'hollow-rev')),
+			`${COMPLIANT(103, '空壳修订记录')}\n## 修订记录\n\n只追加，不改写已有条目：\n\n- 2026-11-21 部分修订（D1）：补了一条。\n`,
+		);
+		expect(run(dir, ['--error', '--files', adrFile(103, 'hollow-rev')]).code).toBe(0);
+	});
+
+	it('术语锚点：非定义 ADR 用 GLOSSARY 术语必须同段指明定义处', () => {
+		const { dir, adr } = makeFixture();
+		// 0125 是「危险标签」的定义方，0126 引用它（编号必须连续，否则撞 adr-number-retired）
+		writeFileSync(join(adr, adrFile(125, 'def')), COMPLIANT(125, '定义处'));
+		const user = (tail: string): string =>
+			COMPLIANT(126, '使用方').replace('现状。', `现状：判定用「危险标签」。${tail}`);
+		const check = (tail: string) => {
+			writeFileSync(join(adr, adrFile(126, 'user')), user(tail));
+			return run(dir, ['--error', '--files', adrFile(126, 'user')]);
+		};
+
+		const bad = check('');
+		expect(bad.code).toBe(1);
+		expect(bad.out).toMatch(/\[adr-glossary-term-anchor\] \d+ 处/);
+
+		expect(check(`（定义见 ${ref(125)} D1）`).code).toBe(0);
+	});
+
 	it('扫 py / mjs / js：这些后缀里的 ADR 引用同样要可达', () => {
 		const { dir, adr } = makeFixture();
 		writeFileSync(join(adr, adrFile(1, 'alpha')), COMPLIANT(1, 'alpha'));
