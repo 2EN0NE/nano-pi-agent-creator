@@ -610,3 +610,18 @@ TEST
 | `extensions/tui/btw.ts`                                | 侧边会话覆盖层    | 自定义 Focusable Container 组件                           |
 | `extensions/meta/pi-tui-helpers/helpers.ts`            | 公共工具          | TitleBar / topBorder / bottomBorder / colLayout / divider |
 | `docs/tui-helpers.md`                                  | 文档              | 公共 TUI 辅助模块 API 说明与示例                          |
+
+## `truncateToWidth` 安全网
+
+每个 TUI `render()` 方法返回的每一行，都必须用 `truncateToWidth(line, width)` 包裹作为最后的安全保障，确保不会超过终端宽度。
+
+```typescript
+import { truncateToWidth, visibleWidth } from '@earendil-works/pi-tui';
+
+// ✅ 正确: 每行都经过 truncateToWidth
+lines.push(truncateToWidth(th.fg('accent', title), width));
+lines.push(truncateToWidth('  ' + content, width));
+
+// ❌ 错误: 不包裹可能导致崩溃
+lines.push(th.fg('accent', title));
+```

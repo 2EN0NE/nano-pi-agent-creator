@@ -204,3 +204,38 @@ npx vitest run test/vitest/extensions/pi-analytics-export
 CI=true bash test/e2e/scripts/run-e2e.sh --ext pi-time-journal
 CI=true bash test/e2e/scripts/run-e2e.sh --ext session-analytics   # 共享层迁移后必须仍绿
 ```
+
+## 分析结果导出（本目录所有插件强制）
+
+本目录下**所有**插件（含未来新成员）必须提供「TUI 之外的时间点实体结果」导出。判据是**目录**，不是功能描述——
+`meta/pi-lab`、`context/smart-context`、`tui/whimsical`、`tui/recap` 等同样会「分析」的插件**不受**本约束。
+
+- **显式触发，默认零副作用**：只在用户主动要求时落盘（当前 `session-analytics` 为面板内 `e` 键；
+  字母键沿用该文件既有判定 `data.toLowerCase() === 'e'`，方向/翻页/退出键用 `matchesKey`）。打开面板不产生文件。B 类交互（ADR-0068）：判据用 `ctx.hasUI`，无 UI 时不可达是已知残余风险。
+- **全量快照**：一次导出 = 该运行加载到的**全部**维度（窗口 × 视图 × 各自合法 metric + 每日序列），
+  与当前 UI 状态无关；导出函数**不得**收「当前视图/窗口」参数。同样的会话数据 → 逐字节相同的 CSV。
+- **四件套**（同目录）：`daily.csv`、`breakdown.csv`、`run-meta.json`、`index.html`。CSV 保持纯数据
+  （无注释行、无千分位/货币符号/百分号，成本固定 6 位小数，含分隔符字段按 RFC4180 引用）；出处一律进 JSON。
+- **人可读产物自述**：`index.html` 顶部必须展示导出时间、窗口范围、数据源路径、扫描/解析计数、
+  pi 版本、插件版本、快照指纹——不允许要求读者去翻旁边的 JSON。
+- **HTML 不变量**：单文件、零外部请求、离线双击可用、不引第三方包（图表手写 CSS/SVG）。
+  将来内联 JS 不违反它，但一旦内联数据必须 base64 塞进 `<script type="application/json">`，不得字符串插值。
+- **落点与保留**：**默认** `~/.pi/agent/extensions-data/<plugin>/exports/<timestamp>/`（用户级，跨 cwd 统一），
+  滚动保留最近 20 份。**例外（ADR-0113 `D9`）**：成员可额外提供**显式触发的项目级导出**，落
+  `<repoRoot>/.pi/extensions-data/<plugin>/exports/<timestamp>/`——**锚 repoRoot 而不是 cwd**（worktree 各自持有 `.pi`，
+  锚 cwd 会把同一份全局账本的导出散成多份互不相见的目录）；两个落点各自计数保留份数。
+  模板等私有资源放插件目录内、用 `dirname(import.meta.url)` 定位（ADR-0074 D3）。
+- **可机检**：每个成员必须配双层断言——vitest（按键 → 注入 `exportsRoot` 指向临时目录、走真实
+  写盘，比对产物内容）+ e2e（真实按键 → 断言目录、每日行数、元数据字段、HTML 与 CSV/指纹一致）。
+  只有「文件存在」的断言不算。
+- **契约与实现分层**：规则只管「必须交什么」；渲染实现先住
+  `extensions/observability/<plugin>/export/`，出现第二个成员时再抽 `@zenone/pi-analytics-export`。
+
+> 实现细则（CSV 列定义、窗口口径、键位、保留实现）见本文件下文与 `extensions/observability/export/`。
+> 该文件**不会被 pi 自动加载**（context file 只从 cwd 及其祖先取），所以必须有上面这条指针。
+> 决策与否掉的选项见 [ADR-0104 analytics-export-artifacts](../../docs/adr/0104-analytics-export-artifacts.md)。
+
+**禁止裸 `console.log/error`**：一律 `createLogger('<ext-name>')`。API 与配置见 [`extensions/meta/pi-logger/`](../meta/pi-logger) 与技能 `pi-logger`。
+
+**自动推进或注入的扩展必须埋点**：触发型把事实放进消息 `details`，非触发型 `appendFact`。
+字段与「不重记」清单见 `docs/adr/0107-*.md` 与 [`extensions/meta/pi-journal/`](../meta/pi-journal)。

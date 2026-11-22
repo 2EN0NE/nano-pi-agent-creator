@@ -203,3 +203,62 @@ git -C <worktree 路径> status --ignored --porcelain
 6. **组批量合并要求目标检出不在 merge 进行中**（`MERGE_HEAD` 存在即硬拒）；主检出的未提交改动**不是**拒绝理由——`execMerge` 内部会 stash → 合并 → pop，不会把在途改动卷进提交。所以不要替用户"先 commit 掉再合并"。
 7. **基点默认取本地 ref，不隐式 fetch**（ADR-0061）：`create` / `merge` / `rebase` / `use main` 的目标分支都按解析链取**本地**分支；想看远端差距得显式指定 `origin/<b>`。要基于远端最新？先自己 `git fetch` 再操作，不要指望插件代劳。
 8. **对齐（对齐 = 丢弃）的前提**：只有**本轮已合入**目标分支的成员才能对齐（reset）；未合入成员一律用 `group sync`（rebase，保留提交）。对齐前的旧 tip 会记入结果与日志（可经 reflog 找回）。
+
+## 组声明与日常三件套（本机，不入库）
+
+仓库级组声明：`<repo>/.pi/extensions-data/pi-worktree/config.json`（`.pi` 被 gitignore → **不随仓库分发**，
+新机器 / 新 clone 需重建一次）。当前声明一个组：
+
+| 组    | baseRef | 成员                                                              | 策略   |
+| ----- | ------- | ----------------------------------------------------------------- | ------ |
+| `all` | `dev`   | bugfix / context / observability / security / tool / verification | squash |
+
+```bash
+/worktree group create all   # 只补建缺失成员（补建 ≠ 重建）
+/worktree group merge  all   # 按花名册顺序 squash 合并，fail-fast 可续跑
+/worktree group sync   all   # 非破坏性对齐（未合入成员走 rebase）
+```
+
+`scripts/recreate-worktrees.sh` **保留**：它是「销毁重建」（删目录与分支），组 `create` 只补建缺失成员，
+二者不等价——灾难恢复 / 彻底重来仍用脚本。
+
+## worktree 重建
+
+6 个 worktree 对应 extensions 子类（bugfix 为跨类修复）：
+
+| worktree      | 分支               | 对应                       |
+| ------------- | ------------------ | -------------------------- |
+| bugfix        | `wt/bugfix`        | 跨类 bug 修复              |
+| context       | `wt/context`       | `extensions/context`       |
+| observability | `wt/observability` | `extensions/observability` |
+| security      | `wt/security`      | `extensions/security`      |
+| tool          | `wt/tool`          | `extensions/accuracy`      |
+| verification  | `wt/verification`  | `extensions/verification`  |
+
+```bash
+# 清空并重建全部 worktree（从当前 dev 拉）
+bash scripts/recreate-worktrees.sh
+
+# 仅重建某一个
+bash scripts/recreate-worktrees.sh context
+```
+
+> ⚠️ 脚本会删除对应 worktree 目录及其分支，**未提交改动会丢失**。运行前先 `git -C <worktree> status --short` 检查无未提交工作。
+
+仓库级组声明（`all` = 6 个成员 worktree）与 `group create/merge/sync` 见技能 `worktree`。
+
+## 合并规则（强制）
+
+| 边界           | 方式                 | 约束                                                                   |
+| -------------- | -------------------- | ---------------------------------------------------------------------- |
+| worktree → dev | `git merge --squash` | 1 特性 = 1 提交，dev 历史保持干净                                      |
+| dev → main     | `git merge --no-ff`  | dev 永不 reset、连续开发；**禁止 squash dev → main**（丢历史导致分叉） |
+
+> 批量执行等价于逐条手工：`/worktree group merge all` 按花名册顺序逐个 squash 合并（fail-fast、可续跑）；
+> 单次仍可用上表手工命令。
+
+**worktree 复用铁律**：worktree 通过 squash 合入 dev 后，自身与 dev 分叉。**复用前必须先 `git reset --hard dev` 对齐**，否则会带上已合并的旧历史。
+
+> 整组对齐可用 `/worktree group sync all`（未合入成员走 rebase 保留提交，不丢改动；手工 `reset --hard` 仍是兜底）。
+
+**特殊情况**：仅在 dev 历史严重混乱（如大量 merge 提交）且用户明确要求时，才允许 squash dev → main 一次性压平；压平后立即 `git reset --hard main` 让 dev 重新对齐，并在压平前打 `archive/dev-<日期>` tag 保留历史。

@@ -133,6 +133,8 @@ jobs:
             - run: npm ci
             - name: Check ADR refs (blocking)
               run: npm run lint:adr
+            - name: SPEC gate
+              run: npm run lint:specs
             - name: Check config anchor rule (blocking)
               run: npm run lint:config:anchor
             - name: Check config compliance (warning, non-blocking)

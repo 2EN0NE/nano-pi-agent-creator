@@ -231,3 +231,34 @@ Default location: `~/.pi/logs/YYYY-MM-DD.log`
   所以「日志调用返回」即已持久化。
 - 文件 appender 的行格式由 `pattern` 决定，**不包含 `details`（结构化对象）**；
   结构化数据目前只进 tail 缓冲与 console appender。
+
+## 日志接入要求（禁止裸 console）
+
+所有新建或修改的扩展**必须接入 pi-logger 统一日志体系**，禁止使用裸 `console.log/error`。
+
+接入方式：
+
+```typescript
+import { createLogger } from '@zenone/pi-logger';
+
+const log = createLogger('your-extension-name');
+
+// 使用：
+log.info('信息');
+log.debug('详情');
+log.warn('警告');
+log.error('错误');
+```
+
+> ⚠️ **本地依赖说明**：`@zenone/pi-logger` 是一个本地 npm 包，不会发布到 npm registry。
+> 在新电脑上 clone 本工程后，需要先执行以下命令使其可用：
+>
+> ```bash
+> # 在工程根目录执行（已在 package.json 中声明为 devDependency）
+> npm install
+> ```
+>
+> 这会从 `extensions/pi-logger/` 通过 `file:` 协议安装到 `node_modules/` 下，
+> 使得 jiti（pi 的扩展加载器）可以解析 `import { createLogger } from "@zenone/pi-logger"`。
+
+日志输出由 pi-logger 的配置文件统一管控（`pi-logger.json`），扩展本身无需关心输出目的地和级别过滤。详细说明见 [pi-logger 内嵌技能](skills/pi-logger/SKILL.md)

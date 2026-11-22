@@ -18,10 +18,14 @@ cd "$(git rev-parse --show-toplevel)" || exit 0
 # ── ADR 编号/引用门禁（无条件：不依赖 CHANGED_FILES，纯文本扫描 <1s；对齐 CI config-compliance job）──
 # 放在「无变更文件即退出」之前：新分支首次推送（`git push -u origin wt/xxx`）时 `@{push}` 还不存在、
 # CHANGED_FILES 为空，而撞号恰恰是并行 worktree 的高发场景。
-echo "🔍 pre-push: ADR 编号/引用门禁..."
-npm run lint:adr
-if [ $? -ne 0 ]; then
-  echo "❌ ADR 门禁违规（编号重复 / H1 不合规 / 引用不可达 / D 锚点缺失 / 链接不可达 / 墓碑缺失）。见 AGENTS.md「ADR 编号」。"
+echo "🔍 pre-push: ADR / SPEC 门禁..."
+# 两个门禁各自判、各自报错：共用一个 `$?` 会让失败原因和提示语错位。
+if ! npm run lint:adr; then
+  echo "❌ ADR 门禁违规（编号重复 / H1 不合规 / 引用不可达 / D 锚点缺失 / 链接不可达 / 墓碑缺失 / 索引漂移）。"
+  exit 1
+fi
+if ! npm run lint:specs; then
+  echo "❌ SPEC 门禁违规（编号 / H1 / 状态词 / governed-by 归口 / 章节骨架 / 引用可达）。见 docs/specs/TEMPLATE.md。"
   exit 1
 fi
 

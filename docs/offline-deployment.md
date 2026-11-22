@@ -325,3 +325,124 @@ docker run --rm -it -v "$PWD/tmp/offline:/bundle:ro" -v "$PWD/tmp/home:/home/u" 
 - **PDF 评审（`doc-review`）另需系统 poppler**：`pdftotext` 不在 bundle 里，缺它时该插件只支持
   markdown/文本评审，PDF 走优雅降级（抛中文提示，不崩）。要 PDF 评审请在目标机装
   `apt install poppler-utils` / `brew install poppler`（老 Linux 无 sudo 时由管理员预装）。
+
+## 10. 脚本职责与改动要点（改脚本前必读）
+
+本节是上面 1–9 节的**内部实现要点**：脚本职责切分、21 条改动陷阱、CI 覆盖边界。
+决策见 [ADR-0069](../docs/adr/0069-offline-bundle-source-install-and-degradation.md)
+（从本文件出发的相对路径；`AGENTS.md` 只留入口指针）。
+
+```bash
+# 源机（macOS，有网）打包 → 三个交付物在 tmp/offline/
+bash scripts/offline.sh pack --arch x64            # 选项：--arch arm64 | --with-node | -o DIR
+
+# 目标机（Linux，离线）：tar.gz + .sha256 + install.sh 拷到同一目录后
+bash install.sh pi-offline-<版本>-x64.tar.gz
+
+# 源机预演全流程（本机 4~5 分钟；CI offline-e2e job 阻塞；改 scripts/offline* 后必须先跑通）
+bash scripts/offline/e2e.sh
+```
+
+**职责切分**：`scripts/offline.sh`（pack，源机、需联网）、`scripts/offline/collect.mjs`（清单）、
+`scripts/offline/native-audit.mjs`（实测 glibc 下限）、`scripts/offline/install.sh`（随包分发的安装器，
+**不依赖仓库**）、`scripts/offline/probe.mjs`（加载探针）、`scripts/offline/verify-offline.mjs`
+（依赖树完整性，见下方第 21 条）、`scripts/offline/e2e.sh`（本机沙箱预演）。
+
+**自动化保护**：CI `offline-e2e` job 每次 PR/push 跑本脚本（`--arch local`，无需网络，用最小 agent 目录 ~90s）；
+`test/vitest/scripts/offline-collect-manifest.test.ts` 钉住 `@zenone/*` import 闭包不变量。
+**边界**：CI 只覆盖 `--arch local` 流程——rg/fd 下载、原生包换血、`native-audit.mjs` 实测 glibc 下限
+**都不在 CI 里**（需要联网 / Linux）。这几块只在实际交付的 x64 包路径上跑，发版前必须人工跑一次
+`bash scripts/offline.sh pack --arch x64` + 目标机安装验证。
+
+**要点（改脚本前先读）：**
+
+1. **安装源是仓库源码**（ADR-0069 D1）：扩展/技能/主题从 `extensions/` 等目录取，不是 `~/.pi/agent` 快照；
+   npm 包形态扩展（`pi.extensions` 只在 `dist/` 存在时有效）由 pack 补一个 `index.ts` 桥接，离线机不需要构建。
+2. **离线模式**：安装器写的 `~/.local/bin/pi` 是 wrapper，默认 `export PI_OFFLINE=1`；已装的 npm/git 插件靠本地
+   版本匹配（`satisfies()` 纯本地比较）正常加载。这也是**保留 settings.json `packages` 字段**而非清空的原因。
+3. **备份判据看"目标侧有没有配置"，不看 `installed-bundle.json`**：旧版 `restore` 布局（0.7x 老机器）没有这个
+   身份文件，若按它判"全新安装"会直接把 `settings.json`/`extensions-data` 覆盖掉且不备份。改这段务必保留
+   "配置存在就备份"的语义。
+4. **启动器写入前先 `rm -f "$BIN_DIR/pi"`**：旧布局里它是软链，`cat >` 会写穿到旧运行时、软链却仍指向旧运行时。
+   `--remove-legacy-runtime` 删旧运行时前，还要摘掉 `$BIN_DIR` 下指向它的 `node`/`npm` 软链（否则留下悬空
+   node，PATH 里"能找到但执行失败"）。
+5. **tarball 的 sha256 只能由安装器实测写入**：它不可能在包内 `manifest.json` 里（tar 已封口，打包后再写永远
+   进不了交付物）。sidecar `.sha256` 是唯一来源；缺 sidecar 要**大声告警**，不要假装校验过。
+6. **下载内容要校验来源**：`rg` 用上游 `<asset>.sha256`、`node` 用 `SHASUMS256.txt`；镜像站（ghproxy/ghfast）
+   只保证"下载得到"。`fd` 上游没有 per-asset 校验和 → 记实测 sha256 进 manifest 供追溯。
+7. **失败隔离只覆盖"扩展入口导入失败"**：原生包失败（`nativeFailures`）只报告——依赖方通常运行期才
+   `require`，探针推不出"谁依赖谁"，别在文档里承诺自动隔离。
+8. **探针报告不得跨安装复用**：探针前 `rm -f load-report.json`，且只有 `PROBE_OK=ran` 才读它做隔离，
+   否则"探针崩了 → 拿上次失败清单再禁用一遍扩展"。
+9. **bash 3.2 兼容坑**：macOS 自带 bash 3.2 + `set -u` 下，① `local VAR` 分离声明后命令替换赋值可能丢值，
+   一律用单行 `local VAR="$(...)"`；② `$VAR` 后紧跟中文全角标点（`（`/`）`/`，` 等，UTF-8 首字节 0xEF）
+   会被吞进变量名报 unbound，**必须**写成 `${VAR}`。这条踩过两次（offline.sh 与 install.sh 都中过）。
+10. **无 rsync 时的复制必须仍遵守 excludes**：退回到 `cp -R` 会把 `node_modules/.cache`、`*.log` 和指向源机
+    的 `@zenone` 软链一起打进包；用 tar 管道（`--exclude`）保持与 rsync 同语义。
+11. **原生包"换血"而非重编译**：pack 阶段按已装 darwin 版本 `npm pack` 对应 linux 变体，安装时删掉 darwin 副本
+    并落位 linux 副本；node-pty 仅在本地有 `node:22-bookworm-slim` 时才在容器里编 N-API 预编译。
+12. **模型**：离线机需在 `models.json` 配本地 provider（如 ollama `http://localhost:11434/v1`）；`auth.json`/
+    `models.json` 升级时**不读不写**（只在首次安装缺失时写占位）。
+13. **`@zenone/*` 纯库包必须按源码 import 闭包随包**（`collect.mjs`）：只按 profile 推导会漏掉纯库包——
+    `@zenone/pi-state` 不在 `user-install.extensions` 里，却被 `pi-config` / `permission-gate` / `preset` 直接
+    `import`。漏了它 → `pi-config` 加载失败 → 十几个扩展级联失败 → 探针把安全栈整批隔离（安装仍打印成功）。
+    新增 `@zenone/*` 依赖时不用改清单（闭包自动推导），但要跑 `npm test` 里的 collect 不变量测试。
+14. **探针必须复刻 pi 加载器的 jiti 别名**（`probe.mjs` 的 `piAliases`）：映射写死了 pi 的 `dist` 布局，
+    布局一变（升版）→ 扩展一律解析失败。pack 前 `probe.mjs --preflight` 自检（源机就失败）；安装期探针
+    以**退出码 2** 上报 `runtimeError`，安装器 `die` 而不是把扩展隔离掉（ADR-0069 D6）。
+15. **跨扩展共享代码一律是本地包，不是裸目录**（ADR-0074）：扩展**不得**引用自身目录之外的仓库路径。
+    历史上共享 TUI 辅助放在仓库根 `src/tui/`，靠 `../../src/tui/helpers.js` 相对路径引用——它只在
+    "源树与安装树深度恰好相等"时成立，离线安装/项目级安装下会 `Cannot find module '../../src/tui/helpers.js'`
+    并要求目标机手工补 `~/.pi/src/tui`（"目标机改写"）。现已收为 `@zenone/pi-tui-helpers` 本地包；
+    `manifest.shared`、pack 的 `src/tui` 复制段、install.sh 的 shared 段**全部删除**。新增共享单元时：
+    建 `extensions/meta/<pkg>/package.json`（`name: @zenone/<pkg>` + `exports`，**不写 `pi.extensions`**，
+    否则会被当扩展加载），根 `package.json` 加 `file:` 依赖、`tsconfig.json` 加 paths——离线包的
+    `@zenone/*` import 闭包会自动把它收进 bundle。
+16. **扩展私有运行时资源留在扩展目录内**（ADR-0074 D3）：需要随扩展分发的脚本/模板（如 uv 的
+    `shims/pip|pip3|python|python3|poetry`）放在扩展目录下，用 `dirname(import.meta.url)` + 子目录定位；
+    **禁止** `dirname + '../..'` 跨出扩展目录——离线安装后该路径不存在，功能会静默失效而扩展照样加载成功。
+17. **升级替换依赖目录时移入 deps-backup，不删除**（ADR-0073）：`install.sh` 的 `replace_dir` 对既有
+    `~/.pi/agent/{node_modules,npm,git}` 执行 `mv` 到 `.deps-backup-<ts>/`（同盘 rename，零拷贝），
+    并把字节数与顶层包名清单写进 `.deps-backup-<ts>/manifest.json` 与 `installed-bundle.json` 的
+    `depsBackup` 字段。原因：目标机此前用官方 pi 装的第三方插件整体替换后会**永久消失**，且不在
+    `CONFIG_ITEMS` 备份通道里。不要把 `npm`/`git` 塞进配置备份（代码 vs 配置两条通道不要混）。
+18. **file ↔ dir 形态变更必须清理同名残留**（ADR-0074 D4）：`install.sh` 装目录型扩展时删除同名
+    `.ts/.js/.mjs`，装单文件型时删除同名目录。否则 `uv.ts` 与 `uv/` 并存 → pi 加载同名扩展两次。
+19. **探针必须能发现"私有资源缺失"**（`probe.mjs` 的 `staticResourceFailures`）：扩展加载成功不等于
+    它能工作。探针对每个扩展静态检查 ① `dirname(import.meta.url)` + 字面量子路径是否真实存在
+    ② 它 import 的 `@zenone/*` 是否已链接，失败即计入 `extensionFailures` 并被隔离。uv 的 shims
+    曾经就是在"加载成功"的情况下静默失效的——加静态断言前探针报 0 失败。
+20. **e2e 沙箱必须在仓库之外**：Node 解析裸模块会逐级上溯，沙箱在仓库内时缺失链接会被 `$REPO_ROOT/node_modules`
+    掩盖（曾让 `@zenone/pi-state` 未打包一路 PASS）。空间不足用 `PI_OFFLINE_E2E_WORK` 指到大盘；
+    脚本对 `/`、`$HOME`、仓库根及其祖先目录 fail-fast（它会 `rm -rf` 该目录）。
+21. **依赖快照是"活快照"，打包/安装两端都要断言文件完整性**（2026-11）：`node_modules/` `npm/` `git/` 拷的是
+    源机现状（rsync `-a`，无 rsync 时 tar 管道保 excludes，见第 10 条），而 pi 装插件是
+    `npm install <specs> --prefix <installRoot>`（`dist/core/package-manager.js`）——**就地写目录，没有原子
+    交换**。pack 落在某个插件的安装窗口里，bundle 就可能带一个**被截断的包**：入口完好、加载照常成功，只在
+    用户触发具体功能时静默失效。最典型的受害形态是"单文件打包型 UI"——`<plaintext hidden><!--plannotator:packed-assets-->`
+    这个 marker 之后跟一行索引 JSON，再接全部资源原文（`generated/packed-app.ts` 按
+    `bundle.slice(dataAt+start, dataAt+end)` 切资源）：截断时切片**静默钳位**，回 `200` + 自洽
+    `Content-Length`，既不 404 也不报错；plannotator 当前构建把 **CSS 排在最后一块**（`review-editor.html`
+    与 `plannotator.html` 实测），于是表现成「网页能打开、内容正常、零样式」。别和另一条码路混淆：marker
+    本身被截掉时 `openPackedApp` 走 `markerAt < 0` 分支，`/assets/*` 一律回 **404**（页面本体照发、无样式）。
+    - **两个脚本分工不可互替**：`probe.mjs` 判「能否加载」，但它只 import `extensions/` 树的扩展入口（每
+      个子进程 + 超时）；对 `agentDir/npm/node_modules` 只有一处用途——`nativeSpecs()` 的原生包 require
+      测试（硬编码 7 个 npm 包 + `node_modules/tree-sitter-bash`）。第三方插件的入口与资源文件**都不在它
+      判定范围内**。`verify-offline.mjs` 判「文件是否被截断」：扫 `npm/node_modules`、`node_modules`、
+      `git`、`extensions` 四棵树，只认带 marker 的打包型 UI。截断落在**入口以外的资源**上时加载必然成功，所以探针全绿
+      不代表能工作。
+    - **退出码是契约**：`0` 通过 / `1` 发现截断 / `2` 参数或环境错 / `3` 脚本自身异常（`uncaughtException`
+      单独捕获——node 默认的退 1 会和「发现截断」撞车）。`1` 只能表示发现截断，调用方不得把非 0/非 1 当
+      截断，否则脚本崩溃会被误诊成"资源坏了，去重新 pack"。
+    - **pack 侧 `die`、install 侧只 `warn`**：前者产物坏必须拦在出厂前；后者装完无法自愈（根因在打包侧），
+      按 ADR-0069 D6「任何单项失败都不得让 pi 无法启动」只报告。**故意不自动禁用**——禁用只会让用户连页面
+      都打不开，而坏包在目标机修不好。
+    - **报告不得跨安装复用**：跑前先 `rm -f offline-verify.json`（与第 8 条同因），否则脚本崩溃时会把上一次
+      的结论当成本次结论。
+    - **已知盲区**：截断点落在首个 `/assets/…` 引用之前（文件只剩前几 KB）无法自证，只能人工看；散装
+      `dist/*.css` 型 UI（不打包进单文件）完全不在判定范围内；浏览器也不在契约内——plannotator 的样式是
+      **Tailwind v4** 产物（大量 `@property` / `color-mix()` / `oklch()`），官方要求 Chrome ≥111 /
+      Safari ≥16.4 / Firefox ≥128，老浏览器会「页面能开、JS 正常、整片没样式」，与截断**症状相同但根因
+      不同**：先跑 `verify-offline.mjs` 排除截断，再去升浏览器。
+    - **回归保护**：`test/vitest/scripts/offline-verify-offline.test.ts`（误报与退出码语义）+ `e2e.sh` 的
+      1e/1f 段（装进前缀、安装期跑过、注入截断后退 1 并点名、异常不得报通过、陈旧报告不得复用）。

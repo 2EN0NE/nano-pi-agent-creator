@@ -329,3 +329,299 @@ proc step_ok   {id name} { puts "STEP_OK   $id $name" }
 - **[REVIEW]** — 需 AI 人工衡量（如渲染效果、超宽检测等）
 
 `[REVIEW]` 数量 ≤20 时由 AI 逐条衡量，>20 时建议用户手动比对。
+
+## 测试分层（单元/组件 vs e2e）
+
+所有扩展测试分两层，按 mock 边界严格区分：
+
+```
+test/vitest/  — 单元 + 组件测试（headless）
+    Mock:  MockTerminal, 内存 sessionManager, 手造 annotate, mock keybindings
+    目标:  快速验证逻辑正确性（渲染布局、API 生命周期、handleInput 调用）
+    时长:  <30s，每次 commit 运行
+    约束:  不测 Pi runtime 行为（pi.appendEntry / pi.setLabel / 真实 key dispatch）
+
+test/e2e/     — 集成端到端测试（真实 Pi）
+    Mock:  仅 LLM API（mock-llm）
+    目标:  验证扩展在真实 Pi 进程中的行为
+    时长:  **硬预算 ≤5min/插件**（默认 300s，超预算判失败），CI + 提交前手动运行
+    约束:  每个测试只 mock 大模型服务商，其他 Pi API 均走真实路径
+```
+
+> **铁律**：`test/e2e/` 下的所有测试，如果 mock 了 LLM 以外的任何 Pi API（sessionManager、annotate、keybinding），视为不合规。
+
+> **铁律（耗时与可观测）**：单插件 e2e **总耗时硬预算 300s**（`E2E_EXT_BUDGET_SEC` / `--ext-budget` 可覆盖，`0` 仅排障），
+> 超出即判失败——要么用例挂起/等待异常，要么冗余需精简。每条 TUI 用例必须留下可定位的**过程日志**
+> （`[tui-stage]` 阶段计时；合并用例用 `STEP_BEGIN`/`STEP_OK`/`FAIL_MARKER`），
+> 结果统计必须**文件驱动**（不得依赖跨子 shell 的内存变量）。
+> 规范与排查清单：[`docs/e2e-performance.md`](../docs/e2e-performance.md)。
+
+详见 ADR：[`docs/adr/0004-tui-e2e-layered-testing.md`](../docs/adr/0004-tui-e2e-layered-testing.md)。
+
+## 路径 A：Vitest 单元/组件测试（test/vitest/）
+
+基于 TypeScript 的快速测试，mock 所有 Pi API。
+
+```bash
+# 运行全部 Vitest 测试
+npm test
+
+# 监听模式（开发使用）
+npm run test:watch
+```
+
+编写示例见 `test/vitest/e2e/extensions/pi-logger.test.ts`。
+
+> ⚠️ **worktree 系 vitest 用例**（`test/vitest/e2e/extensions/worktree*.test.ts`）会执行真实 git 操作
+> （worktree/merge/rebase），与 `git commit` 环境冲突：pre-commit 的 `npm test` 会排除它们，
+> 但 **pre-push / CI 必须全量跑**（CI `e2e-worktree` job 跑 `worktree*.test.ts` 全 glob）。
+
+## 路径 B：bash/expect 集成 e2e 测试（test/e2e/）
+
+真实 Pi 进程，仅 mock LLM。传统 bash（print 模式）+ `expect` 脚本（TUI 按键交互）。
+
+```bash
+# 运行指定扩展
+bash test/e2e/scripts/run-e2e.sh --ext pi-logger
+bash test/e2e/scripts/run-e2e.sh --ext pi-session-tree
+
+# CI 模式（自动注入 mock-llm，无需 API Key）
+CI=true bash test/e2e/scripts/run-e2e.sh --ext pi-logger
+
+# 查看结果
+LATEST=$(ls -1t test/results/ | head -1)
+cat test/results/$LATEST/summary.md
+```
+
+> **运行基座留痕与来源（ADR-0063）**：e2e 跑的是**基座版本**——`scripts/setup-ci.sh` 从
+> `node_modules/@earendil-works/pi-coding-agent/package.json` 读版本再全局安装（读不到即
+> fail-fast）；`PIPELINE=<版本>` 已降级为**显式覆盖开关**（不再是默认 `latest`）。
+> 每次运行在启动横幅打印 `pi runtime base: <版本> (<路径>)`，并写入 `summary.json` 的
+> `pi_version` / `pi_path`；vitest 的 TUI 用例（`resolvePiBin()`）默认锚到
+> `<repo>/node_modules/.bin/pi` 并打印 `[pi-bin] <路径> → <版本>`。要用全局新版试一次，
+> 显式 `PI_BIN="$(command -v pi)"`。**版本只留痕、不作阻塞断言**（上游发版不阻塞合并）。
+
+> **CI 分片语义（改 `ci.yml` 的 e2e job 前必读）**：分片按模块名确定性 hash 分桶
+> （`run-e2e.sh` 的 `_shard_match`），**不写硬编码模块清单**——新增模块一定落在某个 shard 上。
+> 唯一允许不在矩阵里跑的是显式 `--exclude` 的模块（当前：`worktree` / `permission-gate` /
+> `org`，各自有专用 job：`e2e-worktree` / `e2e-permission-gate-smoke`+`e2e-permission-gate-tui` /
+> `e2e-org`+`e2e-org-tui`）。
+> CI 还设 `E2E_BUDGET_STRICT=1`：耗时超插件预算**一律判失败**，不降级为 WARN。
+
+## Husky Hook 体系（CI 是绝对标准，本地分层对齐）
+
+项目使用 husky v9 管理 git hooks，按分层策略组织：**CI 是绝对标准（全部阻塞），本地 hook 轻重分层对齐 CI，但跳过耗时步骤。**
+
+| 层             | 触发时机     | 耗时 | format:check | typecheck            | lint/eslint + config/ADR 门禁                 | test (vitest) | e2e                 | semgrep       |
+| -------------- | ------------ | ---- | ------------ | -------------------- | --------------------------------------------- | ------------- | ------------------- | ------------- |
+| **CI**         | `git push`   | 全量 | ✅ 阻塞      | ✅ 阻塞              | ✅ 阻塞（含 `lint:config:anchor`/`lint:adr`） | ✅ 阻塞       | ✅ 阻塞（分片矩阵） | ✅ ERROR 阻塞 |
+| **pre-push**   | `git push`   | 中   | —            | ✅ 有 .ts 变更时阻塞 | ✅ ADR 门禁（无条件）+ config 锚点（.ts）     | ✅ 阻塞       | ✅ 仅变更 + 金丝雀  | —             |
+| **pre-commit** | `git commit` | ~5s  | ✅ 阻塞      | —                    | ✅ auto-fix 仅 staged                         | ✅ 阻塞       | —                   | —             |
+
+> CI `config-compliance` job 里 **`npm run lint:config:anchor` 是阻塞项**（仓库级配置必须显式锚仓库根，见
+> 「[项目级配置的解析锚点](#项目级配置的解析锚点仓库级-vs-目录级强制判断)」）；历史欠账较多的 `lint:config`（规则 1/2）仍为 WARN。
+> 同一 job 还有一步**生成物过期检查**：`npm run docs:extensions && git diff --exit-code -- docs/extensions-reference.md`
+> —— 该文档自称「自动生成、勿手改」，不重跑生成器就会悄悄落后（2026-11 实测 4 个新插件缺席）。
+
+**① pre-commit：提交前轻量校验（`.husky/pre-commit`）**
+
+只跑快速检查（~5s），重量级留给 pre-push 和 CI：
+
+1. **`lint-staged`** — 对 staged 文件自动运行 `prettier --write` + `eslint --fix`
+2. **`format:check`** — `prettier --check .` 全局格式校验（prettier ~2s，对齐 CI `format` job）
+3. **`npm test`** — Vitest 单元测试（对齐 CI `unit-tests` job）
+
+```bash
+# 手动触发 pre-commit 测试
+npx husky run pre-commit
+```
+
+**② pre-push：推送前较重校验（`.husky/pre-push`）**
+
+1. **`lint:adr`** — **无条件**运行（纯文本扫描 <1s，放在「无变更文件即退出」之前，对齐 CI `config-compliance` job）
+2. **`typecheck`** — 仅当有 `.ts/.tsx` 变更时运行 `tsc --noEmit`（阻塞，对齐 CI）
+3. **`lint:config:anchor`** — 仅当有 `.ts/.tsx` 变更时运行（阻塞，对齐 CI `config-compliance` job）
+4. **`npm test`** — Vitest 单元测试（阻塞，对齐 CI `unit-tests` job）
+5. **e2e 测试** — 自动检测本次推送变更的扩展/技能，只运行受影响模块
+6. **e2e 金丝雀** — 当 `test/e2e/scripts/*` 或 `test/e2e/helpers/*`（运行器/助手）变更时，额外跑
+   `--shard 0/8` 代表分片：运行器变更影响**所有**模块，但逐个跑全量太慢，用一片当金丝雀抓
+   全局性回归（脚本语法、参数解析、分片选择、沙箱/expect 助手失效）。全量由 CI 分片矩阵覆盖。
+
+```bash
+# 修改 extensions/auto/loop.ts → 推送前自动运行:
+bash test/e2e/scripts/run-e2e.sh --ext loop
+```
+
+> pre-commit 是 `git commit` 时触发，pre-push 是 `git push` 时触发。若需要跳过 hook 使用 `--no-verify` 参数。
+>
+> **⚠️ 对 coding agent 的约束**：本项目的 commit/sync 工具和 ci-watch 修复流程中，prompt 已约束 agent 不得使用 `--no-verify` 跳过 hook。如需手动维护，请在 commit 前确保 `npm run format:check && npm run typecheck` 通过。
+
+## Mock LLM 测试辅助扩展（e2e 只 mock 大模型）
+
+一种特殊的测试辅助扩展是 **mock-llm**，用于在 e2e 测试中替代真实 LLM API 调用。实现原理：
+
+1. 使用 `@earendil-works/pi-ai` 内置的 `registerFauxProvider()` 创建虚假 provider
+2. 通过 `pi.registerProvider(name, config)` 将模型注册到 ModelRegistry
+3. 在 `session_start` 中用 `pi.setModel()` 切换到 mock 模型
+
+**关键实现要点：**
+
+```typescript
+// 注意：registerFauxProvider 只在 `@earendil-works/pi-ai/compat` 子路径导出，
+// 主入口 `@earendil-works/pi-ai` 无此导出（会导致类型推断为 any）。
+import {
+	registerFauxProvider,
+	fauxAssistantMessage,
+	fauxToolCall,
+} from '@earendil-works/pi-ai/compat';
+import type { ExtensionAPI, ProviderConfig } from '@earendil-works/pi-coding-agent';
+
+export default function (pi: ExtensionAPI) {
+	const faux = registerFauxProvider({
+		provider: 'mock-llm',
+		models: [{ id: 'mock-model-1', name: 'Mock Model' }],
+	});
+	// registerFauxProvider 已内部注册 streamSimple，无需额外传入
+	// 只需将模型注册到 ModelRegistry 使 ctx.modelRegistry.find() 可用
+	pi.registerProvider('mock-llm', {
+		name: 'Mock LLM Provider',
+		api: faux.api as ProviderConfig['api'],
+		baseUrl: 'http://localhost:0',
+		apiKey: 'mock-key-noop',
+		models: faux.models.map((m) => ({
+			id: m.id,
+			name: m.name ?? m.id,
+			api: faux.api as ProviderConfig['api'],
+			provider: 'mock-llm',
+			apiKey: 'mock-key-noop',
+			baseUrl: 'http://localhost:0',
+			input: m.input ?? (['text', 'image'] as const),
+			reasoning: m.reasoning ?? false,
+		})),
+	});
+	faux.setResponses([fauxAssistantMessage('Mock LLM is ready.')]);
+	pi.on('session_start', async (_event, ctx) => {
+		const model = ctx.modelRegistry.find('mock-llm', 'mock-model-1');
+		if (model) await pi.setModel(model);
+	});
+}
+```
+
+**在 smoke 测试中使用：** 因 mock-llm 在 `test/` 下，需手动搭建沙箱 + HOME 隔离：
+
+```bash
+mkdir -p "$test_home/.pi/extensions/mock-llm"
+cp "$ROOT_DIR/test/e2e/extensions/<target>/helpers/mock-llm.ts" \
+  "$test_home/.pi/extensions/mock-llm/index.ts"
+HOME="$test_home/home" pi -a --no-session -p "hi"
+```
+
+**完整示例：** `test/e2e/extensions/pi-rate-limiter/smoke.test.sh`
+
+**环境变量（可叠加）：**
+
+| 变量                        | 作用                                                                       |
+| --------------------------- | -------------------------------------------------------------------------- |
+| `MOCK_LLM_REPEAT=N`         | 补足 N 个相同响应，构造多条消息的稳定长树（>20 节点触发滚动路径）          |
+| `MOCK_LLM_TOOL_CALLS=N`     | 前 N 轮返回 bash 工具调用（echo），让 agent 执行产生多轮 entry             |
+| `MOCK_LLM_RECORD_CONTEXT=1` | 记录每次请求的 provider 序列化 context 到 stdout，供断言「LLM 收到零文本」 |
+
+**压缩/继续类集成链路必须用 TUI 模式验证。** 两个关键事实：
+
+1. `ctx.compact()` 是 fire-and-forget——`-p`（打印模式）下 pi 处理完 prompt 立即退出，
+   摘要→onComplete 异步链来不及完成，日志只见「触发信号」、无 onComplete/onError。
+   只有 `pi -a`（TUI 交互模式，pi 不退出）才能确定性验证压缩完成 + auto-continue。
+   `--no-session` **不影响**这条链路（内存会话同样有 branch，`prepareCompaction` 照常返回 preparation）：
+   实测 `pi -a --no-session` 连发 12 条 prompt 一样压缩成功并 auto-continue，故按
+   「Pi 启动参数约定」默认加 `--no-session` 即可。真正的不确定项是 `-p`（打印模式处理完即退出）。
+2. Pi 的 `prepareCompaction` 用 `keepRecentTokens=20000` 从后往前累积找切分点。
+   **单条超长 user 消息会把切分点顶到第一条消息**，`messagesToSummarize` 为空
+   （报 "Nothing to compact"）。要触发成功压缩，需**多条 user 消息**（每条 <20000
+   tokens，累积 >20000）让切分点落在中间——可通过连续发多个 prompt，或用
+   `MOCK_LLM_TOOL_CALLS` 叠加 `MOCK_LLM_RECORD_CONTEXT` 让工具调用积累多轮 entry。
+
+完整链路用例参考：`test/e2e/extensions/custom-compaction/tui-expect.smoke.test.sh`
+的「invisible continue full chain」用例。
+
+详见上文「[Mock LLM 测试辅助扩展](#mock-llm-测试辅助扩展)」一节。
+
+## TUI 模式测试（PTY 按键 + 屏幕断言）
+
+工程支持 **TUI 交互模式测试**。对使用 `ctx.ui.custom()`、覆盖层、选择器等 TUI 功能的扩展，应编写 TUI 测试。
+
+**和普通测试的区别：**
+
+| 维度     | 普通测试 (smoke.test.sh)     | TUI 测试 (tui-expect.smoke.test.sh) |
+| -------- | ---------------------------- | ----------------------------------- |
+| Pi 模式  | `pi -a --no-session` (print) | `pi -a` (TUI 交互)                  |
+| 测试手段 | 发送 prompt，检查 stdout     | 通过 PTY 发送按键，捕获屏幕输出     |
+| 验证方式 | exit code + 日志 grep        | ANSI 输出剥离后文本匹配             |
+| 适用场景 | 加载、工具调用、日志         | 覆盖层渲染、键盘交互、快捷键        |
+
+**快速参考：**
+
+```bash
+# 运行 TUI 测试
+bash test/e2e/scripts/run-e2e.sh --ext quit --tui
+
+# 不指定 --tui 时会自动补充运行 tui-expect.smoke.test.sh
+bash test/e2e/scripts/run-e2e.sh --ext quit    # 同时跑 smoke + tui
+```
+
+**TUI 测试文件命名：** `test/e2e/extensions/<name>/tui-expect.smoke.test.sh`
+
+**核心 API（定义在 `test/e2e/helpers/tui-functions.sh`）：**
+
+| 函数                                          | 用途                   |
+| --------------------------------------------- | ---------------------- |
+| `tui_expect_test <exts> <commands> <timeout>` | expect 驱动的 TUI 测试 |
+| `tui_assert_contains <text>`                  | 断言 TUI 输出包含文本  |
+| `tui_assert_matches <regex>`                  | 断言 TUI 输出匹配正则  |
+| `tui_cleanup`                                 | 清理临时文件           |
+
+**注意事项：**
+
+- TUI 测试在隔离沙箱中运行，会自动创建 `node_modules/@zenone/pi-logger` 链接
+- **避免触发 LLM 调用**（不要发 `hi`/`hello`），直接发 `/command` 即可
+- `session_shutdown` 中的输出可能因 PTY 关闭而丢失
+- 退出码 124（timeout）在 LLM 未返回时是预期的
+
+**已有样例：** `test/e2e/extensions/quit/tui-expect.smoke.test.sh`（卡片内容断言）、
+`test/e2e/extensions/tools/tui-expect.smoke.test.sh`（面板 + 开关 + 计数变化）。
+
+> 独立 `.exp` 脚本（如已删除的 `quit/tui-integration.test.exp`）不再是推荐形态：它拿不到
+> `tui_expect_test` 的沙箱/就绪门/收尾兜底，pi 1.0 起 fullscreen 后长期失败。多轮 expect/send 一律写成
+> `test_it ... <<'TEST'` 里的命令块。
+
+完整文档见本文件与 [`skills/tooling/e2e-test/SKILL.md`](../skills/tooling/e2e-test/SKILL.md)。
+
+## 测试辅助扩展示例（跨扩展交互）
+
+**`test/e2e/extensions/tools/helpers/dynamic-registrar.ts`**
+
+- 通过 `pi.registerTool()` 模拟 MCP 工具的注册行为
+- 测试用例中通过手动拷贝 + `pi -a --no-session` 运行，不使用 `run_pi_and_check`（因其只搜索 `extensions/` 目录）
+- 参考模板：
+
+```typescript
+import type { ExtensionAPI } from '@earendil-works/pi-coding-agent';
+import { createLogger } from '@zenone/pi-logger';
+
+const log = createLogger('my-helper');
+
+export default function (pi: ExtensionAPI) {
+	pi.registerTool({
+		name: 'mock_tool',
+		label: 'Mock Tool',
+		description: '...',
+		parameters: { type: 'object', properties: {}, required: [] },
+		execute: async () => ({
+			content: [{ type: 'text', text: 'mock result' }],
+			details: undefined,
+		}),
+	});
+	log.info('mock_tool registered');
+}
+```
+
+测试用例中使用手动隔离环境（见 `test/e2e/extensions/tools/smoke.test.sh` 的场景 4/5）。

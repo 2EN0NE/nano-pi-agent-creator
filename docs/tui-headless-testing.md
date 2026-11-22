@@ -235,3 +235,42 @@ src/tui-testing/                             ← 框架源码
 - `test/vitest/experiments/headless-interactive-poc.test.ts` — 交互流程 POC（8 用例全通过）
 - Pi TUI 设计文档：`docs/tui-design-principles.md`
 - Pi TUI 辅助函数：`docs/tui-helpers.md`
+
+## 快速模板（snapshot 断言）
+
+```typescript
+import {
+	MockTerminal,
+	renderToSnapshot,
+	dispatchInput,
+	stripAnsi,
+	assertWithinWidth,
+	diffSnapshots,
+} from '../../src/tui-testing/index.js';
+import { TUI } from '@earendil-works/pi-tui';
+
+// 基础 snapshot 测试
+describe('MyPanel TUI', () => {
+	it('不超宽', () => {
+		const tui = new TUI(new MockTerminal(80, 24));
+		tui.addChild(new MyPanel(/* ... */));
+		const snapshot = renderToSnapshot(tui, 80, 24);
+		assertWithinWidth(snapshot, 80);
+	});
+
+	it('按键切换状态', () => {
+		const tui = new TUI(new MockTerminal(80, 24));
+		const panel = new MyPanel(/* ... */);
+		tui.addChild(panel);
+		tui.setFocus(panel);
+		// dispatchInput 通过 any 桥接直达运行时输入入口
+		// （pi-tui ≥0.85 为 handleTerminalInput，旧版回退 handleInput）
+		// 无需 tui.start()、无需特殊 Terminal 类
+
+		const before = renderToSnapshot(tui).map(stripAnsi);
+		dispatchInput(tui, '\t');
+		const after = renderToSnapshot(tui).map(stripAnsi);
+		expect(after).not.toEqual(before);
+	});
+});
+```

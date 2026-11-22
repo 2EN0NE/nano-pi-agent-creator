@@ -11,13 +11,13 @@
  *      「基线 tag ⇔ origin/main 的 package.json 版本」做交叉校验
  *      （`merge-base --is-ancestor` 那种恒真校验抓不到 tag 打错分支，故不采用）；
  *      AGENTS 与 README 的发版流程必须用 annotated tag 并推送（`--follow-tags`，
- *      远端的 tag 是基线的唯一来源），且 AGENTS 登记「Tag 与 changelog 基线」小节。
+ *      远端的 tag 是基线的唯一来源），且在发版规则处（现为 `update-changelog` 技能的「Tag 与 changelog 基线」小节）登记基线口径。
  *   ② 执行层（仅本机全量 clone）：把技能里那段 bash 原样跑一遍，确认能吐
  *      「基线=vX.Y.Z 未发布提交=N」——防的是"文档看着对、粘出来跑不通"。
  *      ⚠️ 浅克隆/CI 里 `origin/main` 与 tag 都不存在（actions/checkout 默认
  *      fetch-depth: 1 且不取 tag），执行层用 skipIf 跳过，只剩文本层保护；
  *      因此这条门禁**不能**当成 CI 上的 tag 一致性门禁（那条需要 fetch-depth: 0）。
- *   ③ 防过期层：AGENTS 的「Tag 与 changelog 基线」小节只写稳定规则，不得写 tag 清单/计数
+ *   ③ 防过期层：该小节只写稳定规则，不得写 tag 清单/计数
  *      （「现存 N 个 tag」「N 个 lightweight」这类说法每次发版都会失真，实测快照应留在
  *      SKILL.md 并标注为日期化快照）。
  *
@@ -40,7 +40,9 @@ const BASELINE_HEADING = '### 1. 确定基线版本';
 const COMMITS_HEADING = '### 2. 查找 git 中的提交';
 const AGENTS_RELEASE_HEADING = '### 发版流程';
 const README_RELEASE_HEADING = '### 发版流程';
-const AGENTS_BASELINE_HEADING = '#### Tag 与 changelog 基线';
+// 该小节已随 ADR-0119 D3 下沉到技能（AGENTS.md 只留指针）：守卫跟着内容走，
+// 否则「防过期」这条保护会因为搬家而静默失效。
+const SKILL_BASELINE_HEADING = '## Tag 与 changelog 基线';
 
 /** 裸 `--abbrev=0`（后面没跟 `origin/main`）= 未锚分支的基线命令，必错。 */
 const BARE_DESCRIBE = /--abbrev=0(?!\s+origin\/main)/;
@@ -121,8 +123,8 @@ describe('changelog 基线口径（文档层）', () => {
 		expect(block).toMatch(/git push[^\n]*--follow-tags/);
 	});
 
-	it('AGENTS 登记「Tag 与 changelog 基线」小节', () => {
-		const block = section(agents, AGENTS_BASELINE_HEADING);
+	it('技能登记「Tag 与 changelog 基线」小节（原 AGENTS 小节已下沉）', () => {
+		const block = section(readFileSync(SKILL_PATH, 'utf8'), SKILL_BASELINE_HEADING);
 
 		expect(block).toContain('origin/main');
 		expect(block).toContain('package.json');
@@ -131,8 +133,8 @@ describe('changelog 基线口径（文档层）', () => {
 		expect(block).toContain('release: vX.Y.Z');
 	});
 
-	it('AGENTS 基线小节不写会随发版失真的 tag 清单/计数', () => {
-		const block = section(agents, AGENTS_BASELINE_HEADING);
+	it('基线小节不写会随发版失真的 tag 清单/计数', () => {
+		const block = section(readFileSync(SKILL_PATH, 'utf8'), SKILL_BASELINE_HEADING);
 
 		// 「现存 17 个 tag」「其余 13 个都是 lightweight」这类说法发一次版就自相矛盾；
 		// 实测快照（含日期与具体 tag 名）留在 SKILL.md 并标注为快照，AGENTS 只留规则。
