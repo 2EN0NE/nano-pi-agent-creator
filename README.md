@@ -127,6 +127,13 @@ import {
 - **生成文档过期** — `npm run docs:extensions` 后 `git diff --exit-code -- docs/extensions-reference.md`
   （`docs/extensions-reference.md` 是自动生成的，不重跑生成器就会被判过期）
 - **Semgrep** — ERROR 级别阻塞，WARNING 参考
+- **ADR 索引一致性** — `npm run lint:adr` 内含 `gen-adr-index --check`：改了 ADR 却没重跑
+  `npm run adr:index`（`docs/adr/INDEX.md` 未更新）即红
+- **nightly 全量 e2e**（`schedule`，非 merge gate）— 每日 UTC 18:00 在 **`dev`** 上跑 8 分片矩阵
+    - 3 个专用 job（ADR-0118；`schedule` 只在默认分支触发，故用 `CI_CHECKOUT_REF` 显式锚 dev）
+- **Maintenance health**（非 merge gate）— `node scripts/health.mjs` 的输出写进 job summary
+  （AGENTS.md 余量 / 全量停摆 / ADR 索引漂移 / `test/results` 保留量）。本地同样可跑：
+  `node scripts/health.mjs [--json]`；`--prune [--dry-run]` 按保留策略清理 `test/results/`
 
 ### Git Hooks（husky v9）
 
@@ -352,6 +359,17 @@ Pi Coding Agent 的扩展在 [extensions](extensions) 目录中，按功能分�
 | [`pi-logger/`](extensions/meta/pi-logger/)               | 统一日志基础设施，所有扩展通过 `createLogger()` 接入           |        |
 | [`pi-journal/`](extensions/meta/pi-journal/)             | 会话事实流水（埋点事实 + 隐形 marker 中央过滤 + `/journal`）   |        |
 | [`_widget-wrangler/`](extensions/meta/_widget-wrangler/) | `/wrangle` 统一管理所有 widget/status 显示隐藏                 | `w`    |
+
+### 文档（ADR / SPEC / 索引）
+
+三层按「它回答哪个问题」切分（ADR-0120 D1）；「一条约束该由谁执行」是另一件事（ADR-0119 D3）。
+术语见 [`GLOSSARY.md`](GLOSSARY.md#文档体系adr--spec--门禁分层)：
+
+- `AGENTS.md` — 唯一被 pi 自动加载的仓库文档；常驻预算 400 行（`node scripts/health.mjs` 可查余量）
+- [`docs/adr/`](docs/adr) — 决策记录（`accepted` 后冻结）。[`INDEX.md`](docs/adr/INDEX.md) 由
+  `npm run adr:index` **纯派生**（编号 / 标题 / 状态 / 日期），改 ADR 后必须重生成
+- [`docs/specs/`](docs/specs) — 系统**现在必须为真**且可判 yes/no 的约束，用 `governed-by: ADR-XXXX D<n>`
+  指回决策；模板见 [`docs/specs/TEMPLATE.md`](docs/specs/TEMPLATE.md)
 
 ### Pi Coding Agent Themes
 

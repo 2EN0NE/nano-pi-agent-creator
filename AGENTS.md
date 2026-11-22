@@ -1093,7 +1093,12 @@ npm run adr:new -- <kebab-slug> "<标题>"   # ① 取号 + 渲染骨架（模�
 # ② 填「背景 / 考虑过的选项 / 决策 D<n> / 权衡 / 后果」；确实没有替代方案就写「- 不适用：<理由>」
 npm run lint:adr                          # ③ 索引层 + 墓碑 + 骨架 ERROR（阻塞）
 npm run lint:adr:strict                   # ④ 提交前自查骨架 WARN（缺叙事章节）
+npm run adr:index                         # ⑤ 新增 / 改标题或状态后重生成 docs/adr/INDEX.md（③ 会校验一致性）
 ```
+
+可执行验收（命令、PASS/FAIL 断言）**不进 ADR**，属 SPEC：模板 [`docs/specs/TEMPLATE.md`](docs/specs/TEMPLATE.md)，
+用 `governed-by: ADR-XXXX D<n>` 反向指回决策（ADR-0120 D3）。`docs/adr/INDEX.md` 是**纯派生**索引
+（`grep -i '关键字' docs/adr/INDEX.md` 一次定位编号 + 状态 + 日期），手改会被 `lint:adr` 判漂移。
 
 删除 ADR 时**必须**同时登记 [`docs/adr/RETIRED.md`](docs/adr/RETIRED.md) 墓碑，否则 `adr-number-retired`
 报「编号空洞」；编号一经使用不得回收（历史回收事故见该文件）。

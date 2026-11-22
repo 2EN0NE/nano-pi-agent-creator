@@ -2097,6 +2097,9 @@ GLOBAL_ELAPSED=$(($(date +%s) - GLOBAL_START_SEC))
 	echo "{"
 	echo "  \"timestamp\": \"$TIMESTAMP\","
 	echo "  \"target\": \"${TARGET_EXT:-${TARGET_SKILL:-all}}\","
+	# 分片规格（`--shard N/M`）原样落盘：`target` 对分片运行同样是 "all"，只有这个字段能
+	# 区分「全量」与「一片」（health.mjs 的全量停摆判据依赖它，ADR-0118 D1）。非分片运行为空串。
+	echo "  \"shard\": \"${SHARD_SPEC:-}\","
 	echo "  \"pi_version\": \"$E2E_PI_VERSION\","
 	echo "  \"pi_path\": \"$E2E_REAL_PI\","
 	echo "  \"duration_seconds\": $GLOBAL_ELAPSED,"
