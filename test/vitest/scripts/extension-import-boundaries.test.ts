@@ -7,7 +7,7 @@
  * 都会变成 `Cannot find module`（历史上 `src/tui/helpers.js` 就靠「源树与安装树
  * 深度恰好相等」这个巧合才成立，离线安装一次就全崩）。
  *
- * 本测试存在的理由：AGENTS.md 第 15 条 / ADR-0074 D1 是硬规则，但
+ * 本测试存在的理由：docs/offline-deployment.md 第 15 条 / ADR-0074 D1 是硬规则，但
  * `check-tui-compliance.ts` 只查 emoji/颜色/宽度，不查 import 路径——没有它，
  * 下一次「顺手从别的扩展借个 helper」不会有任何门禁挡住。
  *

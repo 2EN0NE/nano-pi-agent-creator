@@ -12,7 +12,7 @@
 # ⚠️ 已知盲区（测试分析 [P2]）：event 模式「事件前快照」的**正向** hook 接线
 #   （session_before_fork/tree → createEventCheckpoint → appendEntry）在真实
 #   Pi 进程中无 TUI 导航用例覆盖——需持久化会话 + TUI expect 驱动 /fork、/tree，
-#   与 AGENTS.md「默认 --no-session」约定冲突且成本高，暂以 vitest
+#   与 AGENTS.md「Pi 启动参数」约定（调试/测试一律加 --no-session）冲突且成本高，暂以 vitest
 #   EventCheckpointCapturer（git 快照层）+ 本文件负向断言（普通消息不打点）
 #   兜底；若未来补 TUI 正向用例，放置于 test/e2e/extensions/pi-rewind/ 下
 #   tui-expect.smoke.test.sh（fork 依赖两条 session 文件，属 --no-session 例外）。

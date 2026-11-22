@@ -172,8 +172,7 @@ git log --oneline -- extensions/meta/pi-lab/ui/panel.ts
   `git push --follow-tags origin main` 一次推送分支与 annotated tag（`--follow-tags` 不带 lightweight）。
 - **取基线一律锚 `origin/main`**：`git describe --tags --abbrev=0 origin/main`，并用「基线 tag ⇔
   `origin/main:package.json` 版本」交叉校验。dev 与 main 每次发版后必然分叉，**当前分支上的 `describe`
-  会静默落到更旧的 tag**（带不带 `--tags` 落点还不同），把已发布的一整段当新变更重写；配方与实测反例见
-  `skills/development/update-changelog/SKILL.md` 第 1 步。
+  会静默落到更旧的 tag**（带不带 `--tags` 落点还不同），把已发布的一整段当新变更重写；配方与实测反例见第 1 步。
 - **不要靠 tag 列表挑基线**：不许按版本号排序（`--sort=-v:refname` 会选中历史遗留的高版本号 tag）或按日期
   取最新；也不许按 commit message 找——`release: vX.Y.Z` 在 dev（changelog 落定提交）与 main
   （`--no-ff` merge 提交）各有一条同名。

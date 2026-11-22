@@ -46,7 +46,7 @@ get isIdle() {
 - **(A) 先确认不在 streaming**：如 `if (!ctx.isIdle()) return;`，或在一个 `fork` 出来的新会话里发。适合“只在空闲时才该发生”的动作（典型：`continue` 类插件）。
 - **(B) 带 `deliverAs` 排队**：`{ deliverAs: "followUp" }`（当前轮结束后执行）或 `"steer"`（插话）。适合“必须送达、可以等”的动作。
 
-无论哪种，`session_compact` 事件内都不合法（见第 1 条）。
+无论哪种，`session_compact` 事件内都不合法（见 `compact-event-timing.md`）。
 
 ### 7. `Failed to load extension` 调试路径
 

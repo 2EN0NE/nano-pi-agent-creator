@@ -17,6 +17,8 @@ const TSX = join(REPO_ROOT, 'node_modules', '.bin', 'tsx');
 const LINT = join(REPO_ROOT, 'scripts', 'check-specs.ts');
 /** 拼接编号：避免源码里出现字面编号被全仓引用门禁判成 dangling（夹具编号并不存在）。 */
 const adrTag = (num: string): string => 'ADR-' + num;
+/** SPEC 同理：门禁扫 `test/`，注释/夹具里写死一个不存在的编号会被判成 dangling。 */
+const specTag = (num: string): string => ['SPEC', num.padStart(4, '0')].join('-');
 
 function makeRoot(): string {
 	const root = mkdtempSync(join(tmpdir(), 'specs-'));
@@ -37,7 +39,7 @@ function spec(overrides: Partial<Record<string, string>> = {}): string {
 	const governed = overrides.governed ?? `governed-by: ${adrTag('0001')} D1`;
 	const gap = overrides.gap ?? '| C1 | 差距 | — |';
 	return [
-		'# SPEC-0001: 甲规格',
+		`# ${specTag('1')}: 甲规格`,
 		'',
 		`- 状态：${status}`,
 		'- 日期：2026-11-20',
@@ -133,10 +135,28 @@ describe('check-specs', () => {
 	it('引用不存在的 SPEC → 退 1', () => {
 		const root = makeRoot();
 		write(root, spec());
-		writeFileSync(join(root, 'README.md'), '见 SPEC-0099 的说法。\n', 'utf8');
+		writeFileSync(join(root, 'README.md'), `见 ${specTag('99')} 的说法。\n`, 'utf8');
 		const res = run(root, '--error');
 		expect(res.code).toBe(1);
 		expect(res.out).toContain('spec-ref-dangling');
+	});
+
+	it('引用扫描覆盖 extensions/ skills/ test/ scripts/（不只 docs/）', () => {
+		const root = makeRoot();
+		write(root, spec());
+		// 2026-11 实测的盲区：只扫 docs/ + 根文档时，这些目录里的死引用一律静默通过。
+		for (const [dir, file] of [
+			['extensions/foo', 'README.md'],
+			['skills/bar', 'SKILL.md'],
+			['test/vitest', 'x.test.ts'],
+			['scripts', 'x.ts'],
+		] as const) {
+			mkdirSync(join(root, dir), { recursive: true });
+			writeFileSync(join(root, dir, file), `见 ${specTag('99')}。\n`, 'utf8');
+		}
+		const res = run(root, '--error');
+		expect(res.code).toBe(1);
+		expect(res.out.match(/spec-ref-dangling/g)?.length ?? 0).toBe(4);
 	});
 
 	it('TEMPLATE.md 不参与检查', () => {
@@ -149,6 +169,21 @@ describe('check-specs', () => {
 		);
 		const res = run(root, '--error');
 		expect(res.code).toBe(0);
+	});
+
+	it('状态词判据与 ADR 门禁共用（尾随说明放行，词本身必须完整）', () => {
+		const root = makeRoot();
+		const status = (value: string): number => {
+			write(root, spec({ status: value }));
+			return run(root, '--error').code;
+		};
+		// 括注 / 破折号说明 / `；` 补充：ADR 习惯的写法，两个门禁必须同样接受
+		expect(status('active（2026-11-20 待推进）')).toBe(0);
+		expect(status('implemented — 2026-11-20 收口')).toBe(0);
+		expect(status('active（2026-11-20）；D3 待落地')).toBe(0);
+		// 词本身被污染 → 拒
+		expect(status('activeX')).toBe(1);
+		expect(status('已实现')).toBe(1);
 	});
 
 	it('告警模式下 ERROR 不阻塞（exit 0）', () => {

@@ -668,7 +668,7 @@ function resolveHomeDir(opts?: { homeDir?: string }): string | undefined {
  *
  * 为什么必须锚仓库根：`.pi/` 通常被 gitignore，**每个 worktree 各有一份 `.pi/`**；
  * 锚在会话 cwd 会让"项目级策略"变成"当前目录策略"，主仓库里配的策略在成员 worktree 不可见，
- * 面板却宣称"本仓库所有 worktree 共享"（ADR-0112 D7 / AGENTS 解析锚点表）。
+ * 面板却宣称"本仓库所有 worktree 共享"（ADR-0112 D7 / pi-config README「项目级配置的解析锚点」）。
  * 非 git 目录返回 undefined → 回落到 cwd（保持原有行为，不抛错）。
  */
 function repoRootFor(cwd?: string): string | undefined {

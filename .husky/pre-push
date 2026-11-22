@@ -57,7 +57,7 @@ if echo "$CHANGED_FILES" | grep -q '\.tsx\?$'; then
 	echo "🔍 pre-push: config 锚点门禁（阻塞，对齐 CI config-compliance job）..."
   npm run lint:config:anchor
   if [ $? -ne 0 ]; then
-    echo "❌ 仓库级配置消费者未声明解析锚点。见 AGENTS.md「项目级配置的解析锚点」。"
+    echo "❌ 仓库级配置消费者未声明解析锚点。见 extensions/meta/pi-config/README.md「项目级配置的解析锚点」。"
     exit 1
   fi
 

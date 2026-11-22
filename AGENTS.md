@@ -44,7 +44,8 @@ pi-rewind 只 checkpoint **会话 cwd 内、未被排除**的文件；cwd 外（
 | 写单元/组件测试（headless）                       | `docs/tui-headless-testing.md`、`test/README.md`                    |
 | 写 e2e（真实 Pi、只 mock LLM）                    | 技能 `e2e-test`、`test/README.md`、`docs/e2e-performance.md`        |
 | TUI 字符白名单 / 边框 / 对齐                      | `docs/tui-compliance-checklist.md`、`docs/tui-design-principles.md` |
-| TUI 交互模式（入口、导航、表单、键位）            | `docs/tui-interaction-patterns.md`                                  |
+| TUI 交互模式（入口 / 导航 / 表单 / 键位）         | `docs/tui-interaction-patterns.md`                                  |
+| 弹框 A-B 类与远端豁免                             | `docs/adr/0068-*.md`                                                |
 | 观察分析类插件的导出四件套                        | `extensions/observability/AGENTS.md`                                |
 | 日志（禁止裸 console）                            | 技能 `pi-logger`                                                    |
 | 会话事实流水（自动推进必须埋点）                  | `docs/adr/0107-*.md`、`extensions/meta/pi-journal/`                 |
@@ -175,14 +176,10 @@ TUI 用例的写法（`tui_expect_test` / 就绪门 / 收尾两段式）见 [`te
 
 `ctx.ui.setStatus(key, text)` 的文本必须以半角 `|` 开头（`| prefix:text`，见 `docs/tui-design-principles.md` §2.1）。widget-wrangler 会在中间人层自动补齐缺失的 `|` 前缀并 `log.warn` 留痕——插件侧仍应主动遵守，不要依赖兜底。
 
-需要与其它扩展交互时写辅助扩展：见 [`test/README.md`](test/README.md)「测试辅助扩展」。
-
 #### 完整 TUI 设计规范
 
-完整的设计规范、颜色使用、键盘交互、边框布局和 TUI 测试方法见 [`docs/tui-design-principles.md`](docs/tui-design-principles.md)。开发扩展 TUI 前请先阅读。
-
 TUI 按三轴正交分类（入口 → 交互模式 → 导航），硬规矩：`Enter` 只进入/编辑、`Space` 才切换、`Esc` 逐级返回。
-九条规范见 [`docs/tui-interaction-patterns.md`](docs/tui-interaction-patterns.md)；机检 `npm run lint:tui`。
+完整规范见 [`docs/tui-design-principles.md`](docs/tui-design-principles.md)（开发 TUI 前先读），九条交互细则见 [`docs/tui-interaction-patterns.md`](docs/tui-interaction-patterns.md)；机检 `npm run lint:tui`。
 
 ### TUI 测试强制要求 【强制】
 
@@ -210,16 +207,17 @@ TUI 组件必须过 headless snapshot（`renderToSnapshot` / `assertWithinWidth`
 
 详细用法和 API 参考见 [`docs/tui-headless-testing.md`](docs/tui-headless-testing.md)。框架源码位于 [`src/tui-testing/`](src/tui-testing/)。
 
-**新增弹框先分 A/B 类**：A 类（无人也会自动出现）用 `isAttended(ctx)` 或 selector 的 `unattendedDefault`；
-B 类（命令/面板主动打开）仍用 `ctx.hasUI`。硬拦截（protected-paths / secret-firewall）不受影响。
-细则见 [ADR-0068](docs/adr/0068-remote-mode-confirm-exemption-cwd-scoped.md)。
+### 确认对话框与远端豁免（ADR-0068）【强制】
+
+**新增弹框先分 A/B 类**：A 类（无人也会自动出现）用 `isAttended(ctx)` 或 selector 的 `unattendedDefault`；B 类（命令/面板主动打开）仍用 `ctx.hasUI`，要开 `ctx.ui.custom` 终端组件时判据是 `ctx.mode === 'tui'`（ADR-0068 D8）。
+硬拦截（protected-paths / secret-firewall）不受影响，不要往里加豁免；豁免判定的 cwd 边界与责任分工见 [ADR-0068](docs/adr/0068-remote-mode-confirm-exemption-cwd-scoped.md)。
 
 ## 开发Pi插件一些补充信息
 
 > **动态维护策略**：本节 ≤200 行。每次新增知识前先检查已有条目，进行合并与综合。若超限，将最早或最长的条目移入 `docs/pi-ext-knowledge/` 下独立文件并引用。
 > 本节内容由 `.pi/skills/extract-pi-knowledge/SKILL.md` 技能从 `~/.pi/agent/sessions/` 会话历史中自动提取分析得到。
 
-以下信息在 Pi 官方文档（`docs/extensions.md`, `docs/compaction.md`）中**没有提及**，需要阅读 agent-session.js 源码才能理解。记录在此以便后续扩展开发一次改对。
+以下信息在 Pi 官方文档（`docs/extensions.md`, `docs/compaction.md`）中**没有提及**，需要阅读 agent-session.js 源码才能理解。记录在此以便后续扩展开发一次改对。条目编号沿用历史编号：缺号 = 已下沉到 `docs/pi-ext-knowledge/`（见本节末），或早前已并入相邻条目（4 号并入 3 号）。
 
 ### 1. `compact()` 内部事件时序
 
@@ -246,11 +244,6 @@ B 类（命令/面板主动打开）仍用 `ctx.hasUI`。硬拦截（protected-p
 
 **e2e 测试必须用 `$(which pi)`**，不能用 `npx pi`。
 
-压缩进行中或 streaming 时会抛错：先确认 `ctx.isIdle()`，或带 `deliverAs: 'followUp'` 排队。
-细节见 `docs/pi-ext-knowledge/pitfalls-and-timing.md`。
-
-加载失败三大类（文件未同步 / 依赖未装 / jiti 缓存陈旧）与排查顺序见 `docs/pi-ext-knowledge/pitfalls-and-timing.md`。
-
 ### 8. `/reload` 后状态丢失 — 三种纠正策略
 
 `/reload` 让 jiti 重新加载模块、实例 in-memory 状态全丢。三种纠正：配置存 `extensions-data/<name>/<sessionId>.json`；文件路径用 `os.homedir()` 而非 `import.meta.url`；树状状态用 `pi.appendEntry()` 在 `session_start` 重建。
@@ -258,20 +251,12 @@ B 类（命令/面板主动打开）仍用 `ctx.hasUI`。硬拦截（protected-p
 > 策略对照表、示例代码与事件时序（`session_shutdown` 先、`session_start` 后，旧闭包/定时器全失效）见
 > [`docs/pi-ext-knowledge/reload-state-loss.md`](docs/pi-ext-knowledge/reload-state-loss.md)。
 
-e2e 最常踩的坑（日志看文件不看 stdout、`$(which pi)` 而非 `npx pi`、`CI=true` 注入 mock、`expect` 块必须多行）见 `docs/pi-ext-knowledge/pitfalls-and-timing.md`。
-
 ### 10. 累加式指标追踪器的 checkpoint 设计模式
 
 累积指标（计数 / Set / 比率）的扩展只靠 `session_shutdown` 保存不够——`/reload` 后 tracker 从 0 开始。要点：导出/导入**原始计数**（非比率）、三个 checkpoint 时机（指标变化 / `turn_end` / 销毁）、`session_start` 恢复。
 
 > 代码骨架、触发条件与反模式见
 > [`docs/pi-ext-knowledge/accumulating-metrics-checkpoint.md`](docs/pi-ext-knowledge/accumulating-metrics-checkpoint.md)。
-
-Pi 卡住时先比对 `pi -ne`；排查顺序（同步一致性 → `complete()` 错误处理 → jiti 缓存 → 逐扩展排除）见 `docs/pi-ext-knowledge/pitfalls-and-timing.md`。
-
-pi-lab 接入铁律（注册只在 `session_start`、消费方自处理降级）见 `docs/pi-ext-knowledge/pitfalls-and-timing.md`。
-
-fullscreen 默认 + 自定义面板三铁律（行数恒定、`matchesKey`、主视图入口）见 `docs/pi-ext-knowledge/pitfalls-and-timing.md`。
 
 ### 14. 内置 bash 工具 timeout 无默认值 + 两条干预路径
 
@@ -294,8 +279,16 @@ Pi 除 chat 外还有两类非对话模型：`classifier`（`bool` / `choice` / 
 
 `event.systemPrompt` 是 **getter**（每次读取都拿同一个 `systemPromptOptions` 重建），`systemPromptOptions` 是**可变**对象（后注册的 handler 能看到前面的修改）。所以运行时裁剪技能/工具说明只需就地写 `event.systemPromptOptions.skills`，pi 自己渲染并以 **section diff** 增量下发；`return { systemPrompt }` 等价 `forceSystemPrompt`（整段钉死、失去 diff、不利缓存），只留给整段重写场景。两个已知坑：① **就地裁剪 = 改变共享字段语义**——之后读 `options.skills` 的扩展（如 resources-tree 的分母）看到的是「可见集」而非「全量」，要用 `pi.getCommands()`（`source === "skill"`）拿全量；② **force 会整段覆盖 sections**，早于裁剪方的 force 会把未过滤快照钉死，而扩展加载顺序由 `readdirSync` 决定、pi 不排序 → 裁剪方必须自带兜底（见 `skills.ts` 的 `path: options|force|snapshot`）。细节见 [`ADR-0066`](docs/adr/0066-skills-runtime-filtering-via-system-prompt-options.md)。
 
-`pi.getFlag()` 在工厂期只有默认值（argv 解析晚于扩展加载）：使用点回读，或挪到 `session_start` 之后。
-复现与修法见 `docs/pi-ext-knowledge/pitfalls-and-timing.md`。
+### 已下沉条目（编号沿用原编号，正文见 `docs/pi-ext-knowledge/pitfalls-and-timing.md`）
+
+- **2** `isIdle()` 只在 `agent_settled` 时保证为真（`agent_end` 可能仍为 false）；不要在 `turn_end` 拿它判时机。
+- **6** 压缩进行中或 streaming 时 `sendUserMessage()` 会抛错：先确认 `ctx.isIdle()`，或带 `deliverAs: 'followUp'` 排队。
+- **7** 加载失败三大类（文件未同步 / 依赖未装 / jiti 缓存陈旧）与排查顺序。
+- **9** e2e 最常踩的坑：日志看文件不看 stdout、`$(which pi)` 而非 `npx pi`、`CI=true` 注入 mock、`expect` 块必须多行。
+- **11** Pi 卡住先比对 `pi -ne`；排查顺序：同步一致性 → `complete()` 错误处理 → jiti 缓存 → 逐扩展排除。
+- **12** pi-lab 接入铁律：注册只在 `session_start`，消费方自处理降级。
+- **13** fullscreen 默认 + 自定义面板三铁律：行数恒定、`matchesKey`、主视图入口。
+- **17** `pi.getFlag()` 工厂期只有默认值（argv 解析晚于扩展加载）：使用点回读，或挪到 `session_start` 之后。
 
 ## 分支管理规范
 

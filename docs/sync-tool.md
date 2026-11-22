@@ -333,5 +333,3 @@ npx tsx scripts/sync-to-local-pi.ts --dry-run
 > - ⚠️ 唯一仍硬阻断的是 **`--purge` 指向 `~/.pi` / `~/.pi/agent`**：`--purge` 递归删除目标中不属于本次同步的一切，指向真实用户目录等于全毁（代码级护栏保留）。
 > - 每次运行都会在控制台与日志输出 `WARN`，说明本次是否发生删除。
 > - **坑**：其他 worktree 跑一次 sync 会把用户级覆盖成本 worktree 的版本；本 worktree 未提交的改动只有在**本 worktree 跑 sync** 后才生效（曾出现“新特性在用户级看不到”）。
-
-详细用法参考 [docs/sync-tool.md](sync-tool.md)。

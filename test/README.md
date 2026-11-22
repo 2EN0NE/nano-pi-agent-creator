@@ -69,17 +69,17 @@ test/e2e/     — 集成端到端测试（真实 Pi 进程）
 **单插件 e2e 总耗时硬预算 300s，超出即判失败**——要么用例挂起/等待异常，要么用例冗余需精简。
 完整规范见 [`docs/e2e-performance.md`](../docs/e2e-performance.md)。
 
-| 关注点             | 怎么用                                                                                                                                              |
-| ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 预算覆盖           | `E2E_EXT_BUDGET_SEC=600` 或 `--ext-budget 600`；`0` = 禁用（仅排障）                                                                                |
-| 插件级例外         | `test/e2e/budget-overrides.conf`（`type/name=秒`，须写理由）；临商用 `E2E_EXT_BUDGET_OVERRIDES`                                                     |
-| 排除模块           | `--exclude worktree,permission-gate`（全量/shard 模式跳过；已有专用 CI job 覆盖的模块用它去重）                                                     |
-| CI 分片            | `--shard N/8`：按**模块名 hash** 分桶，**不维护硬编码模块清单**（新增模块必然落在某个 shard）；CI 上 `E2E_BUDGET_STRICT=1`，超预算**不降级**为 WARN |
-| 看耗时             | `summary.md` → `## Time Budget`；`summary.json` → `cases[].duration_seconds`、模块 `duration_seconds`                                               |
-| 超时定位           | 用例 TUI 日志里最后一条 `[tui-stage]`（`expect-start` / `pi-ready-raw` / `pi-ready` / `commands-done`）                                             |
-| 合并用例的步骤轨迹 | `STEP_BEGIN` / `STEP_OK` / `FAIL_MARKER step=<id> reason=<...>`                                                                                     |
-| 结果统计           | 文件驱动 `.results/<type>__<name>.tsv` → 主流程 `aggregate_results()`（**不得**依赖跨子 shell 内存变量）                                            |
-| 链用例沙箱根       | `PI_E2E_CHAIN_WORK=<目录>` 覆写 `preset` 策略链用例的沙箱父目录（默认 `${TMPDIR:-/tmp}`）；见下方「链用例沙箱」                                     |
+| 关注点             | 怎么用                                                                                                          |
+| ------------------ | --------------------------------------------------------------------------------------------------------------- |
+| 预算覆盖           | `E2E_EXT_BUDGET_SEC=600` 或 `--ext-budget 600`；`0` = 禁用（仅排障）                                            |
+| 插件级例外         | `test/e2e/budget-overrides.conf`（`type/name=秒`，须写理由）；临商用 `E2E_EXT_BUDGET_OVERRIDES`                 |
+| 排除模块           | `--exclude worktree,permission-gate`（全量/shard 模式跳过；已有专用 CI job 覆盖的模块用它去重）                 |
+| CI 分片            | `--shard N/8`（分桶规则与排除模块见「CI 模式」）；CI 上 `E2E_BUDGET_STRICT=1`，超预算**不降级**为 WARN          |
+| 看耗时             | `summary.md` → `## Time Budget`；`summary.json` → `cases[].duration_seconds`、模块 `duration_seconds`           |
+| 超时定位           | 用例 TUI 日志里最后一条 `[tui-stage]`（`expect-start` / `pi-ready-raw` / `pi-ready` / `commands-done`）         |
+| 合并用例的步骤轨迹 | `STEP_BEGIN` / `STEP_OK` / `FAIL_MARKER step=<id> reason=<...>`                                                 |
+| 结果统计           | 文件驱动 `.results/<type>__<name>.tsv` → 主流程 `aggregate_results()`（**不得**依赖跨子 shell 内存变量）        |
+| 链用例沙箱根       | `PI_E2E_CHAIN_WORK=<目录>` 覆写 `preset` 策略链用例的沙箱父目录（默认 `${TMPDIR:-/tmp}`）；见下方「链用例沙箱」 |
 
 > **两条最容易踩的坑**（都表现为"每用例白等几十秒"，已修）：
 > ① 就绪检测不要依赖状态栏正则（`expect <file>` 路径不匹配 → 白等 `timeout_seconds`）；
@@ -108,6 +108,12 @@ npm test                 # 运行一次
 npm run test:watch       # 监听模式
 npm run test:ci          # CI 模式（JUnit XML）
 ```
+
+> ⚠️ **worktree 系 vitest 用例**（`test/vitest/extensions/worktree*.test.ts`）会执行真实 git 操作
+> （worktree/merge/rebase），与 `git commit` 环境冲突：pre-commit 的 `npm test` 会排除它们，
+> 但 **pre-push / CI 必须全量跑**（CI `e2e-worktree` job 跑 `worktree*.test.ts` 全 glob）。
+
+TUI 组件的 headless 用例写法见 `test/vitest/extensions/pi-logger.test.ts`（最简样例）与 `docs/tui-headless-testing.md`。
 
 ### bash e2e 测试（Layer 2）
 
@@ -161,7 +167,8 @@ cat test/results/$LATEST/extensions/pi-logger/summary.md
 `CI=true` 时自动注入 mock-llm（无需 API Key），并启用**阻塞式**判定：
 
 - **耗时预算**：CI 各 e2e job 设 `E2E_BUDGET_STRICT=1` —— 超过插件预算**判失败**，不因机器负载降级为 WARN。
-- **分片矩阵**：`ci.yml` 的 `e2e` job 跑 `--shard N/8 --exclude worktree,permission-gate,org`；被排除的三个模块各有专用 job
+- **分片矩阵**：`ci.yml` 的 `e2e` job 跑 `--shard N/8 --exclude worktree,permission-gate,org`；分片按模块名**确定性 hash** 分桶（`run-e2e.sh` 的 `_shard_match`），
+  新增模块必然落在某个 shard 上。被排除的三个模块各有专用 job
   （`e2e-worktree` / `e2e-permission-gate-smoke`+`e2e-permission-gate-tui` / `e2e-org`+`e2e-org-tui`），**改分片策略时不得引入硬编码模块清单**（否则新模块会静默无覆盖）。
 - **本地对齐**：pre-push 只跑变更模块；若变更的是 `test/e2e/scripts/*` 或 `test/e2e/helpers/*`（影响所有模块），
   额外跑 `--shard 0/8` 当金丝雀（全量交给 CI）。
@@ -330,84 +337,6 @@ proc step_ok   {id name} { puts "STEP_OK   $id $name" }
 
 `[REVIEW]` 数量 ≤20 时由 AI 逐条衡量，>20 时建议用户手动比对。
 
-## 测试分层（单元/组件 vs e2e）
-
-所有扩展测试分两层，按 mock 边界严格区分：
-
-```
-test/vitest/  — 单元 + 组件测试（headless）
-    Mock:  MockTerminal, 内存 sessionManager, 手造 annotate, mock keybindings
-    目标:  快速验证逻辑正确性（渲染布局、API 生命周期、handleInput 调用）
-    时长:  <30s，每次 commit 运行
-    约束:  不测 Pi runtime 行为（pi.appendEntry / pi.setLabel / 真实 key dispatch）
-
-test/e2e/     — 集成端到端测试（真实 Pi）
-    Mock:  仅 LLM API（mock-llm）
-    目标:  验证扩展在真实 Pi 进程中的行为
-    时长:  **硬预算 ≤5min/插件**（默认 300s，超预算判失败），CI + 提交前手动运行
-    约束:  每个测试只 mock 大模型服务商，其他 Pi API 均走真实路径
-```
-
-> **铁律**：`test/e2e/` 下的所有测试，如果 mock 了 LLM 以外的任何 Pi API（sessionManager、annotate、keybinding），视为不合规。
-
-> **铁律（耗时与可观测）**：单插件 e2e **总耗时硬预算 300s**（`E2E_EXT_BUDGET_SEC` / `--ext-budget` 可覆盖，`0` 仅排障），
-> 超出即判失败——要么用例挂起/等待异常，要么冗余需精简。每条 TUI 用例必须留下可定位的**过程日志**
-> （`[tui-stage]` 阶段计时；合并用例用 `STEP_BEGIN`/`STEP_OK`/`FAIL_MARKER`），
-> 结果统计必须**文件驱动**（不得依赖跨子 shell 的内存变量）。
-> 规范与排查清单：[`docs/e2e-performance.md`](../docs/e2e-performance.md)。
-
-详见 ADR：[`docs/adr/0004-tui-e2e-layered-testing.md`](../docs/adr/0004-tui-e2e-layered-testing.md)。
-
-## 路径 A：Vitest 单元/组件测试（test/vitest/）
-
-基于 TypeScript 的快速测试，mock 所有 Pi API。
-
-```bash
-# 运行全部 Vitest 测试
-npm test
-
-# 监听模式（开发使用）
-npm run test:watch
-```
-
-编写示例见 `test/vitest/e2e/extensions/pi-logger.test.ts`。
-
-> ⚠️ **worktree 系 vitest 用例**（`test/vitest/e2e/extensions/worktree*.test.ts`）会执行真实 git 操作
-> （worktree/merge/rebase），与 `git commit` 环境冲突：pre-commit 的 `npm test` 会排除它们，
-> 但 **pre-push / CI 必须全量跑**（CI `e2e-worktree` job 跑 `worktree*.test.ts` 全 glob）。
-
-## 路径 B：bash/expect 集成 e2e 测试（test/e2e/）
-
-真实 Pi 进程，仅 mock LLM。传统 bash（print 模式）+ `expect` 脚本（TUI 按键交互）。
-
-```bash
-# 运行指定扩展
-bash test/e2e/scripts/run-e2e.sh --ext pi-logger
-bash test/e2e/scripts/run-e2e.sh --ext pi-session-tree
-
-# CI 模式（自动注入 mock-llm，无需 API Key）
-CI=true bash test/e2e/scripts/run-e2e.sh --ext pi-logger
-
-# 查看结果
-LATEST=$(ls -1t test/results/ | head -1)
-cat test/results/$LATEST/summary.md
-```
-
-> **运行基座留痕与来源（ADR-0063）**：e2e 跑的是**基座版本**——`scripts/setup-ci.sh` 从
-> `node_modules/@earendil-works/pi-coding-agent/package.json` 读版本再全局安装（读不到即
-> fail-fast）；`PIPELINE=<版本>` 已降级为**显式覆盖开关**（不再是默认 `latest`）。
-> 每次运行在启动横幅打印 `pi runtime base: <版本> (<路径>)`，并写入 `summary.json` 的
-> `pi_version` / `pi_path`；vitest 的 TUI 用例（`resolvePiBin()`）默认锚到
-> `<repo>/node_modules/.bin/pi` 并打印 `[pi-bin] <路径> → <版本>`。要用全局新版试一次，
-> 显式 `PI_BIN="$(command -v pi)"`。**版本只留痕、不作阻塞断言**（上游发版不阻塞合并）。
-
-> **CI 分片语义（改 `ci.yml` 的 e2e job 前必读）**：分片按模块名确定性 hash 分桶
-> （`run-e2e.sh` 的 `_shard_match`），**不写硬编码模块清单**——新增模块一定落在某个 shard 上。
-> 唯一允许不在矩阵里跑的是显式 `--exclude` 的模块（当前：`worktree` / `permission-gate` /
-> `org`，各自有专用 job：`e2e-worktree` / `e2e-permission-gate-smoke`+`e2e-permission-gate-tui` /
-> `e2e-org`+`e2e-org-tui`）。
-> CI 还设 `E2E_BUDGET_STRICT=1`：耗时超插件预算**一律判失败**，不降级为 WARN。
-
 ## Husky Hook 体系（CI 是绝对标准，本地分层对齐）
 
 项目使用 husky v9 管理 git hooks，按分层策略组织：**CI 是绝对标准（全部阻塞），本地 hook 轻重分层对齐 CI，但跳过耗时步骤。**
@@ -419,7 +348,7 @@ cat test/results/$LATEST/summary.md
 | **pre-commit** | `git commit` | ~5s  | ✅ 阻塞      | —                    | ✅ auto-fix 仅 staged                         | ✅ 阻塞       | —                   | —             |
 
 > CI `config-compliance` job 里 **`npm run lint:config:anchor` 是阻塞项**（仓库级配置必须显式锚仓库根，见
-> 「[项目级配置的解析锚点](#项目级配置的解析锚点仓库级-vs-目录级强制判断)」）；历史欠账较多的 `lint:config`（规则 1/2）仍为 WARN。
+> [`extensions/meta/pi-config/README.md`](../extensions/meta/pi-config/README.md)「项目级配置的解析锚点」）；历史欠账较多的 `lint:config`（规则 1/2）仍为 WARN。
 > 同一 job 还有一步**生成物过期检查**：`npm run docs:extensions && git diff --exit-code -- docs/extensions-reference.md`
 > —— 该文档自称「自动生成、勿手改」，不重跑生成器就会悄悄落后（2026-11 实测 4 个新插件缺席）。
 
@@ -543,20 +472,18 @@ HOME="$test_home/home" pi -a --no-session -p "hi"
 完整链路用例参考：`test/e2e/extensions/custom-compaction/tui-expect.smoke.test.sh`
 的「invisible continue full chain」用例。
 
-详见上文「[Mock LLM 测试辅助扩展](#mock-llm-测试辅助扩展)」一节。
+详见上文「[Mock LLM 测试辅助扩展](#mock-llm-测试辅助扩展e2e-只-mock-大模型)」一节。
 
-## TUI 模式测试（PTY 按键 + 屏幕断言）
-
-工程支持 **TUI 交互模式测试**。对使用 `ctx.ui.custom()`、覆盖层、选择器等 TUI 功能的扩展，应编写 TUI 测试。
+## TUI 测试速查表（`tui_expect_test` API / 注意事项）
 
 **和普通测试的区别：**
 
-| 维度     | 普通测试 (smoke.test.sh)     | TUI 测试 (tui-expect.smoke.test.sh) |
-| -------- | ---------------------------- | ----------------------------------- |
-| Pi 模式  | `pi -a --no-session` (print) | `pi -a` (TUI 交互)                  |
-| 测试手段 | 发送 prompt，检查 stdout     | 通过 PTY 发送按键，捕获屏幕输出     |
-| 验证方式 | exit code + 日志 grep        | ANSI 输出剥离后文本匹配             |
-| 适用场景 | 加载、工具调用、日志         | 覆盖层渲染、键盘交互、快捷键        |
+| 维度     | 普通测试 (smoke.test.sh)   | TUI 测试 (tui-expect.smoke.test.sh) |
+| -------- | -------------------------- | ----------------------------------- |
+| Pi 模式  | `pi -a -p`（`-p` = print） | `pi -a`（TUI 交互）                 |
+| 测试手段 | 发送 prompt，检查 stdout   | 通过 PTY 发送按键，捕获屏幕输出     |
+| 验证方式 | exit code + 日志 grep      | ANSI 输出剥离后文本匹配             |
+| 适用场景 | 加载、工具调用、日志       | 覆盖层渲染、键盘交互、快捷键        |
 
 **快速参考：**
 

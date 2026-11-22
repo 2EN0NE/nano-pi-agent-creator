@@ -1,5 +1,5 @@
 /**
- * pi-logger — 配置分层与路径解析（AGENTS.md「pi-logger 例外」回归）
+ * pi-logger — 配置分层与路径解析（extensions/meta/pi-config/README.md「pi-logger 例外」回归）
  *
  * 两条此前无任何自动化保护的不变量：
  *   1. **路径解析与标准一致**：pi-logger 为破 import 环把路径解析改为自带实现

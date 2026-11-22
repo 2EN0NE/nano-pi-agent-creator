@@ -1,10 +1,9 @@
 # extensions/observability/ — 实现细则
 
-> 本目录的**规则**（必须交什么、为什么）在根 [`AGENTS.md`](../../AGENTS.md) 的
-> 「分析结果导出（`extensions/observability/`）」一节，决策与否掉的选项见
-> [ADR-0104](../../docs/adr/0104-analytics-export-artifacts.md)。
+> 本目录的**规则**（必须交什么、为什么）在本文件「分析结果导出（本目录所有插件强制）」一节（第 2 部分）；
+> 决策与否掉的选项见 [ADR-0104](../../docs/adr/0104-analytics-export-artifacts.md)。
 >
-> 本文件只写**实现层细则**：列定义、口径、键位、文件布局。
+> 本文件同时承载两类内容：前半「实现层细则」（列定义、口径、键位、文件布局），后半「规则」（必须交什么）。
 > ⚠️ pi 不会自动加载本文件（context file 只从 cwd 及其祖先取），入口是根 AGENTS.md 的指针。
 
 ## 导出文件布局

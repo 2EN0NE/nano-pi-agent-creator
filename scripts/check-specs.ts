@@ -17,17 +17,23 @@
  *   5. spec-sections        — 必需章节：目标状态、约束与验收、未达成项、非目标
  *   6. spec-implemented-gap — `implemented` 的「未达成项」必须为空（否则状态名不副实）
  *   7. spec-ref-dangling    — 全仓 `SPEC-XXXX` 引用必须指向存在的 SPEC
+ *                          （扫描域与 ADR 门禁共用 `scripts/lib/doc-scan.ts`：两门禁作用域不一致时，
+ *                          同一类死引用会在一边被抓、在另一边静默通过）
  *   8. spec-acceptance-hostpath — WARN：验收表里出现宿主机绝对路径（别人机器上不存在）
  */
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { collectScanFiles } from './lib/doc-scan.js';
+import { statusPattern } from './lib/status-token.js';
 
 const SPEC_DIR = 'docs/specs';
 const TEMPLATE = 'TEMPLATE.md';
 const FILE_RE = /^(\d{4})-(.+)\.md$/;
 // 行内空白一律用 [ \t]，不能用 \s：\s 会跨行，`- no-adr: ` 会把下一行吃成值（实测踩到）
 const STATUS_RE = /^-[ \t]*状态：[ \t]*(.+)$/;
-const STATUS_WORDS = /^(active|implemented|superseded by SPEC-\d{4})$/;
+// 状态行判据与 ADR 门禁共用（`- 状态：` 的形状两边必须一致，见 scripts/lib/status-token.ts）：
+// 尾随说明（括注 / `；` 补充 / 日期）一律放行，词本身必须完整（`activeX` 不合法）。
+const STATUS_WORDS = statusPattern('active|implemented|superseded by SPEC-\\d{4}');
 const REQUIRED_SECTIONS = ['目标状态', '约束与验收', '未达成项', '非目标'];
 
 type Tier = 'error' | 'warn';
@@ -166,22 +172,8 @@ for (const name of specFiles) {
 	}
 }
 
-// 7. 全仓 SPEC-XXXX 引用可达
-const REF_ROOTS = ['docs', 'AGENTS.md', 'README.md', 'GLOSSARY.md', 'CHANGELOG.md'];
-const walkTargets: string[] = [];
-const walk = (p: string) => {
-	if (!existsSync(p)) return;
-	const stat = readdirSync(p, { withFileTypes: true });
-	for (const e of stat) {
-		const child = join(p, e.name);
-		if (e.isDirectory()) walk(child);
-		else if (e.name.endsWith('.md')) walkTargets.push(child);
-	}
-};
-for (const r of REF_ROOTS) {
-	if (existsSync(r) && r.endsWith('.md')) walkTargets.push(r);
-	else walk(r);
-}
+// 7. 全仓 SPEC-XXXX 引用可达（扫描域见 scripts/lib/doc-scan.ts）
+const walkTargets = collectScanFiles();
 for (const f of walkTargets) {
 	if (f.startsWith(join(SPEC_DIR, TEMPLATE))) continue;
 	const text = readFileSync(f, 'utf8');

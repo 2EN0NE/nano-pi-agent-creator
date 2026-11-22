@@ -8,7 +8,7 @@
  *   npx tsx scripts/check-adr-refs.ts --error --all     # 骨架检查扩到全部存量 ADR（回填时用）
  *   npx tsx scripts/check-adr-refs.ts --files 0065-x.md # 只查指定文件（测试 / 单文件调试）
  *
- * 检测项（依据 AGENTS.md「ADR 编号」「ADR 写作要点」两节）：
+ * 检测项（依据 AGENTS.md「ADR：编号与写作」与 `docs/adr/README.md` 的详细约定）：
  *   1. adr-h1            — 每份 ADR 的 H1 必须是 `# ADR-00XX: <标题>`，编号与文件名一致
  *   2. adr-number-dup    — 编号唯一（撞号会让 `ADR-00XX` 引用产生歧义）
  *   3. adr-ref-dangling  — 全仓 `ADR-XXXX` 引用必须指向存在的 ADR
@@ -39,8 +39,10 @@
  * 豁免：无。扫描跳过 node_modules / .git / .pi / tmp / results / dist。
  */
 
-import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
+import { DOC_SCAN_FILES, collectScanFiles } from './lib/doc-scan.js';
+import { statusPattern } from './lib/status-token.js';
 
 const ADR_DIR = 'docs/adr';
 const RETIRED_FILE = join(ADR_DIR, 'RETIRED.md');
@@ -50,19 +52,8 @@ const RETIRED_FILE = join(ADR_DIR, 'RETIRED.md');
  * 需要收窄时把这个常数往前挪一位，不要改成 git diff 判据（理由见 skeletonScope）。
  */
 const SKELETON_SINCE = '0102';
-const SCAN_ROOTS = ['extensions', 'docs', 'skills', 'test', 'bench', 'scripts', '.github'];
-const SCAN_FILES = ['AGENTS.md', 'GLOSSARY.md', 'CHANGELOG.md', 'README.md'];
-const SCAN_EXT = /\.(md|ts|tsx|sh|yml|yaml|json|py|mjs|js|cjs)$/;
-const SKIP_DIRS = new Set([
-	'node_modules',
-	'.git',
-	'.pi',
-	'tmp',
-	'temp',
-	'results',
-	'dist',
-	'.scratch',
-]);
+// 扫描域与 SPEC 门禁共用一份清单（scripts/lib/doc-scan.ts）：两个门禁的作用域必须一致。
+const SCAN_FILES = DOC_SCAN_FILES;
 
 interface Finding {
 	file: string;
@@ -207,8 +198,10 @@ function checkRetiredNumbers(): void {
 /** 状态词白名单 = MADR 官方 5 值；中英择一但同一仓库统一（本仓用英文 token） */
 const STATUS_VALUES = ['proposed', 'accepted', 'deprecated', 'rejected', 'superseded by ADR-'];
 const STATUS_LINE = /^(?:[-*>]\s*)?(?:\*\*)?状态(?:\*\*)?\s*[:：]\s*(.+)$/;
-const STATUS_TOKEN =
-	/^\**(proposed|accepted|deprecated|rejected|superseded by ADR-\d{4})\**(?![a-zA-Z])/;
+// 状态行判据与 SPEC 门禁共用（`- 状态：` 的形状两边必须一致，见 scripts/lib/status-token.ts）
+const STATUS_TOKEN = statusPattern(
+	'proposed|accepted|deprecated|rejected|superseded by ADR-\\d{4}',
+);
 
 /**
  * 章节规则：同一语义允许历史别名（存量 4 种命名），`missing` 决定「缺席」的严重度。
@@ -411,17 +404,6 @@ const REF = /ADR[- ]?(\d{4})((?:\/\d{4})*)/g;
 const DECISION_REF = /ADR[- ]?(\d{4})((?:\/\d{4})*)\s*(?:的)?\s*`?(?:D|决策\s*)(\d+)/g;
 const MD_LINK = /\[[^\]]*\]\(([^)\s]+\.md)(?:#[^)]*)?\)/g;
 
-function walk(dir: string, out: string[]): void {
-	if (!existsSync(dir)) return;
-	for (const name of readdirSync(dir)) {
-		if (SKIP_DIRS.has(name)) continue;
-		const p = join(dir, name);
-		const st = statSync(p);
-		if (st.isDirectory()) walk(p, out);
-		else if (SCAN_EXT.test(name)) out.push(p);
-	}
-}
-
 const lineOf = (text: string, index: number): number => text.slice(0, index).split('\n').length;
 
 /** 规则 3：`ADR-XXXX` 必须指向存在的 ADR（支持 `ADR-0049/0031` 这类并列写法） */
@@ -537,7 +519,7 @@ function report(
 			`\n发现 ${blocking.length} 处违规${strict ? '（--strict：骨架层的 WARN 已计入）' : ''}：`,
 		);
 		printGrouped(blocking);
-		console.log('\n修复指引（AGENTS.md「ADR 编号」「ADR 写作要点」两节）：');
+		console.log('\n修复指引（AGENTS.md「ADR：编号与写作」+ docs/adr/README.md）：');
 		for (const [rule, hint] of FIX_HINTS) console.log(`  ${rule.padEnd(18)}→ ${hint}`);
 	}
 
@@ -579,9 +561,7 @@ function main(): void {
 	const skeletonFiles = skeletonScope(argv.includes('--all'), argValue(argv, '--files'));
 	for (const f of skeletonFiles) checkSkeleton(f);
 
-	const files: string[] = [];
-	for (const f of SCAN_FILES) if (existsSync(f)) files.push(f);
-	for (const d of SCAN_ROOTS) walk(d, files);
+	const files = collectScanFiles();
 	for (const f of files) checkFile(f);
 
 	console.log(

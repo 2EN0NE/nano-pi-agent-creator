@@ -658,7 +658,7 @@ test_it "expect: group create materializes missing member from local target" <<'
     set timeout 40
     sleep 0.5
     send \"\r\"
-    # 重复 Enter 容错（AGENTS.md「TUI 按键错位」）：面板已关时落在主输入框 = 空提交，无副作用
+    # 重复 Enter 容错（docs/pi-ext-knowledge/pitfalls-and-timing.md「TUI 按键错位」）：面板已关时落在主输入框 = 空提交，无副作用
     sleep 2
     send \"\r\"
     sleep 1

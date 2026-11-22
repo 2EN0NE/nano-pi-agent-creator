@@ -89,7 +89,7 @@
 		"test:watch": "vitest",
 		"test:ci": "CI=true vitest run --pool forks --reporter default --reporter junit",
 		"e2e": "bash test/e2e/scripts/run-e2e.sh",
-		"check": "npm run format:check && npm run typecheck && npm run semgrep:ci && npm run lint && npm run lint:tui && npm run lint:adr && npm run lint:config:anchor && npm run lint:config",
+		"check": "npm run format:check && npm run typecheck && npm run semgrep:ci && npm run lint && npm run lint:tui && npm run lint:adr && npm run lint:specs && npm run lint:config:anchor && npm run lint:config",
 		"lint:adr": "tsx scripts/check-adr-refs.ts --error && node scripts/gen-adr-index.mjs --check",
 		"lint:specs": "tsx scripts/check-specs.ts --error",
 		"lint:specs:strict": "tsx scripts/check-specs.ts --error --strict",

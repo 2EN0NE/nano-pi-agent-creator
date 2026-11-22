@@ -115,6 +115,8 @@ import {
 | **e2e** (bash 集成测试)      | ✅ 阻塞    | ✅ 仅变更模块        | —                     |
 | **semgrep** ERROR            | ✅ 阻塞    | —                    | —                     |
 
+> `npm run check` 里含 `semgrep:ci`，需要**本机已安装 semgrep**（`brew install semgrep`），否则该步直接失败。
+
 ### CI Pipeline
 
 在 GitHub Actions（`.github/workflows/ci.yml`）中自动运行。所有 job 均为阻塞（merge gate）：
@@ -129,6 +131,8 @@ import {
 - **Semgrep** — ERROR 级别阻塞，WARNING 参考
 - **ADR 索引一致性** — `npm run lint:adr` 内含 `gen-adr-index --check`：改了 ADR 却没重跑
   `npm run adr:index`（`docs/adr/INDEX.md` 未更新）即红
+- **SPEC 结构** — `npm run lint:specs`：编号/H1/状态词/`governed-by` 归口/章节骨架/全仓引用可达
+  （`docs/specs/TEMPLATE.md`）
 - **nightly 全量 e2e**（`schedule`，非 merge gate）— 每日 UTC 18:00 在 **`dev`** 上跑 8 分片矩阵
     - 3 个专用 job（ADR-0118；`schedule` 只在默认分支触发，故用 `CI_CHECKOUT_REF` 显式锚 dev）
 - **Maintenance health**（非 merge gate）— `node scripts/health.mjs` 的输出写进 job summary

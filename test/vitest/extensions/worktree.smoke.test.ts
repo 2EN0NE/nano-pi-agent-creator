@@ -149,7 +149,7 @@ describe('worktree extension — getRepoRoot (real git)', () => {
 		const sub = join(wtDir, 'nested-dir');
 		mkdirSync(sub, { recursive: true });
 
-		// 硬约束（AGENTS.md「仓库级 vs 目录级」+ ADR-0062 约束 2）：
+		// 硬约束（extensions/meta/pi-config/README.md「仓库级 vs 目录级」+ ADR-0062 约束 2）：
 		// 从成员 worktree（及其子目录）必须解析回**主仓库根**（--git-common-dir）
 		expect(getRepoRoot(wtDir)).toBe(repoDir);
 		expect(getRepoRoot(sub)).toBe(repoDir);

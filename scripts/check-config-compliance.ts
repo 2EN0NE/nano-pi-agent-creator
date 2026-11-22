@@ -12,7 +12,7 @@
  *      仓库级配置消费者（下列 REPO_SCOPED_CONFIG_CONSUMERS）解析配置时，必须显式锚到
  *      仓库根（`cwd: <repoRoot>`，repoRoot 由 `git rev-parse --git-common-dir` 推导），
  *      或者用 `// config-scope: session-cwd` 显式声明这是「目录作用域」配置。
- *      依据：AGENTS.md「项目级配置的解析锚点：仓库级 vs 目录级【强制判断】」——
+ *      依据：extensions/meta/pi-config/README.md「项目级配置的解析锚点：仓库级 vs 目录级」——
  *      `.pi/` 通常被 gitignore 且每个 worktree 各有独立 `.pi/`，锚在会话 cwd 会让
  *      仓库级配置在成员 worktree 里静默不可见。
  *
@@ -21,7 +21,7 @@
  *   npx tsx scripts/check-config-compliance.ts --error    # 规则 1/2 阻塞模式
  *   npx tsx scripts/check-config-compliance.ts --anchor --error   # 只跑规则 3（阻塞）
  *
- * 豁免（AGENTS.md）：pi-config 自身、pi-logger（保留自身配置加载机制，避免循环依赖）
+ * 豁免（见 extensions/meta/pi-config/README.md「pi-logger 例外」）：pi-config 自身、pi-logger（保留自身配置加载机制，避免循环依赖）
  */
 
 import { readFileSync, readdirSync, statSync } from 'node:fs';

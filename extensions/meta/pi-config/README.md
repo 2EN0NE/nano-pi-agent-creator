@@ -81,4 +81,4 @@ Commands
 
 > ⚠️ **pi-logger 例外**：pi-logger 是其他扩展依赖的基础设施，为避免循环依赖，保留自身配置加载机制，但搜索路径已对齐到标准 `extensions-data/pi-logger/config.json`。
 
-详细 API 说明见 `extensions/meta/pi-config/README.md`；机检 `npm run lint:config:anchor`。
+> 机检：`npm run lint:config:anchor`（CI `config-compliance` job 与 pre-push 阻塞）。
