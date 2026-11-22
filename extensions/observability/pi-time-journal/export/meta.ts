@@ -6,9 +6,10 @@
  */
 
 import { fingerprintOf } from '@zenone/pi-analytics-export';
-import { localDayKey, shiftDayStart } from '../collect/clock.ts';
+import { localDayKey, localDayStart, shiftDayStart } from '../collect/clock.ts';
 import { metricTaxonomy } from './csv.ts';
-import type { Snapshot } from './snapshot.ts';
+import { daysBetween, periodSlices } from './periods.ts';
+import type { Snapshot, WindowSpec } from './snapshot.ts';
 
 export interface RunMetaOptions {
 	snapshot: Snapshot;
@@ -23,7 +24,15 @@ export interface RunMetaOptions {
 		rawFiles: number;
 		rawRecords: number;
 	};
-	windows: readonly number[];
+	windows: readonly WindowSpec[];
+	/**
+	 * 历史覆盖自述（ADR-0122 `D6`）：horizon 天数与历史回填的**累计覆盖首日**（从未回填为 null）。
+	 *
+	 * 必填——未覆盖的部分必须可见，不得静默出空片（只回填 30 天时 shortfall 必然 > 0）。
+	 * 用「覆盖首日」而不是「上次请求的天数」：任务跨日 / 回填失败时，后者会把
+	 * 从未回填的那几天报成已覆盖（ADDR-0117 `D6`）。
+	 */
+	coverage: { horizonDays: number; coverageFromMs: number | null };
 	gaps: { humanMinutes: number; agentSeconds: number };
 	scope: { kind: 'global' | 'project'; root: string };
 	gitIgnored?: boolean;
@@ -42,6 +51,9 @@ export interface RunMetaOptions {
 	};
 }
 
+/** 口径 revision：不可加指标按段起点归片（ADR-0123 `D3`）。 */
+export const REVISION_BUCKET_ATTRIBUTION = 'bucket-attribution-2026-11-22';
+
 export function fingerprintSnapshot(snapshot: Snapshot): string {
 	return fingerprintOf(snapshot);
 }
@@ -51,6 +63,30 @@ function windowRange(scannedAt: number, days: number): { days: number; from: str
 	anchor.setHours(0, 0, 0, 0);
 	const from = shiftDayStart(anchor.getTime(), -(days - 1));
 	return { days, from: localDayKey(from), to: localDayKey(anchor.getTime()) };
+}
+
+/**
+ * 覆盖自述（ADR-0122 `D6`）：历史回填覆盖到哪一天、距 horizon 首日还差多少天。
+ *
+ * `coverageFromMs = null` 表示从未成功回填（覆盖 0 天），缺口 = 整个 horizon。
+ * 覆盖区间按核对：`coverageFrom` 是累计覆盖首日，不再假定「覆盖到今天就结束」——
+ * 任务跨日常开时回填不会重跑，假定今天会把从未回填的那几天报成已覆盖。
+ */
+export function coverageFields(
+	scannedAt: number,
+	coverage: { horizonDays: number; coverageFromMs: number | null },
+): { coverageFrom: string | null; coverageDays: number; coverageShortfallDays: number } {
+	const today = localDayStart(scannedAt);
+	if (coverage.coverageFromMs === null) {
+		return { coverageFrom: null, coverageDays: 0, coverageShortfallDays: coverage.horizonDays };
+	}
+	const from = Math.min(localDayStart(coverage.coverageFromMs), today);
+	const horizonStart = shiftDayStart(today, -(coverage.horizonDays - 1));
+	return {
+		coverageFrom: localDayKey(from),
+		coverageDays: daysBetween(from, today) + 1,
+		coverageShortfallDays: daysBetween(horizonStart, from),
+	};
 }
 
 function ratios(snapshot: Snapshot, days = 7): { noiseRatio: number; ungroupedRatio: number } {
@@ -77,10 +113,28 @@ export function buildRunMeta(opts: RunMetaOptions): Record<string, unknown> {
 		exportedAt: new Date(opts.exportedAt).toISOString(),
 		plugin: opts.plugin,
 		piVersion: opts.piVersion ?? 'unknown',
-		source: opts.source,
-		windows: opts.windows.map((d) => windowRange(opts.scannedAt, d)),
+		source: { ...opts.source, ...coverageFields(opts.scannedAt, opts.coverage) },
+		// 滚动窗口与日历档分开自述（ADR-0122 D2/D4）：
+		// `windows[]` = 滚动切片（天数 + 起止日）；`periods[]` = 周期片（键 + 起止日 + 是否走完）。
+		windows: opts.windows
+			.filter((w) => w.aligns === 'rolling')
+			.map((w) => windowRange(opts.scannedAt, w.days)),
+		periods: opts.windows
+			.filter((w) => w.aligns === 'calendar')
+			.flatMap((w) =>
+				periodSlices(w, opts.scannedAt).map((s) => ({
+					window: w.id,
+					id: s.id,
+					from: localDayKey(s.startMs),
+					to: localDayKey(s.endMs - 1),
+					complete: s.complete,
+				})),
+			),
 		metricTaxonomy: metricTaxonomy(),
 		files: ['daily.csv', 'breakdown.csv', 'run-meta.json', 'index.html'],
+		// 口径 revision（ADR-0123 `D3`）：不可加指标改为「按段起点归片」后，历史 episodes 类数字下降约 3%。
+		// 新旧导出靠这个字段区分，旧导出不追改。
+		revision: REVISION_BUCKET_ATTRIBUTION,
 		fingerprint,
 		gaps: opts.gaps,
 		scope: opts.scope,

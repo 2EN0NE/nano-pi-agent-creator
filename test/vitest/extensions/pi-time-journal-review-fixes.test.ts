@@ -23,7 +23,10 @@ import {
 	parseSessionText,
 } from '../../../extensions/observability/pi-time-journal/raw/backfill.js';
 import { DEFAULT_CONFIG } from '../../../extensions/observability/pi-time-journal/config/defaults.js';
-import { buildSnapshot } from '../../../extensions/observability/pi-time-journal/export/snapshot.js';
+import {
+	buildSnapshot,
+	WINDOWS,
+} from '../../../extensions/observability/pi-time-journal/export/snapshot.js';
 import {
 	aggregateMinutes,
 	totalsOf,
@@ -200,7 +203,7 @@ describe('固定维度补零桶（P2）', () => {
 			home: '/home/u',
 			config: DEFAULT_CONFIG,
 			group,
-			windows: [7],
+			windows: WINDOWS.filter((w) => w.id === '7'),
 		});
 		const dow = new Set(snap.breakdown.filter((r) => r.view === 'dow').map((r) => r.key));
 		const tod = new Set(snap.breakdown.filter((r) => r.view === 'tod').map((r) => r.key));
@@ -234,7 +237,7 @@ describe('固定维度补零桶（P2）', () => {
 			config: DEFAULT_CONFIG,
 			// 让 /p#hash 成为**命名项目**（否则落 __ungrouped__，key 里没有 `#`）
 			group: { noisePatterns: DEFAULT_CONFIG.noisePatterns, repoRootOf: () => '/p#hash' },
-			windows: [7],
+			windows: WINDOWS.filter((w) => w.id === '7'),
 		});
 		const modelMetrics = snap.breakdown.filter((r) => r.view === 'model').map((r) => r.metric);
 		expect(modelMetrics).toContain('turns');

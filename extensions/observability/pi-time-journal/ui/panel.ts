@@ -43,8 +43,12 @@ export interface PanelTimeline {
 
 export interface TimePanelData {
 	dayKey: string;
-	/** 视图覆盖的天数（缺省 1 = 单日；7/30/90 = 窗口聚合）。 */
+	/** 视图覆盖的天数（缺省 1 = 单日；7/30/90 = 窗口聚合；W/M 档为桶内已过天数）。 */
 	windowDays?: number;
+	/** 档位文案（`本周` / `2026-11` 等）。缺省按 `windowDays` 推。 */
+	windowLabel?: string;
+	/** 列表视口上限（行）。缺省按终端高度估；测试可注入固定值。 */
+	maxRows?: number;
 	/** 是否是"今天"（决定标题后缀）。 */
 	isToday?: boolean;
 	projects: PanelProject[];
@@ -133,6 +137,38 @@ export class TimePanel implements Component {
 		return rows;
 	}
 
+	/**
+	 * 列表视口：光标跟随的窗口切片。
+	 *
+	 * 一级列表**必须**带滚动上限（ADR-0122 `D7`；`docs/tui-interaction-patterns.md`）：
+	 * 90 天档实测 349 段，全量 push 出去会顶穿 fullscreen 的「总高 ≤ 视口」。
+	 */
+	private visible<T>(items: readonly T[]): { items: T[]; offset: number; total: number } {
+		const cap = Math.max(3, this.data.maxRows ?? Math.max(5, (process.stdout.rows ?? 24) - 10));
+		if (items.length <= cap) return { items: [...items], offset: 0, total: items.length };
+		const cursor = Math.min(this.cursor, items.length - 1);
+		const start = Math.max(0, Math.min(cursor - Math.floor(cap / 2), items.length - cap));
+		return { items: items.slice(start, start + cap), offset: start, total: items.length };
+	}
+
+	/**
+	 * 视口位置提示：列表被截断时必须显式告诉用户「看到的是哪一段」（ADR-0122 `D7`）——
+	 * 静默丢行会让人以为剩下的行不存在。一览与时线两个视图共用这一个措辞。
+	 */
+	private positionLine(
+		offset: number,
+		shown: number,
+		total: number,
+		unit: string,
+		w: number,
+	): string | null {
+		if (total <= shown) return null;
+		return truncateToWidth(
+			this.st.muted(` 第 ${offset + 1}–${offset + shown} / 共 ${total} ${unit}`),
+			w,
+		);
+	}
+
 	private clampCursor(): void {
 		const rows = this.flat();
 		if (rows.length === 0) {
@@ -155,9 +191,16 @@ export class TimePanel implements Component {
 		return this.view === 'timeline' ? this.timelineLines(w) : this.projectLines(w);
 	}
 
-	private header(w: number): string[] {
+	/** 标题后缀：日历档用档位文案，滚动档用「前 N 天」，单日区分今天/历史。 */
+	private daySuffix(): string {
+		if (this.data.windowLabel !== undefined) return ` · ${this.data.windowLabel}`;
 		const days = this.data.windowDays ?? 1;
-		const suffix = days > 1 ? ` 前 ${days} 天` : this.data.isToday === false ? '' : ' · 今天';
+		if (days > 1) return ` 前 ${days} 天`;
+		return this.data.isToday === false ? '' : ' · 今天';
+	}
+
+	private header(w: number): string[] {
+		const suffix = this.daySuffix();
 		const lines = [
 			topBorder(
 				` ${this.st.bold('pi-time-journal')}  ${formatDayLabel(this.data.dayKey)}${suffix} `,
@@ -199,7 +242,11 @@ export class TimePanel implements Component {
 				truncateToWidth(t.dim(' 今天还没有介入段 —— 敲几个键或跑一轮对话后回来看看'), w),
 			);
 		} else {
-			all.forEach(({ episode, timeline }, idx) => {
+			const { items: visibleRows, offset: rowOffset, total } = this.visible(all);
+			const position = this.positionLine(rowOffset, visibleRows.length, total, '段', w);
+			if (position) lines.push(position);
+			visibleRows.forEach(({ episode, timeline }, localIdx) => {
+				const idx = rowOffset + localIdx;
 				const selected = idx === this.cursor;
 				const marker = selected ? t.accent('>') : ' ';
 				const glyph = t.accent(MODE_GLYPHS[episode.mode]);
@@ -271,8 +318,12 @@ export class TimePanel implements Component {
 		} else {
 			const head = `     ${cell('活跃', COL)}${cell('我', COL)}${cell('它', COL)}项目`;
 			lines.push(truncateToWidth(t.dim(head), w));
-			const rows = this.flat();
-			rows.forEach((row, idx) => {
+			const all = this.flat();
+			const { items: rows, offset, total } = this.visible(all);
+			const position = this.positionLine(offset, rows.length, total, '项', w);
+			if (position) lines.push(position);
+			rows.forEach((row, localIdx) => {
+				const idx = offset + localIdx;
 				const p = projects[row.projectIndex];
 				const selected = idx === this.cursor;
 				const marker = selected ? t.accent('>') : ' ';

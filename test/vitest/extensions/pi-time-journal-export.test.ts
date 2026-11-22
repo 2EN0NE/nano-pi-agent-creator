@@ -13,6 +13,7 @@ import {
 	localDayKey,
 	localDayStart,
 	minuteStart,
+	shiftDayStart,
 } from '../../../extensions/observability/pi-time-journal/collect/clock.js';
 import type { RawRecord } from '../../../extensions/observability/pi-time-journal/collect/types.js';
 import { DEFAULT_CONFIG } from '../../../extensions/observability/pi-time-journal/config/defaults.js';
@@ -20,6 +21,7 @@ import { createRepoRootResolver } from '../../../extensions/observability/pi-tim
 import {
 	buildSnapshot,
 	sortSnapshot,
+	WINDOWS,
 } from '../../../extensions/observability/pi-time-journal/export/snapshot.js';
 import {
 	dailyToCsv,
@@ -45,6 +47,8 @@ const group = {
 	repoRootOf: createRepoRootResolver((cwd) => (cwd.startsWith('/repo') ? '/repo' : null)),
 };
 const scannedAt = new Date(2026, 10, 15, 18, 0, 0).getTime();
+/** 只回填过 30 天时的累计覆盖首日（锚点前 29 天 → 覆盖 30 天）。 */
+const coverageFrom30 = shiftDayStart(localDayStart(scannedAt), -29);
 
 function fixture(): RawRecord[] {
 	const out: RawRecord[] = [];
@@ -243,7 +247,8 @@ describe('meta 与 html', () => {
 			rawFiles: 2,
 			rawRecords: 40,
 		},
-		windows: [7, 30, 90],
+		windows: WINDOWS,
+		coverage: { horizonDays: 248, coverageFromMs: coverageFrom30 },
 		gaps: DEFAULT_CONFIG.gaps,
 		scope: { kind: 'global', root: '/data' },
 		labelNormalized: snap.labelNormalized,
@@ -310,6 +315,179 @@ describe('meta 与 html', () => {
 		expect(html).toContain('SUM(A1)');
 		expect(html).not.toContain('=SUM(A1)');
 		expect(withLabel.labelNormalized).toEqual({ applied: true, count: 1 });
+	});
+
+	it('标签含 $& 等替换模式时不破坏 HTML 行（key 单元格不经过替换串重组）', () => {
+		for (const name of ['a$&b', 'x$`y', "c$'d", 'e$1f']) {
+			const snapWith = sortSnapshot(
+				buildSnapshot({
+					records: [
+						// 有按键分钟才会形成 episode；label 挂在 episode 上才进 label 视图
+						{
+							t: 'b',
+							m: minuteStart(scannedAt),
+							cwd: '/repo/a',
+							w: 'w',
+							keys: 3,
+							scroll: 0,
+							output: 0,
+						},
+						{
+							t: 'label',
+							ts: minuteStart(scannedAt) + 1000,
+							sid: 's',
+							name,
+							cwd: '/repo/a',
+						},
+					],
+					group,
+					config: DEFAULT_CONFIG,
+					home: HOME,
+					scannedAt,
+				}),
+			);
+			const html = renderHtmlReport({ snapshot: snapWith, styles: '', meta });
+			// 每个 label 行的 key 单元格只能有一个 <code>…</code>：出现嵌套说明替换串被当成模式解析了
+			const rows = html.match(/<tr [^>]*data-view="label"[^>]*>.*?<\/tr>/g) ?? [];
+			expect(rows.length).toBeGreaterThan(0);
+			for (const row of rows) {
+				expect((row.match(/<code>/g) ?? []).length).toBe(1);
+				expect((row.match(/<\/code>/g) ?? []).length).toBe(1);
+			}
+		}
+	});
+
+	it('run-meta.source 自述覆盖缺口，HTML 只在有缺口时显示', () => {
+		const gapMeta = buildRunMeta({
+			snapshot: snap,
+			scannedAt,
+			exportedAt: scannedAt + 5 * 60_000,
+			plugin: { name: 'pi-time-journal', version: '0.1.0' },
+			source: {
+				sessionsRoot: '/s',
+				filesScanned: 3,
+				sessionsParsed: 3,
+				rawFiles: 2,
+				rawRecords: 40,
+			},
+			windows: WINDOWS,
+			// 只回填 30 天而上限 248 天 → 缺口 218 天（ADR-0122 D6 的可复现失败信号）
+			coverage: { horizonDays: 248, coverageFromMs: coverageFrom30 },
+			gaps: DEFAULT_CONFIG.gaps,
+			scope: { kind: 'global', root: '/data' },
+			labelNormalized: snap.labelNormalized,
+			skillDetection: 'marker-only',
+			episodeKeyEscaped: snap.episodeKeyEscaped,
+		});
+		const source = gapMeta.source as {
+			coverageFrom: string | null;
+			coverageDays: number;
+			coverageShortfallDays: number;
+		};
+		expect(source.coverageDays).toBe(30);
+		expect(source.coverageShortfallDays).toBe(218);
+		expect(source.coverageFrom).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+		expect(renderHtmlReport({ snapshot: snap, styles: '', meta: gapMeta })).toContain(
+			'历史覆盖缺口',
+		);
+
+		// 覆盖满 horizon → 缺口 0，报告里不出现该行（不制造假警报）
+		const fullMeta = buildRunMeta({
+			snapshot: snap,
+			scannedAt,
+			exportedAt: scannedAt + 5 * 60_000,
+			plugin: { name: 'pi-time-journal', version: '0.1.0' },
+			source: {
+				sessionsRoot: '/s',
+				filesScanned: 3,
+				sessionsParsed: 3,
+				rawFiles: 2,
+				rawRecords: 40,
+			},
+			windows: WINDOWS,
+			coverage: {
+				horizonDays: 248,
+				coverageFromMs: shiftDayStart(localDayStart(scannedAt), -247),
+			},
+			gaps: DEFAULT_CONFIG.gaps,
+			scope: { kind: 'global', root: '/data' },
+			labelNormalized: snap.labelNormalized,
+			skillDetection: 'marker-only',
+			episodeKeyEscaped: snap.episodeKeyEscaped,
+		});
+		expect((fullMeta.source as { coverageShortfallDays: number }).coverageShortfallDays).toBe(
+			0,
+		);
+		expect(renderHtmlReport({ snapshot: snap, styles: '', meta: fullMeta })).not.toContain(
+			'历史覆盖缺口',
+		);
+	});
+
+	it('回填停在昨天时缺口要跟着走一天，不能把今天算进已覆盖', () => {
+		// 会话跨日常开：回填不再重跑，累计覆盖首日停在「昨天 − 29 天」
+		const stale = buildRunMeta({
+			snapshot: snap,
+			scannedAt,
+			exportedAt: scannedAt + 5 * 60_000,
+			plugin: { name: 'pi-time-journal', version: '0.1.0' },
+			source: {
+				sessionsRoot: '/s',
+				filesScanned: 3,
+				sessionsParsed: 3,
+				rawFiles: 2,
+				rawRecords: 40,
+			},
+			windows: WINDOWS,
+			coverage: {
+				horizonDays: 248,
+				coverageFromMs: shiftDayStart(localDayStart(scannedAt), -30),
+			},
+			gaps: DEFAULT_CONFIG.gaps,
+			scope: { kind: 'global', root: '/data' },
+			labelNormalized: snap.labelNormalized,
+			skillDetection: 'marker-only',
+			episodeKeyEscaped: snap.episodeKeyEscaped,
+		});
+		const source = stale.source as {
+			coverageFrom: string | null;
+			coverageDays: number;
+			coverageShortfallDays: number;
+		};
+		// 覆盖首日 = 锚点前 30 天 → 31 天，缺口 248 − 31 = 217（旧算法会报 218 并把今天算成已覆盖）
+		expect(source.coverageFrom).toBe(localDayKey(shiftDayStart(localDayStart(scannedAt), -30)));
+		expect(source.coverageDays).toBe(31);
+		expect(source.coverageShortfallDays).toBe(217);
+	});
+
+	it('从未回填过 → coverageFrom 为 null，缺口 = 整个 horizon', () => {
+		const meta = buildRunMeta({
+			snapshot: snap,
+			scannedAt,
+			exportedAt: scannedAt + 5 * 60_000,
+			plugin: { name: 'pi-time-journal', version: '0.1.0' },
+			source: {
+				sessionsRoot: '/s',
+				filesScanned: 3,
+				sessionsParsed: 0,
+				rawFiles: 2,
+				rawRecords: 40,
+			},
+			windows: WINDOWS,
+			coverage: { horizonDays: 248, coverageFromMs: null },
+			gaps: DEFAULT_CONFIG.gaps,
+			scope: { kind: 'global', root: '/data' },
+			labelNormalized: snap.labelNormalized,
+			skillDetection: 'marker-only',
+			episodeKeyEscaped: snap.episodeKeyEscaped,
+		});
+		const source = meta.source as {
+			coverageFrom: string | null;
+			coverageDays: number;
+			coverageShortfallDays: number;
+		};
+		expect(source.coverageFrom).toBeNull();
+		expect(source.coverageDays).toBe(0);
+		expect(source.coverageShortfallDays).toBe(248);
 	});
 });
 
@@ -382,6 +560,7 @@ describe('runExport', () => {
 				rawFiles: 1,
 				rawRecords: 30,
 			},
+			coverage: { horizonDays: 248, coverageFromMs: coverageFrom30 },
 			scope: { kind: 'global', root },
 			exportsRoot: root,
 		});

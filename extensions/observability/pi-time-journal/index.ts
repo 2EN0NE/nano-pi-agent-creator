@@ -17,7 +17,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { MinuteAccumulator } from './collect/accumulator.ts';
-import { localDayKey, localDayStart, shiftDayStart } from './collect/clock.ts';
+import { localDayKey, localDayStart, parseDayKey, shiftDayStart } from './collect/clock.ts';
 import { startHerdr, type HerdrClient } from './collect/herdr.ts';
 import { FlushQueue } from './collect/flush-queue.ts';
 import { wireLifecycle } from './collect/lifecycle.ts';
@@ -34,10 +34,13 @@ import {
 	groupByProject,
 	type GroupOptions,
 } from './derive/project.ts';
+import { coverageStartMs, daysBetween, shiftSliceStart, sliceStartOf } from './export/periods.ts';
+// 只为取窗口档位表（导出跨度的单一来源）；snapshot.ts 不反向 import 本文件，无环
+import { WINDOWS } from './export/snapshot.ts';
 import { readRaw } from './raw/read.ts';
 import { runBackfill } from './raw/backfill.ts';
 import { purgeRaw } from './raw/purge.ts';
-import { loadCheckpoint, saveCheckpoint } from './state/checkpoint.ts';
+import { loadCheckpoint, saveCheckpoint, type Checkpoint } from './state/checkpoint.ts';
 import { addRegistryEntry, loadRegistry } from './state/registry.ts';
 import { TimePanel, type PanelProject, type PanelTimeline, type Styler } from './ui/panel.ts';
 import { formatMinutes } from './ui/format.ts';
@@ -232,19 +235,70 @@ function startSession(pi: ExtensionAPI, ctx: ExtensionContext): SessionState {
 /** 连续写盘失败上限：达到后停采（数据留在内存缓冲，由用户处理磁盘问题）。 */
 const MAX_FLUSH_FAILURES = 3;
 
-/** 历史回填：每自然日至多一次（全量约 5s，异步跑，不阻塞会话启动）。 */
+/**
+ * 累计覆盖首日（ms）：`coverageFrom` 优先，旧 checkpoint 只能由「上次回填日 − 天数」反推。
+ *
+ * 覆盖自述与回填增量计划都从这里取同一个值，不各算一份。
+ */
+export function coverageFromOf(cp: Checkpoint): number | null {
+	if (cp.coverageFrom !== undefined) return parseDayKey(cp.coverageFrom);
+	if (cp.lastBackfillDay !== undefined && cp.days !== undefined) {
+		return shiftDayStart(parseDayKey(cp.lastBackfillDay), -(cp.days - 1));
+	}
+	return null;
+}
+
+export interface BackfillPlan {
+	/** 本次回填的起点（含）。 */
+	fromMs: number;
+	/** 本次回填的天数（含首尾）。 */
+	days: number;
+	/** 回填完成后的累计覆盖首日。 */
+	coverageFromMs: number;
+}
+
+/**
+ * 回填计划（ADR-0122 `D6`：首次覆盖整个 horizon，**之后按增量日**）。
+ *
+ * 每天重扫整个 horizon 是 ~13 s 的读写成本（ADR-0122 背景实测 24k 会话文件），而
+ * `RawWriter.replace` 是整日覆盖、幂等——只补「上次回填之后」的缺口即可得到同一份分片。
+ * 覆盖起点晚于 horizon（只回填过 30 天的旧 checkpoint、或 horizon 前移）时退回全量补全。
+ */
+export function planBackfill(now: number, cp: Checkpoint): BackfillPlan {
+	const today = localDayStart(now);
+	const horizon = exportHorizonStartMs(now);
+	const coveredFrom = coverageFromOf(cp);
+	const gapFrom =
+		cp.lastBackfillDay !== undefined
+			? shiftDayStart(parseDayKey(cp.lastBackfillDay), 1)
+			: horizon;
+	const fromMs =
+		coveredFrom === null || coveredFrom > horizon ? Math.min(horizon, gapFrom) : gapFrom;
+	const coverageFromMs = coveredFrom === null ? fromMs : Math.min(coveredFrom, fromMs);
+	return { fromMs, days: Math.max(1, daysBetween(fromMs, today) + 1), coverageFromMs };
+}
+
+/** 历史回填：每自然日至多一次（首次覆盖整个 horizon，之后只补缺口；异步跑，不阻塞启动）。 */
 function scheduleBackfill(root: string): void {
-	const today = localDayKey(Date.now());
-	if (loadCheckpoint(PLUGIN).lastBackfillDay === today) return;
+	const now = Date.now();
+	const today = localDayKey(now);
+	const checkpoint = loadCheckpoint(PLUGIN);
+	if (checkpoint.lastBackfillDay === today) return;
+	const plan = planBackfill(now, checkpoint);
 	void (async () => {
 		try {
 			const result = await runBackfill({
 				sessionsRoot: path.join(os.homedir(), '.pi', 'agent', 'sessions'),
 				root,
 				writer: `backfill-${os.hostname().replace(/[^a-zA-Z0-9._-]/g, '-')}`,
-				days: 30,
+				days: plan.days,
 			});
-			saveCheckpoint(PLUGIN, { lastBackfillDay: today, days: 30, lastResult: result });
+			saveCheckpoint(PLUGIN, {
+				lastBackfillDay: today,
+				coverageFrom: localDayKey(plan.coverageFromMs),
+				days: daysBetween(plan.coverageFromMs, localDayStart(now)) + 1,
+				lastResult: result,
+			});
 		} catch (err) {
 			log.error('backfill failed: %s', String(err));
 		}
@@ -279,6 +333,8 @@ export interface ViewOptions {
 	days?: number;
 	/** 相对今天的日偏移（0 = 今天，-1 = 昨天）；与 `days` 组合即"截至该日的 N 天"。 */
 	offsetDays?: number;
+	/** 锚点对齐方式：`day` = 普通滚动；`week`/`month` = 日历档（ADR-0122 D5/D7）。 */
+	align?: 'day' | 'week' | 'month';
 	/** 会话 cwd：仓库级配置/登记表锚到它的仓库根（缺省只读用户层）。 */
 	cwd?: string;
 }
@@ -288,11 +344,8 @@ function loadDayView(session: SessionState | null, opts: ViewOptions = {}): DayV
 	const root = session?.root ?? dataRoot();
 	// 锚定时刻必须在解析之前取定（导出元数据里的 scannedAt 就是它）。
 	const scannedAt = Date.now();
-	const days = Math.max(1, opts.days ?? 1);
-	const offsetDays = opts.offsetDays ?? 0;
-	// 日历推进（不是 ±86400000）：春季夏令时那天只有 23 小时
-	const anchor = shiftDayStart(localDayStart(scannedAt), offsetDays);
-	const dayKeys = Array.from({ length: days }, (_, i) => localDayKey(shiftDayStart(anchor, -i)));
+	const { days, anchor } = resolveRange(scannedAt, opts);
+	const dayKeys = rangeDayKeys(anchor, days);
 	const dayKey = localDayKey(anchor);
 	const read = readRaw(root, { dayKeys });
 	const rows = aggregateMinutes(read.records);
@@ -312,7 +365,7 @@ function loadDayView(session: SessionState | null, opts: ViewOptions = {}): DayV
 		scannedAt,
 		dayKey,
 		days,
-		isToday: offsetDays === 0,
+		isToday: (opts.offsetDays ?? 0) === 0,
 		records: read.records,
 		readFiles: read.files,
 		rows,
@@ -358,15 +411,86 @@ function resolveScope(
 	return { kind, root: repoRoot };
 }
 
-/** 导出必须覆盖最长窗口（90 天），不能只用面板的"今天"。 */
-const EXPORT_WINDOW_DAYS = 90;
+/** 滚动档里最长的一档：导出/回填的读盘范围至少要覆盖它。 */
+const MAX_ROLLING_DAYS = Math.max(
+	...WINDOWS.filter((spec) => spec.aligns === 'rolling').map((spec) => spec.days),
+);
 
-function windowDayKeys(anchorMs: number, days: number): string[] {
+/**
+ * 导出与回填共用的 horizon 首日 = `min(最长滚动档的起点, 日历档读盘首日)`（ADR-0122 `D5`/`D6`）。
+ *
+ * 不能只用面板的"今天"，也不能只按滚动窗口：周/月复盘要看到 8 个自然月的序列。
+ * 日历档首日取 `coverageStartMs`（月首往前补到那一周的周一），否则**最早那个周片**会缺
+ * 月首之前的那几天、却仍被标成完整片。导出读盘与历史回填都从这一处拿跨度，不各写一份。
+ */
+export function exportHorizonStartMs(scannedAt: number): number {
+	return Math.min(
+		shiftDayStart(localDayStart(scannedAt), -(MAX_ROLLING_DAYS - 1)),
+		coverageStartMs(scannedAt),
+	);
+}
+
+/** horizon 覆盖的天数（含首尾）；回填天数与 `run-meta.source.coverageShortfallDays` 都按它算。 */
+export function exportHorizonDays(scannedAt: number): number {
+	return Math.max(1, daysBetween(exportHorizonStartMs(scannedAt), localDayStart(scannedAt)) + 1);
+}
+
+/**
+ * 从 `anchorMs` 往前数 `days` 天的日键（含 anchor 当天）。
+ *
+ * 日历推进（不是 ±86400000）：春季夏令时那天只有 23 小时，固定毫秒数会丢一天。
+ * 面板与导出共用这一个展开器——`anchor` 恒为范围的**最后一天**。
+ */
+export function rangeDayKeys(anchorMs: number, days: number): string[] {
 	const start = localDayStart(anchorMs);
 	const keys: string[] = [];
-	// 日历推进（不是 ±86400000）：春季夏令时那天只有 23 小时，固定毫秒数会丢一天
 	for (let i = 0; i < days; i++) keys.push(localDayKey(shiftDayStart(start, -i)));
 	return keys;
+}
+
+/**
+ * 把「档位」解析成 `{days, anchor}`（ADR-0122 `D7`：`←→` 按当前档的单位步进）。
+ *
+ * `anchor` 恒为范围的**最后一天**（`rangeDayKeys` 从它往前展开 `days` 天）：
+ * 滚动档是窗口最新一天，日历档是当期今天 / 历史片的片末。
+ */
+export function resolveRange(
+	scannedAt: number,
+	opts: { days?: number; offsetDays?: number; align?: 'day' | 'week' | 'month' },
+): { days: number; anchor: number } {
+	const today = localDayStart(scannedAt);
+	const align = opts.align ?? 'day';
+	const offset = opts.offsetDays ?? 0;
+	if (align === 'day') {
+		return {
+			days: Math.max(1, opts.days ?? 1),
+			anchor: shiftDayStart(today, offset),
+		};
+	}
+	// 日历档：片首与片步进都走 `periods.ts` 的唯一实现（ADR-0122 `D8`）
+	const unitStart = shiftSliceStart(align, sliceStartOf(align, today), offset);
+	// 当期片只到今天；历史片取整段（周一→周日 / 月初→月末）
+	const end = offset === 0 ? shiftDayStart(today, 1) : shiftSliceStart(align, unitStart, 1);
+	let days = 0;
+	let cur = unitStart;
+	while (cur < end) {
+		days++;
+		cur = shiftDayStart(cur, 1);
+	}
+	return { days: Math.max(1, days), anchor: shiftDayStart(end, -1) };
+}
+
+/**
+ * 档位文案（面板标题后缀）：日档不给文案（标题已带日期），日历档给「本周 / 2 周前 / 3 月后」。
+ *
+ * `offset` 可正可负（`→` 也能步进到未来片）：负号只用于「前」，往后走写「后」，
+ * 不要拼出 `-1 周前` 这种自反的文案。
+ */
+export function bandLabelOf(align: 'day' | 'week' | 'month', offset: number): string | undefined {
+	if (align === 'day') return undefined;
+	const unit = align === 'week' ? '周' : '月';
+	if (offset === 0) return `本${unit}`;
+	return offset < 0 ? `${-offset} ${unit}前` : `${offset} ${unit}后`;
 }
 
 async function exportView(
@@ -376,7 +500,9 @@ async function exportView(
 ): Promise<string> {
 	const { runExport } = await import('./export/runner.ts');
 	const scope = resolveScope(ctx, kind);
-	const wide = readRaw(view.root, { dayKeys: windowDayKeys(view.scannedAt, EXPORT_WINDOW_DAYS) });
+	const horizonDays = exportHorizonDays(view.scannedAt);
+	const wide = readRaw(view.root, { dayKeys: rangeDayKeys(view.scannedAt, horizonDays) });
+	const checkpoint = loadCheckpoint(PLUGIN);
 	const result = await runExport({
 		records: wide.records,
 		group: view.groupOptions,
@@ -389,10 +515,12 @@ async function exportView(
 			sessionsRoot: path.join(os.homedir(), '.pi', 'agent', 'sessions'),
 			// 三个计数语义不同，不能互相顶替：raw 分片数 / 回填真实解析过的会话数 / raw 行数
 			filesScanned: wide.files,
-			sessionsParsed: loadCheckpoint(PLUGIN).lastResult?.sessions ?? 0,
+			sessionsParsed: checkpoint.lastResult?.sessions ?? 0,
 			rawFiles: wide.files,
 			rawRecords: wide.records.length,
 		},
+		// 历史覆盖自述（ADR-0122 `D6`）：按 checkpoint 的累计覆盖首日算，不从「请求天数」反推
+		coverage: { horizonDays, coverageFromMs: coverageFromOf(checkpoint) },
 		scope,
 		retention: view.config.export.retention,
 	});
@@ -508,14 +636,6 @@ function handleRegistry(rest: readonly string[], ctx: ExtensionContext): void {
 	ctx.ui.notify(`已登记：${label} ← ${abs}`, 'info');
 }
 
-/** 窗口循环：单日 → 7 → 30 → 90 → 单日（与导出的 dt 口径共用 WINDOWS 常量）。 */
-function nextWindow(days: number): number {
-	if (days === 1) return 7;
-	if (days === 7) return 30;
-	if (days === 30) return 90;
-	return 1;
-}
-
 async function showPanel(
 	pi: ExtensionAPI,
 	ctx: ExtensionContext,
@@ -535,9 +655,26 @@ async function showPanel(
 		return;
 	}
 	const onExport = async (): Promise<string> => exportView(loadDayView(session), ctx, 'global');
-	// 面板内的导航状态活在闭包里：← → 移动锚日，t 换窗口。
-	let days = view.days;
-	let offsetDays = 0;
+	// 面板内的导航状态活在闭包里：← → 按当前档的单位步进，t 换档（ADR-0122 D7）。
+	// 日历档只读「当前桶 + 上一桶」（D5）——一次按键不读 8 个月分片。
+	const bands: readonly { align: 'day' | 'week' | 'month'; days: number }[] = [
+		{ align: 'day', days: 1 },
+		{ align: 'day', days: 7 },
+		{ align: 'day', days: 30 },
+		{ align: 'day', days: 90 },
+		{ align: 'week', days: 7 },
+		{ align: 'month', days: 30 },
+	];
+	let bandIndex = Math.max(
+		0,
+		bands.findIndex((b) => b.align === 'day' && b.days === view.days),
+	);
+	let offset = 0;
+	const bandLabel = (): string | undefined => bandLabelOf(bands[bandIndex].align, offset);
+	const loadBand = (): DayView => {
+		const band = bands[bandIndex];
+		return loadDayView(session, { align: band.align, days: band.days, offsetDays: offset });
+	};
 	const toPanel = (
 		v: DayView,
 	): Parameters<typeof TimePanel.prototype.render> extends never
@@ -552,13 +689,15 @@ async function showPanel(
 		home: os.homedir(),
 		timelines: v.timelines,
 		onExport,
+		windowLabel: bandLabel(),
 		onShiftDay: async (delta) => {
-			offsetDays += delta;
-			return toPanel(loadDayView(session, { days, offsetDays }));
+			offset += delta;
+			return toPanel(loadBand());
 		},
 		onCycleWindow: async () => {
-			days = nextWindow(days);
-			return toPanel(loadDayView(session, { days, offsetDays }));
+			bandIndex = (bandIndex + 1) % bands.length;
+			offset = 0;
+			return toPanel(loadBand());
 		},
 	});
 	await ctx.ui.custom<void>((tui, theme, _kb, done) => {

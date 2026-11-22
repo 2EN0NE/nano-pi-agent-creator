@@ -49,6 +49,8 @@ export interface ProjectTimeline {
 	label: string;
 	episodes: Episode[];
 	counts: ProjectCounts;
+	/** 每个 Agent 自主段的首分钟（按起点归片用，见 ADR-0123 `D2`）。 */
+	agentRunStarts: number[];
 	/** 该项目下出现过的 cwd（二级 worktree）。 */
 	cwds: string[];
 }
@@ -64,14 +66,19 @@ function emptyBreakdown(): Record<Mode, number> {
 	return out;
 }
 
-/** Agent 分钟按 gap 连通成"自主段"。 */
-function countRuns(minutes: readonly number[], gapMs: number): number {
-	if (minutes.length === 0) return 0;
-	let runs = 1;
+/**
+ * Agent 分钟按 gap 连通成「自主段」，返回每段的**首分钟**。
+ *
+ * 返回起点而不是计数：按片统计时必须按段的起点归属（ADR-0123 `D2`），
+ * 只给计数就没法跨片分摊，也没法保证「一段只算一次」。
+ */
+export function agentRunStarts(minutes: readonly number[], gapMs: number): number[] {
+	if (minutes.length === 0) return [];
+	const starts = [minutes[0]];
 	for (let i = 1; i < minutes.length; i++) {
-		if (minutes[i] - minutes[i - 1] > gapMs) runs++;
+		if (minutes[i] - minutes[i - 1] > gapMs) starts.push(minutes[i]);
 	}
-	return runs;
+	return starts;
 }
 
 interface LabelPoint {
@@ -220,6 +227,8 @@ export function buildTimelines(
 			.map(([minute]) => minute)
 			.sort((a, b) => a - b);
 
+		const runStarts = agentRunStarts(agentMinutes, opts.config.gaps.agentSeconds * 1000);
+
 		const counts: ProjectCounts = {
 			activeMinutes: [...modes.values()].filter((m) => m !== null).length,
 			humanMinutes: Math.round(episodes.reduce((s, e) => s + e.humanMs, 0) / MINUTE_MS),
@@ -228,7 +237,7 @@ export function buildTimelines(
 				episodes.reduce((s, e) => s + e.idleSuspectMs, 0) / MINUTE_MS,
 			),
 			humanEpisodes: episodes.filter((e) => e.humanMs > 0).length,
-			agentRuns: countRuns(agentMinutes, opts.config.gaps.agentSeconds * 1000),
+			agentRuns: runStarts.length,
 			agentTurns: turnsByProject.get(key) ?? 0,
 		};
 
@@ -238,6 +247,7 @@ export function buildTimelines(
 			label: entry.meta.label,
 			episodes,
 			counts,
+			agentRunStarts: runStarts,
 			cwds: entry.cwds,
 		});
 	}

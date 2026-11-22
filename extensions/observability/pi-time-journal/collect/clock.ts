@@ -16,6 +16,11 @@ export function localDayKey(ts: number): string {
 	return `${y}-${m}-${day}`;
 }
 
+/** `YYYY-MM-DD` → 当天本地零点（`localDayKey` 的逆，用于读回 checkpoint 里的日键）。 */
+export function parseDayKey(dayKey: string): number {
+	return localDayStart(new Date(`${dayKey}T00:00:00`).getTime());
+}
+
 /** 本地日零点（epoch ms）。 */
 export function localDayStart(ts: number): number {
 	const d = new Date(ts);

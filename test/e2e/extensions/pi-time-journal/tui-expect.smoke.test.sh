@@ -137,7 +137,7 @@ JSON
   # 第一次打开让回填跑完（异步、不阻塞会话），第二次打开读回收敛后的数据
   tui_expect_test "pi-logger,pi-time-journal" '
     send "/time\r"
-    wait_for {pi-time-journal}
+    wait_for {单位：分钟}
     sleep 2
     send "q"
     sleep 1
@@ -192,7 +192,8 @@ test_it "expect: e 导出四件套（127 行 / 指纹同源 / 零外链）" <<'T
     sleep 2
     drain_pty 40
     send "/time\r"
-    wait_for {pi-time-journal}
+    # 面板就绪判据必须是面板自己的文本：`{pi-time-journal}` 会被启动横幅的 [Extensions] 行提前命中
+    wait_for {单位：分钟}
     sleep 1
     drain_pty 40
     send "e"
@@ -245,6 +246,66 @@ assert 'episode' in m['metricTaxonomy'] and 'label' in m['metricTaxonomy']
 print('PASS: run-meta 字段齐备（scannedAt≠exportedAt / gaps / taxonomy）')
 "
 
+  # ---- 日历档（ADR-0122 D2/D3/D4）：周/月必须出现在长表与报告里 ----
+  python3 -c "
+import csv, json, sys
+d = '$dir'
+rows = list(csv.DictReader(open(d + '/breakdown.csv')))
+period = [r for r in rows if r['view'] == 'period']
+assert period, 'breakdown.csv 里没有 view=period 行'
+wins = {r['window'] for r in period}
+assert wins == {'W', 'M'}, f'period 行的 window 应为 W/M，实际 {wins}'
+assert all(r['window'].isdigit() for r in rows if r['view'] != 'period'), '非 period 行的 window 必须是数字'
+wkeys = [r['key'] for r in period if r['window'] == 'W' and r['metric'] == 'active_minutes']
+mkeys = [r['key'] for r in period if r['window'] == 'M' and r['metric'] == 'active_minutes']
+# 片数由 horizon 导出（ADR-0122 D5）：8 个自然月 → 31~36 片周，随「今天是几号」浮动，
+# 不钉具体值（钉 33 会有约 28% 的日期必红）；只断言「不多不少地覆盖了整段 horizon」
+assert len(wkeys) >= 30, f'周片应覆盖 8 个月 horizon（≥30），实际 {len(wkeys)}'
+assert len(mkeys) == 8, f'月片应为 8 个，实际 {len(mkeys)}'
+assert all(len(k.split('-W')) == 2 for k in wkeys), f'周键必须是 ISO 周格式: {wkeys[:3]}'
+assert all(len(k) == 7 and k[4] == '-' for k in mkeys), f'月键必须是 YYYY-MM: {mkeys[:3]}'
+# 「这个月投在哪些项目」是账期问题的本体（ADR-0122 D2）：period 必须带 projects
+pkeys = [r['key'] for r in period if r['window'] == 'M' and r['metric'] == 'projects']
+assert sorted(pkeys) == sorted(mkeys), 'monthly period 缺 projects metric'
+meta = json.load(open(d + '/run-meta.json'))
+periods = meta['periods']
+assert len([p for p in periods if p['window'] == 'W']) == len(wkeys)
+assert len([p for p in periods if p['window'] == 'M']) == 8
+assert all('complete' in p and 'from' in p and 'to' in p for p in periods), 'periods 必须自述 complete/from/to'
+assert not all(p['complete'] for p in periods), '当前周/月不应是 complete=true'
+# 覆盖自述（ADR-0122 D6）：缺口必须自述出来，不能静默出空片
+src = meta['source']
+assert 'coverageShortfallDays' in src, 'run-meta.source 缺 coverageShortfallDays'
+gap = src['coverageShortfallDays']
+days = src['coverageDays']
+assert isinstance(gap, int) and gap >= 0, f'coverageShortfallDays 必须是非负整数: {gap}'
+assert days >= 1, f'本次导出前应有回填覆盖，实际 {days} 天'
+# 回填 horizon 与导出 horizon 同源（ADR-0122 D5/D6）：无缺口时
+#   ① 回填首日 == 最早的那一片的起点（周片片首会早于月首，所以取全窗口最小值）
+#   ② 首片的完整区间都被覆盖 → 首片不会被低估却仍标 complete=true
+horizon_from = min(p['from'] for p in periods)
+first_w = min(p['from'] for p in periods if p['window'] == 'W')
+cf = src['coverageFrom']
+if gap == 0:
+    assert cf == horizon_from, f'回填首日应与 horizon 首日一致: {cf} vs {horizon_from}'
+    assert first_w == horizon_from, f'首片起点必须被完整覆盖: {first_w} vs {horizon_from}'
+print(f'PASS: 日历档（W ×{len(wkeys)} / M ×8，periods 自述 complete，覆盖 {days} 天 / 缺口 {gap} 天）')
+"
+  grep -q 'data-window="W"' "$dir/index.html" || { echo "FAIL: index.html 缺 W 段"; exit 1; }
+  grep -q 'data-window="M"' "$dir/index.html" || { echo "FAIL: index.html 缺 M 段"; exit 1; }
+  grep -q '截至目前' "$dir/index.html" || { echo "FAIL: 不完整周期没有可见标记"; exit 1; }
+  echo "PASS: index.html 含 W/M 段与不完整周期标记"
+
+  # 覆盖缺口与报告必须一致：有缺口就要就地显示，没缺口就不要制造假警报
+  gap=$(python3 -c "import json;print(json.load(open('$dir/run-meta.json'))['source']['coverageShortfallDays'])")
+  if [[ "$gap" -gt 0 ]]; then
+    grep -q '历史覆盖缺口' "$dir/index.html" || { echo "FAIL: 缺口 $gap 天但报告没显示"; exit 1; }
+    echo "PASS: 覆盖缺口 $gap 天在报告里可见"
+  else
+    ! grep -q '历史覆盖缺口' "$dir/index.html" || { echo "FAIL: 无缺口却显示了警报"; exit 1; }
+    echo "PASS: 无覆盖缺口（报告不制造假警报）"
+  fi
+
   tui_assert_contains "exported" "面板回显导出路径" || exit 1
 
   tui_cleanup
@@ -261,10 +322,14 @@ test_it "expect: 项目级导出锚 repoRoot，purge 清原始分片" <<'TEST'
 
   tui_expect_test "pi-logger,pi-time-journal" '
     send "hello project\r"
-    sleep 2
-    drain_pty 40
+    sleep 4
+    drain_pty 60
     send "/time export --project\r"
-    sleep 3
+    sleep 4
+    drain_pty 60
+    # 导出幂等（每次一个新时间戳目录）：重发一次兜住「忙碌期首条命令被吞」
+    send "/time export --project\r"
+    sleep 4
     drain_pty 60
   ' 40 120 "$repo"
 
@@ -308,7 +373,7 @@ JSON
 
   tui_expect_test "pi-logger,pi-time-journal" '
     send "/time\r"
-    wait_for {pi-time-journal}
+    wait_for {单位：分钟}
     sleep 2
     send "q"
     sleep 1

@@ -45,6 +45,8 @@ export interface ExportRequest {
 		rawFiles: number;
 		rawRecords: number;
 	};
+	/** 历史覆盖自述（ADR-0122 `D6`）：horizon 天数 + 回填累计覆盖首日（`null` = 从未回填）。 */
+	coverage: { horizonDays: number; coverageFromMs: number | null };
 	scope: ExportScope;
 	/** 覆盖落点（测试注入）。 */
 	exportsRoot?: string;
@@ -128,6 +130,7 @@ export async function runExport(req: ExportRequest): Promise<ExportResult> {
 		plugin: req.plugin,
 		piVersion: req.piVersion,
 		source: req.source,
+		coverage: req.coverage,
 		windows: WINDOWS,
 		gaps: req.config.gaps,
 		scope: req.scope,

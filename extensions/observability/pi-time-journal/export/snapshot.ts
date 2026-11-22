@@ -19,8 +19,76 @@ import {
 } from '../derive/mode.ts';
 import { buildSignalIndex, type MinuteSignal } from '../derive/signals.ts';
 import type { GroupOptions } from '../derive/project.ts';
+import {
+	attributeCounts,
+	dayBounds,
+	periodSlices,
+	type PeriodSlice,
+	type SliceUnit,
+} from './periods.ts';
 
-export const WINDOWS = [7, 30, 90] as const;
+/**
+ * 窗口描述符（ADR-0122 `D1`）：一条「看多久」的档位。
+ *
+ * `aligns` 决定**边界由谁定**，这是唯一允许出现对齐分支的地方——视图构建、CSV 写出、
+ * 排序都只认 `id`（CSV `window` 列的写法）与列表声明顺序，不得再按天数做数值运算。
+ *
+ * 判别联合：日历档**没有** `days`/片数——边界与片数都由 `periodSlices` 按日历与 horizon
+ * 导出（ADR-0122 `D5`：周片数不单独声明、不设裁剪规则）。
+ */
+export type WindowSpec =
+	| {
+			/** CSV `window` 列的取值，也是报告 `data-window` 的值。 */
+			id: string;
+			aligns: 'rolling';
+			/** 覆盖天数，由它定边界。 */
+			days: number;
+			/** 报告段标题。 */
+			label: string;
+	  }
+	| {
+			id: string;
+			aligns: 'calendar';
+			/** 片的粒度。 */
+			unit: SliceUnit;
+			label: string;
+	  };
+
+export const WINDOWS: readonly WindowSpec[] = [
+	{ id: '7', aligns: 'rolling', days: 7, label: '近 7 天' },
+	{ id: '30', aligns: 'rolling', days: 30, label: '近 30 天' },
+	{ id: '90', aligns: 'rolling', days: 90, label: '近 90 天' },
+	// 日历档（ADR-0122 D3）：边界由日历定、片数由 horizon 导出（`periodSlices`）。
+	{ id: 'W', aligns: 'calendar', unit: 'week', label: '按周（ISO 周）' },
+	{ id: 'M', aligns: 'calendar', unit: 'month', label: '按月（自然月）' },
+];
+
+/** 报告里的窗口顺序 = 声明顺序（ADR-0122 `D1`：禁止按数值比较排序）。 */
+const WINDOW_RANK = new Map(WINDOWS.map((spec, i) => [spec.id, i]));
+
+export function windowRank(window: number | string): number {
+	// 未声明的档位（测试注入的自定义窗口）排到最后，彼此保持插入序
+	return WINDOW_RANK.get(String(window)) ?? WINDOWS.length;
+}
+
+export function windowLabel(window: number | string): string {
+	return WINDOWS.find((spec) => spec.id === String(window))?.label ?? `近 ${window} 天`;
+}
+
+/**
+ * 滚动窗口 → 起点 ms。日历档的起点由 `periodSlices` 决定（日历边界 + horizon），
+ * 传进来就是调用错误——这里直接抛，不静默算成 `NaN` 或空窗口。
+ */
+export function windowFromMs(spec: WindowSpec, anchorDayStart: number): number {
+	switch (spec.aligns) {
+		case 'rolling':
+			return shiftDayStart(anchorDayStart, -(spec.days - 1));
+		case 'calendar':
+			throw new Error(
+				`calendar window "${spec.id}" 的起点由 periodSlices 决定（ADR-0122 D5），windowFromMs 只服务滚动档`,
+			);
+	}
+}
 
 export type BreakdownView =
 	| 'project'
@@ -32,7 +100,8 @@ export type BreakdownView =
 	| 'model'
 	| 'dow'
 	| 'tod'
-	| 'episode';
+	| 'episode'
+	| 'period';
 
 export const BREAKDOWN_VIEWS: readonly BreakdownView[] = [
 	'project',
@@ -45,6 +114,7 @@ export const BREAKDOWN_VIEWS: readonly BreakdownView[] = [
 	'dow',
 	'tod',
 	'episode',
+	'period',
 ];
 
 export const METRICS_FOR_VIEW: Record<BreakdownView, readonly string[]> = {
@@ -72,6 +142,20 @@ export const METRICS_FOR_VIEW: Record<BreakdownView, readonly string[]> = {
 	dow: ['active_minutes', 'human_minutes', 'agent_minutes'],
 	tod: ['active_minutes', 'human_minutes', 'agent_minutes'],
 	episode: ['start_ms', 'end_ms', 'human_ms', 'agent_ms'],
+	period: [
+		'active_minutes',
+		'human_minutes',
+		'agent_minutes',
+		'idle_suspect_minutes',
+		'episodes',
+		'human_episodes',
+		'agent_runs',
+		// 「这个月投在哪些项目」是账期问题的本体，不能缺（ADR-0122 D2）
+		'projects',
+		'agent_turns',
+		'noise_minutes',
+		'ungrouped_minutes',
+	],
 };
 
 export interface DailyRow {
@@ -91,7 +175,8 @@ export interface DailyRow {
 }
 
 export interface BreakdownRow {
-	window: number;
+	/** 滚动窗口写天数（`7/30/90`）；日历档写档位标识（`W`/`M`）。 */
+	window: number | string;
 	view: BreakdownView;
 	key: string;
 	metric: string;
@@ -116,7 +201,7 @@ export interface SnapshotOptions {
 	home: string;
 	/** 窗口锚定时刻（不是导出时刻）。 */
 	scannedAt: number;
-	windows?: readonly number[];
+	windows?: readonly WindowSpec[];
 }
 
 const DOW_NAMES = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
@@ -223,7 +308,10 @@ function escapeKeyPart(s: string, escaped: { hit: boolean }): string {
 }
 
 interface WindowContext {
+	/** 滚动窗口的天数（循环用；日历档不产 daily 行，此值无意义）。 */
 	window: number;
+	/** CSV `window` 列的写法：滚动档写天数，日历档写 `W`/`M`。 */
+	windowId: number | string;
 	records: readonly RawRecord[];
 	/** 带时间戳的扁平记录（桶用 `m`，其余用 `ts`）。 */
 	timed: ReadonlyArray<{ r: RawRecord; ts: number }>;
@@ -236,7 +324,7 @@ interface WindowContext {
 
 function pushRow(
 	rows: BreakdownRow[],
-	window: number,
+	window: number | string,
 	view: BreakdownView,
 	key: string,
 	metric: string,
@@ -249,8 +337,12 @@ function pushRow(
 }
 
 /** 每日序列：一天一行，窗口只切起点（同一日期在 7/30/90 下数值相同）。 */
-function buildDailyRows(ctx: WindowContext): DailyRow[] {
+function buildDailyRows(
+	ctx: WindowContext,
+	windowTimelines: readonly ProjectTimeline[],
+): DailyRow[] {
 	const rows: DailyRow[] = [];
+	const attributed = attributeCounts(windowTimelines, dayBounds(ctx.fromMs, ctx.window));
 	for (let day = 0; day < ctx.window; day++) {
 		const dayStart = shiftDayStart(ctx.fromMs, day);
 		const dayEnd = shiftDayStart(ctx.fromMs, day + 1);
@@ -275,9 +367,9 @@ function buildDailyRows(ctx: WindowContext): DailyRow[] {
 			human_minutes: counts.humanMinutes,
 			agent_minutes: counts.agentMinutes,
 			idle_suspect_minutes: counts.idleSuspectMinutes,
-			episodes: timelines.reduce((s, t) => s + t.episodes.length, 0),
-			human_episodes: counts.humanEpisodes,
-			agent_runs: counts.agentRuns,
+			episodes: attributed.episodes[day],
+			human_episodes: attributed.humanEpisodes[day],
+			agent_runs: attributed.agentRuns[day],
 			agent_turns: counts.agentTurns,
 			projects: timelines.filter((t) => t.kind === 'named' && t.counts.activeMinutes > 0)
 				.length,
@@ -288,6 +380,54 @@ function buildDailyRows(ctx: WindowContext): DailyRow[] {
 	return rows;
 }
 
+/**
+ * 日历档的汇总行（`view=period`，ADR-0122 `D2`）。
+ *
+ * 一个周期片一行 `key`（`2026-W47` / `2026-11`）；不可加指标走 `attributeCounts`（按片起点归属），
+ * 分钟类与 noise/ungrouped/projects 走片内自身的派生（与 daily 同口径）。
+ */
+function buildPeriodRows(
+	ctx: WindowContext,
+	timelines: readonly ProjectTimeline[],
+	slices: readonly PeriodSlice[],
+	out: BreakdownRow[],
+): void {
+	const bounds = [...slices.map((s) => s.startMs), slices[slices.length - 1].endMs];
+	const attributed = attributeCounts(timelines, bounds);
+	slices.forEach((slice, i) => {
+		const sliceRecords = ctx.timed
+			.filter((x) => x.ts >= slice.startMs && x.ts < slice.endMs)
+			.map((x) => x.r);
+		const sliceTimelines = buildTimelines(sliceRecords, {
+			group: ctx.opts.group,
+			config: ctx.opts.config,
+		});
+		const counts = sumCounts(sliceTimelines);
+		let noise = 0;
+		let ungrouped = 0;
+		for (const t of sliceTimelines) {
+			if (t.kind === 'noise') noise += t.counts.activeMinutes;
+			if (t.kind === 'ungrouped') ungrouped += t.counts.activeMinutes;
+		}
+		const projects = sliceTimelines.filter(
+			(t) => t.kind === 'named' && t.counts.activeMinutes > 0,
+		).length;
+		const at = (metric: string, value: number) =>
+			pushRow(out, ctx.windowId, 'period', slice.id, metric, value);
+		at('active_minutes', counts.activeMinutes);
+		at('human_minutes', counts.humanMinutes);
+		at('agent_minutes', counts.agentMinutes);
+		at('idle_suspect_minutes', counts.idleSuspectMinutes);
+		at('episodes', attributed.episodes[i]);
+		at('human_episodes', attributed.humanEpisodes[i]);
+		at('agent_runs', attributed.agentRuns[i]);
+		at('projects', projects);
+		at('agent_turns', counts.agentTurns);
+		at('noise_minutes', noise);
+		at('ungrouped_minutes', ungrouped);
+	});
+}
+
 function buildProjectRows(
 	ctx: WindowContext,
 	timelines: readonly ProjectTimeline[],
@@ -296,12 +436,12 @@ function buildProjectRows(
 	for (const t of timelines) {
 		if (t.counts.activeMinutes === 0) continue;
 		const key = t.kind === 'named' ? tilde(t.label, ctx.opts.home) : t.key;
-		pushRow(out, ctx.window, 'project', key, 'active_minutes', t.counts.activeMinutes);
-		pushRow(out, ctx.window, 'project', key, 'human_minutes', t.counts.humanMinutes);
-		pushRow(out, ctx.window, 'project', key, 'agent_minutes', t.counts.agentMinutes);
-		pushRow(out, ctx.window, 'project', key, 'episodes', t.episodes.length);
-		pushRow(out, ctx.window, 'project', key, 'agent_runs', t.counts.agentRuns);
-		pushRow(out, ctx.window, 'project', key, 'agent_turns', t.counts.agentTurns);
+		pushRow(out, ctx.windowId, 'project', key, 'active_minutes', t.counts.activeMinutes);
+		pushRow(out, ctx.windowId, 'project', key, 'human_minutes', t.counts.humanMinutes);
+		pushRow(out, ctx.windowId, 'project', key, 'agent_minutes', t.counts.agentMinutes);
+		pushRow(out, ctx.windowId, 'project', key, 'episodes', t.episodes.length);
+		pushRow(out, ctx.windowId, 'project', key, 'agent_runs', t.counts.agentRuns);
+		pushRow(out, ctx.windowId, 'project', key, 'agent_turns', t.counts.agentTurns);
 	}
 }
 
@@ -309,12 +449,12 @@ function buildWorktreeRows(ctx: WindowContext, out: BreakdownRow[]): void {
 	for (const t of perCwdTimelines(ctx.records, ctx.opts.config)) {
 		if (t.counts.activeMinutes === 0) continue;
 		const key = tilde(t.key, ctx.opts.home);
-		pushRow(out, ctx.window, 'worktree', key, 'active_minutes', t.counts.activeMinutes);
-		pushRow(out, ctx.window, 'worktree', key, 'human_minutes', t.counts.humanMinutes);
-		pushRow(out, ctx.window, 'worktree', key, 'agent_minutes', t.counts.agentMinutes);
-		pushRow(out, ctx.window, 'worktree', key, 'episodes', t.episodes.length);
-		pushRow(out, ctx.window, 'worktree', key, 'agent_runs', t.counts.agentRuns);
-		pushRow(out, ctx.window, 'worktree', key, 'agent_turns', t.counts.agentTurns);
+		pushRow(out, ctx.windowId, 'worktree', key, 'active_minutes', t.counts.activeMinutes);
+		pushRow(out, ctx.windowId, 'worktree', key, 'human_minutes', t.counts.humanMinutes);
+		pushRow(out, ctx.windowId, 'worktree', key, 'agent_minutes', t.counts.agentMinutes);
+		pushRow(out, ctx.windowId, 'worktree', key, 'episodes', t.episodes.length);
+		pushRow(out, ctx.windowId, 'worktree', key, 'agent_runs', t.counts.agentRuns);
+		pushRow(out, ctx.windowId, 'worktree', key, 'agent_turns', t.counts.agentTurns);
 	}
 }
 
@@ -333,7 +473,7 @@ function buildModeRows(
 	}
 	for (const m of MODES) {
 		const v = minutes.get(m) ?? 0;
-		if (v > 0) pushRow(out, ctx.window, 'mode', m, 'active_minutes', v);
+		if (v > 0) pushRow(out, ctx.windowId, 'mode', m, 'active_minutes', v);
 	}
 }
 
@@ -360,16 +500,16 @@ function buildCapabilityRows(ctx: WindowContext, out: BreakdownRow[]): void {
 		}
 	}
 	for (const [name, cell] of tools) {
-		pushRow(out, ctx.window, 'tool', name, 'calls', cell.calls);
-		pushRow(out, ctx.window, 'tool', name, 'tool_minutes', cell.ms / MINUTE_MS);
-		pushRow(out, ctx.window, 'tool', name, 'errors', cell.errors);
+		pushRow(out, ctx.windowId, 'tool', name, 'calls', cell.calls);
+		pushRow(out, ctx.windowId, 'tool', name, 'tool_minutes', cell.ms / MINUTE_MS);
+		pushRow(out, ctx.windowId, 'tool', name, 'errors', cell.errors);
 	}
-	for (const [name, calls] of skills) pushRow(out, ctx.window, 'skill', name, 'calls', calls);
+	for (const [name, calls] of skills) pushRow(out, ctx.windowId, 'skill', name, 'calls', calls);
 	for (const [name, cell] of models) {
-		pushRow(out, ctx.window, 'model', name, 'gen_minutes', cell.ms / MINUTE_MS);
-		pushRow(out, ctx.window, 'model', name, 'turns', cell.gens);
-		pushRow(out, ctx.window, 'model', name, 'tokens', cell.tokens);
-		pushRow(out, ctx.window, 'model', name, 'cost', cell.cost);
+		pushRow(out, ctx.windowId, 'model', name, 'gen_minutes', cell.ms / MINUTE_MS);
+		pushRow(out, ctx.windowId, 'model', name, 'turns', cell.gens);
+		pushRow(out, ctx.windowId, 'model', name, 'tokens', cell.tokens);
+		pushRow(out, ctx.windowId, 'model', name, 'cost', cell.cost);
 	}
 }
 
@@ -381,15 +521,15 @@ function buildTimeOfDayRows(ctx: WindowContext, out: BreakdownRow[]): void {
 	const { dow, tod } = bucketByTime(ctx.records, ctx.opts.config);
 	for (const key of DOW_BUCKETS) {
 		const v = dow.get(key) ?? emptyMinutes();
-		pushRow(out, ctx.window, 'dow', key, 'active_minutes', v.active);
-		pushRow(out, ctx.window, 'dow', key, 'human_minutes', v.human);
-		pushRow(out, ctx.window, 'dow', key, 'agent_minutes', v.agent);
+		pushRow(out, ctx.windowId, 'dow', key, 'active_minutes', v.active);
+		pushRow(out, ctx.windowId, 'dow', key, 'human_minutes', v.human);
+		pushRow(out, ctx.windowId, 'dow', key, 'agent_minutes', v.agent);
 	}
 	for (const key of TOD_BUCKETS) {
 		const v = tod.get(key) ?? emptyMinutes();
-		pushRow(out, ctx.window, 'tod', key, 'active_minutes', v.active);
-		pushRow(out, ctx.window, 'tod', key, 'human_minutes', v.human);
-		pushRow(out, ctx.window, 'tod', key, 'agent_minutes', v.agent);
+		pushRow(out, ctx.windowId, 'tod', key, 'active_minutes', v.active);
+		pushRow(out, ctx.windowId, 'tod', key, 'human_minutes', v.human);
+		pushRow(out, ctx.windowId, 'tod', key, 'agent_minutes', v.agent);
 	}
 }
 
@@ -414,8 +554,8 @@ function buildLabelRows(
 		}
 	}
 	for (const [label, cell] of acc) {
-		pushRow(out, ctx.window, 'label', label, 'episodes', cell.episodes);
-		pushRow(out, ctx.window, 'label', label, 'active_minutes', cell.minutes);
+		pushRow(out, ctx.windowId, 'label', label, 'episodes', cell.episodes);
+		pushRow(out, ctx.windowId, 'label', label, 'active_minutes', cell.minutes);
 	}
 }
 
@@ -439,23 +579,20 @@ function buildEpisodeRows(
 				? escapeKeyPart(tilde(t.label, ctx.opts.home), escaped)
 				: escapeKeyPart(t.key, escaped);
 		const key = `${date}#${seq}#${project}#${ep.mode}`;
-		pushRow(out, ctx.window, 'episode', key, 'start_ms', ep.startMs);
-		pushRow(out, ctx.window, 'episode', key, 'end_ms', ep.endMs);
-		pushRow(out, ctx.window, 'episode', key, 'human_ms', ep.humanMs);
-		pushRow(out, ctx.window, 'episode', key, 'agent_ms', ep.agentMs);
+		pushRow(out, ctx.windowId, 'episode', key, 'start_ms', ep.startMs);
+		pushRow(out, ctx.windowId, 'episode', key, 'end_ms', ep.endMs);
+		pushRow(out, ctx.windowId, 'episode', key, 'human_ms', ep.humanMs);
+		pushRow(out, ctx.windowId, 'episode', key, 'agent_ms', ep.agentMs);
 	}
 }
 
 function buildBreakdownRows(
 	ctx: WindowContext,
+	timelines: readonly ProjectTimeline[],
 	normalized: Set<string>,
 	escaped: { hit: boolean },
 ): BreakdownRow[] {
 	const out: BreakdownRow[] = [];
-	const timelines = buildTimelines(ctx.records, {
-		group: ctx.opts.group,
-		config: ctx.opts.config,
-	});
 	buildProjectRows(ctx, timelines, out);
 	buildWorktreeRows(ctx, out);
 	buildModeRows(ctx, timelines, out);
@@ -479,19 +616,45 @@ export function buildSnapshot(opts: SnapshotOptions): Snapshot {
 
 	const timed = opts.records.map((r) => ({ r, ts: r.t === 'b' ? r.m : r.ts }));
 
-	for (const window of windows) {
-		const fromMs = shiftDayStart(anchorDayStart, -(window - 1));
-		const toMs = shiftDayStart(anchorDayStart, 1);
+	const toMs = shiftDayStart(anchorDayStart, 1);
+
+	for (const spec of windows) {
+		if (spec.aligns === 'calendar') {
+			// 日历档：只产 `view=period` 行（ADR-0122 `D2`）——`daily.csv` 的 date 语义是「一天一行」，
+			// 周/月行放进去会被读成「那一天的数据」。
+			const slices = periodSlices(spec, opts.scannedAt);
+			const fromMs = slices[0].startMs;
+			const records = timed.filter((x) => x.ts >= fromMs && x.ts < toMs).map((x) => x.r);
+			const ctx: WindowContext = {
+				// 日历档不产 daily 行；`window` 只对滚动档有意义，这里放片数以免误导
+				window: slices.length,
+				windowId: spec.id,
+				records,
+				timed,
+				fromMs,
+				opts: { home: opts.home, scannedAt: opts.scannedAt, config, group: opts.group },
+			};
+			const timelines = buildTimelines(records, { group: opts.group, config });
+			buildPeriodRows(ctx, timelines, slices, breakdown);
+			continue;
+		}
+		const fromMs = windowFromMs(spec, anchorDayStart);
 		const records = timed.filter((x) => x.ts >= fromMs && x.ts < toMs).map((x) => x.r);
 		const ctx: WindowContext = {
-			window,
+			window: spec.days,
+			windowId: spec.days,
 			records,
 			timed,
 			fromMs,
 			opts: { home: opts.home, scannedAt: opts.scannedAt, config, group: opts.group },
 		};
-		daily.push(...buildDailyRows(ctx));
-		breakdown.push(...buildBreakdownRows(ctx, normalized, escaped));
+		// 同一窗口只派生一次：日序列的不可加指标与 breakdown 共用这份 timelines
+		const timelines = buildTimelines(records, {
+			group: opts.group,
+			config,
+		});
+		daily.push(...buildDailyRows(ctx, timelines));
+		breakdown.push(...buildBreakdownRows(ctx, timelines, normalized, escaped));
 	}
 
 	return {
@@ -514,10 +677,13 @@ const PRIMARY_METRIC: Record<BreakdownView, string> = {
 	dow: 'active_minutes',
 	tod: 'active_minutes',
 	episode: 'start_ms',
+	period: 'active_minutes',
 };
 
 function sortDailyRows(rows: readonly DailyRow[]): DailyRow[] {
-	return [...rows].sort((a, b) => a.window - b.window || a.date.localeCompare(b.date));
+	return [...rows].sort(
+		(a, b) => windowRank(a.window) - windowRank(b.window) || a.date.localeCompare(b.date),
+	);
 }
 
 /** 把一个 (window, view) 分组排成：key 按主 metric 降序 → metric 按视图声明序。 */
@@ -544,7 +710,9 @@ function orderGroup(view: BreakdownView, rows: readonly BreakdownRow[]): Breakdo
 
 function sortBreakdownRows(rows: readonly BreakdownRow[]): BreakdownRow[] {
 	const viewOrder = new Map(BREAKDOWN_VIEWS.map((v, i) => [v, i]));
-	const windows = [...new Set(rows.map((r) => r.window))].sort((a, b) => a - b);
+	const windows = [...new Set(rows.map((r) => r.window))].sort(
+		(a, b) => windowRank(a) - windowRank(b),
+	);
 	const views = [...new Set(rows.map((r) => r.view))].sort(
 		(a, b) => (viewOrder.get(a) ?? 99) - (viewOrder.get(b) ?? 99),
 	);

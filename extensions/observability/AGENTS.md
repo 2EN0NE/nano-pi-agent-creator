@@ -165,25 +165,50 @@ raw 记录类型是**封闭集**（`collect/types.ts` 的 `KNOWN_TYPES`）：`b`
 ### 导出
 
 - 视图：`project`（一级仓库根 / `__noise__` / `__ungrouped__`）、`worktree`（二级 cwd）、`label`（会话标题）、
-  `mode`、`tool`、`skill`【marker-only，见下】、`model`、`dow`、`tod`、`episode`
-- `daily.csv` 恒 127 行（7/30/90），**只允许整数**（噪声/未归组以分钟数列出，比率进 `run-meta.json`）
+  `mode`、`tool`、`skill`【marker-only，见下】、`model`、`dow`、`tod`、`episode`、`period`【日历档，见下】
+- `daily.csv` 恒 127 行（7/30/90），**只允许整数**（噪声/未归组以分钟数列出，比率进 `run-meta.json`）。
+  日历档（`W`/`M`）**不进** `daily.csv`——那列的语义是「一天一行」，周/月行放进去会被读成「那一天的数据」
 - `breakdown.csv`：`cost` 是**唯一**小数列（USD，固定 6 位）；episode 明细用
   `key=<date>#<seq>#<project>#<mode>` + `metric=start_ms|end_ms|human_ms|agent_ms` 编码，不新增第五个文件
 - 会话标题按 `L3` 决定**无差别进 HTML 与 CSV**；入快照前规范化开头的 `= + - @ TAB CR`（防表格公式注入，
   同时保住「同一份快照在 CSV/HTML 里逐值相等」——**不在序列化层中和**）
-- 导出覆盖 **90 天窗口**（不是面板的"今天"）；`scannedAt` 在解析前取定，`exportedAt` 是按键时刻
+- 导出与历史回填**共用同一个 horizon** = `min(最长滚动档起点, 8 个自然月首日往前补到那一周的周一 → 今天)`
+  （不是面板的"今天"；末尾补周日是为了**首片被完整覆盖**——周片片首可早于月首最多 6 天，只读到月首会让首片
+  缺几天却仍标 `complete`）。两处都从 `exportHorizonDays()` 取跨度，不各写一份。`scannedAt` 在解析前取定，
+  `exportedAt` 是按键时刻
+- 回填**首次全量、之后按增量日**（`planBackfill`）：checkpoint 记 `lastBackfillDay` + 累计覆盖首日
+  `coverageFrom`，日常只补「上次回填之后」的缺口；没有 `coverageFrom`（旧 checkpoint）或覆盖首日晚于 horizon
+  时退回全量补全。逐日重扫整个 horizon 是 ~13 s 的读写成本（ADR-0122 背景实测 24k 会话文件）
+- 覆盖不足必须**可见**：`run-meta.source` 记 `coverageFrom` / `coverageDays` / `coverageShortfallDays`，
+  一律由 checkpoint 的累计覆盖首日算出（**不从"上次请求的天数"反推**——会话跨日常开时回填不重跑，那样会把
+  从未回填的几天报成已覆盖）；`index.html` 元信息条在有缺口时就地显示（ADR-0122 `D6`；静默空片会被读成"那几个月没干活"）
 - 落点：默认全局；`/time export --project` 显式锚 **repoRoot**，写前探测 git 忽略并在 `run-meta.json` 记 `gitIgnored`
 
 ### 命令与键位
 
-| 入口                                          | 作用                                                                      |
-| --------------------------------------------- | ------------------------------------------------------------------------- |
-| `/time`                                       | 面板：项目视图 ⇄ 时间线视图                                               |
-| `/time export [--project]`                    | 导出四件套（非交互回显路径）                                              |
-| `/time purge --before <YYYY-MM-DD>` / `--all` | 删原始分片（**需确认**；删后还清内存缓冲，否则 flush 会把删掉的数据写回） |
-| 面板 `j/k` `enter` `v` `e` `q`                | 移动 / 展开 / 切视图 / 导出 / 退出                                        |
+| 入口                                          | 作用                                                                                                                   |
+| --------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `/time`                                       | 面板：项目视图 ⇄ 时间线视图                                                                                            |
+| `/time export [--project]`                    | 导出四件套（非交互回显路径）                                                                                           |
+| `/time purge --before <YYYY-MM-DD>` / `--all` | 删原始分片（**需确认**；删后还清内存缓冲，否则 flush 会把删掉的数据写回）                                              |
+| 面板 `j/k` `enter` `v` `e` `q`                | 移动 / 展开 / 切视图 / 导出 / 退出                                                                                     |
+| 面板 `t` / `←→`                               | 切档（`1 → 7 → 30 → 90 → 本周 → 本月`）/ 按**当前档的单位**步进                                                        |
+| 列表视口                                      | 两个视图都按视口切片（光标跟随），超出时显式显示位置（时间线「共 N 段」/ 项目「共 N 项」）；`maxRows` 可注入（测试用） |
 
 ### 已知欠账
+
+- **口径 revision（2026-11-22）**：`episodes` / `human_episodes` / `agent_runs` / `projects` 是**不可加指标**，
+  `episodes`/`human_episodes`/`agent_runs` 已改为「按段起点归片、片内整段派生」；`projects` 仍是**片内自身派生**
+  （该片内 `active_minutes > 0` 的具名项目数，不可跨片相加，但语义本就是"这一片里有哪些项目"）。历史
+  `daily.csv` 的 `episodes` 类数字因此下降约 3%（跨午夜的段不再在两天各算一次）；新旧导出靠
+  `run-meta.revision` 区分，旧导出不追改（ADR-0123 `D3`）。
+- **日历档（`view=period`）**：`window=W`（ISO 周，周一为首日、键用 ISO 年，`2027-01-01 → 2026-W53`）与
+  `window=M`（自然月）。**周期容器叫「片」（period），「桶」只指分钟桶**；片数不写死——由 horizon 自然导出
+  （约 34 片周 / 恰好 8 片月，ADR-0122 `D5`）。每个片带 `projects`/`episodes` 等 11 个 metric；空片**补零行**
+  （与 `dow`/`tod` 的固定维度一致）；当期未走完的片照出，`run-meta.periods[].complete=false`，
+  `index.html` 就地标「截至目前」，CSV 不加列（ADR-0122 `D2`/`D4`）。
+- 面板日历档一次只读**一个片**（当期到今天 / 历史片整段，周 ≤ 7 天、月 ≤ 31 天），长序列趋势由导出报告承担
+  （ADR-0122 `D5`）。
 
 - 回填是**整日覆盖**（`RawWriter.replace`）：同一批 journal 复跑得到逐字节相同的分片
   （实测两次运行字节数完全一致）。若某天在窗口内但这次没有任何记录，旧分片保留原样（不做"空则删除"）。

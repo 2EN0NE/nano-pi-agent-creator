@@ -259,3 +259,53 @@ describe('TimePanel 时间线视图（票 03）', () => {
 		expect(back).toContain('~/Projects/agent');
 	});
 });
+
+describe('TimePanel 视口（票 17 / ADR-0122 D7）', () => {
+	/** 造 N 段 episode，模拟 90 天档一次渲染几百行的场景。 */
+	function manyEpisodes(n: number) {
+		return {
+			key: '/Users/me/Projects/agent',
+			label: '/Users/me/Projects/agent',
+			kind: 'named' as const,
+			counts: counts(),
+			episodes: Array.from({ length: n }, (_v, i) =>
+				episode(
+					i * 120,
+					i * 120 + 30,
+					i % 2 === 0 ? 'autonomous' : 'driving',
+					i % 2 === 0 ? 0 : 12,
+					i % 2 === 0 ? 20 : 0,
+				),
+			),
+		};
+	}
+
+	it('时间线视图的渲染行数受视口上限约束（不再全量 push）', () => {
+		const { comp } = mount(data({ timelines: [manyEpisodes(349)], maxRows: 10 }));
+		comp.handleInput('v'); // 切到时间线视图
+		const lines = comp.render(80);
+		// 10 行内容 + 标题/摘要/分隔/图例等固定开销
+		expect(lines.length).toBeLessThanOrEqual(24);
+		assertWithinWidth(lines, 80);
+		const out = lines.map(stripAnsi).join('\n');
+		expect(out).toContain('共 349 段');
+	});
+
+	it('光标移出首屏后仍然可见（光标跟随）', () => {
+		const { comp } = mount(data({ timelines: [manyEpisodes(40)], maxRows: 8 }));
+		comp.handleInput('v');
+		for (let i = 0; i < 20; i++) comp.handleInput('j'); // 一路往下
+		const out = comp.render(80).map(stripAnsi).join('\n');
+		// 切片起点必须跟着走，否则光标行根本不在渲染结果里
+		expect(out).not.toContain('第 1–');
+		expect(out).toMatch(/共 40 段/);
+		assertWithinWidth(comp.render(80), 80);
+	});
+
+	it('列表不超过视口时不出位置提示', () => {
+		const { comp } = mount(data({ timelines: [manyEpisodes(3)], maxRows: 10 }));
+		comp.handleInput('v');
+		const out = comp.render(80).map(stripAnsi).join('\n');
+		expect(out).not.toContain('共 3 段');
+	});
+});

@@ -2,7 +2,7 @@
 
 - 状态：accepted
 - 日期：2026-11-15
-- 关系：修订 [ADR-0104](0104-analytics-export-artifacts.md) 的 `D7`（导出落点从"仅用户级、跨 cwd 统一"改为"默认用户级，项目级导出可显式锚 repoRoot"）
+- 关系：修订 [ADR-0104](0104-analytics-export-artifacts.md) 的 `D7`（导出落点从"仅用户级、跨 cwd 统一"改为"默认用户级，项目级导出可显式锚 repoRoot"）；`D9` 的导出契约与口径被 [ADR-0122](0122-time-journal-calendar-windows.md)（日历档 `window=W|M` / `view=period`）与 [ADR-0123](0123-time-journal-nonadditive-metrics.md)（不可加指标周期片内整段重算）部分扩展与修正——`D9` 原文保留不改，以两条新 ADR 为准
 
 ## 背景
 
@@ -89,6 +89,7 @@ raw log 只有一份（用户级），项目只是**过滤维度**，不是数�
 - 导出**严格四件套**（`daily.csv` / `breakdown.csv` / `run-meta.json` / `index.html`）；episode 明细用 `view=episode` + `key=<date>#<seq>#<project>#<mode>` + `metric=start_ms/end_ms/human_ms/agent_ms` 编码，**不新增第五个文件**。
 - `scannedAt`（窗口锚定时刻）与 `exportedAt`（按键时刻）是两件事，不得合并；`fingerprint = sha256(JSON.stringify({daily, breakdown}))` 且必须出现在 `index.html`。
 - 导出函数**不得**接受"当前视图/窗口"参数：全量快照 = 7/30/90 × 全部 view 的合法 metric。
+    > 2026-11-22 更新：窗口集已扩为 `7/30/90/W/M`（[ADR-0122](0122-time-journal-calendar-windows.md) `D2`），且 `episodes` / `human_episodes` / `agent_runs` / `projects` 是**不可加指标**、必须在周期片内整段重算（[ADR-0123](0123-time-journal-nonadditive-metrics.md) `D1`）。本行原文保留，实施以两条新 ADR 为准。
 - **作用域**：默认全局（用户级 `exports/`）；项目级导出显式触发且锚 **`repoRoot`**（非 cwd——本仓 6 个 worktree 的 `.pi` 独立，锚 cwd 会把同一份全局账本的导出散成多份互不相见的目录）。两个落点各自保留 20 份。
 - 写前探测目标是否被 git 忽略；不被忽略则**警告但照写**，并记 `run-meta.json` 的 `gitIgnored: false`。
 - 导出时把 home 前缀替换为 `~/`（`index.html` 是可分享语义的产物，否则每份都带用户名与完整目录结构）；raw 仍存绝对路径。
@@ -142,3 +143,10 @@ keystroke 只落时间戳与计数（不落内容）；prompt 只落 `len` + `sr
   `derive/telemetry-contract.ts`（静态依赖该包），由 `derive/telemetry.ts` 动态 import；取不到时记一条 warn
   并降级为「只算聚合值」，`run-meta.json` 的 `telemetry.contract` / `conformance` 如实写 `unavailable`
   （不再自称 `passed`）。判据不变：契约包可用时一致性套件通过。
+- 2026-11-22 D9 被两条 ADR 扩展/修正（指针，不改本条论证）：[ADR-0122](0122-time-journal-calendar-windows.md) 新增日历档
+  （`window=W|M` + `view=period`，日历档不进 `daily.csv`，127 行不变量与 `date` 列语义均不变；导出 horizon 由 90 天扩到
+  8 个自然月，同日新增回填 horizon 同源）；[ADR-0123](0123-time-journal-nonadditive-metrics.md) 修正 `daily.csv` 口径——
+  `episodes` / `human_episodes` / `agent_runs` / `projects` 是**不可加指标**，改为按周期片整段重算、跨边界段按段起点归属，
+  跨午夜重复计数（±3%，见 ADR-0123 背景第 1 条）随该修正一并消除。同条 `D9` 里
+  「全量快照 = 7/30/90 × 全部 view 的合法 metric」这句也已被扩展：全量快照现在是 `7/30/90/W/M × 各自合法 view`，
+  其中 `W/M` 的产物只落 `breakdown.csv`（`view=period`）。
