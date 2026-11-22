@@ -4,7 +4,9 @@ import { state } from '../state.js';
 import { makeUsageColor } from '../utils.js';
 import { buildToolLines } from './tools.js';
 import { buildSkillsLines } from './skills.js';
-import { buildPromptLines } from './prompt.js';
+import { formatTokens } from '../composition.js';
+import { detailHint } from './detail.js';
+import { buildContextLines, contextHeaderLabel, contextSummary } from './context.js';
 
 export const WIDGET_KEY = 'resources-tree-tools';
 
@@ -45,7 +47,7 @@ export function updateWidget(ctx: ExtensionContext): void {
 	try {
 		const col1 = buildToolLines(ctx);
 		const col2 = buildSkillsLines(ctx);
-		const col3 = buildPromptLines(ctx);
+		const col3 = buildContextLines(ctx);
 
 		ctx.ui.setWidget(WIDGET_KEY, (_tui, _theme) => {
 			// SAFETY: setWidget 回调的 theme 形参在 pi 运行时恒为 Theme 实例
@@ -95,7 +97,7 @@ function usageRatio(name: string): number {
 
 export function renderCollapsed(fullWidth: number, theme: Theme): string[] {
 	const skillCountStr = `${state.xmlSkillCount}/${state.fsSkillCount}`;
-	const promptCount = state.loadedContextFiles?.length ?? 0;
+	const composition = state.composition;
 	const toolActive = state.pi?.getActiveTools().length ?? 0;
 	const toolTotal = state.pi?.getAllTools().length ?? 0;
 
@@ -106,7 +108,10 @@ export function renderCollapsed(fullWidth: number, theme: Theme): string[] {
 		return vis > cw ? truncateToWidth(s, cw, '\u2026') : s + ' '.repeat(Math.max(0, cw - vis));
 	};
 
-	const row1 = `${padTo(theme.fg('accent', `Tools ${toolActive}/${toolTotal}`))}${sep}${padTo(theme.fg('accent', `Skills ${skillCountStr}`))}${sep}${padTo(theme.fg('accent', `Prompt ${promptCount}`))}`;
+	const toolTokens = composition?.toolTokens;
+	const toolCost =
+		toolTokens === null || toolTokens === undefined ? '' : ` ${formatTokens(toolTokens)}`;
+	const row1 = `${padTo(theme.fg('accent', `Tools ${toolActive}/${toolTotal}${toolCost}`))}${sep}${padTo(theme.fg('accent', `Skills ${skillCountStr}`))}${sep}${padTo(theme.fg('accent', contextHeaderLabel(composition)))}`;
 
 	const toolsActive =
 		state.recentToolNames.length > 0
@@ -128,16 +133,14 @@ export function renderCollapsed(fullWidth: number, theme: Theme): string[] {
 					.join(theme.fg('borderMuted', ' | '))
 			: theme.fg('dim', `${skillCountStr} loaded`);
 
-	const row2 = `${padTo(toolsActive)}${sep}${padTo(skillsActive)}${sep}${padTo(theme.fg('dim', `${promptCount} file(s)`))}`;
+	const row2 = `${padTo(toolsActive)}${sep}${padTo(skillsActive)}${sep}${padTo(theme.fg('dim', contextSummary(composition)))}`;
 
-	return [
-		row1,
-		row2,
-		truncateToWidth(
-			theme.fg('dim', '  Ctrl+Shift+Z 开关 \u00B7 /resource-tree 设置'),
-			fullWidth,
-		),
-	];
+	const lines = [row1, row2];
+	// footer 只在真有可指路的目标时出现：开关键位由 shortcut hub 决定（前缀键 + r），
+	// 写死具体键位会误导，故不再提示操作键。
+	const hint = detailHint(state.hasContextCommand);
+	if (hint) lines.push(truncateToWidth(theme.fg('dim', `  ${hint}`), fullWidth));
+	return lines;
 }
 
 function renderExpanded(

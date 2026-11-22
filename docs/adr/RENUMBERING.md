@@ -183,3 +183,19 @@ whimsical 与 project-subpath-context 的 vitest / e2e 共 12 个测试文件。
 已改位置：ADR 自身 H1 与自引用、`docs/adr/0105` 的 2026-11-21 修订条目、`GLOSSARY.md`、
 `docs/tui-design-principles.md`、`extensions/verification/review/index.ts`（8 处注释）、
 该扩展的 e2e 1 个文件与 vitest 2 个文件。`dev` 自己的 `ADR-0117`（ADR 索引）未改动。
+
+## 2026-11-22：resources-tree prompt 组成分区检测（0117 → 0124）
+
+`wt/tool` 分支在 2026-11-22 取了 `0117`，而 `dev` 同日已由 ADR 索引改造占用
+`0117-adr-index-and-retrievability.md`（另有 `wt/verification` 的 0117 已顺延为 0121）。
+该分支的 ADR 尚未进入 `dev` / `main`、也无仓库外引用，符合「重编号只允许撞号且目标文件未进入发布版」
+的例外，按先到先得顺延到当时最大号 `0123` 之后。
+
+| 旧编号 | 新编号 | 主题                                         | 文件                                              |
+| ------ | ------ | -------------------------------------------- | ------------------------------------------------- |
+| 0117   | 0124   | resources-tree 的 prompt 组成按静态/动态检测 | `0124-resources-tree-prompt-composition-split.md` |
+
+已改位置：ADR 自身 H1 与修订记录、`docs/resources-tree-prompt-measurements.md`、`GLOSSARY.md`、
+`extensions/context/resources-tree/`（`composition` / `context-inventory` / `header` / `index` / `state` /
+`widget/{context,core,detail}`）、该扩展的 7 个 vitest 文件与 1 个 e2e 文件。
+`dev` 自己的 `ADR-0117`（ADR 索引）与 `ADR-0120`（文档分层）未改动。

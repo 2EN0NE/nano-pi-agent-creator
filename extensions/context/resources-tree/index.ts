@@ -1,4 +1,5 @@
 import type { ExtensionAPI } from '@earendil-works/pi-coding-agent';
+import { analyzePromptComposition, type AttributionSource } from './composition.js';
 import { state } from './state.js';
 import { loadAllSkillsFromFs, scanAllResources } from './scanner.js';
 import { setHeader } from './header.js';
@@ -82,6 +83,43 @@ function countSkillsInPayload(payload: unknown): number | null {
 	if (!m) return 0; // System text exists but no XML block → 0 skills
 
 	return (m[1].match(/<name>/g) || []).length;
+}
+
+/**
+ * 归因候选名册：只收「装了工具或命令」的来源，按来源合并名字（ADR-0124 D6）。
+ * pi 自带的 builtin/sdk 不算候选——否则任何提到 read/bash 的段落都会被归到 pi 自己。
+ */
+function collectAttributionSources(pi: ExtensionAPI): AttributionSource[] {
+	const byId = new Map<string, { id: string; label: string; names: string[]; path?: string }>();
+	const add = (name: string, info: { source: string; path: string } | undefined): void => {
+		if (!info || info.source === 'builtin' || info.source === 'sdk') return;
+		const id = `${info.source}\n${info.path}`;
+		const existing = byId.get(id);
+		if (existing) {
+			existing.names.push(name);
+			return;
+		}
+		byId.set(id, {
+			id,
+			label: provenanceLabel(info.path, info.source),
+			names: [name],
+			path: info.path,
+		});
+	};
+	for (const tool of pi.getAllTools()) add(tool.name, tool.sourceInfo);
+	for (const command of pi.getCommands()) {
+		add(command.name.startsWith('/') ? command.name : `/${command.name}`, command.sourceInfo);
+	}
+	return [...byId.values()];
+}
+
+/** `/repo/extensions/context/claude-rules.ts` → `claude-rules`；`…/foo/index.ts` → `foo`。 */
+function provenanceLabel(path: string, fallback: string): string {
+	const parts = path.split(/[/\\]/).filter((p) => p.length > 0);
+	const file = parts.pop();
+	const base = file?.replace(/\.[cm]?[jt]sx?$/, '');
+	if (!base || base === 'index') return parts.pop() ?? base ?? fallback;
+	return base;
 }
 
 export default function (pi: ExtensionAPI): void {
@@ -285,6 +323,42 @@ export default function (pi: ExtensionAPI): void {
 		}
 		state.xmlSkillCount = actualCount;
 		if (ctx.hasUI) scheduleUpdate(ctx);
+	});
+
+	// 静态区剖面：结构取自请求侧 transcript（ADR-0124 D2），每请求算一次并缓存（D9）。
+	// 只观察，不改写 transcript —— 必须返回 undefined。
+	let warnedMissingTools = false;
+	let attributionSources: AttributionSource[] | null = null;
+	pi.on('context_with_system', (event, ctx) => {
+		const startedAt = Date.now();
+		attributionSources ??= collectAttributionSources(pi);
+		const snapshot = analyzePromptComposition(event.messages, state.loadedContextFiles, {
+			requestPrompt: ctx.getSystemPrompt(),
+			sources: attributionSources,
+		});
+		state.compositionPrev = state.composition;
+		state.composition = snapshot;
+		// 只探测一次：render 每帧读缓存，不调 pi.getCommands()（D8）
+		state.hasContextCommand ??= pi.getCommands().some((c) => c.name === 'context');
+		// 降级要留痕：结构在、但拿不到工具声明（字段改名/缺失时只说个数，不猜成本）
+		if (snapshot.available && snapshot.toolCount === null && !warnedMissingTools) {
+			warnedMissingTools = true;
+			log.warn('toolsAdded unavailable: 工具声明成本降级为只报个数');
+		}
+		// 每请求一条摘要：面板数字都能在这里复核（ADR-0124 D9 / 观测落点）。
+		// 用 %d/%s 而不是 details 对象 —— 文件 appender 的 pattern 只渲染 message 字段。
+		log.info(
+			'prompt composition sections=%d sectionTokens=%d additions=%d forced=%s toolTokens=%s history=%d analyzeMs=%d',
+			snapshot.sections.length,
+			snapshot.tokens,
+			snapshot.additionSources,
+			snapshot.forced,
+			snapshot.toolTokens === null ? 'n/a' : snapshot.toolTokens,
+			snapshot.historyCount,
+			Date.now() - startedAt,
+		);
+		if (ctx.hasUI) scheduleUpdate(ctx);
+		return undefined;
 	});
 
 	pi.on('session_shutdown', async () => {

@@ -1,7 +1,88 @@
-import type { ExtensionContext } from '@earendil-works/pi-coding-agent';
+/**
+ * 启动头（ADR-0124 修订记录：Context 语义统一）
+ *
+ * 两组分区：
+ * - `[Context Files]`：AGENTS 链（交给 pi 的 `loadProjectContextFiles` 决定），带字符估算；
+ * - `[System Prompt]`：`SYSTEM.md` / `APPEND_SYSTEM.md`。项目 `.pi/` 那份需项目 trusted 才生效，
+ *   否则退回全局那份（互斥）；未生效的一方就地标 `(未生效：…)`，不靠用户自己推断。
+ *
+ * header 是**启动发现**（一次性）：它回答"磁盘上哪些 context 文件会生效"，
+ * 与面板的"这次请求付了多少"（运行期组成）是两件事，故不在这里算 prompt 结构。
+ */
+import type { ExtensionContext, Theme } from '@earendil-works/pi-coding-agent';
+import { getAgentDir } from '@earendil-works/pi-coding-agent';
+import { createLogger } from '@zenone/pi-logger';
+import { estimateTokens, formatTokens } from './composition.js';
+import {
+	discoverContextInventory,
+	effectivePromptScope,
+	type ContextInventory,
+} from './context-inventory.js';
 import { scanAllResources } from './scanner.js';
-import { srcLabel, srcOrderIndex, wrapLines } from './utils.js';
+import { shortenHomePath, srcOrderIndex, wrapLines } from './utils.js';
 import { state } from './state.js';
+
+const log = createLogger('resources-tree');
+
+/** `[Context Files]` 与 `[System Prompt]` 两组（纯渲染，便于 headless 断言）。 */
+export function renderContextGroups(
+	inventory: ContextInventory,
+	theme: Theme,
+	trusted: boolean,
+): string[] {
+	const lines: string[] = [];
+
+	if (inventory.files.length > 0) {
+		lines.push('');
+		lines.push(`  ${theme.fg('accent', theme.bold('[Context Files]'))}`);
+		for (const file of inventory.files) {
+			lines.push(
+				`    ${theme.fg('dim', shortenHomePath(file.path))}  ${formatTokens(estimateTokens(file.chars))}`,
+			);
+		}
+		if (inventory.shadowed.length > 0) {
+			lines.push(`    ${theme.fg('warning', `(被遮蔽 ${inventory.shadowed.length})`)}`);
+		}
+	}
+
+	const promptRows: string[] = [];
+	const row = (name: string, scope: string, path: string, note?: string): void => {
+		const suffix = note ? `  ${theme.fg('warning', note)}` : '';
+		promptRows.push(
+			`    ${theme.fg('dim', name)}  ${theme.fg('muted', scope)} ${shortenHomePath(path)}${suffix}`,
+		);
+	};
+	for (const [name, entry] of [
+		['SYSTEM.md', inventory.systemPrompt],
+		['APPEND_SYSTEM.md', inventory.appendSystemPrompt],
+	] as const) {
+		// 两份互斥：只有 effectivePromptScope 指到的那份真正生效，另一份就地标注原因
+		const effective = effectivePromptScope(entry, trusted);
+		if (entry.project) {
+			row(
+				name,
+				'项目',
+				entry.project,
+				effective === 'project' ? undefined : '(未生效：项目未 trusted)',
+			);
+		}
+		if (entry.global) {
+			row(
+				name,
+				'全局',
+				entry.global,
+				effective === 'global' ? undefined : '(未生效：项目文件优先)',
+			);
+		}
+	}
+	if (promptRows.length > 0) {
+		lines.push('');
+		lines.push(`  ${theme.fg('accent', theme.bold('[System Prompt]'))}`);
+		lines.push(...promptRows);
+	}
+
+	return lines;
+}
 
 /** Build the startup header lines showing all discovered resources. */
 function buildHeaderLines(ctx: ExtensionContext): string[] {
@@ -30,7 +111,15 @@ function buildHeaderLines(ctx: ExtensionContext): string[] {
 		}
 	};
 
-	add('Context', resources.context);
+	// 用 pi 自己的配置根解析（尊重 PI_CODING_AGENT_DIR），不要写死 ~/.pi/agent——
+	// 否则「哪些文件会生效」会报出 pi 并不加载的那一份
+	const inventory = discoverContextInventory(ctx.cwd, getAgentDir());
+	if (inventory.shadowed.length > 0) {
+		log.info('context files shadowed count=%d', inventory.shadowed.length);
+		log.debug('context files shadowed paths=%s', inventory.shadowed.join(' '));
+	}
+	lines.push(...renderContextGroups(inventory, t, ctx.isProjectTrusted()));
+
 	add('Skills', resources.skills);
 	add('Extensions', resources.extensions);
 	add('Themes', resources.themes);

@@ -9,14 +9,6 @@ import type { ResourceItem, SkillEntry } from './types.js';
 
 function scanDirResources(agentDir: string, label: string): ResourceItem[] {
 	const items: ResourceItem[] = [];
-	const agentsFile = join(agentDir, 'AGENTS.md');
-	if (existsSync(agentsFile))
-		items.push({
-			name: 'AGENTS.md',
-			type: 'context',
-			sourceLabel: label,
-			path: agentsFile,
-		});
 
 	const skillsDir = join(agentDir, 'skills');
 	if (existsSync(skillsDir)) {
@@ -165,7 +157,6 @@ function scanNpmPackagesFromSettings(): ResourceItem[] {
 }
 
 export interface ScannedResources {
-	context: ResourceItem[];
 	skills: ResourceItem[];
 	extensions: ResourceItem[];
 	themes: ResourceItem[];
@@ -181,7 +172,6 @@ export function scanAllResources(ctx: ExtensionContext): ScannedResources {
 	const npm = scanNpmPackagesFromSettings();
 
 	const byType = (items: ResourceItem[]) => ({
-		context: items.filter((i) => i.type === 'context'),
 		skills: items.filter((i) => i.type === 'skill'),
 		extensions: items.filter((i) => i.type === 'extension'),
 		themes: items.filter((i) => i.type === 'theme'),
@@ -193,7 +183,6 @@ export function scanAllResources(ctx: ExtensionContext): ScannedResources {
 	const n = byType(npm);
 
 	return {
-		context: [...u.context, ...p.context],
 		skills: [...u.skills, ...p.skills, ...a.skills, ...n.skills],
 		extensions: [...u.extensions, ...p.extensions, ...n.extensions],
 		themes: [...u.themes, ...p.themes, ...n.themes],

@@ -1,3 +1,4 @@
+import type { CompositionSnapshot } from './composition.js';
 import type { ContextFileEntry, SkillEntry } from './types.js';
 
 import type { ExtensionAPI } from '@earendil-works/pi-coding-agent';
@@ -9,6 +10,12 @@ export const state = {
 	// ── Skills (populated by scanner + before_agent_start) ──────────
 	loadedSkills: null as SkillEntry[] | null,
 	loadedContextFiles: null as ContextFileEntry[] | null,
+	/** 请求侧算出的 prompt 组成剖面（ADR-0124）；每次 context_with_system 刷新。 */
+	composition: null as CompositionSnapshot | null,
+	/** 上一轮剖面，供展开视图做 per-part diff（ADR-0124 D3）。 */
+	compositionPrev: null as CompositionSnapshot | null,
+	/** `/context` 命令是否存在（探测一次即缓存；null = 尚未探测）。 */
+	hasContextCommand: null as boolean | null,
 
 	// ── Usage tracking ──────────────────────────────────────────────
 	toolUsageCounts: new Map<string, number>(),

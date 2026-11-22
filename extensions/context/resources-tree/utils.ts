@@ -1,4 +1,11 @@
+import { homedir } from 'node:os';
 import { wrapTextWithAnsi } from '@earendil-works/pi-tui';
+
+/** 磁盘路径里的 `$HOME` 前缀收成 `~`（非 home 下的路径原样返回）。 */
+export function shortenHomePath(path: string): string {
+	const home = homedir();
+	return home && path.startsWith(home) ? `~${path.slice(home.length)}` : path;
+}
 
 /** Map a sourceInfo (source + scope) to a display label. */
 export function srcLabel(src: string | undefined, scope: string | undefined): string {

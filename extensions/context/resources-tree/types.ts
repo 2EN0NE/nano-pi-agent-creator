@@ -1,5 +1,5 @@
-/** Resource categories for startup display */
-export type ResourceType = 'context' | 'skill' | 'extension' | 'theme';
+/** Resource categories for startup display（context 文件不在扫描范围内：见 context-inventory.ts） */
+export type ResourceType = 'skill' | 'extension' | 'theme';
 
 export interface ResourceItem {
 	name: string;
