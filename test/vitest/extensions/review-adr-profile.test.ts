@@ -42,6 +42,8 @@ const PROMPT_SECTIONS = [
 	'baseBranchFallback',
 	'commit',
 	'commitWithTitle',
+	'sinceCommit',
+	'sinceCommitWithTitle',
 	'pullRequest',
 	'pullRequestFallback',
 	'folder',

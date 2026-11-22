@@ -156,3 +156,18 @@ smart-context 失败保留（`docs/adr/0103-smart-context-fail-open.md`，先进
 `extensions/tui/whimsical/`（3 个文件）、`extensions/context/project-subpath-context/`（8 个源文件 + README）、
 `extensions/meta/preset/{skills.ts,README.md}`、`docs/adr/0107`（补记里的自引用）、
 whimsical 与 project-subpath-context 的 vitest / e2e 共 12 个测试文件。
+
+## 2026-11-22：review sinceCommit 目标（0117 → 0121）
+
+`wt/verification` 分支在 2026-11-21 取了 `0117`，而 `dev` 同日已由 ADR 索引改造占用
+`0117-adr-index-and-retrievability.md`。该分支的 ADR 尚未进入 `dev` / `main`、也无仓库外引用，
+符合「重编号只允许撞号且目标文件未进入发布版」的例外，按先到先得顺延到当时最大号 `0120` 之后。
+改号在合并进 `dev` 时一次完成，分支自身保持连续编号，重编号映射记于此。
+
+| 旧编号 | 新编号 | 主题                             | 文件                                 |
+| ------ | ------ | -------------------------------- | ------------------------------------ |
+| 0117   | 0121   | review 增加 sinceCommit 审查目标 | `0121-review-since-commit-target.md` |
+
+已改位置：ADR 自身 H1 与自引用、`docs/adr/0105` 的 2026-11-21 修订条目、`GLOSSARY.md`、
+`docs/tui-design-principles.md`、`extensions/verification/review/index.ts`（8 处注释）、
+该扩展的 e2e 1 个文件与 vitest 2 个文件。`dev` 自己的 `ADR-0117`（ADR 索引）未改动。

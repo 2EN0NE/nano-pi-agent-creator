@@ -99,3 +99,198 @@ describe('hardcoded-key-literal', () => {
 		}
 	});
 });
+
+/**
+ * pi-tui 1.6.0 起 `render()` 返回 `readonly string[]`，且 `Container` 在内容未变时返回**同一数组实例**。
+ * 就地改写返回值会污染缓存：下一次「无变化」时拿回的是被改过的旧行。
+ * 这条门禁只抓「链式直接改返回值」——展开进自己的数组、`.map()`、`[...x]` 都必须放行。
+ */
+describe('render-mutation', () => {
+	it('链式 push 改写 render() 返回值被抓', () => {
+		const dir = makeFixture(
+			[
+				'export function renderLines(child: any, width: number) {',
+				"\treturn child.render(width).push('extra');",
+				'}',
+				'',
+			].join('\n'),
+		);
+		try {
+			const { code, out } = run(dir);
+			expect(code).toBe(1);
+			expect(out).toContain('[render-mutation]');
+			expect(out).toContain('extensions/fixture.ts:2');
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	it('下标赋值 / 排序同样被抓', () => {
+		const dir = makeFixture(
+			[
+				'export function f(a: any, w: number) {',
+				"\ta.render(w)[0] = 'patched';",
+				'\ta.render(w).reverse();',
+				'}',
+				'',
+			].join('\n'),
+		);
+		try {
+			const { code, out } = run(dir);
+			expect(code).toBe(1);
+			expect(out).toContain('extensions/fixture.ts:2');
+			expect(out).toContain('extensions/fixture.ts:3');
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	it('拷贝后再改 / 展开进自己的数组不算违规（不误报）', () => {
+		const dir = makeFixture(
+			[
+				'export function f(child: any, w: number) {',
+				'\tconst copy = [...child.render(w)];',
+				"\tcopy.push('extra');",
+				'\tconst lines: string[] = [];',
+				'\tlines.push(...child.render(w));',
+				'\tconst mapped = child.render(w).map((l: string) => l);',
+				'\treturn { copy, lines, mapped };',
+				'}',
+				'',
+			].join('\n'),
+		);
+		try {
+			const { code, out } = run(dir);
+			expect(code).toBe(0);
+			expect(out).toContain('未发现违规');
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+});
+
+/**
+ * 4b 形态：`const lines = child.render(w)` 之后再 `lines.push(…)`。
+ * 这是最自然的写法，只抓链式等于把门禁的承诺做窄（评审发现项 P2）。
+ */
+describe('render-mutation（先赋值再改）', () => {
+	it('先赋值给变量再 push 被抓', () => {
+		const dir = makeFixture(
+			[
+				'export function renderLines(child: any, width: number) {',
+				'\tconst lines = child.render(width);',
+				"\tlines.push('extra');",
+				'\tlines[0] = "patched";',
+				'\treturn lines;',
+				'}',
+				'',
+			].join('\n'),
+		);
+		try {
+			const { code, out } = run(dir);
+			expect(code).toBe(1);
+			expect(out).toContain('[render-mutation]');
+			expect(out).toContain('extensions/fixture.ts:3');
+			expect(out).toContain('extensions/fixture.ts:4');
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	it('同一函数名被非 render 赋值后使用时放行（就近判据，不按名字一刀切）', () => {
+		const dir = makeFixture(
+			[
+				'export function a(child: any, w: number) {',
+				'\tconst lines = child.render(w);',
+				'\treturn lines;',
+				'}',
+				'export function b() {',
+				'\tconst lines: string[] = [];',
+				"\tlines.push('local');",
+				'\treturn lines;',
+				'}',
+				'',
+			].join('\n'),
+		);
+		try {
+			const { code, out } = run(dir);
+			expect(code).toBe(0);
+			expect(out).toContain('未发现违规');
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	it('先拷贝 / 先 map 再改不算违规', () => {
+		const dir = makeFixture(
+			[
+				'export function f(child: any, w: number) {',
+				'\tconst copy = [...child.render(w)];',
+				"\tcopy.push('extra');",
+				'\tconst mapped = child.render(w).map((l: string) => l);',
+				"\tmapped.push('extra');",
+				'\treturn { copy, mapped };',
+				'}',
+				'',
+			].join('\n'),
+		);
+		try {
+			const { code, out } = run(dir);
+			expect(code).toBe(0);
+			expect(out).toContain('未发现违规');
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+});
+
+/**
+ * 4b 的作用域边界（评审发现项 P2）：判据是「自身/祖先作用域里最近一次赋值」，
+ * 不是「整文件同名变量」。门禁是 pre-push/CI 阻塞项，跨函数误报等于挡下合法写法。
+ */
+describe('render-mutation（作用域边界）', () => {
+	it('另一函数里的 render 赋值不影响本函数的同名形参', () => {
+		const dir = makeFixture(
+			[
+				'export function build(child: any, width: number) {',
+				'\tconst lines = child.render(width);',
+				'\treturn lines;',
+				'}',
+				'export function appendBanner(lines: string[]) {',
+				"\tlines.push('--- banner ---');",
+				'\treturn lines;',
+				'}',
+				'',
+			].join('\n'),
+		);
+		try {
+			const { code, out } = run(dir);
+			expect(code).toBe(0);
+			expect(out).toContain('未发现违规');
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	it('同一函数内的嵌套块仍然命中（作用域链向上查找）', () => {
+		const dir = makeFixture(
+			[
+				'export function f(container: any, width: number, flag: boolean) {',
+				'\tconst lines = container.render(width);',
+				'\tif (flag) {',
+				"\t\tlines.push('');",
+				'\t}',
+				'\treturn lines;',
+				'}',
+				'',
+			].join('\n'),
+		);
+		try {
+			const { code, out } = run(dir);
+			expect(code).toBe(1);
+			expect(out).toContain('extensions/fixture.ts:4');
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+});

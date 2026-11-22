@@ -243,11 +243,22 @@ if (this.selectedIndex >= this.currentList.length) {
 
 ### 4.2 SelectList 使用
 
-Pi TUI 内置 `SelectList` 组件（pi-tui 包），支持：
+Pi TUI 内置 `SelectList` 组件（pi-tui 包）。真实构造签名 `new SelectList(items, maxVisible, theme, layout?)`：
 
-- 模糊搜索 (`enableSearch: true`)
-- 上下导航
-- 选中回调
+- `maxVisible` 是**视口高度**（不是总条数），渲染时只画可见窗口
+- 导航 / 确认 / 取消统一走 `keybindings.matches(data, 'tui.select.*')`（键位已归一化）
+- 过滤用实例方法 `setFilter(text)`（**没有** `enableSearch` 选项——那是 `SettingsList` 的）
+- 回调 `onSelect` / `onCancel` / `onSelectionChange`
+
+> ⚠️ **不要绑定 `PgUp` / `PgDn`**：它们已被 `tui.select.pageUp/pageDown` 占用为「选中项翻一页」
+> （`getSelectPageIndex`）。需要「加载更多」时用触底自动加载——`SelectList` 在末项会 wrap 回第一条
+> （`selectedIndex === length - 1 ? 0 : +1`），所以拦截必须发生在委托 `handleInput` **之前**。
+>
+> ⚠️ **渲染成本是 O(总条数)/帧**：`render()` 无条件先调 `getPrimaryColumnWidth()`，它对**全部**
+> `filteredItems` 做一次 `reduce` + `visibleWidth`，与「只画 10 行」无关。实测（pi-tui 1.5.0 与 1.6.0
+> 该文件逐字节相同）：601 条 2.35ms/帧、2k 7.6ms、10k 37ms、50k 187ms（identity theme，真实主题只会更慢）。
+> 所以「列表无滚动上限」的真实后果不是撑爆终端（视口是常数），而是**每帧全量计算导致掉帧**。
+> 长列表必须自设软上限（参考 ADR-0121 D5 的 1000 条）。
 
 主题接口：
 
@@ -260,6 +271,45 @@ Pi TUI 内置 `SelectList` 组件（pi-tui 包），支持：
     noMatch: (text) => theme.fg('warning', text),
 }
 ```
+
+### 4.3 `render()` 输出只读（pi-tui 1.6.0 起）
+
+`render()` 返回类型是 `readonly string[]`，且 `Container` 在子组件与其输出未变时**返回同一个数组实例**
+（`renderChildLines()` → `return previous`；源码注释原文：_Callers must treat the returned lines as
+read-only, like any component's cached render output_）。
+
+因此「每行 `truncateToWidth` 包裹」「给子组件输出补缩进」这类改写**必须先复制**：
+
+```typescript
+// ✅ 生成新数组
+const out = child.render(width).map((line) => truncateToWidth(indent + line, width));
+
+// ✅ 先拷贝再就地改
+const out = [...child.render(width)];
+out[0] = truncateToWidth(out[0]!, width);
+
+// ❌ 直接改返回值 → 污染组件缓存；下次「无变化」时拿回的是被你改过的旧行
+const lines = child.render(width);
+lines.push('…'); // ❌
+lines[0] = '…'; // ❌
+lines.reverse(); // ❌
+```
+
+`super.render(width)` 同理：`return super.render(width)` 安全（不改数组），
+`super.render(width).push(…)` 不安全。
+
+**门禁**：`npm run lint:tui` 的 `render-mutation` 规则拦住**两种形态**：
+
+| 形态   | 例子                                                              | 判据                                                 |
+| ------ | ----------------------------------------------------------------- | ---------------------------------------------------- |
+| 链式   | `.render(w).push/splice/sort/reverse/fill/…`、`.render(w)[i] = …` | 同一行                                               |
+| 先赋值 | `const lines = child.render(w);` 之后 `lines.push(…)`             | **自身/祖先作用域**里该变量最近一次赋值是 `render()` |
+
+不误报：`[...x]`、`.map()`、`lines.push(...child.render(w))`（展开进自己的数组）、同名变量在别处
+被非 `render` 赋值后使用、以及**另一个函数**里同名形参/局部变量（判据带作用域链，不跨函数）。
+
+**已知盲区**（门禁看不出，靠评审）：返回值的多级传递/别名（`const a = render(); const b = a; b.push(x)`）、
+`.render` 自身被存入变量再调用、以及跨行链式（`.render(w)` 换行后 `.push(…)`）。
 
 ---
 
@@ -511,7 +561,8 @@ test/e2e/extensions/<name>/tui-expect.smoke.test.sh
 
 ### 8.3 测试 API
 
-在 `test/e2e/helpers/tui-functions.sh` 中定义：
+在 `test/e2e/helpers/tui-functions.sh` 中定义（`mark_for_review` 例外，定义在
+`test/e2e/scripts/run-e2e.sh`）：
 
 ```bash
 # 启动测试

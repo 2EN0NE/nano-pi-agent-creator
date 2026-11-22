@@ -91,6 +91,7 @@ const DIFF_CASES: Array<{
 	{ name: 'staged', target: { type: 'staged' } },
 	{ name: 'uncommitted', target: { type: 'uncommitted' } },
 	{ name: 'commit', target: { type: 'commit', sha: 'deadbee' } },
+	{ name: 'sinceCommit', target: { type: 'sinceCommit', sha: 'deadbee' } },
 	{
 		name: 'baseBranch（merge-base 解析失败→Fallback）',
 		target: { type: 'baseBranch', branch: 'main' },

@@ -312,6 +312,30 @@
 
 分析提交 {sha}（"{title}"）引入的代码变更对应的测试覆盖。按测试分析流程检查基座、CI、覆盖缺口。
 
+## sinceCommit
+
+分析提交 {sha} **之后**的变更对应的测试覆盖。该提交自身不在审查范围内——它是本次审查的基准。
+
+必须同时覆盖三类范围：
+
+1. 该提交之后的所有已提交变更：运行 `git diff {sha}`
+2. 已暂存与未暂存的工作区变更（同一命令已包含）
+3. 未跟踪的新文件：用 `git status --porcelain` 与 `git ls-files --others --exclude-standard` 列出，并逐个读取
+
+按测试分析流程输出发现。
+
+## sinceCommitWithTitle
+
+分析提交 {sha}（"{title}"）**之后**的变更对应的测试覆盖。该提交自身不在审查范围内——它是本次审查的基准。
+
+必须同时覆盖三类范围：
+
+1. 该提交之后的所有已提交变更：运行 `git diff {sha}`
+2. 已暂存与未暂存的工作区变更（同一命令已包含）
+3. 未跟踪的新文件：用 `git status --porcelain` 与 `git ls-files --others --exclude-standard` 列出，并逐个读取
+
+按测试分析流程输出发现。
+
 ## pullRequest
 
 分析针对基分支 \'{baseBranch}\' 的拉取请求 #{prNumber}（"{title}"）对应的测试覆盖。本次比较的合并基提交是 {mergeBaseSha}。运行 `git diff {mergeBaseSha}` 以检查将合并的变更。按测试分析流程检查基座、CI、覆盖缺口。

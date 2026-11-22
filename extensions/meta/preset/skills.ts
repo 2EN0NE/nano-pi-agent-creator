@@ -464,7 +464,9 @@ export default function skillsExtension(pi: ExtensionAPI) {
 
 				const component = {
 					render(width: number) {
-						const lines = container.render(width);
+						// 必须拷贝：container.render() 在内容未变时返回**同一个**缓存数组，
+						// 直接 push 会让缓存一帧帧变长（lint:tui 的 render-mutation 规则会拦）。
+						const lines = [...container.render(width)];
 						if (warningText) {
 							lines.push('');
 							lines.push(

@@ -13,8 +13,8 @@
  * supportsLoopFixing）。资源文件用 `import.meta.url` 定位（随插件目录分发，pi-logger 同款模式）。
  *
  * 命令：
- *   - `/review`       — 先选审查方案，再选目标（staged/uncommitted/branch/commit/PR/folder）
- *   - `/review staged` / `/review branch main` / ... — 直接带目标（用最近一次方案）
+ *   - `/review`       — 先选审查方案，再选目标（staged/uncommitted/branch/commit/sinceCommit/PR/folder）
+ *   - `/review staged` / `/review branch main` / `/review since <sha>` / ... — 直接带目标（用最近一次方案）
  *   - `/end-review`   — 完成审查并返回原位置（summary/fix 提示词随当前方案走）
  *
  * 项目级审查指南（可选）：声明了 `guidelinesFile` 的方案才加载——<cwd> 向上第一个含 .pi 的
@@ -42,6 +42,8 @@ import {
 	SelectList,
 	Spacer,
 	Text,
+	truncateToWidth,
+	visibleWidth,
 } from '@earendil-works/pi-tui';
 import path from 'node:path';
 import { promises as fs } from 'node:fs';
@@ -132,6 +134,8 @@ const PROMPT_SECTIONS = [
 	'baseBranchFallback',
 	'commit',
 	'commitWithTitle',
+	'sinceCommit',
+	'sinceCommitWithTitle',
 	'pullRequest',
 	'pullRequestFallback',
 	'folder',
@@ -752,6 +756,7 @@ export type ReviewTarget =
 	| { type: 'uncommitted' }
 	| { type: 'baseBranch'; branch: string }
 	| { type: 'commit'; sha: string; title?: string }
+	| { type: 'sinceCommit'; sha: string; title?: string }
 	| { type: 'pullRequest'; prNumber: number; baseBranch: string; title: string }
 	| { type: 'folder'; paths: string[] };
 
@@ -768,6 +773,31 @@ export function degradeLoopTarget(target: ReviewTarget, pass: number): ReviewTar
 	if (pass === 1) return target;
 	if (target.type === 'staged') return { type: 'uncommitted' };
 	return target;
+}
+
+/**
+ * 哪些目标适合循环修复：工件必须会因修复而改变。
+ *
+ * 单条提交档排除在外——它审的是历史，修复落在工作区而历史不变，第二轮看到的内容与第一轮相同。
+ * `sinceCommit` 的工件是「锚点到工作区」，修复会改变它，故放行（ADR-0121 D4）。
+ */
+export function isLoopCompatibleTarget(target: ReviewTarget): boolean {
+	return target.type !== 'commit';
+}
+
+/**
+ * 目标是否属于该方案的可用档位（ADR-0121 D6）。
+ *
+ * `sinceCommit` 只在提供循环修复的方案下有定义：`adr-review` 的同名段是「本方案不提供该目标」的
+ * 占位文案，放行等于把这段自述当审查指令发给模型。选择器列表只是 UI 层，命令入口（`/review since`）
+ * 能绕开它——两处都必须判同一个谓词，否则「闸门」只是列表里的一个 if。
+ */
+export function isTargetSupportedByProfile(
+	profile: Pick<ReviewProfile, 'supportsLoopFixing'>,
+	target: ReviewTarget,
+): boolean {
+	if (target.type === 'sinceCommit') return profile.supportsLoopFixing;
+	return true;
 }
 
 async function loadProjectReviewGuidelines(
@@ -853,12 +883,24 @@ async function getLocalBranches(pi: ExtensionAPI): Promise<string[]> {
 		.filter((b) => b.trim());
 }
 
+/**
+ * 读最近的提交。
+ *
+ * 返回 `null` 表示**读取失败**（`git log` 非零退出），与「成功但没有提交」（`[]`）区分开：
+ * 调用方若把两者混为「到底了」，一次 git 失败就会变成确定性的假结论且永久禁掉重试。
+ */
 async function getRecentCommits(
 	pi: ExtensionAPI,
 	limit: number = 10,
-): Promise<Array<{ sha: string; title: string }>> {
-	const { stdout, code } = await pi.exec('git', ['log', '--oneline', '-n', `${limit}`]);
-	if (code !== 0) return [];
+	skip: number = 0,
+): Promise<Array<{ sha: string; title: string }> | null> {
+	const args = ['log', '--oneline', '-n', `${limit}`];
+	if (skip > 0) args.push(`--skip=${skip}`);
+	const { stdout, stderr, code } = await pi.exec('git', args);
+	if (code !== 0) {
+		log.warn('git log 失败（code=%d, skip=%d）: %s', code, skip, (stderr || stdout).trim());
+		return null;
+	}
 	return stdout
 		.trim()
 		.split('\n')
@@ -980,6 +1022,8 @@ export async function buildReviewPrompt(
 	// staged / uncommitted / commit / folder 直接返回原段——循环修复对所有非 commit 目标
 	// 都传 true（见 isLoopCompatibleTarget），那些目标是 no-op 而非漏拼：staged 段本身
 	// 就明令「不得包含未暂存或未跟踪的文件」。
+	// sinceCommit 段**自包含**（已要求读未跟踪文件），故同样忽略 includeLocalChanges——
+	// 叠上去会让模型收到两组重复且措辞冲突的指令（ADR-0121 D3）。
 	const includeLocalChanges = options?.includeLocalChanges === true;
 
 	switch (target.type) {
@@ -1008,6 +1052,19 @@ export async function buildReviewPrompt(
 				});
 			}
 			return fillTemplate(p.get('commit')!, { sha: target.sha });
+
+		case 'sinceCommit': {
+			// 锚点提交自身不在范围内：`git diff <sha>`（不带 `..HEAD`）天然覆盖锚点之后的一切。
+			// 与 commit / commitWithTitle 同型两段式：`fillTemplate()` 只替换显式传入的变量，
+			// 未传的 `{title}` 会原样留在提示词里（ADR-0121 D2）。
+			if (target.title?.trim()) {
+				return fillTemplate(p.get('sinceCommitWithTitle')!, {
+					sha: target.sha,
+					title: target.title,
+				});
+			}
+			return fillTemplate(p.get('sinceCommit')!, { sha: target.sha });
+		}
 
 		case 'pullRequest': {
 			const mergeBase = await getMergeBase(pi, target.baseBranch);
@@ -1038,6 +1095,12 @@ function getUserFacingHint(_profile: ReviewProfile, target: ReviewTarget): strin
 		case 'commit': {
 			const shortSha = target.sha.slice(0, 7);
 			return target.title ? `commit ${shortSha}: ${target.title}` : `commit ${shortSha}`;
+		}
+		case 'sinceCommit': {
+			const shortSha = target.sha.slice(0, 7);
+			return target.title
+				? `changes since ${shortSha}: ${target.title}`
+				: `changes since ${shortSha}`;
 		}
 		case 'pullRequest': {
 			const shortTitle =
@@ -1121,6 +1184,7 @@ const TARGET_VALUES = [
 	'uncommitted',
 	'baseBranch',
 	'commit',
+	'sinceCommit',
 	'pullRequest',
 	'folder',
 ] as const;
@@ -1133,18 +1197,32 @@ type TargetPresetValue =
 
 function targetPresetItems(profile: ReviewProfile): SelectItem[] {
 	const { verb, object } = profile;
-	return [
+	const items: SelectItem[] = [
 		{ value: 'staged', label: `仅${verb}已暂存的${object}`, description: '(暂存区 vs 提交)' },
 		{ value: 'uncommitted', label: `${verb}所有未提交的${object}`, description: '' },
 		{ value: 'baseBranch', label: `对比基分支${verb}${object}`, description: '(本地)' },
 		{ value: 'commit', label: `${verb}某个提交的${object}`, description: '' },
-		{ value: 'pullRequest', label: `${verb} PR 的${object}`, description: '(GitHub PR)' },
-		{
-			value: 'folder',
-			label: `${verb}文件夹/文件的${object}`,
-			description: '(快照模式，非差异对比)',
-		},
 	];
+	// 「某提交之后」的价值在循环收敛（审 → 修 → 再审）；不提供循环修复的方案不列它，
+	// 否则会拿面向文稿的准则去审代码（ADR-0121 D6）。
+	if (profile.supportsLoopFixing) {
+		items.push({
+			value: 'sinceCommit',
+			label: `${verb}某提交之后的${object}`,
+			description: '(锚点提交 → 工作区)',
+		});
+	}
+	items.push({
+		value: 'pullRequest',
+		label: `${verb} PR 的${object}`,
+		description: '(GitHub PR)',
+	});
+	items.push({
+		value: 'folder',
+		label: `${verb}文件夹/文件的${object}`,
+		description: '(快照模式，非差异对比)',
+	});
+	return items;
 }
 
 /**
@@ -1217,7 +1295,95 @@ async function showProfileSelector(ctx: ExtensionContext): Promise<ReviewProfile
 	return PROFILES.find((p) => p.id === result) ?? null;
 }
 
-async function showTargetSelector(
+/** 目标选择器的视图状态：只记光标位置。存下标而非条目值，重开时才能原样回到同一行。 */
+export type TargetSelectorView = { selected: number };
+
+/**
+ * 把上一次的选中项夹紧到当前条目范围内（`tui-interaction-patterns.md` §3.7）。
+ *
+ * 说明：**同一次 `showTargetSelector()` 调用内条目数是恒定的**——`buildSelectorItems()` 只受
+ * `profile.supportsLoopFixing` 影响（决定有没有「某提交之后」那一档），两个开关只改 label。
+ * 夹紧是防御性代码：视图可能来自另一份条目集（换方案、档位增减、将来加入可隐藏项），
+ * 越界会渲染成空列表而不是报错。它不是「开关会改变条数」的补偿。
+ */
+export function normalizeTargetSelectorView(
+	view: TargetSelectorView | undefined,
+	itemCount: number,
+): TargetSelectorView {
+	if (itemCount <= 0) return { selected: 0 };
+	const selected = view?.selected ?? 0;
+	return { selected: Math.max(0, Math.min(selected, itemCount - 1)) };
+}
+
+/**
+ * 目标选择器组件——导出以便 headless 断言视图状态（§3.7 的回归保护）。
+ *
+ * 「执行动作 → 重开面板」的循环由 `showTargetSelector()` 持有，它负责在循环外保存
+ * `getView()` 并在下次构造时传回 `initial`；组件只保证「构造时落在 initial 上、离开时能报出
+ * 当前位置、越界被夹紧」。
+ */
+export function createTargetSelectorComponent(opts: {
+	items: SelectItem[];
+	title: string;
+	initial?: TargetSelectorView;
+	theme: SelectorTheme;
+	onSelect: (value: string) => void;
+	onCancel: () => void;
+}): {
+	render(width: number): string[];
+	invalidate(): void;
+	handleInput(data: string): void;
+	getView(): TargetSelectorView;
+} {
+	const { items, title, theme, onSelect, onCancel } = opts;
+	let view = normalizeTargetSelectorView(opts.initial, items.length);
+
+	const container = new Container();
+	container.addChild(new TitleBar(title, (str) => theme.fg('accent', theme.bold(str))));
+
+	const selectList = new SelectList(items, Math.min(items.length, 10), {
+		selectedPrefix: (text) => theme.fg('accent', text),
+		selectedText: (text) => theme.fg('accent', text),
+		description: (text) => theme.fg('muted', text),
+		scrollInfo: (text) => theme.fg('dim', text),
+		noMatch: (text) => theme.fg('warning', text),
+	});
+	selectList.setSelectedIndex(view.selected);
+	selectList.onSelectionChange = (item) => {
+		const index = items.indexOf(item as SelectItem);
+		if (index >= 0) view = { selected: index };
+	};
+	selectList.onSelect = (item) => onSelect(item.value);
+	selectList.onCancel = () => onCancel();
+
+	container.addChild(selectList);
+	container.addChild(new Text(theme.fg('dim', '按回车确认，按 ESC 返回')));
+	container.addChild(new DynamicBorder((str) => theme.fg('accent', str)));
+
+	return {
+		render(width: number) {
+			// 每行兜底截断（docs/tui-design-principles.md：render() 的每一行都要 truncateToWidth）。
+			return container.render(width).map((line) => truncateToWidth(line, width));
+		},
+		invalidate() {
+			container.invalidate();
+		},
+		handleInput(data: string) {
+			selectList.handleInput(data);
+		},
+		getView() {
+			return view;
+		},
+	};
+}
+
+/**
+ * 目标选择面板的**循环入口**：打开 → 用户选择/切开关 → 需要时重开，直到选中目标或取消。
+ *
+ * 导出是为了让 vitest 用伪 `ui.custom` 覆盖「循环外携带视图状态」这一层（§3.7 A）：
+ * 组件级测试删掉 `if (panel) view = panel.getView()` 仍会全绿。
+ */
+export async function showTargetSelector(
 	pi: ExtensionAPI,
 	ctx: ExtensionContext,
 	profile: ReviewProfile,
@@ -1226,6 +1392,9 @@ async function showTargetSelector(
 	const smartDefaultIndex = targetPresetItems(profile).findIndex(
 		(item) => item.value === smartDefault,
 	);
+	// 视图状态在循环**外**持有：切开关/改指令后重开面板必须回到原位置（§3.7 A）。
+	let view: TargetSelectorView | undefined =
+		smartDefaultIndex >= 0 ? { selected: smartDefaultIndex } : undefined;
 
 	while (true) {
 		const settings = getProfileSettings(profile.id);
@@ -1233,42 +1402,33 @@ async function showTargetSelector(
 		// 该方案不提供循环修复时，残留的 loopFixingEnabled 一律按无效处理（不静默）。
 		const loopRequested = settings.loopFixingEnabled && profile.supportsLoopFixing;
 
+		let panel: ReturnType<typeof createTargetSelectorComponent> | undefined;
 		const result = await ctx.ui.custom<TargetPresetValue | null>((tui, theme, _kb, done) => {
-			const container = new Container();
-			container.addChild(
-				new TitleBar(`${profile.verb}目标`, (str) => theme.fg('accent', theme.bold(str))),
-			);
-
-			const selectList = new SelectList(items, Math.min(items.length, 10), {
-				selectedPrefix: (text) => theme.fg('accent', text),
-				selectedText: (text) => theme.fg('accent', text),
-				description: (text) => theme.fg('muted', text),
-				scrollInfo: (text) => theme.fg('dim', text),
-				noMatch: (text) => theme.fg('warning', text),
+			const component = createTargetSelectorComponent({
+				items,
+				title: `${profile.verb}目标`,
+				initial: view,
+				theme,
+				onSelect: (value) => done(value as TargetPresetValue),
+				onCancel: () => done(null),
 			});
-
-			if (smartDefaultIndex >= 0) selectList.setSelectedIndex(smartDefaultIndex);
-
-			selectList.onSelect = (item) => done(item.value as TargetPresetValue);
-			selectList.onCancel = () => done(null);
-
-			container.addChild(selectList);
-			container.addChild(new Text(theme.fg('dim', '按回车确认，按 ESC 返回')));
-			container.addChild(new DynamicBorder((str) => theme.fg('accent', str)));
-
+			panel = component;
 			return {
 				render(width: number) {
-					return container.render(width);
+					return component.render(width);
 				},
 				invalidate() {
-					container.invalidate();
+					component.invalidate();
 				},
 				handleInput(data: string) {
-					selectList.handleInput(data);
+					component.handleInput(data);
 					tui.requestRender();
 				},
 			};
 		});
+
+		// 无论这次是取消还是切开关，都先把光标位置收回，下一轮用它初始化。
+		if (panel) view = panel.getView();
 
 		if (!result) return null;
 
@@ -1314,6 +1474,11 @@ async function showTargetSelector(
 					break;
 				}
 				const target = await showCommitSelector(pi, ctx);
+				if (target) return target;
+				break;
+			}
+			case 'sinceCommit': {
+				const target = await showCommitSelector(pi, ctx, 'since');
 				if (target) return target;
 				break;
 			}
@@ -1460,111 +1625,415 @@ async function showBranchSelector(
 	return { type: 'baseBranch', branch: result };
 }
 
+export type CommitItem = { sha: string; title: string };
+
+/** 提交选择器的入口模式：选一条提交（`commit`）/ 选一个锚点提交（`sinceCommit`）。 */
+export type CommitSelectorMode = 'single' | 'since';
+
+/** 组件只依赖主题的这两个方法（便于 headless 测试注入假主题）。 */
+type SelectorTheme = {
+	fg(color: string, text: string): string;
+	bold(text: string): string;
+};
+
+type SelectorKeybindings = {
+	matches(data: string, action: string): boolean;
+};
+
+/** 每批加载的提交条数（触底加载用）。 */
+export const COMMIT_SELECTOR_PAGE_SIZE = 20;
+
+/**
+ * 列表总条数上限。
+ *
+ * 不是 `git log` 的延迟限制（实测 601 条 0.01s），而是 `SelectList.render()` 的成本：
+ * 它每帧对**全部**条目做一次 `getPrimaryColumnWidth()`（`reduce` + `visibleWidth`），
+ * 实测 601 条 2.35ms / 2k 7.6ms / 10k 37ms / 50k 187ms。1000 条约 3–4ms/帧。
+ *
+ * @see docs/adr/0121-review-since-commit-target.md D5
+ */
+export const COMMIT_SELECTOR_MAX_ITEMS = 1000;
+
+/**
+ * 面板固定行数（铁律①）。
+ *
+ * 组成：标题 1 + 输入 1 + 空行 1 + 列表 10 + 滚动信息 1 + 说明 3 + 键位 3 + 底边框 1。
+ * 两个 `Text` 各占 3 行是因为 pi-tui 的 `Text` 默认 `paddingY = 1`（上下各一空行）。
+ * `SelectList` 的滚动信息行是**条件渲染**的（无滚动时少一行），空态更少——都在这里补齐，
+ * 避免主视图高度在滚动/筛选时拖动。
+ */
+export const COMMIT_SELECTOR_ROWS = 21;
+
+/** 本页说明行：行数恒定（铁律①），只有文案随入口模式变。 */
+export function commitSelectorHint(mode: CommitSelectorMode): string {
+	return mode === 'since' ? '审查此提交之后的全部变更（含未跟踪文件）' : '审查这一条提交的变更';
+}
+
+/**
+ * 键位提示行：永远一行，到顶/到底/失败时换成**可执行指引**而不是加新行。
+ *
+ * 「更早的提交用对比基分支」是真实的兜底路径；这里不写「用输入框筛选」——筛选只作用于
+ * 已加载的集合，说那句话是假的。
+ *
+ * `maxWidth`（可用列数，不含 `Text` 左右 padding）用来防折行：窄终端下先退回短句，
+ * 再不够就截断加省略号。**不允许**交给 `Text` 自动折行——折出来的第二行会把固定行数
+ * 预算顶破，而「行数恒定」的正因是怕面板高度拖动（铁律①）。
+ */
+export function commitSelectorKeyHint(
+	state: 'more' | 'capped' | 'exhausted' | 'failed',
+	opts: { maxItems?: number; maxWidth?: number } = {},
+): string {
+	const maxItems = opts.maxItems ?? COMMIT_SELECTOR_MAX_ITEMS;
+	let full: string;
+	let short: string;
+	switch (state) {
+		case 'capped':
+			full = `回车选中 · ESC 取消 · 已到 ${maxItems} 条，更早请用「对比基分支」`;
+			short = `已到 ${maxItems} 条 · 用「对比基分支」`;
+			break;
+		case 'exhausted':
+			full = '回车选中 · ESC 取消 · 已到最早的提交';
+			short = '已到最早的提交';
+			break;
+		case 'failed':
+			full = '回车选中 · ESC 取消 · 读取更早提交失败，按 ↓ 重试';
+			short = '读取失败 · 按 ↓ 重试';
+			break;
+		default:
+			full = '输入筛选 • 回车选中 • ESC 取消';
+			short = '回车选中 • ESC 取消';
+	}
+	const maxWidth = opts.maxWidth;
+	if (maxWidth === undefined || visibleWidth(full) <= maxWidth) return full;
+	if (visibleWidth(short) <= maxWidth) return short;
+	return truncateToWidth(short, maxWidth, '…');
+}
+
+/**
+ * 提交选择器组件——从 `ctx.ui.custom` 工厂闭包里抽出来，使「入口模式」与触底加载
+ * 可以被 headless 测试直接构造并渲染（ADR-0121 D5）。
+ *
+ * 契约：
+ *   - 键位一律走 `keybindings.matches`，不比较原始字节；
+ *   - `PgUp` / `PgDn` 保持 pi-tui 的页内移动语义，不挪作加载用；
+ *   - 触底（已加载末项 + 按 ↓ + 筛选框为空）自动加载下一批；
+ *   - 行数恒定：到顶/到底只换提示文案，不新增行。
+ */
+export function createCommitSelectorComponent(opts: {
+	commits: CommitItem[];
+	mode: CommitSelectorMode;
+	theme: SelectorTheme;
+	keybindings: SelectorKeybindings;
+	onSelect: (item: CommitItem) => void;
+	onCancel: () => void;
+	/**
+	 * 取更早的一批提交：空数组 = 已到最早的提交；`null` = **读取失败**（可重试）。
+	 *
+	 * 二者不可合并：把失败当「到底」会让一次 git 失败变成假结论并永久禁掉重试。
+	 */
+	loadMore?: () => Promise<CommitItem[] | null>;
+	/**
+	 * 重绘请求。组件有异步状态（`loadNext`），必须在拿到结果后自己请求一帧——
+	 * 外层 `handleInput` 的那次 `requestRender()` 在 Promise 落地前就执行完了，
+	 * 不补这一下，新加载的提交与提示行都不会出现在屏幕上（pi-tui 只在 requestRender
+	 * 时渲染，没有周期性重绘）。约定同 `permission-gate/confirm-tree.ts`。
+	 */
+	requestRender?: () => void;
+}): {
+	render(width: number): string[];
+	invalidate(): void;
+	handleInput(data: string): void;
+	/** 已加载的提交条数（测试与日志用）。 */
+	loadedCount(): number;
+} {
+	const { mode, theme, keybindings, onSelect, onCancel, loadMore, requestRender } = opts;
+
+	let allCommits: CommitItem[] = [...opts.commits];
+	let exhausted = allCommits.length === 0;
+	/** 最近一次触底加载失败（可重试，不改变已加载集合）。 */
+	let loadFailed = false;
+	let loading = false;
+
+	const toItems = (commits: CommitItem[]): SelectItem[] =>
+		commits.map((commit) => ({
+			value: commit.sha,
+			label: `${commit.sha.slice(0, 7)} ${commit.title}`,
+			description: '',
+		}));
+
+	let items = toItems(allCommits);
+
+	const container = new Container();
+	container.addChild(
+		new TitleBar('Commits to Review', (str) => theme.fg('accent', theme.bold(str))),
+	);
+
+	const searchInput = new Input();
+	container.addChild(searchInput);
+	container.addChild(new Spacer(1));
+
+	const listContainer = new Container();
+	container.addChild(listContainer);
+	const modeHint = new Text(theme.fg('dim', commitSelectorHint(mode)));
+	container.addChild(modeHint);
+	const keyHint = new Text(theme.fg('dim', commitSelectorKeyHint('more')));
+	container.addChild(keyHint);
+	container.addChild(new DynamicBorder((str) => theme.fg('accent', str)));
+
+	let filteredItems = items;
+	let selectList: SelectList | null = null;
+	let selectedIndex = 0;
+
+	const hintState = (): 'more' | 'capped' | 'exhausted' | 'failed' => {
+		if (exhausted) return 'exhausted';
+		if (loadFailed) return 'failed';
+		if (allCommits.length >= COMMIT_SELECTOR_MAX_ITEMS) return 'capped';
+		return 'more';
+	};
+
+	/** 上一次渲染用的宽度；−1 = 还没渲染过。`Text` 折行后无法回退，只能提前按宽度选文案。 */
+	let renderedWidth = -1;
+	/** 已告警过的宽度。告警去重是必需的：渲染只发生在按键时，逐帧写会把日志刷成噪声。 */
+	let warnedWidth = -1;
+
+	/**
+	 * 把两行固定文案按当前宽度重算成**单行**。
+	 *
+	 * 不可省：`Text` 会自动折行，宽终端上刚好一行的文案在窄终端会变成两行，
+	 * 把固定行数预算顶破；而超预算时整行丢弃会静默吃掉折行后的尾段（包括
+	 * 「请用对比基分支」这种唯一可执行指引）。
+	 */
+	const syncTexts = (width: number) => {
+		// `Text` 默认 paddingX = 1（左右各一格）。
+		const usable = Math.max(1, width - 2);
+		modeHint.setText(theme.fg('dim', truncateToWidth(commitSelectorHint(mode), usable, '…')));
+		keyHint.setText(theme.fg('dim', commitSelectorKeyHint(hintState(), { maxWidth: usable })));
+	};
+
+	const refreshKeyHint = () => {
+		if (renderedWidth > 0) syncTexts(renderedWidth);
+	};
+
+	const updateList = (nextIndex?: number) => {
+		listContainer.clear();
+		selectedIndex = nextIndex ?? Math.max(0, Math.min(selectedIndex, filteredItems.length - 1));
+		if (filteredItems.length === 0) {
+			listContainer.addChild(new Text(theme.fg('warning', '  没有匹配的提交')));
+			selectList = null;
+			return;
+		}
+		selectList = new SelectList(filteredItems, Math.min(filteredItems.length, 10), {
+			selectedPrefix: (text) => theme.fg('accent', text),
+			selectedText: (text) => theme.fg('accent', text),
+			description: (text) => theme.fg('muted', text),
+			scrollInfo: (text) => theme.fg('dim', text),
+			noMatch: (text) => theme.fg('warning', text),
+		});
+		selectList.setSelectedIndex(selectedIndex);
+		selectList.onSelectionChange = (item) => {
+			const index = filteredItems.indexOf(item as SelectItem);
+			if (index >= 0) selectedIndex = index;
+		};
+		selectList.onSelect = (item) => {
+			const commit = allCommits.find((c) => c.sha === item.value);
+			if (commit) onSelect(commit);
+		};
+		selectList.onCancel = () => onCancel();
+		listContainer.addChild(selectList);
+	};
+
+	const applyFilter = (nextIndex?: number) => {
+		const query = searchInput.getValue();
+		filteredItems = query
+			? fuzzyFilter(
+					items,
+					query,
+					(item) => `${item.label} ${item.value} ${item.description ?? ''}`,
+				)
+			: items;
+		updateList(nextIndex);
+	};
+
+	/** 触底条件：无筛选（筛选只作用于已加载集合）、有可选列表、光标落在末项。 */
+	const atLoadedEnd = (): boolean =>
+		selectList !== null &&
+		searchInput.getValue().length === 0 &&
+		selectedIndex === filteredItems.length - 1;
+
+	const canLoadMore = (): boolean =>
+		Boolean(loadMore) &&
+		!loading &&
+		!exhausted &&
+		allCommits.length < COMMIT_SELECTOR_MAX_ITEMS;
+
+	const loadNext = async (): Promise<void> => {
+		if (!canLoadMore() || !loadMore) return;
+		loading = true;
+		try {
+			const more = await loadMore();
+			if (more === null) {
+				// 读取失败：**不**置 exhausted，保留可重试状态（提示行给出重试指引）。
+				loadFailed = true;
+			} else if (more.length === 0) {
+				loadFailed = false;
+				exhausted = true;
+			} else {
+				loadFailed = false;
+				allCommits = [...allCommits, ...more];
+				items = toItems(allCommits);
+				// 用户按的是 ↓：加载完把光标前移一位，手感上是「继续往下走」。
+				applyFilter(selectedIndex + 1);
+			}
+			refreshKeyHint();
+		} finally {
+			loading = false;
+			// 异步落地后必须自己请求一帧，否则新列表/新提示行停在屏幕外。
+			requestRender?.();
+		}
+	};
+
+	refreshKeyHint();
+	applyFilter(0);
+
+	return {
+		render(width: number) {
+			if (width !== renderedWidth) {
+				renderedWidth = width;
+				// 必须先按新宽度把固定文案调成单行：`Text` 的折行不可逆，折出来就顶破行数预算。
+				syncTexts(width);
+			}
+			// 复制后再改：pi-tui 1.6.0 起 render() 返回只读数组，Container 还会复用同一实例。
+			const lines = [...container.render(width)];
+			// 补在底边框之前，使固定行数与「边框贴底」同时成立。
+			while (lines.length < COMMIT_SELECTOR_ROWS) lines.splice(lines.length - 1, 0, '');
+			if (lines.length > COMMIT_SELECTOR_ROWS) {
+				// 只回收空行（补位用的），**不动内容行**：整行丢弃会静默吃掉折行后的尾段，
+				// 而尾段往往正是唯一的可执行指引（如「更早请用『对比基分支』」）。
+				for (let i = lines.length - 2; i > 2 && lines.length > COMMIT_SELECTOR_ROWS; i--) {
+					if (lines[i] === '') lines.splice(i, 1);
+				}
+				// 空行回收完仍超预算 = 某段固定文案在极窄宽度下折行了。留痕，不静默裁内容。
+				// 同一宽度只报一次：布局回归是一次性的信号，不能按按键频率重复写入。
+				if (lines.length > COMMIT_SELECTOR_ROWS && width !== warnedWidth) {
+					warnedWidth = width;
+					log.warn(
+						'commit selector: 行数 %d 超出预算 %d（宽度 %d），文案未能压成单行',
+						lines.length,
+						COMMIT_SELECTOR_ROWS,
+						width,
+					);
+				}
+			}
+			// 逐行兜底截断：子组件自己会截，但补位/回收空行后行宽不受控，
+			// 超宽会触发 `Rendered line exceeds terminal width`（docs/tui-design-principles.md §4.3）。
+			return lines.map((line) => truncateToWidth(line, width));
+		},
+		invalidate() {
+			container.invalidate();
+		},
+		loadedCount() {
+			return allCommits.length;
+		},
+		handleInput(data: string) {
+			// 拦截条件只看「是否在已加载末项」+「有加载器」，`loading` 只用来决定**是否吞掉**
+			// 这次按键：若把它算进可加载性，加载在途时再按 ↓ 会被委托给 SelectList，
+			// 它在末项 wrap 回首项（D5 记录的既有语义）——快速连按两次 ↓ 就会把光标弹到顶部。
+			if (
+				keybindings.matches(data, 'tui.select.down') &&
+				atLoadedEnd() &&
+				Boolean(loadMore) &&
+				(loading || canLoadMore())
+			) {
+				void loadNext().catch((err: unknown) => {
+					log.warn(
+						'commit selector: 加载更早的提交失败: %s',
+						err instanceof Error ? err.message : String(err),
+					);
+					loadFailed = true;
+					refreshKeyHint();
+					requestRender?.();
+				});
+				return;
+			}
+			if (
+				keybindings.matches(data, 'tui.select.up') ||
+				keybindings.matches(data, 'tui.select.down') ||
+				// 页内翻页必须转发：不转发会被下面的 `searchInput.handleInput` 当成文本吞掉，
+				// 而 ADR-0121 D5 明确承诺 PgUp/PgDn 保持 pi-tui 的页内移动语义。
+				keybindings.matches(data, 'tui.select.pageUp') ||
+				keybindings.matches(data, 'tui.select.pageDown') ||
+				keybindings.matches(data, 'tui.select.confirm') ||
+				keybindings.matches(data, 'tui.select.cancel')
+			) {
+				if (selectList) {
+					selectList.handleInput(data);
+				} else if (keybindings.matches(data, 'tui.select.cancel')) {
+					onCancel();
+				}
+				return;
+			}
+			searchInput.handleInput(data);
+			applyFilter();
+		},
+	};
+}
+
 async function showCommitSelector(
 	pi: ExtensionAPI,
 	ctx: ExtensionContext,
+	mode: CommitSelectorMode = 'single',
 ): Promise<ReviewTarget | null> {
-	const commits = await getRecentCommits(pi, 20);
+	const commits = await getRecentCommits(pi, COMMIT_SELECTOR_PAGE_SIZE);
+	if (commits === null) {
+		// 读取失败与「仓库没有提交」是两件事，不能都报「未找到提交」。
+		ctx.ui.notify('读取提交历史失败（git log 非零退出），请检查仓库状态后重试', 'error');
+		return null;
+	}
 	if (commits.length === 0) {
 		ctx.ui.notify('未找到提交', 'error');
 		return null;
 	}
 
-	const items: SelectItem[] = commits.map((commit) => ({
-		value: commit.sha,
-		label: `${commit.sha.slice(0, 7)} ${commit.title}`,
-		description: '',
-	}));
-
-	const result = await ctx.ui.custom<{ sha: string; title: string } | null>(
-		(tui, theme, keybindings, done) => {
-			const container = new Container();
-			container.addChild(
-				new TitleBar('Commits to Review', (str) => theme.fg('accent', theme.bold(str))),
-			);
-
-			const searchInput = new Input();
-			container.addChild(searchInput);
-			container.addChild(new Spacer(1));
-
-			const listContainer = new Container();
-			container.addChild(listContainer);
-			container.addChild(new Text(theme.fg('dim', '输入筛选 • 回车选中 • ESC 取消')));
-			container.addChild(new DynamicBorder((str) => theme.fg('accent', str)));
-
-			let filteredItems = items;
-			let selectList: SelectList | null = null;
-
-			const updateList = () => {
-				listContainer.clear();
-				if (filteredItems.length === 0) {
-					listContainer.addChild(new Text(theme.fg('warning', '  没有匹配的提交')));
-					selectList = null;
-					return;
-				}
-				selectList = new SelectList(filteredItems, Math.min(filteredItems.length, 10), {
-					selectedPrefix: (text) => theme.fg('accent', text),
-					selectedText: (text) => theme.fg('accent', text),
-					description: (text) => theme.fg('muted', text),
-					scrollInfo: (text) => theme.fg('dim', text),
-					noMatch: (text) => theme.fg('warning', text),
-				});
-				selectList.onSelect = (item) => {
-					const commit = commits.find((c) => c.sha === item.value);
-					done(commit ?? null);
-				};
-				selectList.onCancel = () => done(null);
-				listContainer.addChild(selectList);
-			};
-
-			const applyFilter = () => {
-				const query = searchInput.getValue();
-				filteredItems = query
-					? fuzzyFilter(
-							items,
-							query,
-							(item) => `${item.label} ${item.value} ${item.description ?? ''}`,
-						)
-					: items;
-				updateList();
-			};
-
-			applyFilter();
-
-			return {
-				render(width: number) {
-					return container.render(width);
-				},
-				invalidate() {
-					container.invalidate();
-				},
-				handleInput(data: string) {
-					if (
-						keybindings.matches(data, 'tui.select.up') ||
-						keybindings.matches(data, 'tui.select.down') ||
-						keybindings.matches(data, 'tui.select.confirm') ||
-						keybindings.matches(data, 'tui.select.cancel')
-					) {
-						if (selectList) {
-							selectList.handleInput(data);
-						} else if (keybindings.matches(data, 'tui.select.cancel')) {
-							done(null);
-						}
-						tui.requestRender();
-						return;
-					}
-					searchInput.handleInput(data);
-					applyFilter();
-					tui.requestRender();
-				},
-			};
-		},
-	);
+	let loaded = commits.length;
+	const result = await ctx.ui.custom<CommitItem | null>((tui, theme, keybindings, done) => {
+		const component = createCommitSelectorComponent({
+			commits,
+			mode,
+			theme,
+			keybindings,
+			onSelect: (item) => done(item),
+			onCancel: () => done(null),
+			requestRender: () => tui.requestRender(),
+			// 触底加载：已加载条数即 `--skip`。
+			// 上限由组件唯一持有（`canLoadMore()` 判 `allCommits.length < 上限`），这里不重复判——
+			// 重复判的返回值得靠 `[]`/`null` 编造，而这两个值在组件里分别意味着「到底」与「失败」，
+			// 用错就是确定性假结论。读取失败原样上传，由组件保留可重试状态。
+			loadMore: async () => {
+				const more = await getRecentCommits(pi, COMMIT_SELECTOR_PAGE_SIZE, loaded);
+				if (more === null) return null;
+				loaded += more.length;
+				return more;
+			},
+		});
+		return {
+			render(width: number) {
+				return component.render(width);
+			},
+			invalidate() {
+				component.invalidate();
+			},
+			handleInput(data: string) {
+				component.handleInput(data);
+				tui.requestRender();
+			},
+		};
+	});
 
 	if (!result) return null;
-	return { type: 'commit', sha: result.sha, title: result.title };
+	return mode === 'since'
+		? { type: 'sinceCommit', sha: result.sha, title: result.title }
+		: { type: 'commit', sha: result.sha, title: result.title };
 }
-
 function parseReviewPaths(value: string): string[] {
 	return value
 		.split(/\s+/)
@@ -1857,6 +2326,12 @@ export default function reviewExtension(pi: ExtensionAPI) {
 				const title = parts.slice(2).join(' ') || undefined;
 				return { target: { type: 'commit', sha, title }, extraInstruction };
 			}
+			case 'since': {
+				const sha = parts[1];
+				if (!sha) return { target: null, extraInstruction };
+				const title = parts.slice(2).join(' ') || undefined;
+				return { target: { type: 'sinceCommit', sha, title }, extraInstruction };
+			}
 			case 'folder': {
 				const paths = parseReviewPaths(parts.slice(1).join(' '));
 				if (paths.length === 0) return { target: null, extraInstruction };
@@ -1904,10 +2379,6 @@ export default function reviewExtension(pi: ExtensionAPI) {
 			baseBranch: prInfo.baseBranch,
 			title: prInfo.title,
 		};
-	}
-
-	function isLoopCompatibleTarget(target: ReviewTarget): boolean {
-		return target.type !== 'commit';
 	}
 
 	async function runLoopFixingReview(
@@ -2312,7 +2783,8 @@ export default function reviewExtension(pi: ExtensionAPI) {
 
 	// Register /review
 	pi.registerCommand('review', {
-		description: '审查代码变更 / 分析测试覆盖 / 评审 ADR（PR、未提交、分支、提交或文件夹）',
+		description:
+			'审查代码变更 / 分析测试覆盖 / 评审 ADR（PR、未提交、分支、提交、某提交之后或文件夹）',
 		handler: async (args, ctx) => {
 			if (!ctx.hasUI) {
 				ctx.ui.notify('审查需要交互模式', 'error');
@@ -2374,6 +2846,27 @@ export default function reviewExtension(pi: ExtensionAPI) {
 
 				if (!target) {
 					ctx.ui.notify(`已取消${profile.verb}`, 'info');
+					return;
+				}
+
+				// 「某提交之后」只在提供循环修复的方案下有定义（ADR-0121 D6）：`adr-review` 的
+				// `## sinceCommit` 段是「本方案不提供该目标」的占位文案，放行等于把这段自述当
+				// 审查指令发给模型。选择器里不出现在列表只是 UI 层，命令入口（`/review since`）
+				// 必须在这里拦——它是唯一能绕开列表的路径。
+				if (!isTargetSupportedByProfile(profile, target)) {
+					log.info(
+						'target %s 不适用于 profile=%s（supportsLoopFixing=false），已拒绝',
+						target.type,
+						profile.id,
+					);
+					ctx.ui.notify(
+						`「某提交之后」不适用于${profile.label}，请换一个${profile.verb}目标`,
+						'error',
+					);
+					if (fromSelector) {
+						target = null;
+						continue;
+					}
 					return;
 				}
 

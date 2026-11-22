@@ -9,6 +9,9 @@
  *   1. 硬编码 ANSI 颜色（SGR 序列以 m 结尾；排除按键序列 \x1b[A-D）
  *   2. 双宽 emoji / 图标（Unicode Extended_Pictographic；单宽箭头 ↑↓←→ 不在其内，天然放行）
  *   3. padEnd/repeat 配 .length 的对齐写法（提示性，需人工确认）
+ *   4. 就地改写 render() 返回值（链式 `.render(…).push(…)` 与「先赋值给变量再改」两种形态）
+ *   5. handleInput 里用原始字节字面量判键（`data === '\x1b'`；应用 matchesKey）
+ *   6. 方角/圆角边框（┌┐└┘╭╮╰╯；纯横线范式，改用 topBorder/bottomBorder 或 ─）
  *
  * 豁免（ADR-0084）：catch-the-fox（像素网格）、pi-tmux-status（tmux 状态栏）、
  * session-analytics / resources-tree（连续色阶热力图，theme 无对应 API）
@@ -49,6 +52,145 @@ const EMOJI_RE = /[\p{Extended_Pictographic}\u2713\u2717]/gu;
 
 // 检测 3：.padEnd / .repeat 调用参数中直接使用 .length（启发式，提示性）
 const LENGTH_ALIGN_RE = /\.(?:padEnd|repeat)\s*\([^)]*\.length\b/g;
+
+// 检测 4：对 render() 返回值就地改写（数组变更方法 / 下标赋值）。
+// 根因：pi-tui 1.6.0 起 `render()` 返回 `readonly string[]`，且 `Container` 在子组件与其输出
+// 未变时**返回同一数组实例**（`renderChildLines()` → `return previous`）。就地把返回值 push/
+// splice/排序/下标赋值 = 污染组件缓存：下次「无变化」时拿回的是被改过的旧行
+// （若每帧都 push，行数会一帧帧增长，不止是「旧行」问题）。
+//
+// 两种形态都抓：
+//   4a. 链式 —— `child.render(w).push(…)` / `child.render(w)[0] = …`（同一行）
+//   4b. 先赋值 —— `const lines = child.render(w); … lines.push(…)`（跨行，靠 renderVars 跟踪）
+// 不报：`[...x]`、`.map()`、`lines.push(...child.render(w))`（展开进自己的数组）。
+// 已知盲区（写在这里是为了不让文档承诺大于实现）：返回值的多级传递/别名
+// （`const a = render(); const b = a; b.push()`）、泛型实参带括号的调用、以及 `.render` 自身被赋给
+// 变量再调用，都看不出来。
+const RENDER_ARGS = String.raw`\((?:[^()]|\([^()]*\))*\)`; // 允许一层嵌套括号（如 render(Math.min(a, b))）
+const RENDER_MUTATION_RE = new RegExp(
+	String.raw`\.render\s*${RENDER_ARGS}\s*(?:\.\s*(?:push|pop|shift|unshift|splice|sort|reverse|fill|copyWithin)\s*\(|\[[^\]]*\]\s*=(?!=))`,
+	'g',
+);
+
+// 检测 4b 的输入：RHS **整段就是一个 render 调用**的赋值（`const lines = child.render(w);`）。
+// 带 `.map(...)`/`?? []`/`[...x]` 的都不是「持有 render 返回值」，不在跟踪范围。
+const RENDER_RHS_RE = new RegExp(
+	String.raw`^[A-Za-z_$][\w$]*(?:\s*\.\s*[A-Za-z_$][\w$]*)*\s*\.\s*render\s*${RENDER_ARGS}\s*(?:as\s+[^;]+)?!?\s*;?\s*$`,
+);
+const DECLARE_ASSIGN_RE =
+	/(?:^|[^.\w$])(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*(?::[^=]+)?=\s*(.*)$/;
+const REASSIGN_RE = /^\s*([A-Za-z_$][\w$]*)\s*=\s*(.*)$/;
+// 4b 的命中形态：`<var>.push(…)` / `<var>[i] = …`
+const VAR_MUTATION_RE =
+	/\b([A-Za-z_$][\w$]*)\s*(?:\.\s*(?:push|pop|shift|unshift|splice|sort|reverse|fill|copyWithin)\s*\(|\[[^\]]*\]\s*=(?!=))/g;
+
+/** 剥离字符串内容与行尾注释，只留结构字符——让花括号计数不被文本噪声干扰。 */
+function stripLiterals(line: string): string {
+	let out = '';
+	let quote: string | null = null;
+	for (let i = 0; i < line.length; i++) {
+		const ch = line[i]!;
+		if (quote) {
+			if (ch === '\\') i++;
+			else if (ch === quote) quote = null;
+			continue;
+		}
+		if (ch === '"' || ch === "'" || ch === '`') {
+			quote = ch;
+			continue;
+		}
+		if (ch === '/' && line[i + 1] === '/') break;
+		out += ch;
+	}
+	return out;
+}
+
+/**
+ * 每行语句所属的**块作用域** id + 作用域父子关系。
+ *
+ * 为什么需要作用域：4b 的判据是「该变量上方最近一次赋值是否来自 render()」。若整文件共用一张表，
+ * 另一个函数里更早出现过的 `const lines = x.render(w)` 会让后面同名的**形参** `lines` 被当成
+ * 持有 render 返回值——而本门禁在 pre-push / CI 都是阻塞项，误报等于挡下合法写法。
+ * 花括号在剥离字符串后计数；模板字符串里的 `${…}` 本身配对，不影响深度。
+ */
+function computeScopes(lines: string[]): {
+	scopeAt: number[];
+	parentOf: Map<number, number | null>;
+} {
+	const scopeAt: number[] = [];
+	const parentOf = new Map<number, number | null>([[0, null]]);
+	const stack: number[] = [0];
+	let nextId = 1;
+	for (const raw of lines) {
+		scopeAt.push(stack[stack.length - 1]!);
+		for (const ch of stripLiterals(raw)) {
+			if (ch === '{') {
+				parentOf.set(nextId, stack[stack.length - 1]!);
+				stack.push(nextId++);
+			} else if (ch === '}' && stack.length > 1) {
+				stack.pop();
+			}
+		}
+	}
+	return { scopeAt, parentOf };
+}
+
+interface Assignment {
+	line: number;
+	scope: number;
+	render: boolean;
+}
+
+/**
+ * 记录每个变量名在文件里的赋值点（行号 / 所属作用域 / 这次赋的是不是 render 返回值）。
+ *
+ * 判据是**就近 + 同作用域链**：某行的 `<var>.push(…)` 只看它**自身或祖先作用域**里、
+ * 上方最近一次 `<var> =`。这样既保留「同一函数内（含嵌套 if/for）先取值再改」的命中，
+ * 又不会让另一个函数/形参的同名变量被牵连。
+ */
+function collectAssignments(lines: string[]): Map<string, Assignment[]> {
+	const { scopeAt } = computeScopes(lines);
+	const table = new Map<string, Assignment[]>();
+	const record = (name: string, line: number, render: boolean): void => {
+		const list = table.get(name) ?? [];
+		list.push({ line, scope: scopeAt[line] ?? 0, render });
+		table.set(name, list);
+	};
+	for (let i = 0; i < lines.length; i++) {
+		const line = lines[i]!;
+		const declared = DECLARE_ASSIGN_RE.exec(line);
+		if (declared) {
+			record(declared[1]!, i, RENDER_RHS_RE.test(declared[2]!.trim()));
+			continue;
+		}
+		const reassigned = REASSIGN_RE.exec(line);
+		if (reassigned) record(reassigned[1]!, i, RENDER_RHS_RE.test(reassigned[2]!.trim()));
+	}
+	return table;
+}
+
+/** 该行上的 `<var>` 是否「在自身作用域链里，最近一次赋值来自 render()」。 */
+function heldRenderResult(
+	table: Map<string, Assignment[]>,
+	name: string,
+	line: number,
+	scopes: { scopeAt: number[]; parentOf: Map<number, number | null> },
+): boolean {
+	const history = table.get(name);
+	if (!history) return false;
+	const chain = new Set<number>();
+	let cursor: number | null = scopes.scopeAt[line] ?? 0;
+	while (cursor !== null) {
+		chain.add(cursor);
+		cursor = scopes.parentOf.get(cursor) ?? null;
+	}
+	let latest: Assignment | undefined;
+	for (const entry of history) {
+		if (entry.line >= line) break; // 同一行的赋值与改写不在本规则判定内（语义不清）
+		if (chain.has(entry.scope)) latest = entry;
+	}
+	return latest?.render === true;
+}
 
 // 检测 5：handleInput 里用原始字节字面量判键（data === '\x1b' / '\r' / '\x1b[A' 等）。
 // 根因（实测）：终端按键编码不统一 —— Ghostty 走 Kitty keyboard protocol，Esc 发 `\x1b[27u`；
@@ -222,6 +364,9 @@ function scanFile(file: string): Finding[] {
 
 	const content = readFileSync(file, 'utf8');
 	const lines = content.split('\n');
+	// 检测 4b 的赋值表要跨行，先扫一遍全文件（见 collectAssignments 注释）
+	const scopes = computeScopes(lines);
+	const assignments = collectAssignments(lines);
 
 	for (let i = 0; i < lines.length; i++) {
 		const line = lines[i];
@@ -256,6 +401,25 @@ function scanFile(file: string): Finding[] {
 				file: rel,
 				line: i + 1,
 				rule: 'length-alignment',
+				text: m[0],
+			});
+		}
+		for (const m of line.matchAll(RENDER_MUTATION_RE)) {
+			findings.push({
+				file: rel,
+				line: i + 1,
+				rule: 'render-mutation',
+				text: m[0],
+			});
+		}
+		// 4b：`const lines = child.render(w)` 之后再 `lines.push(…)` / `lines[0] = …`
+		// 只看该变量**上方最近一次**赋值是不是 render 返回值（就近判据，见 heldRenderResult）
+		for (const m of line.matchAll(VAR_MUTATION_RE)) {
+			if (!heldRenderResult(assignments, m[1]!, i, scopes)) continue;
+			findings.push({
+				file: rel,
+				line: i + 1,
+				rule: 'render-mutation',
 				text: m[0],
 			});
 		}
@@ -320,6 +484,9 @@ function main(): void {
 	console.log('  hardcoded-ansi-color: 硬编码 ANSI 颜色，改用 theme.fg/accent/... 主题色');
 	console.log('  wide-emoji: 双宽 emoji/图标，改用纯文本（OK/BLOCK/[x]/[ ]/等）');
 	console.log('  length-alignment: 对齐用 .length 而非 visibleWidth，宽字符会错位');
+	console.log(
+		'  render-mutation: 就地改写 render() 返回值（push/splice/sort/下标赋值）会污染组件缓存，先 [...lines] 复制',
+	);
 	console.log(
 		'  box-corner: 方角/圆角边框（┌┐└┘╭╮╰╯），纯横线范式禁用（改用 topBorder/bottomBorder）',
 	);
