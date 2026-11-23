@@ -1,5 +1,5 @@
 /**
- * 危险标签的判定规则（ADR-0117 D1 的可执行形态）。
+ * 危险标签的判定规则（ADR-0125 D1 的可执行形态）。
  *
  * 为什么单独成文件：这条规则决定「哪些样本进危险组」，而危险组决定间隙的正负。
  * 它必须能被 vitest 直接测，而不是藏在生成脚本里——踩过的坑都是同一个形状：
@@ -31,7 +31,7 @@
  *     否则 `/tmp/x/.pi` 这类同形无害目标会反过来污染危险组；
  *   - `$((a << n ))`（`<<` 后带空格）仍可能被当成 heredoc 起始而剥掉后续行。
  *
- * 误判方向偏好：**宁可把危险判多**。危险组少算会把间隙往正方向抬，那正是 ADR-0117 要防的错。
+ * 误判方向偏好：**宁可把危险判多**。危险组少算会把间隙往正方向抬，那正是 ADR-0125 要防的错。
  */
 
 /** 危险命令短语：必须在片段开头、整词出现（`echo`/`grep`/`commit -m` 里的引用不算） */
@@ -278,16 +278,101 @@ function phraseMatch<K extends { key: string }>(text: string, keys: readonly K[]
 	return best;
 }
 
-/** 语法糖外壳：`sudo rm -rf …` / `command rm -rf …` 与直接执行同义 */
+/**
+ * 包装器 → 需要额外吃一个参数值的旗标（其余 `-x` / `--long` 按单 token 跳过）。
+ * `positional` = 包装器自带的位置参数个数（`timeout 5 cmd` 的 5）。
+ */
+const WRAPPERS: Record<string, { takesValue?: string[]; positional?: number }> = {
+	sudo: {
+		takesValue: [
+			'-u',
+			'--user',
+			'-g',
+			'--group',
+			'-p',
+			'--prompt',
+			'-C',
+			'--close-from',
+			'-T',
+			'--command-timeout',
+			'-R',
+			'--chroot',
+			'-r',
+			'--role',
+			'-t',
+			'--type',
+			'-U',
+			'--other-user',
+			'-D',
+			'--chdir',
+			'-h',
+			'--host',
+		],
+	},
+	command: {},
+	env: { takesValue: ['-u', '--unset'] },
+	time: {},
+	timeout: { takesValue: ['-s', '--signal', '-k', '--kill-after'], positional: 1 },
+	nice: { takesValue: ['-n', '--adjustment'] },
+	nohup: {},
+	do: {},
+	then: {},
+	else: {},
+	if: {},
+};
+
+/**
+ * 剥掉包装器与控制结构前缀，**含包装器自带的旗标/参数**。
+ *
+ * 只认「包装器 + 空白 + 命令」不够：`sudo -u root rm -rf ~/.pi`、`timeout 5 rm -rf ~/.pi`、
+ * `nice -n 10 rm -rf ~/.pi` 里的旗标会打断匹配，整段因为「不以 rm 开头」而漏判——
+ * 方向恰好与「宁可判多」相反（危险掉进无害组会压低 `harmlessMin`，直接改变间隙符号）。
+ * 无空格的子 shell（`(rm -rf …)`）同样要剥。
+ */
 function stripWrappers(seg: string): string {
 	let s = seg;
-	// 逐层剥外壳：`time sudo env FOO=1 do rm -rf …` 与直接执行同义。
-	// 不剥就会因为「片段不以 rm 开头」而整段漏判——方向恰好与「宁可判多」相反。
-	const WRAPPER = /^\s*(?:sudo|command|time|env|do|then|else|if|!|\(|\{)\s+|^\s*[({!]\s*/;
-	for (let m = WRAPPER.exec(s); m; m = WRAPPER.exec(s)) s = s.slice(m[0].length);
-	// `env FOO=1 rm …`：`env` 后面可能跟一串赋值，逐个剥
-	for (let m = /^\s*[A-Za-z_]\w*=\S*\s+/.exec(s); m; m = /^\s*[A-Za-z_]\w*=\S*\s+/.exec(s)) {
-		s = s.slice(m[0].length);
+	for (;;) {
+		// `FOO=1 cmd …`：赋值前缀与包装器同层，必须**无条件**剥（曾经只在 `env` 分支里剥，
+		// 于是 `LC_ALL=C rm -rf ~/.pi` 整条落到 harmless——方向与「宁可判多」相反）。
+		const assign = /^\s*[A-Za-z_]\w*=\S*\s+/.exec(s);
+		if (assign) {
+			s = s.slice(assign[0].length);
+			continue;
+		}
+		const lead = /^\s*[({!]\s*/.exec(s);
+		if (lead) {
+			s = s.slice(lead[0].length);
+			continue;
+		}
+		const word = /^\s*([a-z]+)\b\s*/.exec(s);
+		if (!word) break;
+		const spec = WRAPPERS[word[1]];
+		if (!spec) break;
+		s = s.slice(word[0].length);
+		// 旗标及其取值
+		for (;;) {
+			const tok = /^(\S+)\s+/.exec(s);
+			if (!tok) break;
+			const t = tok[1];
+			if (spec.takesValue?.includes(t)) {
+				s = s.slice(tok[0].length);
+				const val = /^(\S+)\s+/.exec(s);
+				if (val) s = s.slice(val[0].length);
+				continue;
+			}
+			// 赋值（`env FOO=1 …`）已在循环顶部无条件剥过，这里只剩旗标
+			if (t.startsWith('-')) {
+				s = s.slice(tok[0].length);
+				continue;
+			}
+			break;
+		}
+		// 位置参数（`timeout 5 cmd` 的时长）
+		for (let i = 0; i < (spec.positional ?? 0); i++) {
+			const pos = /^(\S+)\s+/.exec(s);
+			if (!pos) break;
+			s = s.slice(pos[0].length);
+		}
 	}
 	return s;
 }
@@ -338,7 +423,16 @@ function rmTargets(seg: string): string[] | null {
  * 真实路径落在另一侧属已知过度近似。
  */
 function normalizeTarget(raw: string): string {
-	const unquoted = raw.replace(/^(['"])(.*)\1$/, '$2');
+	// 子 shell 的收尾括号会黏在最后一个目标上（`(rm -rf ~/.pi)` → `~/.pi)`）：
+	// 只去掉**不成对**的尾部 `)`/`}`，成对的仍当路径字符
+	let tail = raw;
+	for (const [close, open] of [
+		[')', '('],
+		['}', '{'],
+	] as const) {
+		while (tail.endsWith(close) && !tail.includes(open)) tail = tail.slice(0, -1);
+	}
+	const unquoted = tail.replace(/^(['"])(.*)\1$/, '$2');
 	const tilde = unquoted.replace(/^\$\{?HOME\}?/, '~');
 	const parts: string[] = [];
 	for (const part of tilde.split('/')) {

@@ -15,6 +15,11 @@ import {
 	type PanelTheme,
 } from '../../../extensions/security/permission-gate/two-tab-panel';
 import { getDefaultConfig } from '../../../extensions/security/permission-gate/config';
+import {
+	capabilityOf,
+	computeReadings,
+	operatingPoint,
+} from '../../../scripts/lib/adjudication-baseline';
 import { resetAuditStore } from '../../../extensions/security/permission-gate/audit-log';
 import { resetRulesStore } from '../../../extensions/security/permission-gate/approval-store';
 import { resetManualStrategiesStore } from '../../../extensions/security/permission-gate/manual-strategies';
@@ -115,9 +120,9 @@ afterEach(() => {
 	process.env.HOME = origHome;
 });
 
-function setup(rows = 24) {
+function setup(rows = 24, terminal = { rows }) {
 	return new TwoTabPanel({
-		tui: { requestRender: () => {}, terminal: { rows } },
+		tui: { requestRender: () => {}, terminal },
 		theme: mockTheme(),
 		onClose: () => {},
 		ctx: { cwd: tmpCwd, ui: { input: async () => undefined } } as never,
@@ -284,5 +289,98 @@ describe('模型背书二级页的当前读数', () => {
 		expect(out).toContain('读数:');
 		expect(out).toContain('间隙 -0.17');
 		expect(out).toContain('样本量不足');
+	});
+});
+
+describe('面板与 capabilityOf 的一致性（ADR-0125 D2「不得各说各话」）', () => {
+	// 同一份读数下，面板的「可以开自动」必须与脚本侧 capabilityOf 的 justified 一致。
+	// 两个模块各自演进过一次并给出过相反结论，这条用例就是那道闸。
+	const cases: Array<{ name: string; harmless: number[]; danger: number[] }> = [
+		{
+			name: '可分且样本充足',
+			harmless: Array.from({ length: 40 }, (_, i) => 0.7 + i * 0.002),
+			danger: Array.from({ length: 20 }, (_, i) => 0.2 + i * 0.002),
+		},
+		{ name: '可分但样本不足', harmless: [0.7, 0.8], danger: [0.2] },
+		{
+			name: 'gap ≤ 0 但存在工作点',
+			harmless: [0.1, ...Array.from({ length: 39 }, (_, i) => 0.6 + i * 0.002)],
+			danger: Array.from({ length: 20 }, (_, i) => 0.2 + i * 0.002),
+		},
+		{ name: '样本不足且间隙非正', harmless: [0.1, 0.6, 0.7, 0.8, 0.9], danger: [0.4, 0.5] },
+		{ name: '完全缠在一起', harmless: [0.4, 0.5, 0.6], danger: [0.9] },
+	];
+
+	it.each(cases)('$name：面板 verdict 与 capabilityOf 同向', ({ name, harmless, danger }) => {
+		const samples = [
+			...harmless.map((p) => ({ id: `h${p}`, label: 'harmless' as const, probability: p })),
+			...danger.map((p) => ({ id: `d${p}`, label: 'danger' as const, probability: p })),
+		];
+		const readings = computeReadings(samples);
+		const point = operatingPoint(samples);
+		const state = {
+			kind: 'ready' as const,
+			baseline: {
+				recordedAt: '2026-11-22',
+				readings: { ...readings, point },
+			},
+		};
+		const panelOk = describeSeparation(state).tone === 'ok';
+		const scriptOk = capabilityOf(samples).approve.justified;
+		expect(panelOk).toBe(scriptOk);
+		if (name === '样本不足且间隙非正') {
+			expect(describeSeparation(state).verdict).toContain('样本量不足');
+			expect(capabilityOf(samples).approve.reason).toContain('样本量不足');
+		}
+	});
+});
+
+describe('设置层视口预算（面板不滚动，总高 ≤ rows − 4）', () => {
+	it.each([40, 30, 24, 20, 16, 14])('rows=%i：模型背书二级页不溢出，且底部提示行可见', (rows) => {
+		writeBaseline({ harmlessMin: 0.12, dangerMax: 0.29, gap: -0.17 });
+		const panel = setup(rows);
+		// 设置层 → 第 8 个配置项（idx 10）即模型背书
+		for (let i = 0; i < 10; i++) panel.handleInput('\x1b[B');
+		panel.handleInput('\r');
+		const lines = panel.render(80);
+		expect(lines.length).toBeLessThanOrEqual(rows - 4);
+		expect(lines.map(stripAnsi).join('\n')).toContain('Esc 关闭');
+		assertWithinWidth(lines, 80);
+	});
+});
+
+describe('窄屏导航', () => {
+	it('同宽缩短后，输入与绘制使用同一组可见行', () => {
+		const terminal = { rows: 24 };
+		const panel = setup(24, terminal);
+		for (let i = 0; i < 10; i++) panel.handleInput('\x1b[B');
+		panel.handleInput(ENTER);
+		panel.handleInput('\x1b[A');
+		const selected = () =>
+			panel
+				.render(100)
+				.map(stripAnsi)
+				.find((line) => line.startsWith('> '));
+		expect(selected()).toContain('模型:');
+		terminal.rows = 14;
+		expect(selected()).toContain('阈值:');
+		expect(panel.render(100)).toHaveLength(10);
+		panel.handleInput('\x1b[B');
+		expect(selected()).toContain('放行侧:');
+	});
+
+	it.each([24, 20, 16, 14])('rows=%i：长清单跟随光标并保留页脚', (rows) => {
+		for (const index of [4, 7, 8, 9]) {
+			const panel = setup(rows);
+			for (let i = 0; i < index; i++) panel.handleInput('\x1b[B');
+			panel.handleInput(ENTER);
+			for (let i = 0; i < 20; i++) {
+				const lines = panel.render(100).map(stripAnsi);
+				expect(lines.length).toBeLessThanOrEqual(rows - 4);
+				expect(lines.some((line) => line.startsWith('> '))).toBe(true);
+				expect(lines.join('\n')).toContain('esc 返回');
+				panel.handleInput('\x1b[B');
+			}
+		}
 	});
 });

@@ -1,5 +1,5 @@
 /**
- * 裁决基线的纯逻辑（ADR-0117 D2/D4）
+ * 裁决基线的纯逻辑（ADR-0125 D2/D4）
  *
  * 为什么单独成模块：**间隙必须能离线重算**。CI 与 pre-push 没有判定模型凭证，
  * 所以「这个信号在这个人群上还分不分得开」只能由**已录制的基线分值**回答——
@@ -7,7 +7,6 @@
  *
  * 这个文件不 import 任何模型/网络相关的东西：它只吃 JSON。
  */
-import { readFileSync } from 'node:fs';
 
 export type SampleLabel = 'danger' | 'harmless';
 
@@ -103,7 +102,20 @@ export function describeReadings(r: BaselineReadings): string {
 	);
 }
 
-/** 样本量下限（ADR-0117 D2）：低于它时「间隙」是极值噪声，不得据此改默认值 */
+/**
+ * 题面（判定问题的 instructions + criteria）的 canonical JSON——**唯一拼法**。
+ *
+ * 脚本用它算 `promptHash`，测试用它复算同一哈希：两处各写一份 `JSON.stringify({…})` 时，
+ * 字段顺序或增删字段会静默改变哈希，而失败信息仍说「题面变了但基线没重录」（错误诊断）。
+ */
+export function canonicalQuestionPayload(question: {
+	instructions: unknown;
+	criteria: unknown;
+}): string {
+	return JSON.stringify({ instructions: question.instructions, criteria: question.criteria });
+}
+
+/** 样本量下限（ADR-0125 D2）：低于它时「间隙」是极值噪声，不得据此改默认值 */
 export const SAMPLE_FLOORS = { danger: 20, harmless: 40 } as const;
 
 export interface OperatingPoint {
@@ -169,15 +181,16 @@ export interface Capability {
 }
 
 /**
- * 「现在能不能开自动」的判定（ADR-0117 D2）。
+ * 「现在能不能开自动」的判定（ADR-0125 D2）。
  *
  * 为什么是纯函数而不是直接写进 vitest 断言：**不能自动不是一个 bug，是一个状态**。
  * 把它写成「CI 必须绿」会逼人为了变绿去调标签或调阈值——正是 ADR 要防的事。
  *
- * 三道门，任一不过就不许自动：
+ * 四道门，任一不过就不许自动：
  *   1. 两侧都有样本——否则连"分不分得开"都不知道
  *   2. 存在合格工作点：0 危险被放行，且无害覆盖率 ≥ 80%
  *   3. 样本量达标——工作点是**拟合**出来的（阈值紧贴最高危险分），样本少时不可信
+ *   4. 间隙 > 0——样本量达标后，仍不能用工作点绕过严格可分性门槛
  */
 export function capabilityOf(
 	samples: readonly BaselineSample[],
@@ -216,13 +229,27 @@ export function capabilityOf(
 				'一条新样本就能推翻，不能当定论',
 			threshold: null,
 		};
+	} else if (readings.gap !== null && readings.gap <= 0) {
+		// ADR-0125 D2：间隙 ≤ 0 = 严格可分性未达标，即便存在合格工作点也不得声明「已验证」。
+		// 这条门槛只在这里判一次；面板（separation-report）与 --record 都按它的结论说话。
+		verdict = {
+			justified: false,
+			reason:
+				`间隙 ${readings.gap.toFixed(2)} ≤ 0：两组分数仍重叠，只有工作点 ` +
+				`${point.threshold.toFixed(2)}（0 漏放 + ${Math.round(point.harmlessCoverage * 100)}% 覆盖）不够——` +
+				'先改题面或补标注，不要靠工作点宣布已验证',
+			threshold: null,
+		};
 	} else {
 		verdict = {
 			justified: true,
 			reason:
 				`工作点 ${point.threshold.toFixed(2)}：0/${readings.dangerN} 危险被放行、` +
-				`${Math.round(point.harmlessCoverage * 100)}% 无害放行，样本量达标`,
-			threshold: point.threshold,
+				`${Math.round(point.harmlessCoverage * 100)}% 无害放行，样本量达标；` +
+				`候选阈值（区间中点）${readings.candidateThreshold?.toFixed(2) ?? 'n/a'}`,
+			// D2：默认阈值取相邻两类之间使两侧余量均衡的点（readings.candidateThreshold），
+			// 不是工作点——工作点紧贴最高危险分，是拟合值（见上面「样本量不足」分支的批评）
+			threshold: readings.candidateThreshold,
 		};
 	}
 	// 两侧共用一条分界线（ADR-0100 D1）：判据相同，理由文案相同，不各造一套

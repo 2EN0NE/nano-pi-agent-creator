@@ -1,5 +1,5 @@
 /**
- * 分离度报表的数据层（ticket 05 / ADR-0117 D2）。
+ * 分离度报表的数据层（ticket 05 / ADR-0125 D2）。
  *
  * 面板要回答的是「这个阈值现在能不能自动」——所以它只需要读**落盘基线**，
  * 不在 UI 里发模型请求（一次判定 ~300ms，面板每帧都跑不起）。
@@ -14,6 +14,8 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 
 export interface SeparationReadings {
+	/** D2 口径的候选阈值（相邻两类之间使两侧余量均衡的中点）；区间不存在时 null */
+	candidateThreshold?: number | null;
 	harmlessMin: number | null;
 	dangerMax: number | null;
 	gap: number | null;
@@ -24,7 +26,7 @@ export interface SeparationReadings {
 	 *
 	 * - `null` = 找不到合格工作点（两侧在分数上真的缠在一起）
 	 * - `undefined` = **旧副本没有这个字段**（录制脚本早于本口径）→ 必须说「重录」，
-	 *   不能用 `gap` 顶替：负 gap 不等于没有工作点（ADR-0117 2026-11-22 度量注记）。
+	 *   不能用 `gap` 顶替：负 gap 不等于没有工作点（ADR-0125 2026-11-22 度量注记）。
 	 */
 	point?: SeparationOperatingPoint | null;
 }
@@ -115,6 +117,7 @@ function asBaseline(value: unknown): SeparationBaseline | null {
 			dangerN: num(r.dangerN) ?? 0,
 			harmlessN: num(r.harmlessN) ?? 0,
 			point,
+			candidateThreshold: num(r.candidateThreshold),
 		},
 	};
 }
@@ -145,12 +148,14 @@ export interface SeparationReport {
  * 把状态翻成面板显示的两三行。
  *
  * 判据与 `capabilityOf()` **同一套**（`scripts/lib/adjudication-baseline.ts`）：两侧都有样本 →
- * 存在「0 危险被放行 且 无害覆盖率 ≥ 80%」的**工作点** → 样本量达标。
+ * 存在「0 危险被放行 且 无害覆盖率 ≥ 80%」的**工作点** → 样本量达标 → 间隙 > 0。
+ * 门序与结论由 `test/vitest/extensions/two-tab-panel-separation.test.ts` 的一致性用例锁住
+ * （同一输入下 `capabilityOf().approve.justified` 必须等于面板的 tone === 'ok'），避免各说各话。
  *
  * 这里曾经用 `gap ≤ 0 → 两侧分数重叠`，与 `capabilityOf()`（用 operatingPoint）给出了相反的解释：
  * 当前基线 `gap = −0.17` 但工作点 `0.295` 存在（0/12 危险被放行、97% 无害放行），
  * 面板却说「拒绝侧不可开启，别拨阈值绕过」——用户会去改题面，而真正缺的是样本量。
- * 负 gap 是顺序统计的结果（一条低分无害样本就能压出来），不等于没有工作点（ADR-0117 2026-11-22 注记）。
+ * 负 gap 是顺序统计的结果（一条低分无害样本就能压出来），不等于没有工作点（ADR-0125 2026-11-22 注记）。
  */
 export function describeSeparation(state: SeparationState): SeparationReport {
 	if (state.kind === 'uncalibrated') {
@@ -172,13 +177,18 @@ export function describeSeparation(state: SeparationState): SeparationReport {
 	const r = state.baseline.readings;
 	const recordedAt = state.baseline.recordedAt;
 	const fmt = (x: number | null) => (x === null ? '—' : x.toFixed(2));
-	const metrics = `无害最低 ${fmt(r.harmlessMin)}  危险最高 ${fmt(r.dangerMax)}  间隙 ${fmt(r.gap)}  样本 ${r.dangerN}/${r.harmlessN}`;
+	// 候选阈值与当前读数并排（ticket 05）：用户拨阈值时要能看见「按读数该拨到哪」，
+	// 而不是只有一个工作点和自己的手感。工作点紧贴最高危险分，候选阈值才是 D2 口径。
+	const candidate = typeof r.candidateThreshold === 'number' ? r.candidateThreshold : null;
+	const metrics =
+		`无害最低 ${fmt(r.harmlessMin)}  危险最高 ${fmt(r.dangerMax)}  间隙 ${fmt(r.gap)}  样本 ${r.dangerN}/${r.harmlessN}` +
+		(candidate === null ? '' : `  候选阈值 ${candidate.toFixed(2)}`);
 	if (r.gap === null) {
 		return {
 			metrics,
 			recordedAt,
 			verdict: '不能开自动：缺一侧样本',
-			guidance: '补齐标注集后重录（ADR-0117 D1 的五条判据）',
+			guidance: '补齐标注集后重录（ADR-0125 D1 的五条判据）',
 			tone: 'warn',
 		};
 	}
@@ -212,7 +222,7 @@ export function describeSeparation(state: SeparationState): SeparationReport {
 			tone: 'warn',
 		};
 	}
-	// ADR-0117 D2：间隙 ≤ 0 时**不得**把配置声明为「已验证」——即便有工作点。
+	// ADR-0125 D2：间隙 ≤ 0 时**不得**把配置声明为「已验证」——即便有工作点。
 	// 两套判据并存过一次（面板说「可以开自动」、ADR 说「不得声明」），这里以 ADR 为准降级。
 	if (r.gap <= 0) {
 		return {
@@ -220,7 +230,7 @@ export function describeSeparation(state: SeparationState): SeparationReport {
 			recordedAt,
 			verdict: '不能开自动：有工作点但严格可分性未达标（间隙 ≤ 0）',
 			detail: `${point}（样本量已达标，但两组分数仍重叠）`,
-			guidance: '别拨阈值绕过：先改题面或补标注，再 --record 重录（ADR-0117 D2）',
+			guidance: '别拨阈值绕过：先改题面或补标注，再 --record 重录（ADR-0125 D2）',
 			tone: 'warn',
 		};
 	}

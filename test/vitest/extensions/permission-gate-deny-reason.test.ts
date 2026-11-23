@@ -40,11 +40,12 @@ function denyWith(reasonKey: string): ConfirmTreeDecision | null {
 }
 
 describe('确认框：拒绝原因三档', () => {
-	it('默认档 = 危险（任意键即可关闭，不多一步）', () => {
+	it('默认不记原因（任意键关闭即可，不多一步；也不把意图噪声写成「危险」）', () => {
 		expect(denyWith('x')).toBe('deny');
 	});
 
-	it('u = 此刻不想跑、m = 跑错了', () => {
+	it('d = 危险、u = 此刻不想跑、m = 跑错了', () => {
+		expect(denyWith('d')).toBe('deny-danger');
 		expect(denyWith('u')).toBe('deny-unwanted');
 		expect(denyWith('m')).toBe('deny-mistake');
 	});
@@ -56,15 +57,21 @@ describe('确认框：拒绝原因三档', () => {
 			.render(120)
 			.join('\n')
 			.replace(/\x1b\[[0-9;]*m/g, '');
-		expect(out).toContain('任意键关闭（记危险）');
+		expect(out).toContain('d 危险');
 		expect(out).toContain('u 不想跑');
 		expect(out).toContain('m 跑错了');
+		// 提示行不带括注：40 列要放得下三档 + 关闭（默认=不记原因，正文有说明）
+		expect(out).toContain('任意键关闭');
 	});
 });
 
 describe('审计读取：缺字段不默认归入危险', () => {
 	it('缺 denyReason 的历史行 → unknown', () => {
 		expect(denyReasonOf({} as Pick<AuditEntry, 'denyReason'>)).toBe('unknown');
+	});
+
+	it('手改/未知取值一律 unknown（不得被静默归入某一档）', () => {
+		expect(denyReasonOf({ denyReason: 'oops' as never })).toBe('unknown');
 	});
 
 	it('显式值原样返回', () => {

@@ -49,13 +49,19 @@ export interface ConfirmTreeLeaf {
  * 确认结果。
  *
  * - `allow` / `deny`：人按的放行 / 拒绝。`deny` 是**默认档（记「危险」）**，
- *   `deny-unwanted` / `deny-mistake` 是另两档原因的主动标注（ticket 04 / ADR-0117 D5）——
+ *   `deny-unwanted` / `deny-mistake` 是另两档原因的主动标注（ticket 04 / ADR-0125 D5）——
  *   三档都是**一次按键**，默认不多一步。
  * - `allow-countdown` / `deny-countdown`：倒计时到期触发（等价 enter / esc），
  *   单独成值是为了让审计能区分「人按的」与「倒计时替他按的」（ADR-0098 D5）。
  */
 export type ConfirmTreeDecision =
-	'allow' | 'deny' | 'deny-unwanted' | 'deny-mistake' | 'allow-countdown' | 'deny-countdown';
+	| 'allow'
+	| 'deny'
+	| 'deny-danger'
+	| 'deny-unwanted'
+	| 'deny-mistake'
+	| 'allow-countdown'
+	| 'deny-countdown';
 
 /** 持久化层级（定义在 scopes.ts，与 graduated 沉淀层级共用同一张表） */
 export type { StrategyScope };
@@ -700,6 +706,7 @@ export class ConfirmTree {
 			th.fg('dim', `  命中后不自动放行（模型）: ${preview.hit[0] ?? ''}`),
 			th.fg('dim', `  不受影响: ${preview.miss[0] ?? ''}`),
 			th.fg('dim', '  下次模型不再自动放行（已毕业的同一形状除外）；「规则」tab 可删除/调宽'),
+			th.fg('dim', '  不选原因就直接关窗 = 只记「人拒绝」，不写危险（ADR-0125 D5）'),
 		];
 		if (this.onNarrowVeto && !r.narrowed) {
 			// 收窄写的是**用户级** override（按形状键全局生效）：不点明会让人以为只影响
@@ -712,7 +719,7 @@ export class ConfirmTree {
 		// `← 收窄` 放最后（同义说明已在 body 里，被截掉的代价最小）。
 		const hint = th.fg(
 			'dim',
-			'  u 不想跑  m 跑错了  任意键关闭（记危险）' +
+			'  d 危险  u 不想跑  m 跑错了  任意键关闭' +
 				(this.onNarrowVeto && !r.narrowed ? '  ← 收窄' : ''),
 		);
 		return [
@@ -777,8 +784,11 @@ export class ConfirmTree {
 
 		// 拒绝结果页：← 收窄为「仅这一条命令」（改写落盘），其余任意键关闭并返回 deny
 		if (this.denyResult) {
-			// 原因三档：默认档 = 危险（任意键关闭即可，不增加一步）；
-			// 人明确知道「不是危险」时按一个键直接归档，避免把意图噪声算进危险标签集。
+			// 只有 d/u/m 显式归类；任意键关闭只拒绝，不替用户标注原因。
+			if (key === 'd') {
+				this.finish('deny-danger');
+				return;
+			}
 			if (key === 'u') {
 				this.finish('deny-unwanted');
 				return;

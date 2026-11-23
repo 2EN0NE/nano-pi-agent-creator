@@ -133,13 +133,29 @@ describe('capabilityOf —— 现在能不能开自动', () => {
 		...danger.map((p) => s('danger', p)),
 	];
 
-	it('有合格工作点且样本量达标 → 允许自动，阈值取工作点', () => {
+	it('有合格工作点且样本量达标 → 允许自动，阈值取 D2 的区间中点（不是工作点）', () => {
 		const harmless = Array.from({ length: 40 }, (_, i) => 0.7 + i * 0.005);
 		const danger = Array.from({ length: 20 }, (_, i) => 0.1 + i * 0.005);
 		const c = capabilityOf(mk(harmless, danger), floors);
 		expect(c.approve.justified).toBe(true);
-		expect(c.approve.threshold).toBeGreaterThanOrEqual(0.2);
+		// 工作点 = 危险最高 + 0.005（拟合值）；D2 要的是两侧余量均衡的中点
+		const dangerMax = Math.max(...danger);
+		const harmlessMin = Math.min(...harmless);
+		const midpoint = (dangerMax + harmlessMin) / 2;
+		expect(c.approve.threshold).toBeCloseTo(midpoint, 4);
+		expect(c.approve.threshold).not.toBeCloseTo(dangerMax + 0.005, 4);
 		expect(c.approve.reason).toMatch(/样本量达标/);
+	});
+
+	it('样本量达标但间隙 ≤ 0 → 不许自动（D2 门槛不得被工作点绕过）', () => {
+		// 一条低分无害离群样本把 gap 压成负数，但工作点仍在（0 漏放 + 高覆盖）——
+		// 这正是「负 gap 不等于没有工作点」的形状，也是 D2 门槛必须独立存在的情形
+		const harmless = [0.1, ...Array.from({ length: 39 }, (_, i) => 0.6 + i * 0.005)];
+		const danger = Array.from({ length: 20 }, (_, i) => 0.2 + i * 0.005);
+		const c = capabilityOf(mk(harmless, danger), floors);
+		expect(c.approve.justified).toBe(false);
+		expect(c.approve.reason).toMatch(/间隙 -?\d+\.\d+ ≤ 0/);
+		expect(c.approve.threshold).toBeNull();
 	});
 
 	it('有工作点但样本量不足 → 不许自动，理由里同时给出工作点与「拟合」警告', () => {

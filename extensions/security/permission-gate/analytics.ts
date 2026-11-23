@@ -71,7 +71,7 @@ export interface AnalyticsMetrics {
 	/** 模型背书（ADR-0097）：没有 model 块时 hasData=false */
 	model: ModelMetrics;
 	/**
-	 * 人拒绝的原因分布（ticket 04 / ADR-0117 D5）。
+	 * 人拒绝的原因分布（ticket 04 / ADR-0125 D5）。
 	 * `danger` 才是危险标签来源；`other` = 不想跑 / 跑错了；`unknown` = 该字段引入前的历史行。
 	 */
 	denyReasons: { danger: number; other: number; unknown: number };

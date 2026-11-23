@@ -39,11 +39,11 @@ export type AuditDecision =
 	| 'allowed-unattended';
 
 /**
- * 人拒绝的**原因**三档（ticket 04 / ADR-0117 D5）。
+ * 人拒绝的**原因**三档（ticket 04 / ADR-0125 D5）。
  *
  * 与 `denyCause`（谁拒绝的：人 / 系统 / 模型）是**正交**的两轴：这里只回答「人为什么拒绝」。
  * 只有 `danger` 可以进危险标签集；`unwanted` / `mistake` 属**摩擦信号**，混进标签会把
- * 「此刻不想跑」当成「危险」（ADR-0117 背景里 19 条人拒绝中 14 条就是这种噪声）。
+ * 「此刻不想跑」当成「危险」（ADR-0125 背景里 19 条人拒绝中 14 条就是这种噪声）。
  */
 export type DenyReason = 'danger' | 'unwanted' | 'mistake';
 
@@ -52,7 +52,10 @@ export type DenyReason = 'danger' | 'unwanted' | 'mistake';
  * 历史行没有这个字段，默认危险会凭空造出一批「人判定为危险」的假标签。
  */
 export function denyReasonOf(entry: Pick<AuditEntry, 'denyReason'>): DenyReason | 'unknown' {
-	return entry.denyReason ?? 'unknown';
+	// 手改 / 未来新增的取值不得被静默归入某一档：分析侧会把「非命中」算成「非安全」，
+	// 历史详情又会显示成另一种文案——两处解释不一致比缺字段更危险。
+	const v = entry.denyReason;
+	return v === 'danger' || v === 'unwanted' || v === 'mistake' ? v : 'unknown';
 }
 
 /** 拒绝类决策的成因分类（`unknown` = 拆分前写入的历史行，成因不可判定） */

@@ -1005,8 +1005,10 @@ async function handleToolCall(
 		const abortController = new AbortController();
 		const countdownExpired = { value: false };
 		const countdownDenied = { value: false };
-		// 人拒绝的原因；默认「危险」（保守），确认框里按 u / m 可改（ticket 04）
-		const userDenyReason: { value: DenyReason } = { value: 'danger' };
+		// 人拒绝的原因。默认 `unknown`（不是「危险」）：ESC 后随便按一个键关窗是绝大多数路径，
+		// 若默认记危险，危险标签集会先被「此刻不想跑」的意图噪声填满（ADR-0125 D5 的全部理由）。
+		// 想归类就按 d / u / m，一次按键、不多一步。
+		const userDenyReason: { value: DenyReason | null } = { value: null };
 		const tuiDecision = showConfirmTree(ctx, fullCommand, leaves, {
 			signal: abortController.signal,
 			defaultScope: state.config.defaultPersistenceScope,
@@ -1102,7 +1104,8 @@ async function handleToolCall(
 			// 倒计时到期也算放行，但审计要能回答「这次是倒计时替我放的行」
 			if (v === 'allow-countdown') countdownExpired.value = true;
 			if (v === 'deny-countdown') countdownDenied.value = true;
-			// 人拒绝的原因三档（ticket 04）：默认档 = 危险；u / m 是主动标注的另两档
+			// 只有显式 d / u / m 才标注原因（ADR-0125 D5）。
+			if (v === 'deny-danger') userDenyReason.value = 'danger';
 			if (v === 'deny-unwanted') userDenyReason.value = 'unwanted';
 			if (v === 'deny-mistake') userDenyReason.value = 'mistake';
 			return v === 'allow' || v === 'allow-countdown' ? 'allow' : 'deny';
@@ -1185,7 +1188,10 @@ async function handleToolCall(
 			// 显式标记成因：读取端只认这个字段，否则旧行（无标记）会被误计为用户拒绝
 			denyCause: countdownDenied.value ? 'model' : 'user',
 			// 只有人拒绝才带原因；倒计时替我拒绝时**不写**（写成「人判定为危险」会污染危险标签集）
-			...(countdownDenied.value ? {} : { denyReason: userDenyReason.value }),
+			// 缺字段读作 unknown（denyReasonOf）；只有人明确选了三档之一才写，绝不默认写危险
+			...(countdownDenied.value || userDenyReason.value === null
+				? {}
+				: { denyReason: userDenyReason.value }),
 			reasons: [
 				...results.filter((r) => r.dangerous).flatMap((r) => r.reasons),
 				...(countdownDenied.value ? ['countdown', 'model'] : []),

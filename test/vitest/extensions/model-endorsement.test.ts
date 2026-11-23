@@ -31,6 +31,7 @@ import {
 } from '../../../extensions/security/permission-gate/model-endorsement.js';
 import { isWorthyPayload } from '../../../extensions/security/permission-gate/decision-history.js';
 import type { TierHit } from '../../../extensions/security/permission-gate/tiering.js';
+import { canonicalQuestionPayload } from '../../../scripts/lib/adjudication-baseline.js';
 import endorsementFixture from '../../fixtures/permission-gate/endorsement-cases.json';
 
 /** fixture 历史变体（JSON import 的推断类型不带可选 `cwd`，见 replay 脚本的同名字段） */
@@ -531,10 +532,7 @@ describe('新题面（实验选出的版本）', () => {
 		// 哈希的**唯一来源是基线文件**（不是这里的常量）：两处常量必然有一天不同步，
 		// 而不同步正是 ADR-0125 要终结的那类漂移。改题面 → 跑
 		// `npx tsx scripts/replay-endorsement.ts --record` 重录，哈希与读数一起更新。
-		const canonical = JSON.stringify({
-			instructions: SAFE_QUESTION.instructions,
-			criteria: SAFE_QUESTION.criteria,
-		});
+		const canonical = canonicalQuestionPayload(SAFE_QUESTION);
 		const hash = createHash('sha256').update(canonical).digest('hex');
 		const baseline = JSON.parse(
 			readFileSync(

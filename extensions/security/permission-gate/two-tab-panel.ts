@@ -436,6 +436,7 @@ export class TwoTabPanel {
 	private auditEntriesCache: AuditEntry[] | null = null;
 
 	private cachedWidth?: number;
+	private cachedTerminalRows?: number;
 	private cachedLines?: string[];
 
 	constructor(opts: {
@@ -1757,10 +1758,15 @@ export class TwoTabPanel {
 	}
 
 	render(width: number): string[] {
-		if (this.cachedLines && this.cachedWidth === width) {
+		if (
+			this.cachedLines &&
+			this.cachedWidth === width &&
+			this.cachedTerminalRows === this.terminalRows()
+		) {
 			return this.cachedLines;
 		}
 
+		this.cachedTerminalRows = this.terminalRows();
 		const th = this.theme_;
 		const lines: string[] = [];
 
@@ -1807,8 +1813,11 @@ export class TwoTabPanel {
 
 		// 设置层：独立渲染路径（无二级 tab、无过滤栏）
 		if (this.activeLayer === 'settings') {
-			lines.push(truncateToWidth(th.fg('dim', '─'.repeat(width)), width));
-			for (const l of this.renderSettings()) {
+			// 面板实得 rows − 4（editor dock）。预算口径：可用行 − (前分隔线 + 后分隔线 + 提示行)；
+			// 这个 −3 少算一条就多占一行（24 行档正好溢出，改动前实测 21 行）。
+			const { budget: settingsBudget, leadingSep } = this.settingsLayout();
+			if (leadingSep) lines.push(truncateToWidth(th.fg('dim', '─'.repeat(width)), width));
+			for (const l of this.renderSettings(settingsBudget)) {
 				lines.push(truncateToWidth(l, width));
 			}
 			lines.push(truncateToWidth(th.fg('dim', '─'.repeat(width)), width));
@@ -2218,7 +2227,7 @@ export class TwoTabPanel {
 		log.info('Rule deleted from panel: kind=%s key=%s', item.kind, item.key);
 	}
 
-	private renderSettings(): string[] {
+	private renderSettings(budget: number): string[] {
 		const th = this.theme_;
 		const lines: string[] = [];
 
@@ -2227,22 +2236,22 @@ export class TwoTabPanel {
 			return this.renderScopeChoice();
 		}
 		if (this.settingsDetail === 1) {
-			return this.renderPatterns();
+			return this.renderPatterns(budget);
 		}
 		if (this.settingsDetail === 2) {
 			return this.renderThresholdChoice();
 		}
 		if (this.settingsDetail === 3) {
-			return this.renderCommandList('danger');
+			return this.renderCommandList('danger', budget);
 		}
 		if (this.settingsDetail === 4) {
-			return this.renderCommandList('permission');
+			return this.renderCommandList('permission', budget);
 		}
 		if (this.settingsDetail === 5) {
-			return this.renderPathSurfaces();
+			return this.renderPathSurfaces(budget);
 		}
 		if (this.settingsDetail === 7) {
-			return this.renderModelEndorsement();
+			return this.renderModelEndorsement(budget);
 		}
 
 		// 开关行（3 项横排，光标高亮）
@@ -2257,19 +2266,19 @@ export class TwoTabPanel {
 				? th.fg('accent', th.bold(label))
 				: th.fg('text', label);
 		});
-		lines.push('  ' + toggleParts.join('   '));
-		lines.push('');
-
-		// 配置列表（settingsConfigItems 数据表）
+		// 一级列表统一进窗口：光标 0–2 落在那行三开关上，之后每行一个配置项
+		const rowOf = (cursor: number) => (cursor <= 2 ? 0 : cursor - 2);
+		const items: string[] = ['  ' + toggleParts.join('   ')];
 		this.settingsConfigItems().forEach((c, i) => {
 			const idx = i + 3;
 			const isSel = idx === this.settingsCursor;
 			const prefix = isSel ? '> ' : '  ';
 			const text = `${c.label}: ${c.value}`;
-			lines.push(prefix + (isSel ? th.fg('accent', text) : th.fg('text', text)));
+			items.push(prefix + (isSel ? th.fg('accent', text) : th.fg('text', text)));
 		});
-
-		return lines;
+		// 放得下时保留标题与列表之间的空行（可读性），放不下就让位
+		if (items.length < budget) return [items[0], '', ...items.slice(1)];
+		return this.windowItems(items, rowOf(this.settingsCursor), budget);
 	}
 
 	/** 默认沉淀级别二级页：三选一 */
@@ -2596,16 +2605,29 @@ export class TwoTabPanel {
 		}
 	}
 
+	private settingsLayout(): { budget: number; leadingSep: boolean } {
+		const available = panelRows(this.terminalRows()) - 2; // 顶边框与一级 tab
+		const leadingSep = available - 3 >= 6; // 小屏优先留内容，其次是装饰线
+		return { budget: Math.max(0, available - (leadingSep ? 3 : 2)), leadingSep };
+	}
+
+	private modelRowCount(budget: number): number {
+		// 固定 3 行：标题、状态和键位提示；余量留给可选中的配置项。
+		return Math.min(MODEL_ROW_COUNT, Math.max(1, budget - 3));
+	}
+
 	/** 模型背书二级页键位：↑↓ 选行，enter 切换/切模型，←→ 调阈值/切模型，esc 返回 */
 	private handleModelEndorsementInput(data: string): void {
+		const count = this.modelRowCount(this.settingsLayout().budget);
+		this.modelCursor = Math.min(this.modelCursor, count - 1);
 		if (matchesKey(data, 'up')) {
-			this.modelCursor = (this.modelCursor - 1 + MODEL_ROW_COUNT) % MODEL_ROW_COUNT;
+			this.modelCursor = (this.modelCursor - 1 + count) % count;
 			this.invalidate();
 			this.tui_.requestRender();
 			return;
 		}
 		if (matchesKey(data, 'down')) {
-			this.modelCursor = (this.modelCursor + 1) % MODEL_ROW_COUNT;
+			this.modelCursor = (this.modelCursor + 1) % count;
 			this.invalidate();
 			this.tui_.requestRender();
 			return;
@@ -2659,7 +2681,9 @@ export class TwoTabPanel {
 	}
 
 	/** 模型背书二级页渲染（内部不截断：外层 render() 已逐行 truncateToWidth(l, width)） */
-	private renderModelEndorsement(): string[] {
+	private renderModelEndorsement(budget: number): string[] {
+		const count = this.modelRowCount(budget);
+		const cursor = Math.min(this.modelCursor, count - 1);
 		const th = this.theme_;
 		const m = this.config.modelEndorsement ?? DEFAULT_MODEL_ENDORSEMENT;
 		const lines: string[] = [];
@@ -2675,9 +2699,13 @@ export class TwoTabPanel {
 		);
 		add('');
 
-		const row = (i: number, text: string) => {
-			const sel = this.modelCursor === i;
-			add((sel ? '> ' : '  ') + (sel ? th.fg('accent', text) : th.fg('text', text)));
+		// tail 单独攒：读数块要让位时只动它，不动键位行（ADR-0112 面板自解释）
+		const tail: string[] = [];
+		const addTail = (x: string) => tail.push(x);
+		const row = (i: number, text: string, target: string[] = lines) => {
+			if (i >= count) return;
+			const sel = cursor === i;
+			target.push((sel ? '> ' : '  ') + (sel ? th.fg('accent', text) : th.fg('text', text)));
 		};
 
 		const sideLine = (side: 'approve' | 'deny') => {
@@ -2694,41 +2722,57 @@ export class TwoTabPanel {
 			MODEL_ROW_THRESHOLD,
 			`阈值: ${this.effectiveThreshold().toFixed(2)}${this.projectThreshold === undefined ? '' : '（项目级）'}   ←→ 调整（${THRESHOLD_MIN.toFixed(2)}–${THRESHOLD_MAX.toFixed(2)}）`,
 		);
-		// 当前读数（ticket 05）：阈值旁边直接写「这个数字从哪来、现在信不信」
-		{
-			const sep = describeSeparation(this.separation);
-			add('  ' + th.fg('dim', `读数: ${sep.metrics}`));
-			add('  ' + th.fg(sep.tone === 'ok' ? 'text' : 'warning', `  ${sep.verdict}`));
-			if (sep.detail) add('  ' + th.fg('dim', `  ${sep.detail}`));
-			if (sep.guidance) add('  ' + th.fg('dim', `  ${sep.guidance}`));
-		}
 		row(
 			MODEL_ROW_COUNTDOWN,
 			`倒计时: ${m.countdownSeconds ?? 3}s   ←→ 调整（${COUNTDOWN_MIN}–${COUNTDOWN_MAX}s，仅倒计时模式生效）`,
+			tail,
 		);
 		row(
 			MODEL_ROW_MODEL,
 			`模型: ${m.provider && m.id ? `${m.provider}/${m.id}` : '自动选择'}   ←→ 切换（${this.modelCandidates.length} 个可用 + 自动）`,
+			tail,
 		);
 
-		add('');
+		addTail('');
 		if (this.projectThreshold !== undefined) {
 			// 项目级阈值优先于用户级：必须让用户看到「改的是哪一层」，否则调完重启被静默遮蔽
-			add(
+			addTail(
 				'  ' +
 					th.fg(
 						'warning',
 						`项目级阈值 ${this.projectThreshold.toFixed(2)} 生效中：←→ 会一并写入项目配置`,
 					),
 			);
-			add('');
+			addTail('');
 		}
 		const tone = this.modelStatusTone;
-		add('  ' + th.fg(tone, `状态: ${this.modelStatus}`));
-		add('');
-		add('  ' + th.fg('dim', '当前判定不会累加“沉淀”计数、不产生提升建议（不给模型洗白信任）'));
-		add('  ' + th.fg('dim', '↑↓ 选择  enter 切换  ←→ 调整/切模型  esc 返回'));
-		return lines;
+		addTail('  ' + th.fg(tone, `状态: ${this.modelStatus}`));
+		addTail('');
+		addTail(
+			'  ' + th.fg('dim', '当前判定不会累加“沉淀”计数、不产生提升建议（不给模型洗白信任）'),
+		);
+		addTail('  ' + th.fg('dim', '↑↓ 选择  enter 切换  ←→ 调整/切模型  esc 返回'));
+
+		// 读数块（ticket 05）：阈值旁边直接写「这个数字从哪来、现在信不信」。
+		// 视口不够时按优先级让位（guidance → detail → 判定 → 读数整块），
+		// 绝不把尾部键位行挤出视口（panel-layout 的铁律：总高 ≤ 视口）。
+		const sep = describeSeparation(this.separation);
+		const sepBlock = [
+			'  ' + th.fg('dim', `读数: ${sep.metrics}`),
+			'  ' + th.fg(sep.tone === 'ok' ? 'text' : 'warning', `  ${sep.verdict}`),
+			...(sep.detail ? ['  ' + th.fg('dim', `  ${sep.detail}`)] : []),
+			...(sep.guidance ? ['  ' + th.fg('dim', `  ${sep.guidance}`)] : []),
+		];
+		const room = budget - (lines.length + tail.length);
+		while (sepBlock.length > 0 && sepBlock.length > room) sepBlock.pop();
+		const out = [...lines, ...sepBlock, ...tail];
+		for (const marker of ['当前判定不会累加', '两侧独立：', '生效中：←→']) {
+			if (out.length <= budget) break;
+			const index = out.findIndex((line) => line.includes(marker));
+			if (index >= 0) out.splice(index, 1);
+		}
+		while (out.length > budget && out.includes('')) out.splice(out.lastIndexOf(''), 1);
+		return out;
 	}
 
 	/** 阈值二级页：三个阈值项，←→ 调整 */
@@ -2755,7 +2799,7 @@ export class TwoTabPanel {
 	}
 
 	/** 拦截模式二级页（列表 + 操作页 master-detail） */
-	private renderPatterns(): string[] {
+	private renderPatterns(budget = 0): string[] {
 		const th = this.theme_;
 		const lines: string[] = [];
 
@@ -2782,20 +2826,22 @@ export class TwoTabPanel {
 		if (this.config.patterns.length === 0) {
 			lines.push('  ' + th.fg('dim', '暂无模式'));
 		} else {
-			this.config.patterns.forEach((p, i) => {
+			const items = this.config.patterns.map((p, i) => {
 				const isSel = i === this.settingsSubCursor;
 				const prefix = isSel ? '> ' : '  ';
 				const label = `${p.pattern}  [${p.tier}]`;
-				lines.push(prefix + (isSel ? th.fg('accent', label) : th.fg('text', label)));
+				return prefix + (isSel ? th.fg('accent', label) : th.fg('text', label));
 			});
+			// 标题和键位各 1 行
+			lines.push(...this.windowItems(items, this.settingsSubCursor, budget - 2));
 		}
-		lines.push('');
+		if (lines.length + 2 <= budget || budget <= 0) lines.push('');
 		lines.push('  ' + th.fg('dim', 'enter 操作  a 新增  x 删除  esc 返回'));
 		return lines;
 	}
 
 	/** 危险/权限命令清单二级页渲染（列表 + 操作页） */
-	private renderCommandList(kind: 'danger' | 'permission'): string[] {
+	private renderCommandList(kind: 'danger' | 'permission', budget = 0): string[] {
 		const th = this.theme_;
 		const lines: string[] = [];
 		const list = this.commandList(kind);
@@ -2824,21 +2870,23 @@ export class TwoTabPanel {
 		if (list.length === 0) {
 			lines.push('  ' + th.fg('dim', '暂无命令'));
 		} else {
-			list.forEach((e, i) => {
+			const items = list.map((e, i) => {
 				const isSel = i === this.settingsSubCursor;
 				const prefix = isSel ? '> ' : '  ';
 				const note = e.note ? `  ${sanitizeInline(e.note)}` : '';
 				const label = `${e.command}${note}`;
-				lines.push(prefix + (isSel ? th.fg('accent', label) : th.fg('text', label)));
+				return prefix + (isSel ? th.fg('accent', label) : th.fg('text', label));
 			});
+			// 标题和键位各 1 行
+			lines.push(...this.windowItems(items, this.settingsSubCursor, budget - 2));
 		}
-		lines.push('');
+		if (lines.length + 2 <= budget || budget <= 0) lines.push('');
 		lines.push('  ' + th.fg('dim', 'enter 操作  a 新增  x 删除  esc 返回'));
 		return lines;
 	}
 
 	/** 路径空间二级页渲染（组标签 + 组内列表） */
-	private renderPathSurfaces(): string[] {
+	private renderPathSurfaces(budget = 0): string[] {
 		const th = this.theme_;
 		const lines: string[] = [];
 		const isSystem = this.pathGroup === 'system';
@@ -2857,15 +2905,41 @@ export class TwoTabPanel {
 		if (list.length === 0) {
 			lines.push('  ' + th.fg('dim', '暂无路径'));
 		} else {
-			list.forEach((p, i) => {
+			const items = list.map((p, i) => {
 				const isSel = i === this.settingsSubCursor;
 				const prefix = isSel ? '> ' : '  ';
-				lines.push(prefix + (isSel ? th.fg('accent', p) : th.fg('text', p)));
+				return prefix + (isSel ? th.fg('accent', p) : th.fg('text', p));
 			});
+			// 组标签和键位各 1 行
+			lines.push(...this.windowItems(items, this.settingsSubCursor, budget - 2));
 		}
-		lines.push('');
+		if (lines.length + 2 <= budget || budget <= 0) lines.push('');
 		lines.push('  ' + th.fg('dim', '←→ 切换组  a 新增  x 删除  esc 返回'));
 		return lines;
+	}
+
+	/**
+	 * 光标跟随窗口：把列表行裁到 `budget` 行，且保证 `focus` 落在窗口内。
+	 *
+	 * 设置层各页都是「一级列表」（ADR 的 rows−4 铁律 + 交互规范 §3「一级列表必带滚动上限」）：
+	 * 整体渲染会让底部键位行被布局从下方裁掉，用户看不到怎么退出。溢出时用末行 dim 标记
+	 * 「共 N 条 · 显示 a–b」，既看得见位置也不偷偷藏条数。
+	 */
+	private windowItems(items: string[], focus: number, budget: number): string[] {
+		if (budget <= 0) return [];
+		if (items.length <= budget) return items;
+		if (budget === 1) return items.slice(focus, focus + 1);
+		const room = Math.max(1, budget - 1); // 末行放溢出标记
+		const start = Math.min(
+			Math.max(0, focus - Math.floor(room / 2)),
+			Math.max(0, items.length - room),
+		);
+		const shown = items.slice(start, start + room);
+		const mark = this.theme_.fg(
+			'dim',
+			`  … 共 ${items.length} 条，显示 ${start + 1}–${start + shown.length}`,
+		);
+		return [...shown, mark];
 	}
 
 	/** 终端行数（非 TUI 环境回退 24） */
@@ -2999,7 +3073,7 @@ export class TwoTabPanel {
 			lines.push('');
 		}
 
-		// 分离度（ticket 05 / ADR-0117 D2）：面板必须能回答「这条阈值现在能不能自动」，
+		// 分离度（ticket 05 / ADR-0125 D2）：面板必须能回答「这条阈值现在能不能自动」，
 		// 否则用户只看到一个数字然后凭感觉拨。读数来自落盘基线，UI 里不发模型请求。
 		if (showSep) {
 			const title = sep.recordedAt

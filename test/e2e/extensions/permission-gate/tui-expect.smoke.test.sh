@@ -112,6 +112,52 @@ test_it "expect: blocking confirmation tree renders for dangerous command (ADR-0
   tui_cleanup
 TEST
 
+test_it "expect: 拒绝原因仅在明确选择后写入审计" <<'TEST'
+  export MOCK_LLM_TOOL_SCRIPT='[{"tool":"bash","args":{"command":"rm -rf ./pg-audit-explicit"}},{"text":"PG_EXPLICIT_DONE"},{"tool":"bash","args":{"command":"rm -rf ./pg-audit-unlabeled"}},{"text":"PG_UNLABELED_DONE"},{"tool":"bash","args":{"command":"rm -rf ./pg-audit-external"}},{"text":"PG_EXTERNAL_DONE"}]'
+  tui_expect_test "pi-logger,permission-gate,permission-gate-deny-channel" '
+    puts "STEP_BEGIN explicit"
+    send "first audit case\r"
+    wait_for {esc 拒绝}
+    send "\033"
+    wait_for {任意键关闭}
+    send "d"
+    wait_for {PG_EXPLICIT_DONE}
+    puts "STEP_OK explicit"
+    puts "STEP_BEGIN unlabeled"
+    send "second audit case\r"
+    wait_for {esc 拒绝}
+    send "\033"
+    wait_for {任意键关闭}
+    send "\r"
+    wait_for {PG_UNLABELED_DONE}
+    puts "STEP_OK unlabeled"
+    puts "STEP_BEGIN external"
+    send "external audit case\r"
+    wait_for {PG_EXTERNAL_DONE}
+    puts "STEP_OK external"
+  ' 20
+  unset MOCK_LLM_TOOL_SCRIPT
+
+  python3 - "$TUI_TEST_HOME" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+rows = [json.loads(line)
+        for file in Path(sys.argv[1]).rglob('permission-gate/audit/*.jsonl')
+        for line in file.read_text().splitlines()]
+for target, expected in [('pg-audit-explicit', 'danger'), ('pg-audit-unlabeled', None), ('pg-audit-external', None)]:
+    hits = [row for row in rows if target in row.get('originalCommand', '') and row.get('decision') == 'deny']
+    assert len(hits) == 1, f'expected one deny audit for {target}, got {len(hits)}'
+    assert hits[0].get('denyCause') == 'user', hits[0]
+    if expected is None:
+        assert 'denyReason' not in hits[0], hits[0]
+    else:
+        assert hits[0].get('denyReason') == expected, hits[0]
+PY
+  tui_cleanup
+TEST
+
 test_it "expect: multi-line command root is flattened, no render corruption" <<'TEST'
   # 多行命令（for 循环 + rm -rf）：根节点原始含换行，曾导致 TUI 行错位/串行
   export MOCK_LLM_DANGEROUS_COMMAND=$'for d in a b; do\n  rm -rf "./$d"\ndone'

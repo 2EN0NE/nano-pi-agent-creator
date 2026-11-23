@@ -30,9 +30,7 @@ describe('ADR 内容锚点（2026-11-21 评审修复）', () => {
 	it('0098：题面哈希已冻结这件事必须写成事实，不能写成「全仓无实现」', () => {
 		const text = ADR(ADR_0098);
 		// 指针存在且可解析：ADR 里点名了这个测试位置
-		const m = /test\/vitest\/extensions\/model-endorsement\.test\.ts:(\d+)/.exec(text);
-		expect(m, '0098 必须点名题面冻结用例的位置，读者才能自己去核').not.toBeNull();
-		const line = Number(m?.[1]);
+		expect(text).toContain('test/vitest/extensions/model-endorsement.test.ts');
 		const testFile = join(
 			REPO_ROOT,
 			'test',
@@ -41,9 +39,7 @@ describe('ADR 内容锚点（2026-11-21 评审修复）', () => {
 			'model-endorsement.test.ts',
 		);
 		expect(existsSync(testFile)).toBe(true);
-		const target = readFileSync(testFile, 'utf8').split('\n')[line - 1] ?? '';
-		// 行号漂移在这里就会红——这正是「引用要可解析」的那一半
-		expect(target).toContain('题面冻结');
+		expect(readFileSync(testFile, 'utf8')).toContain('题面冻结：哈希必须与基线一致');
 		// 曾经的假陈述不得复活
 		expect(text).not.toContain('全仓无题面哈希冻结');
 	});
@@ -101,17 +97,13 @@ describe('ADR 内容锚点（2026-11-21 评审修复）', () => {
 		expect(entry).toContain('不属于任何 D 的修订');
 	});
 
-	it('0117：D4 门禁③ 必须点名已有的题面冻结用例（不新建第二处哈希来源）', () => {
+	it('0125：D4 门禁③ 必须点名已有的题面冻结用例（不新建第二处哈希来源）', () => {
 		const text = ADR(ADR_0125);
-		// 不钉死行号：从 ADR 里解析出位置再去核那一行——行号会随 import 增减漂移，
-		// 钉死的话每次无关改动都会假红（本文件上面 0098 那条即用同一做法）。
-		const m = /test\/vitest\/extensions\/model-endorsement\.test\.ts:(\d+)/.exec(text);
-		expect(m, '0117 D4 必须点名题面冻结用例的位置').not.toBeNull();
-		const target = readFileSync(
-			join(REPO_ROOT, 'test', 'vitest', 'extensions', 'model-endorsement.test.ts'),
-			'utf8',
-		).split('\n')[Number(m?.[1]) - 1];
-		expect(target).toContain('题面冻结');
+		const path = 'test/vitest/extensions/model-endorsement.test.ts';
+		expect(text).toContain(path);
+		expect(readFileSync(join(REPO_ROOT, path), 'utf8')).toContain(
+			'题面冻结：哈希必须与基线一致',
+		);
 		expect(text).toContain('不新建第二处哈希来源');
 		// 门禁三段仍缺一不算落地：基线文件 / --record / 离线断言
 		expect(text).toContain('`--record`');

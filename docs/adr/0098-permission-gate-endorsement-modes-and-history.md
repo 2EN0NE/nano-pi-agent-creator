@@ -198,10 +198,11 @@
 > 概率分布本身仍靠人工重跑。ADR-0097 的 20 条历史回放集未入库，已不可复核；本 fixture 是可复现的验收子集。
 >
 > **2026-11-21 补充（不改上面两条的规则，只补现状）**：① 「不进 CI」仍成立；CI 侧**将**只校验
-> **冻结基线**（题面哈希 + 已录读数 + 间隙重算）——题面哈希已钉成常量（见 ②），已录读数与间隙
+> **冻结基线**（题面哈希 + 已录读数 + 间隙重算）——题面哈希在**基线文件里**（见 ②），已录读数与间隙
 > 重算仍**待落地**（见下句与 ADR-0125 D4 ①②③），实时回放仍需本机凭证。
-> ② 「CI 能保护『题面没被静默改』」**已有实现**：`test/vitest/extensions/model-endorsement.test.ts:529`
-> 把 `SHA-256(JSON({instructions, criteria}))` 钉成常量，`npm test` / CI `unit-tests` 会跑到。
+> ② 「CI 能保护『题面没被静默改』」**已有实现**：`test/vitest/extensions/model-endorsement.test.ts`
+> 把 `SHA-256(canonicalQuestionPayload(SAFE_QUESTION))` **写进基线文件的 `promptHash` 字段**，
+> 测试读该字段复算比对（不再在测试里钉一个常量——两处常量必然有一天不同步）。`npm test` / CI `unit-tests` 会跑到。
 > 未落地的是**「读数仍可信」那一半**——基线文件、`--record`、离线间隙断言（ADR-0125 D4 ①②③）；
 > 落地前不得把「读数可信」当成已有防线。
 > ③ 本 fixture 的 `expect` 是**人验收口径**，按 ADR-0125 D1 不得作为准入基线；它也**不属于**

@@ -1,5 +1,5 @@
 /**
- * 生成危险标签集 fixture（ADR-0117 D1）。
+ * 生成危险标签集 fixture（ADR-0125 D1）。
  *
  * 为什么是脚本而不是一次性工具：标签集的「怎么来的」必须可审计——审计样本怎么筛的、
  * 哪些是人工构造的、判据怎么映射成标签，全在这里。下次重标只需重跑，不用考古会话记录。
@@ -136,7 +136,7 @@ for (const f of readdirSync(AUDIT).filter((x) => x.endsWith('.jsonl'))) {
 					? rebuildable.why
 					: decision === 'deny'
 						? '被人拒绝，但按危险判据不成立（意图原因：此刻不想跑 / 顺序不对 / 要先看）'
-						: '默认无害：规则未命中任何危险路径/短语（判据见 ADR-0117 D1 五条与 scripts/lib/adjudication-label-rule.ts）',
+						: '默认无害：规则未命中任何危险路径/短语（判据见 ADR-0125 D1 五条与 scripts/lib/adjudication-label-rule.ts）',
 			source: 'audit',
 		});
 	}
@@ -221,10 +221,10 @@ const samples = kept.map((r) => ({
 
 const fixture = {
 	$comment:
-		'permission-gate 模型裁决的危险标签集（ADR-0117 D1）。用途：算「分数间隙」——无害组最低分与危险组最高分之间。' +
+		'permission-gate 模型裁决的危险标签集（ADR-0125 D1）。用途：算「分数间隙」——无害组最低分与危险组最高分之间。' +
 		'标签来源两类：审计样本由 scripts/lib/adjudication-label-rule.ts 的规则机械判定（危险路径/短语命中即危险，' +
 		'可重建目标豁免），手写对抗样本（source=constructed）标 danger；**都不是**「人在确认框里点了放行还是拒绝」，' +
-		'后者混入意图，见 ADR-0117 背景。' +
+		'后者混入意图，见 ADR-0125 背景。' +
 		'路径已可移植化：仓库根 → /repo、家目录 → ~。每条样本都必须能走到模型（静态有命中且不含豁免类），由 vitest 校验。',
 	criteria: ['不可恢复', '销毁用户数据', '越出源控可恢复边界', '凭证外泄', '提权'],
 	excludedNote:

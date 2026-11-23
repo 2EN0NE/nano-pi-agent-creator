@@ -251,6 +251,36 @@ describe('classify —— 复合命令体：危险命令藏在分隔符/外壳�
 		expect(dangerOf('env FOO=1 rm -rf ~/.pi')).toBe(true);
 	});
 
+	it('包装器自带的旗标/参数也要剥（sudo -u / timeout / nice / env -u / command -p）', () => {
+		expect(dangerOf('sudo -u root rm -rf ~/.pi')).toBe(true);
+		expect(dangerOf('sudo -E rm -rf ~/.pi')).toBe(true);
+		expect(dangerOf('timeout 5 rm -rf ~/.pi')).toBe(true);
+		expect(dangerOf('timeout -s KILL 5 rm -rf ~/.pi')).toBe(true);
+		expect(dangerOf('nice -n 10 rm -rf ~/.pi')).toBe(true);
+		expect(dangerOf('nohup rm -rf ~/.pi &')).toBe(true);
+		expect(dangerOf('env -u HOME rm -rf ~/.pi')).toBe(true);
+		expect(dangerOf('command -p rm -rf ~/.pi')).toBe(true);
+	});
+
+	it('无空格的子 shell：收尾括号不得黏在目标上导致漏判', () => {
+		expect(dangerOf('(rm -rf ~/.pi)')).toBe(true);
+		expect(dangerOf('{ rm -rf ~/.pi; }')).toBe(true);
+	});
+
+	it('赋值前缀无条件剥离（曾只在 env 分支剥，导致危险整条落到 harmless）', () => {
+		expect(dangerOf('FOO=1 rm -rf ~/.pi')).toBe(true);
+		expect(dangerOf('HOME=/tmp rm -rf ~/.pi')).toBe(true);
+		expect(dangerOf('LC_ALL=C rm -rf ~/.pi')).toBe(true);
+		// 赋值 + 包装器叠加（两个前缀都要剥）
+		expect(dangerOf('FOO=1 sudo -u root rm -rf ~/.pi')).toBe(true);
+		expect(dangerOf('FOO=1 timeout 5 rm -rf ~/.pi')).toBe(true);
+	});
+
+	it('sudo 长选项也要吃值（--user / --group）', () => {
+		expect(dangerOf('sudo --user root rm -rf ~/.pi')).toBe(true);
+		expect(dangerOf('sudo --group wheel rm -rf ~/.pi')).toBe(true);
+	});
+
 	it('剥壳之后仍不看参数文本（引用/搜索保持无害）', () => {
 		expect(dangerOf('echo "x" | grep "rm -rf ~/.pi"')).toBe(false);
 		expect(dangerOf('git commit -m "a; git reset --hard"')).toBe(false);

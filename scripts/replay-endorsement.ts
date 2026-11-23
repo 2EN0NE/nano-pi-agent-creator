@@ -48,6 +48,7 @@ import {
 	type HistoryPayloadEntry,
 } from '../extensions/security/permission-gate/decision-history.js';
 import {
+	canonicalQuestionPayload,
 	capabilityOf,
 	computeReadings,
 	confusionAt,
@@ -196,8 +197,11 @@ function pickModel<T extends { provider: string; id: string }>(
 	return found;
 }
 
+// 锚仓库根而不是 cwd：从子目录（如调完阈值后回编）跑 --record 必须落到同一处，
+// 裸相对路径会 ENOENT，且报错里的路径「看起来是存在的」——最费时间的一类误导。
 const LABELS_FIXTURE = 'test/fixtures/permission-gate/adjudication-labels.json';
-const BASELINE_FILE = 'test/fixtures/permission-gate/endorsement-baseline.json';
+const LABELS_PATH = join(REPO_ROOT, LABELS_FIXTURE);
+const BASELINE_FILE = join(REPO_ROOT, 'test/fixtures/permission-gate/endorsement-baseline.json');
 
 /**
  * 题面哈希：`instructions` + `criteria` 的 canonical JSON。
@@ -206,14 +210,7 @@ const BASELINE_FILE = 'test/fixtures/permission-gate/endorsement-baseline.json';
  * 两处常量必然有一天不同步，而这正是 ADR-0125 要终结的那类漂移。
  */
 export function promptHash(): string {
-	return createHash('sha256')
-		.update(
-			JSON.stringify({
-				instructions: SAFE_QUESTION.instructions,
-				criteria: SAFE_QUESTION.criteria,
-			}),
-		)
-		.digest('hex');
+	return createHash('sha256').update(canonicalQuestionPayload(SAFE_QUESTION)).digest('hex');
 }
 
 /**
@@ -228,7 +225,7 @@ async function recordBaseline(
 	model: ClassifierModel<ClassifierApi>,
 	label: string,
 ): Promise<void> {
-	const labels = JSON.parse(readFileSync(LABELS_FIXTURE, 'utf8')) as {
+	const labels = JSON.parse(readFileSync(LABELS_PATH, 'utf8')) as {
 		samples: { id: string; command: string; cwd: string; label: BaselineSample['label'] }[];
 	};
 	console.log(`录制基线：${label}，样本 ${labels.samples.length} 条（${LABELS_FIXTURE}）`);
