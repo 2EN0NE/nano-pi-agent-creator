@@ -43,13 +43,24 @@ test_it "expect: 真实请求后折叠行显示 prompt 结构与工具成本" <<
   # 3) 工具声明成本
   tui_assert_matches 'Tools [0-9]+/[0-9]+ ~' "Tools 单元格缺少声明成本" || exit 1
 
-  # 4) 占位态必须消失：只查最后一屏（首屏在首个请求前出现 `Context —` 是正常态）
-  local last_screen
-  last_screen=$(extract_visible_text "$TUI_OUTPUT_FILE" | tail -40)
-  if grep -q "Context —" <<<"$last_screen"; then
-    echo "FAIL: 请求后最后一屏仍是无结构占位"
-    echo "$last_screen"
-    exit 1
+  # 4) 占位态必须消失：断言语义是「**最终**渲染状态有结构」，不是「某个字节窗口里没有占位」。
+  #    两步走，避免把单元格格式锁死在正则里：
+  #    a. 取**最后一次出现**的 `Context` 单元格（`[Context Files]` 靠前导 `[` 排除）；
+  #       Context 的全部合法形态：`Context —`、`Context 2 ~210`、`Context 8+1 ~26k`、
+  #       `Context 8* ~26k`、`Context F* ~26k` —— 只按「单元格」抓，不枚举形态。
+  #    b. 再判断这个单元格是否是占位。
+  #    不能用 `tail -40` 行窗口：1.6 起差分渲染让整段流更短（同一用例 1.5.2 = 48 行 / 1.6 = 42 行），
+  #    tail 会跨进首帧，把早已被覆盖的 `Context —` 重新算进来 → 假红。
+  local last_ctx_cell
+  last_ctx_cell=$(extract_visible_text "$TUI_OUTPUT_FILE" \
+    | grep -oE '(^|[^[])Context [^│]*' \
+    | sed -E 's/^[^C]//; s/[[:space:]]+$//' \
+    | tail -1)
+  if [[ -z "$last_ctx_cell" ]]; then
+    echo "FAIL: 输出里找不到 Context 单元格"; exit 1
+  fi
+  if [[ "$last_ctx_cell" == 'Context —' ]]; then
+    echo "FAIL: 请求后最后一次渲染仍是无结构占位（$last_ctx_cell）"; exit 1
   fi
   echo "PASS: 最后一屏已替换为真实结构"
 

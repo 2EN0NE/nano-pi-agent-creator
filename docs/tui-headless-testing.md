@@ -196,6 +196,22 @@ class InteractiveMockTerminal extends MockTerminal {
 - 同步：不依赖 `doRender()` 的异步差分渲染管道
 - 可被多次调用，获取不同时刻的渲染快照
 
+#### pi-tui 1.6 起的两个契约（改本框架或写组件时必须知道）
+
+1. **`Container.render()` 返回内部缓存数组**（子组件与其输出未变时是**同一个数组实例**），而
+   `applyLineResets()` 是**就地改写**。所以框架里拿到 `tui.render(w)` 后**必须先复制**再交给
+   `applyLineResets`（`[...tui.render(w)]`）。不复制就会改写 TUI 的渲染缓存：同一实例第二次快照会在
+   已加 reset 的行上再叠一次 reset，内容漂移且差分比较失真。pi 主屏自己也先 `.map()` 复制再 reset。
+2. **`CURSOR_MARKER` 不会出现在快照里**：1.6 起 `applyLineResets` 会剥掉它（源码注释："Cursor markers
+   are internal render metadata and must never reach terminal output"），pi 主屏在 reset **之前**用
+   `extractCursorPosition()` 取位置。所以 headless 断言不能断言"标记存在"，只能断言"标记不外泄"；
+   需要光标位置时请在 reset 之前自己取。
+
+同一契约也适用于**组件自己缓存数组**的写法：`this.cachedLines = lines`（新建数组后赋值）安全；
+`this.cachedLines[i] = …` 后再 `return this.cachedLines` 会被父容器的 `sameLines()` 身份快路径判成"没变"
+（`parts[i] === previous.parts[i]`），屏幕停在上一次内容。`npm run lint:tui` 的 render-mutation 规则覆盖
+"改写别人返回的数组"，自缓存就地改仍需自查。
+
 ### `stripAnsi(str)`
 
 剥离 CSI / OSC / APC 三类 ANSI 转义序列，得到纯文本。

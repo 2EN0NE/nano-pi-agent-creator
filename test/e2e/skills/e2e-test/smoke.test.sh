@@ -58,7 +58,9 @@ test_it "AGENTS.md 引用 e2e-test 技能与 test/ 目录" <<'TEST'
   if [[ ! -f "$agents" ]]; then
     echo "FAIL: 缺少 AGENTS.md"; exit 1
   fi
-  if ! grep -q "skills/e2e-test/SKILL.md" "$agents"; then
+  # 技能源在 `.pi/skills/`（**gitignored**，不进仓），所以不能断言仓内存在该路径：
+  # 断言「AGENTS.md 点名了 e2e-test 技能」，路径形态不锁死（`.pi/skills/...` 或裸名都算）。
+  if ! grep -qE "(\.pi/)?skills/e2e-test/SKILL\.md|技能 \`e2e-test\`" "$agents"; then
     echo "FAIL: AGENTS.md 未引用 e2e-test 技能"; exit 1
   fi
   if ! grep -q "test/" "$agents"; then

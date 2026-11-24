@@ -83,7 +83,8 @@ class InteractiveMockTerminal implements Terminal {
 function renderToSnapshot(tui: TUI, width?: number, height?: number): string[] {
 	const w = width ?? tui.terminal.columns;
 	const h = height ?? tui.terminal.rows;
-	let lines: string[] = tui.render(w);
+	// 1.6 起 Container.render 返回内部缓存数组，applyLineResets 就地改写 → 先复制
+	let lines: string[] = [...tui.render(w)];
 	const tuiAny = tui as any;
 	if (tuiAny.overlayStack?.length > 0) {
 		lines = tuiAny.compositeOverlays(lines, w, h);

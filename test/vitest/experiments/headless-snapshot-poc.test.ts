@@ -83,7 +83,8 @@ function renderToSnapshot(tui: TUI, width?: number, height?: number): string[] {
 	const h = height ?? tui.terminal.rows;
 
 	// Step 1: 渲染基础组件树（Container.render，公开 API）
-	let lines: string[] = tui.render(w);
+	// 1.6 起 Container.render 返回内部缓存数组，applyLineResets 就地改写 → 先复制
+	let lines: string[] = [...tui.render(w)];
 
 	// Step 2: 合成 overlay（private → any 桥接）
 	const tuiAny = tui as any;
@@ -287,7 +288,11 @@ describe('Headless Snapshot POC', () => {
 			expect(snapshot.some((l) => l.includes('Hidden overlay'))).toBe(false);
 		});
 
-		it('CURSOR_MARKER 在 overlay 聚焦时出现', () => {
+		// pi-tui 1.6 起 applyLineResets 会剥掉 CURSOR_MARKER（"Cursor markers are internal
+		// render metadata and must never reach terminal output"），pi 自己在 applyLineResets
+		// 之前用 extractCursorPosition 取位置。快照助手对齐上游管线，因此这里断言的是
+		// 「标记不外泄 + overlay 内容仍可见」，而不是标记残留。
+		it('CURSOR_MARKER 不泄漏到终端输出（1.6 契约）', () => {
 			const term = new MockTerminal(80, 24);
 			const tui = new TuiMainScreen(term);
 			tui.addChild(new SimplePanel('Base', ['content']));
@@ -298,7 +303,8 @@ describe('Headless Snapshot POC', () => {
 
 			const snapshot = renderToSnapshot(tui, 80, 24);
 
-			expect(snapshot.some((l) => l.includes(CURSOR_MARKER))).toBe(true);
+			expect(snapshot.some((l) => l.includes(CURSOR_MARKER))).toBe(false);
+			expect(snapshot.some((l) => l.includes('[Y] Yes'))).toBe(true);
 		});
 	});
 

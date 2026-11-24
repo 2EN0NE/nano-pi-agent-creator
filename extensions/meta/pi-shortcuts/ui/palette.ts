@@ -194,7 +194,8 @@ export function showPalette(
 		}
 
 		return {
-			render(w: number): string[] {
+			// 返回类型放宽为 readonly：1.6 起 Container.render 返回缓存数组（调用方不得改动）
+			render(w: number): readonly string[] {
 				width = w;
 				if (needsFirstRebuild) {
 					needsFirstRebuild = false;

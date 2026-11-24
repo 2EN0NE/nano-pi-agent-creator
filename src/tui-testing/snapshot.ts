@@ -48,7 +48,9 @@ export function renderToSnapshot(tui: TUI, width?: number, height?: number): str
 	const h = height ?? tui.terminal.rows;
 
 	// Step 1: 基础组件树（Container.render，公开 API）
-	let lines: string[] = tui.render(w);
+	// 1.6 起 Container.render 返回**内部缓存数组**，且 applyLineResets 是就地改写：
+	// 直接传下去会污染 TUI 的渲染缓存（后续渲染反复叠加 reset）。先复制一份。
+	let lines: string[] = [...tui.render(w)];
 
 	// Step 2: 合成 overlay（private → any 桥接）
 	// eslint-disable-next-line @typescript-eslint/no-explicit-any
