@@ -136,7 +136,7 @@ const TOOL_SCRIPT_FILE = '.mock-llm-script.json';
  * 历史轮次的 patch 仍留在 messages 里，若直接扫整个 context（含历史 patch），
  * 会把「上一轮广告过、本轮已被裁掉」的技能名也算进来。
  */
-function advertisedSkillNamesOf(context: unknown): string[] {
+function currentSystemTextOf(context: unknown): string {
 	const ctx = (context ?? {}) as { messages?: unknown; systemPrompt?: unknown };
 	let systemText = typeof ctx.systemPrompt === 'string' ? ctx.systemPrompt : '';
 	if (Array.isArray(ctx.messages)) {
@@ -147,6 +147,11 @@ function advertisedSkillNamesOf(context: unknown): string[] {
 			// 结构异常时回落 systemPrompt 字段
 		}
 	}
+	return systemText;
+}
+
+function advertisedSkillNamesOf(context: unknown): string[] {
+	const systemText = currentSystemTextOf(context);
 	const out = new Set<string>();
 	for (const block of systemText.matchAll(/<available_skills>([\s\S]*?)<\/available_skills>/g)) {
 		for (const m of block[1].matchAll(/<name>([^<]*)<\/name>/g)) out.add(m[1].trim());
@@ -190,6 +195,9 @@ export default function (pi: ExtensionAPI) {
 	// 供 e2e 断言「模型实际收到的内容」——例如压缩是否把长消息换成了占位符。
 	// 与 MOCK_LLM_RECORD_CONTEXT 同时使用（后者负责每请求回一句文本，驱动多轮）。
 	const dumpPayloadFile = process.env.MOCK_LLM_DUMP_PAYLOAD;
+	// MOCK_LLM_DUMP_SYSTEM=<file>：导出每次请求**模型实际收到的 system prompt**（一行/请求）。
+	// 供「指导是否真的装进了 system prompt」类用例断言——只看自家日志等于自证。
+	const dumpSystemFile = process.env.MOCK_LLM_DUMP_SYSTEM;
 	// MOCK_LLM_RECORD_SKILLS=1：把每次请求里**模型实际可见**的技能名导出到 stdout
 	// （`[mock-llm-skills] a,b`），供 e2e 断言 preset 的 skills 白名单真的落到了
 	// system prompt 上——这层由 pi 渲染，单测只能断言 options 字段，证明不了。
@@ -213,6 +221,15 @@ export default function (pi: ExtensionAPI) {
 		}
 	};
 
+	const dumpSystem = (context: unknown): void => {
+		if (!dumpSystemFile) return;
+		try {
+			appendFileSync(dumpSystemFile, `${JSON.stringify(currentSystemTextOf(context))}\n`);
+		} catch {
+			// 导出失败不阻断请求
+		}
+	};
+
 	// MOCK_LLM_TOOL_SCRIPT：顺序回放脚本（ADR-0045 D3）——多 agent 自主闭环的"外置大脑"。
 	// 优先于其它模式（显式 opt-in）。每次 LLM 请求消费一步；用尽后回落到收尾文本，
 	// 否则 agent 会因 "No more faux responses queued" 卡住。
@@ -225,6 +242,7 @@ export default function (pi: ExtensionAPI) {
 		let cursor = 0;
 		const scriptLoop = async (context: unknown) => {
 			dumpMessages((context as { messages?: unknown })?.messages);
+			dumpSystem(context);
 			const vars = extractScriptVars((context as { messages?: unknown })?.messages);
 			const step = script[cursor];
 			cursor += 1;
@@ -274,6 +292,7 @@ export default function (pi: ExtensionAPI) {
 				`[mock-llm-context] has-invisible-marker=${hasMarker} empty-user=${emptyUser} call=${state.callCount}`,
 			);
 			dumpMessages(messages);
+			dumpSystem(context);
 			faux.appendResponses([loop]);
 			// 前 toolCalls 轮返回 bash 工具调用，让 agent 执行产生多轮 entry，
 			// 供压缩的 findCutPoint 在多条消息之间切分（单条超长 user 消息无法压缩）。

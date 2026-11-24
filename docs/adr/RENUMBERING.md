@@ -215,3 +215,21 @@ whimsical 与 project-subpath-context 的 vitest / e2e 共 12 个测试文件。
 `extensions/security/permission-gate/README.md`、`scripts/check-adr-refs.ts`（含术语定义处映射）、
 `scripts/replay-endorsement.ts`、6 个 vitest 文件与 `adr-refs.test.ts` 的注释。
 `dev` 自己的 `ADR-0117`（ADR 索引）与 `ADR-0120`（文档分层）未改动。
+
+## 上下文装配器草案（0117–0120 → 0127–0130）
+
+`wt/context` 的四份未入库草案原先取了 `0124`–`0127`（当时 `dev` 最大号为 `0123`）。合入前 `dev` 已把
+`0124`（resources-tree prompt 组成）、`0125`（危险标签基线）、`0126`（pi 基座 1.6.0）分给别的决策，
+按先到先得保留 `dev`，草案顺延到 `0127`–`0130`。
+以下映射只适用于上下文装配器，不改变 ADR 索引、e2e 节奏、AGENTS.md 预算或文档分层的同号引用。
+变基到含 `0117`–`0126` 原件的集成基线后再合入；若旧 worktree 报这些编号缺失，应先对齐基线，
+不要补墓碑或复用编号。
+
+| 草案旧号 | 新编号 | 文件                                                  |
+| -------- | ------ | ----------------------------------------------------- |
+| 0117     | 0127   | `0127-context-assembler-identity.md`                  |
+| 0118     | 0128   | `0128-pluggable-decider-and-fallback-chain.md`        |
+| 0119     | 0129   | `0129-model-guidance-pack-declaration-and-carrier.md` |
+| 0120     | 0130   | `0130-assembly-metrics-and-experiments.md`            |
+
+同步了四份 ADR 的 H1 和互引，以及 `0006`、`0014`、`0103`、`0115`、`GLOSSARY.md` 和本地装配器 spec／工单中的引用。

@@ -85,10 +85,10 @@ BRIDGE
   # 建立 node_modules 本地包链接（清单见 test/e2e/helpers/zenone-links.sh）
   zenone_link_packages "$test_home"
 
-  # 初始化 git（某些扩展需要 git 工作目录）
-  if ! git -C "$test_home" rev-parse --git-dir &>/dev/null; then
-    git -C "$test_home" init --initial-branch main &>/dev/null || true
-  fi
+  # 初始化 git：沙箱常被放在仓库内（.pi/tmp/...），此时 `rev-parse` 会命中**外层**仓库，
+  # 条件式 init 会被跳过 → 装配器按仓库根锚定就会读到外层仓库的（不存在的）声明。
+  # 无条件 init（幂等），保证沙箱自己是仓库根。
+  git -C "$test_home" init --initial-branch main -q &>/dev/null || true
 }
 
 # ====================================================================
@@ -245,36 +245,24 @@ TEST
 #   坑：分类器模型若不在 registry，会走一条“找不到分类器模型就早退”的路径，
 #   把本 bug 完全遮蔽（测试假绿）。因此这里必须预置配置把分类器指向 mock 模型。
 # ====================================================================
-test_it "custom-triggered run skips classification" <<'TEST'
+test_it "custom-triggered run goes through the same assembly path" <<'TEST'
   local slug="e2e-sc-s4-$$"
   local test_home="$ROOT_DIR/.pi/tmp/$slug"
   setup_sandbox "$test_home" mock-llm smart-context emit-custom-turn
 
+  # 装配声明锚仓库根（沙箱自己就是一个 git 仓库），拷一份最小 mapping 进去
+  local g="$test_home/docs/model-guidance"
+  mkdir -p "$g/models" "$g/warmup"
+  cp "$ROOT_DIR/docs/model-guidance/mapping.json" "$g/"
+  cp "$ROOT_DIR/docs/model-guidance/default.md" "$g/"
+  cp "$ROOT_DIR/docs/model-guidance/models/"*.md "$g/models/"
+  cp "$ROOT_DIR/docs/model-guidance/warmup/"*.md "$g/warmup/"
+
   local cfg_dir="$test_home/.pi/extensions-data/smart-context"
   mkdir -p "$cfg_dir"
-  cat >"$cfg_dir/config.json" <<'JSON'
-{
-  "activeProfile": "e2e",
-  "profiles": {
-    "e2e": {
-      "classifier": { "provider": "mock-llm", "model": "mock-model-1" },
-      "routing": {
-        "trivial": { "provider": "mock-llm", "model": "mock-model-1" },
-        "simple": { "provider": "mock-llm", "model": "mock-model-1" },
-        "medium": { "provider": "mock-llm", "model": "mock-model-1" },
-        "complex": { "provider": "mock-llm", "model": "mock-model-1" }
-      },
-      "largeContext": {
-        "thresholdTokens": 500000,
-        "model": { "provider": "mock-llm", "model": "mock-model-1" }
-      }
-    }
-  }
-}
-JSON
+  printf '{\n  "enabled": true,\n  "deciders": ["rule"]\n}\n' >"$cfg_dir/config.json"
 
   # 自定义消息会触发**第二个** run，mock-llm 需要准备两轮响应
-  # （否则 pi 以 "No more faux responses queued" 退出，测的就变成 mock 而不是被测逻辑）
   export MOCK_LLM_REPEAT=2
   run_pi "$test_home" "hi"
   local ec=$?
@@ -292,37 +280,53 @@ JSON
     exit 1
   fi
 
+  if ! grep -q "\[emit-custom-turn\]" "$test_home/pi-stdout.log" 2>/dev/null; then
+    echo "FAIL: custom run 未发生（辅助扩展没发出消息）"
+    tail -20 "$test_home/pi-stdout.log"
+    exit 1
+  fi
+
   local logs_dir="$test_home/.pi/logs"
 
-  # 断言只看「custom run 有没有进入路由」，不看 ERROR ——
-  # 第一次（用户）run 的分类器调用在 e2e 沙箱里必然失败：mock-llm 用 faux provider
-  # 注册，宿主 pi-ai 的 complete() 不认识这个 api（"No API provider registered for api: faux:…"）。
-  # 这是沙箱限制，不是被测行为；被测行为是 custom run **根本不该走到分类器**。
-  local picks
-  # 注意 `set -o pipefail`：grep 无匹配会返回 1，必须 || true 兜住，否则脚本静默退出
-  picks=$( (grep -rh "Router pick started" "$logs_dir" 2>/dev/null || true) | wc -l | tr -d ' ')
-  if [[ "$picks" != "1" ]]; then
-    echo "FAIL: expected exactly 1 router pick (user run), got $picks —— custom run 不得进入路由"
-    grep -rh "Router pick started\|branch=customRun" "$logs_dir" 2>/dev/null | head -10
+  # ① 路由是旧身份，任何路由痕迹都说明死代码还在跑
+  if grep -rq "Router pick started" "$logs_dir" 2>/dev/null; then
+    echo "FAIL: 仍出现旧路由日志（Router pick started）"
+    grep -rh "Router pick started" "$logs_dir" | head -5
     exit 1
   fi
 
-  if ! grep -rq "branch=customRun" "$logs_dir" 2>/dev/null; then
-    echo "FAIL: custom run was not observed (branch=customRun missing)"
-    grep -rh "smart-context" "$logs_dir" 2>/dev/null | tail -20
+  # ② 不变量：**每一个真正发生的模型请求都恰好留下一条决策**。
+  #    以 lifecycle 里的 assistant 消息数为请求数（custom 触发的 run 若真的发出了请求，
+  #    它也必须留痕；print 模式下 pi 常常直接退出、请求根本没发生，此时不该硬凑次数）。
+  local decisions replies
+  decisions=$( (grep -rh "决策 | source=" "$logs_dir" 2>/dev/null || true) | wc -l | tr -d ' ')
+  replies=$( (grep -rh "\[msg\] ← assistant" "$logs_dir" 2>/dev/null || true) | wc -l | tr -d ' ')
+  if [[ "$decisions" -lt 1 ]]; then
+    echo "FAIL: 没有留下任何装配决策"
+    grep -rh "装配器就绪" "$logs_dir" 2>/dev/null | head -5
+    exit 1
+  fi
+  if [[ "$decisions" != "$replies" ]]; then
+    echo "FAIL: 决策数($decisions) 与 assistant 回复数($replies) 不一致 —— 有请求绕过了装配"
+    grep -rh "决策 |" "$logs_dir" 2>/dev/null | head -10
     exit 1
   fi
 
-  # 反向证明用例有效：custom run 若走旧路径会抛 TypeError（"Cannot read properties of
-  # undefined (reading 'slice')"），出现两次路由错误而不是一次。
-  local typeerrors=$( (grep -rh "reading 'slice'" "$logs_dir" 2>/dev/null || true) | wc -l | tr -d ' ')
-  if [[ "$typeerrors" != "0" ]]; then
-    echo "FAIL: custom run hit the old prompt.slice TypeError"
-    grep -rh "reading 'slice'" "$logs_dir" 2>/dev/null | head -3
+  local failures
+  failures=$( (grep -rh "决策 |.*failure=" "$logs_dir" 2>/dev/null || true) | wc -l | tr -d ' ')
+  if [[ "$failures" != "0" ]]; then
+    echo "FAIL: 沙箱声明完整，不应有装配失败，实际 $failures"
+    grep -rh "决策 |.*failure=" "$logs_dir" | head -5
     exit 1
   fi
 
-  echo "PASS: custom run skipped classification without error"
+  if ! grep -rq "决策 | source=auto decider=rule" "$logs_dir" 2>/dev/null; then
+    echo "FAIL: 决策未记录到 rule 决策器（decision 留痕缺失）"
+    grep -rh "决策 |" "$logs_dir" 2>/dev/null | head -5
+    exit 1
+  fi
+
+  echo "PASS: 用户轮与 custom 轮都走同一条装配路径，无旧路由痕迹"
   rm -rf "$test_home" "$ROOT_DIR/.pi/tmp/${slug}"*
   exit 0
 TEST
@@ -353,6 +357,9 @@ test_it "misconfigured classifier keeps long message verbatim in provider payloa
 }
 JSON
 
+  # 压缩在装配器身份下默认关（ADR-0127 D1），而本用例测的正是压缩管线
+  export SMART_CONTEXT_COMPRESSION=1
+
   local payload="$test_home/payload.jsonl"
   export MOCK_LLM_RECORD_CONTEXT=1
   export MOCK_LLM_DUMP_PAYLOAD="$payload"
@@ -377,6 +384,7 @@ JSON
   done
   unset MOCK_LLM_RECORD_CONTEXT
   unset MOCK_LLM_DUMP_PAYLOAD
+  unset SMART_CONTEXT_COMPRESSION
 
   if [[ ! -s "$payload" ]]; then
     echo "FAIL: mock-llm payload 未导出（$payload）"
@@ -406,6 +414,129 @@ JSON
   fi
 
   echo "PASS: 长消息逐字到达 provider，无占位符，且摘要不可用有显式提示"
+  rm -rf "$test_home" "$ROOT_DIR/.pi/tmp/${slug}"*
+  exit 0
+TEST
+
+# ====================================================================
+# 场景 6：模型指导真的进了 system prompt（装配器的核心承诺，ADR-0119）
+#
+#   断言对象是 **mock-llm 实际收到的 system prompt**（`MOCK_LLM_DUMP_SYSTEM`），
+#   不是自家日志——日志只能证明「我们以为装上了」。
+# ====================================================================
+test_it "model guidance reaches the provider system prompt with pack marker" <<'TEST'
+  local slug="e2e-sc-s6-$$"
+  local test_home="$ROOT_DIR/.pi/tmp/$slug"
+  setup_sandbox "$test_home" mock-llm smart-context
+
+  # 沙箱自己的指导声明：把 mock 模型家族绑到一份带哨兵串的文件
+  local g="$test_home/docs/model-guidance"
+  mkdir -p "$g/models"
+  cat >"$g/mapping.json" <<'JSON'
+{
+  "default": "default.md",
+  "models": { "mock": "models/mock.md" },
+  "tasks": {}
+}
+JSON
+  printf '# 默认包\n\nE2E-DEFAULT-ANCHOR\n' >"$g/default.md"
+  printf '# mock 模型指导\n\nE2E-MOCK-GUIDANCE-ANCHOR\n' >"$g/models/mock.md"
+
+  local cfg_dir="$test_home/.pi/extensions-data/smart-context"
+  mkdir -p "$cfg_dir"
+  printf '{\n  "enabled": true,\n  "deciders": ["rule"]\n}\n' >"$cfg_dir/config.json"
+
+  local sysdump="$test_home/system.jsonl"
+  export MOCK_LLM_RECORD_CONTEXT=1
+  export MOCK_LLM_DUMP_SYSTEM="$sysdump"
+  run_pi "$test_home" "hi" >/dev/null 2>&1 || true
+  unset MOCK_LLM_RECORD_CONTEXT
+  unset MOCK_LLM_DUMP_SYSTEM
+
+  if [[ ! -s "$sysdump" ]]; then
+    echo "FAIL: system prompt 未导出（$sysdump）"
+    tail -20 "$test_home/pi-stdout.log"
+    exit 1
+  fi
+
+  if ! grep -q "smart-context:pack=model/mock" "$sysdump"; then
+    echo "FAIL: system prompt 里没有装配标记 smart-context:pack=model/mock"
+    grep -o "smart-context:[^\"]*" "$sysdump" | head -5
+    tail -20 "$test_home/pi-stdout.log"
+    exit 1
+  fi
+
+  if ! grep -q "E2E-MOCK-GUIDANCE-ANCHOR" "$sysdump"; then
+    echo "FAIL: 模型专属指导正文没有出现在 system prompt 里"
+    exit 1
+  fi
+
+  # 不得串包：绑定了 mock 家族就不该带 default 的正文（default 只在回落时用）
+  if grep -q "E2E-DEFAULT-ANCHOR" "$sysdump"; then
+    echo "FAIL: 命中模型包时仍混入了 default 包正文"
+    exit 1
+  fi
+
+  echo "PASS: 模型专属指导与 pack 标记都到达了模型（system prompt）"
+  rm -rf "$test_home" "$ROOT_DIR/.pi/tmp/${slug}"*
+  exit 0
+TEST
+
+# ====================================================================
+# 场景 7：悬空引用 = 内容坏了 → **不装配**（装半个包比不装更危险）
+# ====================================================================
+test_it "dangling guidance ref is not assembled and is reported" <<'TEST'
+  local slug="e2e-sc-s7-$$"
+  local test_home="$ROOT_DIR/.pi/tmp/$slug"
+  setup_sandbox "$test_home" mock-llm smart-context
+
+  local g="$test_home/docs/model-guidance"
+  mkdir -p "$g/models"
+  cat >"$g/mapping.json" <<'JSON'
+{
+  "default": "default.md",
+  "models": { "mock": "models/missing.md" },
+  "tasks": {}
+}
+JSON
+  printf '# 默认包\n\nE2E-DEFAULT-ANCHOR\n' >"$g/default.md"
+
+  local cfg_dir="$test_home/.pi/extensions-data/smart-context"
+  mkdir -p "$cfg_dir"
+  printf '{\n  "enabled": true,\n  "deciders": ["rule"]\n}\n' >"$cfg_dir/config.json"
+
+  local sysdump="$test_home/system.jsonl"
+  export MOCK_LLM_RECORD_CONTEXT=1
+  export MOCK_LLM_DUMP_SYSTEM="$sysdump"
+  run_pi "$test_home" "hi" >/dev/null 2>&1 || true
+  unset MOCK_LLM_RECORD_CONTEXT
+  unset MOCK_LLM_DUMP_SYSTEM
+
+  if [[ ! -s "$sysdump" ]]; then
+    echo "FAIL: system prompt 未导出（$sysdump）"
+    tail -20 "$test_home/pi-stdout.log"
+    exit 1
+  fi
+
+  if grep -q "smart-context:pack=" "$sysdump"; then
+    echo "FAIL: 悬空引用时仍然装配了指导（应「不装」）"
+    grep -o "smart-context:pack=[^\"]*" "$sysdump" | head -3
+    exit 1
+  fi
+
+  if grep -q "E2E-DEFAULT-ANCHOR" "$sysdump"; then
+    echo "FAIL: 内容坏掉时回落了 default（那是「判不出来」的处置，不是「内容坏了」的）"
+    exit 1
+  fi
+
+  local logs_dir="$test_home/.pi/logs"
+  if ! grep -rq "failure=dangling-ref" "$logs_dir" 2>/dev/null; then
+    echo "FAIL: 悬空引用没有留下 failure=dangling-ref 决策记录"
+    grep -rh "决策 |" "$logs_dir" 2>/dev/null | head -5
+    exit 1
+  fi
+
+  echo "PASS: 悬空引用不装配、不回落 default，且失败可见"
   rm -rf "$test_home" "$ROOT_DIR/.pi/tmp/${slug}"*
   exit 0
 TEST

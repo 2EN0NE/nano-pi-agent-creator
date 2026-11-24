@@ -111,3 +111,21 @@ cwd 自身的与祖先的仍由 pi 原生加载，插件刻意跳过（避免重
       `read`，`MOCK_LLM_DUMP_PAYLOAD` 断言**模型实际收到的第二次请求**里 `<instruction path="sub/AGENTS.md"`
       恰好出现一次（只 grep 日志不算）；cwd 外路径注入为零；preset 有 skills 策略时后代技能不出现、
       清除后出现。
+
+## 修订记录
+
+**现行结论（2026-11-22）**：下方前两条勘误已撤回。Pi 在 section 之间做 diff；修改 `project_context`
+仍会连带重发根 `AGENTS.md`，修改独立的 `model_guidance` 不会。D2 不变。
+
+只追加，不改写已有条目：
+
+- 2026-11-22 勘误（ADR-0129 D4）：「考虑过的选项 → 注入载体 B」中「section 是**整体重发单位**」的判断与
+  `docs/extensions.md` 不符——`before_agent_start` 段明确 Pi 对 sections 做 diff，只追加变化段。**勿以此理由否决
+  `sections` 载体**；本 ADR 的决策（载体走 `tool_result`）不变，其真实依据是注入时机（模型刚读到该目录的文件时
+  才用得着），不是重发粒度。
+- 2026-11-22 补充勘误：上条「权衡 → 失效前提」中「若本仓根 `AGENTS.md` 缩到很小……section 路线的重发成本会消失」同样
+  建立在「section 每次整段重发」上，已随上条一并失效（Pi 只补发变化段，成本不随 `AGENTS.md` 体积放大）；该失效前提
+  只剩「主流 provider 稳定支持会话中途 system 消息」一半仍成立。
+- 2026-11-22 更正：撤回以上两条对重发成本和失效前提的修正。Pi 1.5.0 在 **section 之间**做 diff，不在 section 内按文件做 diff。
+  选项 B 向 `contextFiles` 加入后代文件会改变整个 `project_context`，实测补丁仍含根 `AGENTS.md`；单独修改
+  `model_guidance` 才不会连带重发根文件（ADR-0129 D4）。D2 不变。

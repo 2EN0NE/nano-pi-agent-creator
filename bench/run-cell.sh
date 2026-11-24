@@ -53,6 +53,13 @@ if sys.argv[2] not in arms:
 print(','.join((arms[sys.argv[2]] or {}).get('triggerTools') or []))
 " "$ARMS" "$CONFIG") || exit 2
 
+# 无工具触发的插件（如 automations 在请求开始时注入）用 prompt 标记探针
+ARM_TRIGGER_MARKER=$(python3 -c "
+import json,sys
+arms=json.load(open(sys.argv[1])).get('arms') or {}
+print((arms.get(sys.argv[2]) or {}).get('triggerMarker') or '')
+" "$ARMS" "$CONFIG") || exit 2
+
 MODEL="${BENCH_MODEL:-}"
 [[ -n "$MODEL" ]] || {
 	echo "BENCH_MODEL 必填（<provider>/<model-id>），由 run-matrix.sh 或调用方注入" >&2
@@ -212,7 +219,7 @@ git -C "$WORKDIR" diff --cached "$BASE_REF" -- . ':(exclude)vendor/**' ':(exclud
 
 # --- 指标提取 + plugin_triggered 检测（实现见 bench/metrics.py，带单元测试） ---
 phase metrics
-TRIGGER_TOOLS="$ARM_TRIGGER_TOOLS" python3 "$BENCH/metrics.py" "$CELL" "$WALL" || {
+TRIGGER_TOOLS="$ARM_TRIGGER_TOOLS" TRIGGER_MARKERS="$ARM_TRIGGER_MARKER" python3 "$BENCH/metrics.py" "$CELL" "$WALL" || {
 	# 原 heredoc 未检查退出码：python 崩溃会静默留下缺失的 result.json，
 	# 让 verify.sh / analyze 拿到残缺数据——正是 ADR-0089 要消灭的假信号。
 	echo "metrics.py failed: $SLUG $CONFIG rep$REP" >&2

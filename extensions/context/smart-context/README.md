@@ -1,231 +1,85 @@
-# @zenone/pi-smart-context
+# @zenone/pi-smart-context — 上下文装配器
 
-适用于 Pi 的智能模型路由与检索增强提示压缩。
+**按当前模型（可选叠加任务类型）决定这一次请求该带哪些指导文件，并把它装到位。**
 
-## 工作原理（完整讲解）
+旧身份（模型路由 + 提示压缩）已按 [ADR-0127](../../../docs/adr/0127-context-assembler-identity.md) 降级：
+路由本期不做，压缩是默认关闭的独立子能力。
 
-### 一句话
-
-**在每次 agent 启动前，用廉价模型（deepseek-v4-flash）看一遍历史对话，判断当前任务难度，然后动态切换到合适的模型。**
-
-### 三步流程
+## 它做什么
 
 ```
-用户输入（例如 "好的，继续"、"改个 typo"、"重构支付模块"）
-       │
-       ▼
-┌─────────────────────────────────────────────┐
-│ Step 1: 大上下文保护                          │
-│ 检查上下文 token 是否超过阈值（默认 500K）     │
-│ 超过 → 直接走 largeContext 模型（默认 pro）    │
-│ 未超过 → 进入 Step 2                         │
-└─────────────────────────────────────────────┘
-       │
-       ▼
-┌─────────────────────────────────────────────┐
-│ Step 2: 分类器（deepseek-v4-flash）           │
-│ 把最近 6000 字符历史 + 最新用户消息发给 flash   │
-│ flash 判断任务复杂度：trivial/simple/medium/   │
-│                      complex                 │
-│                                              │
-│ 关键：分类器看到的是完整上下文，不是单条消息     │
-│ 所以你说 "好的" 时，它会看前一条助手消息         │
-│ 来判定你同意的是什么                           │
-└─────────────────────────────────────────────┘
-       │
-       ▼
-┌─────────────────────────────────────────────┐
-│ Step 3: 路由到目标模型                        │
-│ 根据分类结果选择对应配置的模型                  │
-│ balanced 默认配置：                            │
-│   trivial → flash                             │
-│   simple  → pro                               │
-│   medium  → pro                               │
-│   complex → pro                               │
-│ 调用 pi.setModel() 切换模型                    │
-└─────────────────────────────────────────────┘
+session_start / model_select / 命令
+        │
+        ▼
+   resolve(ctx.model)          ← 纯函数：不缓存 model_select，不拿旧结果兜底
+        │
+        ▼
+   决策器链：classifier:… → rule      ← 链尾必是 rule（永不失败）
+        │
+        ▼
+   mapping.json → docs/model-guidance/{models,tasks}/*.md
+        │  拼接：模型层 + 任务层(实验臂) + default；超预算不截断
+        ▼
+   送达：prompt-editor 在场 → 组件槽「模型指导」（editable=false）
+         不在场 → systemPromptOptions.sections['model_guidance']
+        │
+        └─ 可选：会话语义预热（静态文件、每 (session,model,pack) 一次）
 ```
 
-### 「好的 → PRO」具体原理
+## 配置
 
-分类器 Prompt 的关键规则：
+| 文件                                                       | 作用                                                     |
+| ---------------------------------------------------------- | -------------------------------------------------------- |
+| `<repoRoot>/.pi/extensions-data/smart-context/config.json` | 装配开关、决策器链、置信度门槛、预热开关、pin、压缩开关  |
+| `docs/model-guidance/mapping.json`                         | **唯一真相**：模型/任务/pin 的绑定、预算、`default` 兜底 |
+| `docs/model-guidance/*.md`                                 | 指导正文（纯 markdown，无 frontmatter）                  |
 
-```
-如果用户说了"好的"、"可以"、"继续"、"搞"、"干"、"来"、"行"、
-"做吧"、"开工"、"走起"等认同性回复，查看他们在同意什么——
-前一条助手消息定义了任务。
-```
+预算（[ADR-0129 D2](../../../docs/adr/0129-model-guidance-pack-declaration-and-carrier.md)）：
+模型层 ≤4KB、任务层 ≤2KB、拼接 ≤6KB、预热 ≤2KB。**超预算不截断**，按「内容坏了」处理。
 
-分类器拿到的不是只有当前消息，而是 **最近 6000 字符的完整对话历史**（`buildRecentContext()`）+ 最新消息。
+## 失败语义
 
-```
-分类器输入示例：
-──────────────────────────────────
-[user]: 我需要重构整个支付模块，把 PaymentService 拆分...
-[assistant]: 好的，方案如下：1. 新建 PaymentProcessor...
-[user]: 好的，继续
-──────────────────────────────────
-```
+| 类别                                         | 处置                                                                      |
+| -------------------------------------------- | ------------------------------------------------------------------------- |
+| `no-mapping` / `decider-unavailable`         | 「判不出来」→ 回落 `default` 包；未声明 `default` 则不装（计一次并通知）  |
+| `validation-timeout`                         | 已选定但校验未在截止时间内完成 → **本请求不装**、不写预热（不换包等结果） |
+| `dangling-ref` / `over-budget` / `stale-ref` | 「内容坏了」→ **不装** + 通知（装了半个包比不装更危险）                   |
 
-flash 看到的是：
+通知每会话每类一次；状态栏在「非默认包 / 已 pin / 有失败」时显示 `| ctx:…`。
 
-1. 刚才在讨论复杂架构重构
-2. 用户说"好的，继续"（同意按方案执行）
-3. **任务 = 前一条 assistant 定义的架构重构** → **complex**
-4. 路由到 `routing.complex` → `deepseek-v4-pro`
-
-### 中文触发词表
-
-当前分类器会识别以下认同性回复为"看上下文定义任务"：
-
-| 触发词                         | 效果                     |
-| ------------------------------ | ------------------------ |
-| 好的、可以、行、来             | 查看前一条消息决定复杂度 |
-| 继续、搞、干、做吧、开工、走起 | 同上                     |
-
-## Profile 配置
-
-### 内置 Profile
-
-| Profile                 | 分类器 | trivial | simple  | medium  | complex | largeCtx |
-| ----------------------- | ------ | ------- | ------- | ------- | ------- | -------- |
-| **balanced** 🌟（默认） | flash  | flash   | **pro** | **pro** | **pro** | **pro**  |
-| **fast** ⚡             | flash  | flash   | flash   | flash   | flash   | flash    |
-| **quality** 🎯          | flash  | pro     | pro     | pro     | pro     | pro      |
-
-### 推荐用法
-
-deepseek-v4-flash 和 pro 的能力差距没有 claude haiku/opus 那么大。flash 对大部分编码任务已经够用。因此:
-
-```json
-{
-	"activeProfile": "balanced"
-}
-```
-
-- **日常开发** → balanced（大部分任务走 pro，最稳）
-- **简单迭代** → fast（全部 flash，响应更快，省去分类器调用）
-- **关键任务** → quality（全部 pro，图个安心）
-
-切换命令：`/smart-context-profile fast`
-
-> 💡 **对 deepseek 用户的价值评估**
->
-> | 价值   | 功能                   | 理由                                                        |
-> | ------ | ---------------------- | ----------------------------------------------------------- |
-> | ⭐⭐⭐ | **大上下文保护**       | 500K+tokens 时自动用 pro，避免 flash 在超长上下文下质量下降 |
-> | ⭐⭐   | **trivial 轮次不切换** | 减少无意义的模型切换                                        |
-> | ⭐     | **分类路由**           | deepseek flash/pro 差距较小，路由收益有限                   |
-
-### 自定义 Profile
-
-```json
-{
-	"activeProfile": "my-profile",
-	"profiles": {
-		"my-profile": {
-			"classifier": { "provider": "deepseek", "model": "deepseek-v4-flash" },
-			"routing": {
-				"trivial": { "provider": "deepseek", "model": "deepseek-v4-flash" },
-				"simple": { "provider": "litellm", "model": "gpt-4o" },
-				"medium": { "provider": "deepseek", "model": "deepseek-v4-pro" },
-				"complex": { "provider": "deepseek", "model": "deepseek-v4-pro" }
-			},
-			"largeContext": {
-				"thresholdTokens": 600000,
-				"model": { "provider": "deepseek", "model": "deepseek-v4-pro" }
-			}
-		}
-	}
-}
-```
-
-> **覆盖机制**：自定义 profile 会基于同名内建 profile 进行覆盖。例如 `profiles.balanced` 会覆盖内建 balanced 的对应字段，未指定字段继承自内建。
-
-### Legacy 模式（向后兼容旧版 flat 配置）
-
-```json
-{
-	"classifier": { "provider": "deepseek", "model": "deepseek-v4-flash" },
-	"routing": {
-		"trivial": { "provider": "deepseek", "model": "deepseek-v4-flash" }
-	},
-	"largeContext": {
-		"thresholdTokens": 600000,
-		"model": { "provider": "deepseek", "model": "deepseek-v4-pro" }
-	}
-}
-```
-
-## 工具结果压缩策略（`toolResults`）
-
-与模型路由**正交**的独立开关（不随 profile 变化）：
-
-| 值                      | 行为                                                                                                                     |
-| ----------------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| `with-recovery`（默认） | 折叠工具输出（去重 / 日志合并 / 大文件裁头尾），但**登记原文并附** `recover_context("<id>")`。bash/grep 的输出随时可取回 |
-| `none`                  | **完全不折叠**工具结果（逐字原文）；消息级压缩不受影响                                                                   |
-
-```json
-{
-	"toolResults": "none"
-}
-```
-
-为什么没有「折叠但不可恢复」这一档：那会让 bash/grep 的输出永久丢失（重跑命令未必得到同一份输出：
-时序、副作用、非确定性），属于已经修掉的缺陷形态。取值非法时按 `with-recovery` 处理并写 warn。
-
-当前生效值可在 `/smart-context` 状态行看到（`工具结果：with-recovery|none`）。
-
-## 使用
+## 命令
 
 ```bash
-# 查看当前状态（profile、压缩统计）
-/smart-context
-
-# 列出可用 Profile 并查看当前
-/smart-context-profile
-
-# 切换到 fast profile
-/smart-context-profile fast
-
-# 切换回 balanced
-/smart-context-profile balanced
-
-# 启用/禁用路由
-/smart-context-toggle
+/smart-context              # 打开面板（主视图，master-detail：判定历史 + 配置/开关）
+/smart-context status       # 文本状态（非 TUI 环境的回退）
+/smart-context pin model/claude
+/smart-context auto         # 解除 pin
+/smart-context on|off       # 装配总开关（不影响压缩）
+/smart-context compression on|off  # 消息与工具结果压缩（独立子能力）
 ```
 
-## 压缩流水线
+## 可插拔决策器
 
-除了路由，smart-context 还提供压缩能力，减少上下文体积：
+内置三类（[ADR-0128](../../../docs/adr/0128-pluggable-decider-and-fallback-chain.md)）：
 
-| 阶段                   | 技术                                             | 安全性        |
-| ---------------------- | ------------------------------------------------ | ------------- |
-| **工具输出（结构化）** | 日志折叠、n-gram 去重、JSON 表格化、跨轮差量     | 无损 / 近无损 |
-| **BM25 相关性**        | 对旧消息与当前查询进行评分                       | —             |
-| **摘要**               | 用 flash 对旧消息做摘要，按哈希缓存              | 有损但可恢复  |
-| **检索丢弃**           | 低相关性内容替换为存根 + `recover_context("id")` | 可恢复        |
+| 决策器                       | 依赖                           | 说明                                                                                         |
+| ---------------------------- | ------------------------------ | -------------------------------------------------------------------------------------------- |
+| `rule`                       | 无                             | 模型家族 → 包；未命中 `default`。降级链收尾环                                                |
+| `classifier:<provider>/<id>` | pi 的 `type:'classifier'` 模型 | jev / clef / 本地 GGUF / 自建端点同一路径                                                    |
+| `adapter:<id>`               | 外部扩展                       | 经 `globalThis.__contextAssemblerApi.registerDecider()` 注册，必须自报 `cost`/`latency` 画像 |
 
-压缩内容可通过 `recover_context("id")` 工具恢复完整原文。
+自训练模型接入**不需要改装配器**：在 `models.json` 声明 `type: "classifier"` 的条目即可
+（GGUF 用 `llama-cpp-classify`，自建服务用 `openai-decisions`，或自定义 api 实现 `classify`）。
 
-## 架构
+## 观测
 
-```
-src/
-├── index.ts                      # 钩子 + recover_context 工具 + profile 命令 + pi-logger 埋点
-├── config.ts                     # .pi/smart-context.json 加载器（profile + legacy 双模式）
-├── router.ts                     # 基于分类器的复杂度路由 + pi-logger 埋点
-├── host-ai.ts                    # 发现宿主的 complete() 函数
-└── compression/
-    ├── pipeline.ts               # 编排各阶段
-    ├── store.ts                  # recover_context 的内容存储
-    ├── haiku-summarize.ts        # 带哈希缓存的摘要器 + pi-logger 埋点
-    ├── types.ts
-    └── stages/
-        ├── bm25.ts               # BM25 相关性评分
-        ├── dedup.ts              # N-gram 行去重
-        ├── log-fold.ts           # 日志错误提取 + 折叠
-        ├── json-compact.ts       # JSON 数组表格化
-        └── delta.ts              # 跨轮差量压缩
-```
+- `pi-lab` 实验 `smart-context/assembly-decider`：**轮次**样本，臂 = 决策器 id；一期只展示
+  轮次诊断与护栏，不展示胜出概率（[ADR-0130 D3](../../../docs/adr/0130-assembly-metrics-and-experiments.md)）。
+- 主指标分量「全有或全无」：缺任一（如回退信号不可用）→ 只报 `assembly_degraded`。
+- 埋点：包变化时一条 `inject` 事实（`pi-journal`）。
+
+## 压缩（子能力，默认关）
+
+压缩流水线与 `recover_context` 工具仍在，但默认关闭；打开方式：
+`config.json` 的 `compression.enabled: true`（或 `SMART_CONTEXT_COMPRESSION=1` 临时）。
+是否退役由实测 `saved=` 数据决定（见 `.scratch/context-assembler/spec.md` §8）。

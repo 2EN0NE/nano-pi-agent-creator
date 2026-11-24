@@ -29,6 +29,9 @@ import {
 	resolveToolResultsMode,
 } from '../../../extensions/context/smart-context/src/config.js';
 
+// 压缩是独立子能力（默认关）：本文件测的是压缩管线本身，显式打开
+process.env.SMART_CONTEXT_COMPRESSION = '1';
+
 /**
  * 造一个带项目级配置的临时 cwd。
  * 配置路径见 @zenone/pi-config：`<cwd>/.pi/extensions-data/smart-context/config.json`

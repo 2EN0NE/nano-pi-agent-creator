@@ -146,6 +146,24 @@ CLI flag 始终覆盖 preset 值。
 | `commands.ts`      | `/commands` 命令列表（SettingsList 带搜索）               |
 | `prompt-editor.ts` | `/prompt` prompt 组装检查与控制                           |
 
+### `model_guidance` 槽位与 `__contextAssemblerApi`（ADR-0129 D4）
+
+`prompt-editor` 额外承载「模型指导」这一外来内容：条目由 **smart-context 装配器**注入，
+prompt-editor 只负责送达，因此本文件是**基础设施**，改动前先读 ADR-0129 D4。
+
+- **判据是「装配器是否在场」**（`globalThis.__contextAssemblerApi`），不是「会不会 force」。
+- **拉取式交接，与 handler 注册顺序无关**：`pullModelGuidance()` 调用
+  `api.getGuidance({provider,id})`——装配器先跑则取它挂好的载荷，prompt-editor 先跑则这次调用
+  就地触发该请求的解析（同一请求只解析一次）。**不要**改成同步读一个全局变量。
+- **两个载体由 prompt-editor 内部二选一**：会 force（`hasChanges || hasPresetInstructions`）时把
+  `{type:'model_guidance', editable:false}` 组件**物理插在** `preset_instructions` 之后、`footer`
+  之前（`rebuildPrompt` 不排序，`order` 只用于展示）；不 force 时写
+  `options.sections.model_guidance`（保持 section diff，不整段重放）。
+- **`editable: false` 是硬约束**：`overrides.components` 会持久化进会话分支，一旦被编辑
+  （`ov?.content ?? comp.content`）文本就被永久冻结，切模型后指导不再更新。
+- **尊重 `/prompt` 开关**：`model_guidance` 只接受 `enabled` override（`enabled === false` → 不送达）；
+  忽略恢复或导入的 `content`，也不得因该无效字段触发 force。
+
 ### `__skillsApi` 只读访问器
 
 preset 的 skills 子模块通过 `globalThis.__skillsApi` 对其他扩展暴露只读面（挂 `globalThis`

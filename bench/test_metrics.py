@@ -156,6 +156,24 @@ class MetricsTest(unittest.TestCase):
         self.assertIs(result["plugin_triggered"], True)
         self.assertEqual(result["tool_calls"], 3)
 
+    def test_triggered_by_prompt_marker_when_no_tool(self):
+        """无工具触发的插件（装配器在请求开始时注入）：用提示标记探针判定。"""
+        _write_cell(self.cell, [_assistant(_usage(total=1), tool_names=["read"])])
+        result = metrics.build_result(self.cell, 1.0, "m/x", "low", [], ["smart-context:pack="])
+        self.assertIs(result["plugin_triggered"], False)
+
+        # 标记出现在任意一行（含非 assistant 记录）即算触发
+        path = next(iter(__import__("glob").glob(os.path.join(self.cell, "session", "*.jsonl"))))
+        with open(path, "a") as fh:
+            fh.write('{"type":"message","message":{"role":"user","content":[{"type":"text",'
+                     '"text":"<!-- smart-context:pack=model/claude -->"}]}}\n')
+        result = metrics.build_result(self.cell, 1.0, "m/x", "low", [], ["smart-context:pack="])
+        self.assertIs(result["plugin_triggered"], True)
+
+    def test_marker_absent_declares_null_only_when_nothing_declared(self):
+        _write_cell(self.cell, [_assistant(_usage(total=1))])
+        self.assertIsNone(metrics.build_result(self.cell, 1.0, "m/x", "low", [], [])["plugin_triggered"])
+
     def test_patch_bytes_zero_when_absent(self):
         _write_cell(self.cell, [_assistant(_usage(total=1))])
         self.assertEqual(

@@ -8,6 +8,7 @@
 
 环境变量：
   TRIGGER_TOOLS   该 config 臂声明的触发工具名；空/未设 → plugin_triggered 记 null（无法判定）
+  TRIGGER_MARKERS 无工具触发的插件用「提示标记」探针（逗号分隔）：session 任意一行出现任一标记即算触发
   BENCH_MODEL     模型标识（原样写入 result.json）
   BENCH_THINKING  思考级别（原样写入，默认 low）
 
@@ -55,7 +56,7 @@ def _read_lines(path):
         return []
 
 
-def scan_sessions(cell_dir, trigger_tools):
+def scan_sessions(cell_dir, trigger_tools, trigger_markers=()):
     """扫描 <cell>/session/*.jsonl，汇总轮次 / 工具调用 / token / 成本 / 是否触发。
 
     损坏的 JSONL 行跳过——session 写入被中断（看门狗 TERM 等）是正常情况，
@@ -63,11 +64,15 @@ def scan_sessions(cell_dir, trigger_tools):
     """
     turns = 0
     tool_calls = 0
-    triggered = None if not trigger_tools else False
+    # 声明了工具或标记任一种触发口径时，才进入「可判定」状态；都没声明 → null（无法判断）
+    triggered = None if (not trigger_tools and not trigger_markers) else False
     totals = dict.fromkeys(TOKEN_KEYS, 0)
     cost = 0.0
     for path in glob.glob(os.path.join(cell_dir, "session", "*.jsonl")):
         for line in _read_lines(path):
+            if not triggered and trigger_markers and any(m in line for m in trigger_markers):
+                # 标记出现在原始行里即可（system prompt / 自定义消息序列化后同样落盘）
+                triggered = True
             try:
                 rec = json.loads(line)
             except json.JSONDecodeError:
@@ -91,9 +96,9 @@ def scan_sessions(cell_dir, trigger_tools):
     return turns, tool_calls, totals, cost, triggered
 
 
-def build_result(cell_dir, wall_s, model, thinking, trigger_tools):
+def build_result(cell_dir, wall_s, model, thinking, trigger_tools, trigger_markers=()):
     """组装 result.json 的字典。成本口径 = provider 报告的 usage.cost.total 累加，不 hardcode 费率。"""
-    turns, tool_calls, totals, cost, triggered = scan_sessions(cell_dir, trigger_tools)
+    turns, tool_calls, totals, cost, triggered = scan_sessions(cell_dir, trigger_tools, trigger_markers)
     patch_path = os.path.join(cell_dir, PATCH_REL)
     return {
         "model": model,
@@ -124,12 +129,14 @@ def main(argv):
         sys.stderr.write(f"wall-seconds 必须是数字，got: {argv[2]!r}\n")
         return 2
     trigger_tools = [t for t in (os.environ.get("TRIGGER_TOOLS") or "").split(",") if t]
+    trigger_markers = [m for m in (os.environ.get("TRIGGER_MARKERS") or "").split(",") if m]
     result = build_result(
         cell_dir,
         wall_s,
         os.environ.get("BENCH_MODEL", ""),
         os.environ.get("BENCH_THINKING", "low"),
         trigger_tools,
+        trigger_markers,
     )
     out_path = os.path.join(cell_dir, "result.json")
     try:

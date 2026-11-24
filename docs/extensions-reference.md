@@ -225,6 +225,14 @@ CLI 桥接（用于 shell 脚本/后台任务）：
 
 - `/subpath` — 查看/切换项目子路径上下文（后代 AGENTS.md 与后代技能）
 
+### register
+
+路径: `extensions/context/smart-context/src/assembly/register.ts`
+
+**命令**
+
+- `/smart-context` — 打开装配面板（非 TUI 时打印状态）；子命令 pin/auto/on/off/compression/status
+
 ### resources-tree
 
 路径: `extensions/context/resources-tree/index.ts`
@@ -241,13 +249,6 @@ CLI 桥接（用于 shell 脚本/后台任务）：
 ### smart-context
 
 路径: `extensions/context/smart-context/src/index.ts`
-
-**命令**
-
-- `/smart-context-toggle` — 启用或禁用 smart-context（模型路由 + 压缩）
-- `/smart-context` — 显示 smart-context 压缩统计与当前配置
-- `/smart-context-profile` — 列出或切换 smart-context 配置（balanced、fast、quality 或 custom）。 用法：/smart-context-profile → 列出配置
-  /smart-context-profile balanced → 切换到 'balanced'
 
 **工具**
 

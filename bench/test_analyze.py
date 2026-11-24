@@ -153,6 +153,8 @@ class TestMainPairedAnalysis(unittest.TestCase):
             paired = summary["paired_none_vs_plugin-x"]
             self.assertEqual(paired["n_pairs"], 0)
             self.assertEqual(paired["n_untriggered_excluded"], 1)
+            # 全部未触发 = 实验无效，而不是「无差异」
+            self.assertEqual(paired["verdict"], "invalid-no-triggered-samples")
             self.assertIsNone(paired["median_token_delta"])
 
     def test_triggered_plugin_cell_included_and_solve_flip(self):
@@ -186,6 +188,7 @@ class TestMainPairedAnalysis(unittest.TestCase):
             paired = summary["paired_none_vs_plugin-x"]
             self.assertEqual(paired["n_pairs"], 1)
             self.assertEqual(paired["n_untriggered_excluded"], 0)
+            self.assertEqual(paired["verdict"], "comparable")
             self.assertEqual(paired["solve_flips_left_only"], 1)
             self.assertEqual(paired["solve_flips_right_only"], 0)
             # token delta = 250 - 100 = 150

@@ -4,6 +4,7 @@
 		"none": { "triggerTools": [] },
 		"plugin-todos": { "triggerTools": ["todo"] },
 		"plugin-truncated-tool": { "triggerTools": ["rg"] },
-		"plugin-@ff-labs/pi-fff": { "triggerTools": ["ffgrep", "fffind"] }
+		"plugin-@ff-labs/pi-fff": { "triggerTools": ["ffgrep", "fffind"] },
+		"plugin-smart-context": { "triggerTools": [], "triggerMarker": "smart-context:pack=" }
 	}
 }

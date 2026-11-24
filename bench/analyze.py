@@ -175,7 +175,20 @@ def main():
                 if a.get("combined_cost_usd") is not None
                 and b.get("combined_cost_usd") is not None
             ]
+            # 触发率为 0 时**不能**判「无差异」——没触发就没被测到，只能判实验无效
+            if paired and not triggered_pairs:
+                verdict = "invalid-no-triggered-samples"
+                sys.stderr.write(
+                    f"[WARN] {other}: {len(paired)} 对配对样本全部未触发插件，"
+                    "本次比较判无效（不是无差异）\n"
+                )
+            elif paired:
+                verdict = "comparable"
+            else:
+                verdict = "no-pairs"
+
             summary[f"paired_none_vs_{other}"] = {
+                "verdict": verdict,
                 "n_pairs": len(triggered_pairs),
                 "n_untriggered_excluded": len(paired) - len(triggered_pairs),
                 "solve_flips_left_only": left_only,

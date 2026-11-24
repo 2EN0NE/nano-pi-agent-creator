@@ -77,6 +77,8 @@ const REPO_SCOPED_CONFIG_CONSUMERS = [
 	'extensions/observability/pi-time-journal/state/registry',
 	// custom-compaction：项目级策略层（ADR-0112 D7），锚 repoRoot
 	'extensions/context/custom-compaction/policy',
+	// smart-context 装配器：指导包映射是仓库级声明（ADR-0129 D1），锚 repoRoot
+	'extensions/context/smart-context/src/assembly/config',
 ];
 
 /** 会话 cwd 值表达式（用作配置锚点 = 违反规则 3） */

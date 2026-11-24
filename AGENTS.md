@@ -279,6 +279,20 @@ Pi 除 chat 外还有两类非对话模型：`classifier`（`bool` / `choice` / 
 
 `event.systemPrompt` 是 **getter**（每次读取都拿同一个 `systemPromptOptions` 重建），`systemPromptOptions` 是**可变**对象（后注册的 handler 能看到前面的修改）。所以运行时裁剪技能/工具说明只需就地写 `event.systemPromptOptions.skills`，pi 自己渲染并以 **section diff** 增量下发；`return { systemPrompt }` 等价 `forceSystemPrompt`（整段钉死、失去 diff、不利缓存），只留给整段重写场景。两个已知坑：① **就地裁剪 = 改变共享字段语义**——之后读 `options.skills` 的扩展（如 resources-tree 的分母）看到的是「可见集」而非「全量」，要用 `pi.getCommands()`（`source === "skill"`）拿全量；② **force 会整段覆盖 sections**，早于裁剪方的 force 会把未过滤快照钉死，而扩展加载顺序由 `readdirSync` 决定、pi 不排序 → 裁剪方必须自带兜底（见 `skills.ts` 的 `path: options|force|snapshot`）。细节见 [`ADR-0066`](docs/adr/0066-skills-runtime-filtering-via-system-prompt-options.md)。
 
+### 18. 跨包「内容注入」必须走拉取式交接，别赌 handler 顺序
+
+handler 是**按扩展加载顺序串行 await** 的（`dist/core/extensions/runner.js`），顺序由 `readdirSync`
+决定：项目 `.pi/extensions/` → 全局 `agentDir/extensions/` → 显式路径，各自目录内按字母序。
+离线包把全部扩展装进同一个 `extensions/`（`preset` 排在 `smart-context` 之前），所以
+
+- **不要**「我先写好、等对方来读」：先跑者写、后跑者读只在一种顺序成立，反序时内容**静默丢失**
+  （无报错、无日志，只有对方的一行「取不到」）。
+- **正确姿势 = 拉取式交接**：载体方在 handler 里 `await api.getX(request)`；被拉取方在**首次被拉取时**
+  就地完成本次请求的计算，并记住「本请求已算过」，自己的 handler 随后认领（`claimPulled()`），
+  这样同一请求只算一次、两条决策记录不会重复。
+- 实例：`smart-context` ↔ `preset/prompt-editor` 的 `__contextAssemblerApi.getGuidance()` /
+  `pullModelGuidance()`（[`ADR-0129`](docs/adr/0129-model-guidance-pack-declaration-and-carrier.md) D4）。
+
 ### 已下沉条目（编号沿用原编号，正文见 `docs/pi-ext-knowledge/pitfalls-and-timing.md`）
 
 - **2** `isIdle()` 只在 `agent_settled` 时保证为真（`agent_end` 可能仍为 false）；不要在 `turn_end` 拿它判时机。

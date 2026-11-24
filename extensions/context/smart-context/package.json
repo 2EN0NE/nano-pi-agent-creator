@@ -1,7 +1,7 @@
 {
 	"name": "@zenone/pi-smart-context",
 	"version": "0.4.1",
-	"description": "Intelligent model routing and prompt compression for Pi/Kiro",
+	"description": "Context assembler for Pi: model-aware guidance pack selection with pluggable deciders",
 	"main": "./src/index.ts",
 	"type": "module",
 	"files": [

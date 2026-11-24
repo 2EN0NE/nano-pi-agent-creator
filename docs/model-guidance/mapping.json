@@ -1,0 +1,12 @@
+{
+	"default": "default.md",
+	"models": {
+		"claude": "models/claude.md",
+		"deepseek": "models/deepseek.md",
+		"gpt": "models/gpt.md"
+	},
+	"tasks": {},
+	"warmup": {
+		"default": "warmup/project-map.md"
+	}
+}

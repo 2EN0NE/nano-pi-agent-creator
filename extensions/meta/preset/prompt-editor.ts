@@ -93,6 +93,7 @@ interface PromptComponent {
 		| 'context_file'
 		| 'tool_snippet'
 		| 'tool_guideline'
+		| 'model_guidance'
 		| 'skill'
 		| 'preset_instructions'
 		| 'footer';
@@ -107,6 +108,88 @@ interface PromptComponent {
 	editable: boolean;
 	/** Order in final prompt (lower = earlier) */
 	order: number;
+}
+
+/**
+ * 把模型指导送达（ADR-0129 D4 的两个分支）。
+ *
+ * 返回 `false` = 本次请求不要走 `rebuildPrompt`（非 force 的会话靠 section 送达，
+ * 不得把 `hasChanges` 硬置真，否则整段重放 + cache miss）。
+ * `editable: false` 是硬约束：`overrides.components` 会持久化进会话分支，
+ * 一旦被编辑，`ov?.content ?? comp.content` 会永久冻结该文本，切模型后指导不再更新。
+ */
+/** 「模型指导」槽在组件列表里的展示位次：preset_instructions(7) 之后、footer(8) 之前 */
+const MODEL_GUIDANCE_ORDER = 7.5;
+
+export function applyModelGuidance(
+	options: { sections?: Record<string, string> },
+	components: PromptComponent[],
+	guidance: { packId: string; label: string; content: string } | null,
+	forced: boolean,
+): boolean {
+	if (!forced) {
+		if (guidance) {
+			options.sections = { ...(options.sections ?? {}), model_guidance: guidance.content };
+		}
+		return false;
+	}
+	if (!guidance) return true;
+
+	const component: PromptComponent = {
+		type: 'model_guidance',
+		label: '模型指导',
+		source: 'smart-context',
+		content: guidance.content,
+		toggleable: true,
+		editable: false,
+		// 位置只是展示用（rebuildPrompt 不按 order 排序），取 preset_instructions(7) 与 footer(8) 之间
+		order: MODEL_GUIDANCE_ORDER,
+	};
+	// 物理插在 preset_instructions 之后、footer 之前：rebuildPrompt 不排序，
+	// `order` 字段只用于面板展示（ADR-0129 D4）
+	const footerAt = components.findIndex((c) => c.type === 'footer');
+	if (footerAt >= 0) components.splice(footerAt, 0, component);
+	else components.push(component);
+	return true;
+}
+
+/**
+ * 从装配器取「本次请求」的模型指导（ADR-0129 D4）。
+ *
+ * 契约：拉取式交接 —— 装配器先跑时这里一次取走它挂好的载荷；prompt-editor 先跑时
+ * `getGuidance()` 会就地触发本请求的解析再交出结果。因此**两个扩展的加载顺序互换也成立**
+ * （ADR-0129 D4 的验收项），不会出现「先跑的人拿到 null → 指导静默丢失」。
+ * 取不到（未装装配器 / 本请求无包 / 用户关了该条目）返回 null。
+ */
+export async function pullModelGuidance(
+	lookup: (key: string) => { enabled: boolean } | undefined = (key) =>
+		overrides.components.get(key),
+	request?: { provider: string; id: string },
+): Promise<{ packId: string; label: string; content: string } | null> {
+	const api = (
+		globalThis as {
+			__contextAssemblerApi?: {
+				getGuidance?: (req?: { provider: string; id: string }) => Promise<{
+					packId: string;
+					label: string;
+					content: string;
+				} | null>;
+			};
+		}
+	).__contextAssemblerApi;
+	if (!api?.getGuidance) return null;
+	// 尊重 /prompt 的开关；只接受 enabled override，忽略恢复或导入的 content。
+	// 先判开关再拉取：关掉时不该为一个不会送达的结果触发解析。
+	const ov = lookup(overrideKey('model_guidance', 'smart-context'));
+	if (ov && ov.enabled === false) return null;
+	try {
+		const payload = await api.getGuidance(request);
+		if (!payload || !payload.content) return null;
+		return payload;
+	} catch (err) {
+		log.warn('模型指导拉取失败，本请求不送达 | %s', String(err));
+		return null;
+	}
 }
 
 /**
@@ -768,7 +851,7 @@ export default function (pi: ExtensionAPI) {
 	});
 
 	// Intercept before_agent_start to apply overrides
-	pi.on('before_agent_start', async (event) => {
+	pi.on('before_agent_start', async (event, ctx) => {
 		const options = event.systemPromptOptions;
 		const components = discoverComponents(options, options.cwd);
 
@@ -786,7 +869,10 @@ export default function (pi: ExtensionAPI) {
 			}
 		}
 
-		if (!hasChanges && !hasPresetInstructions) return;
+		const forced = hasChanges || hasPresetInstructions;
+		const request = ctx?.model ? { provider: ctx.model.provider, id: ctx.model.id } : undefined;
+		const guidance = await pullModelGuidance(undefined, request);
+		if (!applyModelGuidance(options, components, guidance, forced)) return;
 
 		const newPrompt = rebuildPrompt(components);
 		log.info('Applying prompt overrides', {

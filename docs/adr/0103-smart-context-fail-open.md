@@ -162,3 +162,4 @@
   **不提供「折叠但不可恢复」档**——那正是本条要消灭的形态。判据：
   `test/vitest/extensions/smart-context-tool-recovery.test.ts`（对 HEAD 版本 3 例红、修后全绿）与
   `test/vitest/extensions/smart-context-tool-results-mode.test.ts`（忽略模式时 2 例红）。
+- 2026-11-22 部分取代（ADR-0127 D2，待装配器落地）：仅 D6 的 `/smart-context-toggle` 与路由/压缩联动开关契约届时失效；在此之前旧开关仍有效。其余压缩 fail-open 与验证约束继续有效。

@@ -41,3 +41,4 @@ extensions/meta/selector/selector
 
 # e2e 夹具：preset-home 故意内嵌 .pi 目录结构（预置扩展配置），需要提交
 !test/e2e/extensions/custom-rename/preset-home/.pi/
+__pycache__/
