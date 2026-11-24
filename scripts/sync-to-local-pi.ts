@@ -75,6 +75,25 @@ const LOG_FILE = join(SCRIPT_DIR, 'sync-to-local-pi.log');
 const RESOURCE_TYPES = ['extensions', 'skills', 'themes', 'prompts'] as const;
 type ResourceType = (typeof RESOURCE_TYPES)[number];
 
+/** 每种资源类型对应的 CLI 名称过滤参数（只用于报错信息，让用户知道该改哪个参数）。 */
+const TYPE_FLAG: Record<ResourceType, string> = {
+	extensions: '--ext',
+	skills: '--skill',
+	themes: '--theme',
+	prompts: '--prompt',
+};
+
+/**
+ * 用户配置/用法错误：main 捕获后按 `Error: <msg>` + exit 1 处理，不打堆栈。
+ * 与真正的内部异常（`Fatal error` + 堆栈）区分开，避免把「配置写错了」显示成崩溃。
+ */
+class SyncConfigError extends Error {
+	constructor(message: string) {
+		super(message);
+		this.name = 'SyncConfigError';
+	}
+}
+
 // ── 外部资源保护名单 ──
 // 目标目录中可能存在由第三方工具（如 herdr）直接安装的文件，不属于本仓库
 // sync 源。--purge 清理 stale 时须跳过这些文件，避免误删用户手动安装的集成。
@@ -92,10 +111,13 @@ const PROTECTED_EXTERNAL: Partial<Record<ResourceType, Set<string>>> = {
 interface ProfileConfig {
 	description?: string;
 	target: string; // target directory (relative to project root or absolute)
-	extensions: string[] | '*';
-	skills: string[] | '*';
-	themes: string[] | '*';
-	prompts: string[] | '*';
+	// 四个资源类型均可省略：**省略 = 本 profile 不接管这类资产**（既不新增也不剪枝）。
+	// 显式 `[]` = 有效集合为空（严格剪枝会删除目标里本仓管理的该类资产）；`'*'` = 全量。
+	// 这是不可逆操作的边界，故省略与 `[]` 语义必须分开，且 `null` / 非数组一律快速失败。
+	extensions?: string[] | '*';
+	skills?: string[] | '*';
+	themes?: string[] | '*';
+	prompts?: string[] | '*';
 	exclude?: Partial<Record<ResourceType, string[]>>;
 	// Extensions listed in npmBuild are treated as npm-style packages:
 	// they get npm install + npm run build, and an index.ts bridge is
@@ -856,7 +878,10 @@ function resolveResources(
 	const skillIndex = existsSync(skillSourceDir) ? buildSkillIndex(skillSourceDir) : undefined;
 
 	for (const type of RESOURCE_TYPES) {
-		const names = profile[type]; // string[] | "*"
+		// 省略 = 本 profile 不接管这类资产（既不新增也不剪枝）；`[]` = 显式空集。
+		// 两者语义不同（后者会触发严格剪枝），故这里必须区分，不能把 undefined 折成 []。
+		const names = declaredResource(profile, type);
+		if (names === undefined) continue;
 		const exclude = profile.exclude?.[type];
 		let selectedNames = resolveSourceItems(type, names, exclude, projectRoot);
 
@@ -892,8 +917,73 @@ function resolveResources(
 }
 
 /**
- * 递归收集目录下所有含 SKILL.md 的子目录（完整绝对路径）。
+ * 校验 profile 声明的资源类型取值。
+ *
+ * 省略（`undefined`）= 本 profile 不接管这类资产；`'*'` = 全量；数组 = 白名单（`[]` = 空集）。
+ * `null` / 其它类型一律快速失败：这类配置错误若被静默当成空集，会走进严格剪枝删除目标里的资产（ADR-0037）。
  */
+function assertDeclaredResource(type: ResourceType, raw: unknown): string[] | '*' | undefined {
+	if (raw === undefined) return undefined;
+	if (raw === '*') return '*';
+	if (Array.isArray(raw) && raw.every((n) => typeof n === 'string')) return raw as string[];
+	throw new SyncConfigError(
+		`profile 的 ${type} 取值非法：${JSON.stringify(raw)}（只接受数组、'*' 或省略；显式空集请写 []）`,
+	);
+}
+
+/**
+ * 每种资源类型一条空记录的完整初始化。
+ *
+ * 禁止用 `{} as Record<ResourceType, string[]>` 伪造：下游（`main()` 的
+ * `s.staleRemovedItems.extensions`）会直接按类型键索引，空对象会变成
+ * `undefined.map` 崩溃。
+ */
+function emptyByType(): Record<ResourceType, string[]> {
+	return { extensions: [], skills: [], themes: [], prompts: [] };
+}
+
+/**
+ * 声明 `profile[type]` 的解析值。
+ */
+function declaredResource(profile: ProfileConfig, type: ResourceType): string[] | '*' | undefined {
+	return assertDeclaredResource(type, profile[type]);
+}
+
+/**
+ * 本 profile **未声明**（因而不接管、也不剪枝）的资源类型集合。
+ */
+function unmanagedResourceTypes(profile: ProfileConfig): Set<ResourceType> {
+	const out = new Set<ResourceType>();
+	for (const type of RESOURCE_TYPES) {
+		if (declaredResource(profile, type) === undefined) out.add(type);
+	}
+	return out;
+}
+
+/**
+ * 配置校验（写盘前对所有选中 profile 跑一遍）。
+ *
+ * 两件事：
+ * 1. 声明值合法（`null` / 非数组 → 抛）；
+ * 2. 名称过滤只能点名**已声明**的类型：profile 省略某类型 = 不接管这类资产，
+ *    此时 `--theme X` 无从过滤。若不报错而静默跳过，用户会拿到 exit 0 + 「已同步」，
+ *    但那个资产根本没同步（tool 自身承诺「点名项不在清单内时快速失败，不静默跳过」）。
+ */
+function validateProfileDeclaration(name: string, profile: ProfileConfig, opts: CLIOptions): void {
+	const filter = buildNameFilter(opts);
+	for (const type of RESOURCE_TYPES) {
+		const declared = declaredResource(profile, type);
+		const wanted = filter[type] ?? [];
+		if (wanted.length > 0 && declared === undefined) {
+			throw new SyncConfigError(
+				`profile "${name}" 未声明 ${type}（省略 = 本 profile 不接管这类资产），` +
+					`但命令行点名了 ${TYPE_FLAG[type]} ${wanted.join(', ')}；` +
+					`要么在 profile 里声明 ${type}: [...]，要么去掉 ${TYPE_FLAG[type]}`,
+			);
+		}
+	}
+}
+
 function collectSkillDirs(dir: string, depth: number, out: string[]): void {
 	if (depth > 6) return;
 	let entries: Dirent[];
@@ -1225,15 +1315,31 @@ async function processProfile(
 	if (resources.length === 0) {
 		console.log(`  📦 [${name}] No resources to sync.`);
 		writeLog('INFO', `Profile "${name}" completed (0 resources)`);
+		// 零资源时下面整段扫描/剪枝都不执行：显式 `[]` 的「要求为空」因此**不会**生效
+		// （严格剪枝与 --purge 都被跳过）。不报错但要显式说清，避免"跑了但什么都没删"的假成功。
+		const declaredEmpty = RESOURCE_TYPES.filter((t) => {
+			const declared = declaredResource(profile, t);
+			return declared !== undefined && (declared === '*' || declared.length === 0);
+		});
+		if (declaredEmpty.length > 0) {
+			console.warn(
+				`  ⚠️  本 profile 没有任何要同步的资源；声明为空的 ${declaredEmpty.join('/')} 不做剪枝` +
+					`（零资源 profile 不执行删除）。要清理请至少声明一个要同步的资产。`,
+			);
+			writeLog(
+				'WARN',
+				`Profile "${name}" has 0 resources；declared-empty types not pruned: ${declaredEmpty.join(',')}`,
+			);
+		}
 		return {
 			name,
 			target: expandTargetPath(profile.target, PROJECT_ROOT),
 			resources: 0,
-			newItems: {} as Record<ResourceType, string[]>,
-			updatedItems: {} as Record<ResourceType, string[]>,
-			staleItems: {} as Record<ResourceType, string[]>,
-			staleRemovedItems: {} as Record<ResourceType, string[]>,
-			staleKeptItems: {} as Record<ResourceType, string[]>,
+			newItems: emptyByType(),
+			updatedItems: emptyByType(),
+			staleItems: emptyByType(),
+			staleRemovedItems: emptyByType(),
+			staleKeptItems: emptyByType(),
 			formConflictsRemoved: [],
 			extensionNames: [],
 			npmCount: 0,
@@ -1561,7 +1667,20 @@ async function processProfile(
 	let hasStale = false;
 
 	console.log(`\n  🗂️  "${name}" — per-category breakdown:\n`);
+	// 未声明的资源类型：本 profile 不接管 → **不参与剪枝**（否则省略一个键就会删掉目标里的资产）。
+	const unmanaged = unmanagedResourceTypes(profile);
+	if (unmanaged.size > 0) {
+		const list = [...unmanaged].join(', ');
+		console.log(`    ⚠️  未声明的资源类型（不接管、不剪枝）：${list}`);
+		if (opts.purge) {
+			console.warn(`    ⚠️  --purge 已忽略上述未声明类型：要镜像为空请显式写 []`);
+		}
+	}
 	for (const t of RESOURCE_TYPES) {
+		if (unmanaged.has(t)) {
+			console.log(`    ${t}/ [not declared — skipped]`);
+			continue;
+		}
 		const n = newItems[t].length;
 		const u = updatedItems[t].length;
 		const s = skipByType[t];
@@ -1981,6 +2100,13 @@ async function main(): Promise<void> {
 	}
 	console.log();
 
+	// 配置校验前置（ADR-0037「不可逆操作边界」）：先把**所有选中 profile** 校验一遍。
+	// 校验必须发生在**任何写入/删除之前**——否则 --all（默认行为）时前序 profile 已经剪枝删过文件，
+	// 才因为后序 profile 写错而中断，目标停在中间状态（实测：first 已写入且已删掉旧资产）。
+	for (const { name, profile } of profiles) {
+		validateProfileDeclaration(name, profile, opts);
+	}
+
 	const summaries: ProfileSummary[] = [];
 	for (const { name, profile } of profiles) {
 		const s = await processProfile(name, profile, opts, config.retiredAssets ?? {});
@@ -2026,6 +2152,12 @@ async function main(): Promise<void> {
 }
 
 main().catch((err) => {
+	// 用户配置/用法错误：给一行可执行的提示，不打堆栈（它不是崩溃）。
+	if (err instanceof SyncConfigError) {
+		console.error(`Error: ${err.message}`);
+		writeLog('ERROR', `Error: ${err.message}`);
+		process.exit(1);
+	}
 	console.error('Fatal error:', err);
 	writeLog('ERROR', `Fatal error: ${err}`);
 	process.exit(1);

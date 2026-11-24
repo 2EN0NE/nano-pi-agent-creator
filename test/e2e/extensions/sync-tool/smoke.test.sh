@@ -428,3 +428,211 @@ YAML
   echo "Verified: both-type tombstones pruned (incl. legacy retired key), third-party kept, in-profile assets synced"
   rm -rf "$tmp_root"
 TEST
+# ── 用例：未声明的资源类型不剪枝；null 快速失败；显式 [] 才剪枝 ──
+# 边界动机：省略键曾被折成 []，导致「配置没写 themes」= 删掉目标里所有受管主题（ADR-0037 严格剪枝）。
+test_it "omitted resource type is not managed and never pruned" <<'TEST'
+  tmp_root=$(mktemp -d)
+  target="$tmp_root/target"
+  cfg="$tmp_root/sync-profiles.yaml"
+  # themes/dayowl 是本仓库源清单里的受管资产（themes/dayowl.json）
+  mkdir -p "$target/themes"
+  echo '{}' > "$target/themes/dayowl.json"
+
+  cat > "$cfg" <<YAML
+profiles:
+  omit-test:
+    target: '$target'
+    extensions: ['quit']
+YAML
+
+  out=$("$ROOT_DIR/node_modules/.bin/tsx" "$SYNC_SCRIPT" --config "$cfg" --profile omit-test 2>&1)
+  [[ "$out" == *"未声明的资源类型"* ]] || { echo "missing unmanaged warning: $out"; exit 1; }
+  [[ -f "$target/themes/dayowl.json" ]] || { echo "omitted type pruned a managed asset"; exit 1; }
+  [[ -f "$target/extensions/quit.ts" ]] || { echo "quit.ts not synced"; exit 1; }
+  echo "Verified: omitted type neither synced nor pruned"
+  rm -rf "$tmp_root"
+TEST
+
+test_it "null resource type fails fast without touching target" <<'TEST'
+  tmp_root=$(mktemp -d)
+  target="$tmp_root/target"
+  cfg="$tmp_root/sync-profiles.yaml"
+  mkdir -p "$target/themes"
+  echo '{}' > "$target/themes/dayowl.json"
+
+  cat > "$cfg" <<YAML
+profiles:
+  null-test:
+    target: '$target'
+    extensions: ['quit']
+    themes: null
+YAML
+
+  set +e
+  out=$("$ROOT_DIR/node_modules/.bin/tsx" "$SYNC_SCRIPT" --config "$cfg" --profile null-test 2>&1)
+  code=$?
+  set -e
+  [[ $code -ne 0 ]] || { echo "null theme list did not fail (exit 0)"; exit 1; }
+  [[ "$out" == *"取值非法"* ]] || { echo "missing actionable error: $out"; exit 1; }
+  [[ -f "$target/themes/dayowl.json" ]] || { echo "managed theme deleted before validation failed"; exit 1; }
+  echo "Verified: null rejected fast, target untouched"
+  rm -rf "$tmp_root"
+TEST
+
+test_it "explicit empty list prunes managed assets of that type" <<'TEST'
+  tmp_root=$(mktemp -d)
+  target="$tmp_root/target"
+  cfg="$tmp_root/sync-profiles.yaml"
+  mkdir -p "$target/themes"
+  echo '{}' > "$target/themes/dayowl.json"
+
+  cat > "$cfg" <<YAML
+profiles:
+  empty-test:
+    target: '$target'
+    extensions: ['quit']
+    themes: []
+YAML
+
+  "$ROOT_DIR/node_modules/.bin/tsx" "$SYNC_SCRIPT" --config "$cfg" --profile empty-test 2>&1
+  [[ ! -e "$target/themes/dayowl.json" ]] || { echo "explicit [] no longer prunes (ADR-0037 semantics lost)"; exit 1; }
+  echo "Verified: explicit [] keeps strict-prune semantics"
+  rm -rf "$tmp_root"
+TEST
+
+# ── 用例：省略全部资源类型（零资源 profile）必须优雅收尾，不能崩 ──
+# 边界动机：省略 = 不接管，于是「解析出 0 个资源」是合法状态；旧实现用
+# `{} as Record<...>` 伪造摘要记录，main() 索引 .extensions 时 TypeError 崩溃。
+test_it "profile with all types omitted exits cleanly (0 resources)" <<'TEST'
+  tmp_root=$(mktemp -d)
+  target="$tmp_root/target"
+  cfg="$tmp_root/sync-profiles.yaml"
+  mkdir -p "$target/themes"
+  echo '{}' > "$target/themes/dayowl.json"
+
+  cat > "$cfg" <<YAML
+profiles:
+  bare:
+    target: '$target'
+YAML
+
+  set +e
+  out=$("$ROOT_DIR/node_modules/.bin/tsx" "$SYNC_SCRIPT" --config "$cfg" --profile bare 2>&1)
+  code=$?
+  set -e
+  [[ $code -eq 0 ]] || { echo "zero-resource profile exited $code: $out"; exit 1; }
+  [[ "$out" == *"No resources to sync"* ]] || { echo "missing 'No resources to sync': $out"; exit 1; }
+  [[ "$out" != *"TypeError"* ]] || { echo "crash on legal config: $out"; exit 1; }
+  [[ -f "$target/themes/dayowl.json" ]] || { echo "omitted type pruned a managed asset"; exit 1; }
+  echo "Verified: zero-resource profile exits 0 without pruning"
+  rm -rf "$tmp_root"
+TEST
+
+# ── 用例：名称过滤点名「未声明（不接管）」的类型 → 快速失败，不静默跳过 ──
+# 边界动机：静默跳过会 exit 0 报「已同步」，但那个资产根本没同步（tool 自身承诺不静默跳过）。
+test_it "name filter on omitted type fails fast instead of silently skipping" <<'TEST'
+  tmp_root=$(mktemp -d)
+  target="$tmp_root/target"
+  cfg="$tmp_root/sync-profiles.yaml"
+  mkdir -p "$target/themes"
+
+  cat > "$cfg" <<YAML
+profiles:
+  omit-test:
+    target: '$target'
+    extensions: ['quit']
+YAML
+
+  set +e
+  out=$("$ROOT_DIR/node_modules/.bin/tsx" "$SYNC_SCRIPT" --config "$cfg" --profile omit-test --theme dayowl 2>&1)
+  code=$?
+  set -e
+  [[ $code -ne 0 ]] || { echo "expected fast-fail, got exit 0: $out"; exit 1; }
+  [[ "$out" == *"未声明 themes"* ]] || { echo "missing actionable error: $out"; exit 1; }
+  [[ "$out" == *"--theme dayowl"* ]] || { echo "error does not name the offending flag: $out"; exit 1; }
+  [[ ! -e "$target/extensions/quit.ts" ]] || { echo "wrote before validation"; exit 1; }
+  echo "Verified: filter on unmanaged type fails fast, target untouched"
+  rm -rf "$tmp_root"
+TEST
+
+# ── 用例：--purge 不镜像「未声明」的类型（只 warn，不删） ──
+test_it "--purge does not mirror omitted types (warns instead)" <<'TEST'
+  tmp_root=$(mktemp -d)
+  target="$tmp_root/target"
+  cfg="$tmp_root/sync-profiles.yaml"
+  mkdir -p "$target/themes"
+  echo '{}' > "$target/themes/dayowl.json"
+
+  cat > "$cfg" <<YAML
+profiles:
+  purge-test:
+    target: '$target'
+    extensions: ['quit']
+YAML
+
+  out=$("$ROOT_DIR/node_modules/.bin/tsx" "$SYNC_SCRIPT" --config "$cfg" --profile purge-test --purge 2>&1)
+  [[ "$out" == *"未声明的资源类型"* ]] || { echo "missing unmanaged warning: $out"; exit 1; }
+  [[ -f "$target/themes/dayowl.json" ]] || { echo "--purge deleted an omitted type's asset"; exit 1; }
+  echo "Verified: --purge leaves omitted types alone"
+  rm -rf "$tmp_root"
+TEST
+
+# ── 用例：--all 时配置校验前置（后序 profile 非法 → 前序 profile 不被写/删） ──
+# 边界动机：校验若在写盘途中做，前序 profile 已经剪枝删过文件，目标停在中间状态。
+test_it "--all validates every profile before any write" <<'TEST'
+  tmp_root=$(mktemp -d)
+  first="$tmp_root/first"
+  second="$tmp_root/second"
+  cfg="$tmp_root/sync-profiles.yaml"
+  mkdir -p "$first/extensions" "$second"
+  printf 'old\n' > "$first/extensions/btw.ts"
+
+  cat > "$cfg" <<YAML
+profiles:
+  first:
+    target: '$first'
+    extensions: ['quit']
+  second:
+    target: '$second'
+    extensions: ['quit']
+    themes: null
+YAML
+
+  set +e
+  out=$("$ROOT_DIR/node_modules/.bin/tsx" "$SYNC_SCRIPT" --config "$cfg" --all 2>&1)
+  code=$?
+  set -e
+  [[ $code -ne 0 ]] || { echo "invalid profile did not fail: $out"; exit 1; }
+  [[ "$out" == *"取值非法"* ]] || { echo "missing validation error: $out"; exit 1; }
+  [[ ! -e "$first/extensions/quit.ts" ]] || { echo "first profile written before validation"; exit 1; }
+  [[ -f "$first/extensions/btw.ts" ]] || { echo "first profile pruned before validation"; exit 1; }
+  echo "Verified: pre-flight validation leaves all targets untouched"
+  rm -rf "$tmp_root"
+TEST
+
+# ── 用例：全空清单的零资源 profile —— 不崩、不假成功（显式 warn 说明不剪枝） ──
+test_it "declared-empty profile with 0 resources warns instead of silently no-oping" <<'TEST'
+  tmp_root=$(mktemp -d)
+  target="$tmp_root/target"
+  cfg="$tmp_root/sync-profiles.yaml"
+  mkdir -p "$target/themes"
+  echo '{}' > "$target/themes/dayowl.json"
+
+  cat > "$cfg" <<YAML
+profiles:
+  empty-all:
+    target: '$target'
+    extensions: []
+    themes: []
+YAML
+
+  set +e
+  out=$("$ROOT_DIR/node_modules/.bin/tsx" "$SYNC_SCRIPT" --config "$cfg" --profile empty-all 2>&1)
+  code=$?
+  set -e
+  [[ $code -eq 0 ]] || { echo "zero-resource profile exited $code: $out"; exit 1; }
+  [[ "$out" == *"不做剪枝"* ]] || { echo "missing declared-empty warning: $out"; exit 1; }
+  [[ -f "$target/themes/dayowl.json" ]] || { echo "pruned despite 0-resource path"; exit 1; }
+  echo "Verified: declared-empty zero-resource profile warns (does not silently no-op)"
+  rm -rf "$tmp_root"
+TEST

@@ -1,6 +1,7 @@
 # ADR-0037: sync 工具受管资产剪枝 + 配置重置交互
 
 - 状态：accepted（2026-09）
+- **部分修订（2026-11-24）**：资源类型字段改为**可选**，`省略` 与 `[]` 语义分开——`省略` = 本 profile **不接管**该类资产（严格剪枝与 `--purge` **都豁免整类**），`[]` 仍是「要求为空」（照旧删）。理由与逐条取证见 `.scratch/pi-1.6-upgrade/decisions.md` D9.1/D11；实现契约见 `docs/sync-tool.md`「四个资源字段的三态」。本文其余内容（受管资产 / 第三方资产 / 有效集合 / 保护名单 / 配置重置）仍有效；下面「删除谓词」因此多一个前置条件：「该类型已被 profile 声明」。
 - 相关组件：`scripts/sync-to-local-pi.ts`、`scripts/sync-profiles.yaml`、`scripts/lib/`（bridge-builder / package-manager）
 - 延伸：无（sync 工具此前无专项 ADR）；与 `extensions/meta/pi-config`（ADR-0032 双层路径）相关
 - 术语：见 `GLOSSARY.md`「本地同步（sync 工具）」一节（受管资产 / 第三方资产 / 有效集合 / 严格剪枝 / 保护名单）
