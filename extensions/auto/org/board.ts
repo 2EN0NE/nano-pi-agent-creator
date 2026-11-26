@@ -2020,7 +2020,7 @@ export class OrgBoard implements Component {
 	/**
 	 * 设置页行定义：渲染与按键共用同一来源（避免两处索引错位）。
 	 *
-	 * 键位语义按 `docs/tui-interaction-patterns.md` §3.6【强制】：
+	 * 键位语义按 `docs/ui/template-ui/tui-interaction-patterns.md` §3.6【强制】：
 	 * `Enter` 只进入/编辑，`Space` 才改状态（开关 / 三态档位）。状态列渲染 `[x]/[ ]`。
 	 * 这也是本轮把存量三行 toggle 从 `Enter` 迁到 `Space` 的原因——此前是存量违规。
 	 */
