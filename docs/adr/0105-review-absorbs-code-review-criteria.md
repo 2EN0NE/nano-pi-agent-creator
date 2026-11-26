@@ -3,6 +3,7 @@
 - 状态：accepted
 - 日期：2026-11-13
 - 关系：延伸 ADR-0087（审查方案 = 提示词 + 判定结束条件）；不改变 ADR-0081（doc-review 准则是插件资产，各插件自带）
+- ⚠️ **部分被修订**（2026-11-21，[ADR-0121](0121-review-since-commit-target.md)）：`D2` 末句「本次不新增 section」的范围限定由 ADR-0121 `D2` 的 `## sinceCommit` 段承接（新增审查目标类型时可以加 section）；两级准则（`rubric` / `folder`）的划分不变。
 
 ## 背景
 

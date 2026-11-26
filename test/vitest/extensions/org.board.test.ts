@@ -1020,7 +1020,7 @@ describe('org TUI 任务看板', () => {
 		let j = board.render(100).map(stripAnsi).join('\n');
 		expect(j).toContain('任务排序：新→旧'); // 默认
 
-		board.handleInput('\r'); // 切排序
+		board.handleInput(' '); // 切排序（§3.6：状态切换只走 Space）
 		for (let i = 0; i < 80; i++) {
 			j = board.render(100).map(stripAnsi).join('\n');
 			if (j.includes('任务排序：旧→新')) break;
@@ -1076,7 +1076,9 @@ describe('org TUI 任务看板', () => {
 		// 设置：执行是 Enter；「→」只切视角、不兼任执行
 		board.handleInput('\u001b'); // 回成员列表
 		board.handleInput('\u001b[C'); // → 设置
-		expect(foot()).toContain('Enter 执行');
+		expect(foot()).toContain('Enter 进入');
+		// §3.6：设置页的状态行由 Space 切换，页脚必须按键分列写清
+		expect(foot()).toContain('Space 开关');
 		expect(foot()).not.toContain('→ 执行');
 		expect(foot()).toContain('←→ 视角');
 	});
@@ -1573,14 +1575,14 @@ describe('org TUI 任务看板', () => {
 		});
 		await gotoSettingsRow(board, '自动唤醒');
 		const lines = () => board.render(100).map(stripAnsi).join('\n');
-		expect(lines()).toContain('自动唤醒（本组织）：关'); // 缺省关（维持现状）
+		expect(lines()).toContain('[ ] 自动唤醒（本组织）'); // 缺省关（维持现状）
 
-		board.handleInput('\r'); // 切换
+		board.handleInput(' '); // 切换（§3.6：状态切换只走 Space）
 		for (let i = 0; i < 80; i++) {
-			if (lines().includes('自动唤醒（本组织）：开')) break;
+			if (lines().includes('[x] 自动唤醒（本组织）')) break;
 			await sleep(10);
 		}
-		expect(lines()).toContain('自动唤醒（本组织）：开');
+		expect(lines()).toContain('[x] 自动唤醒（本组织）');
 		expect(lines()).toContain('已开启「自动唤醒」（本组织：负责人派活会拉起睡眠成员）');
 		// 落盘到**本组织** org.json（而非单机 .board.json）
 		const raw = JSON.parse(
@@ -1591,7 +1593,7 @@ describe('org TUI 任务看板', () => {
 		// 新开看板读同一组织 → 开关保持（持久化生效）
 		const board2 = await makeBoard('chief');
 		await gotoSettingsRow(board2, '自动唤醒');
-		expect(board2.render(100).map(stripAnsi).join('\n')).toContain('自动唤醒（本组织）：开');
+		expect(board2.render(100).map(stripAnsi).join('\n')).toContain('[x] 自动唤醒（本组织）');
 	});
 	/**
 	 * 看板上岗入口（ADR-0046 D3：设置行 + `o` 键）
@@ -1618,21 +1620,21 @@ describe('org TUI 任务看板', () => {
 			return board;
 		}
 
-		it('可上岗：设置页出现「上岗状态」行，Enter 触发上岗', async () => {
+		it('可上岗：设置页出现「上岗状态」行，Space 触发上岗', async () => {
 			const toggle = vi.fn(async () => ({ ok: true, message: '已在岗' }));
 			const board = await makeBoardWithDuty('eligible', toggle);
 			await gotoSettingsRow(board, '上岗状态');
 			expect(stripAnsi(board.render(100).join('\n'))).toContain('可上岗');
-			board.handleInput('\r');
+			board.handleInput(' ');
 			await sleep(20);
 			expect(toggle).toHaveBeenCalledWith(true);
 		});
 
-		it('在岗：Enter 触发离岗', async () => {
+		it('在岗：Space 触发离岗', async () => {
 			const toggle = vi.fn(async () => ({ ok: true, message: '已离岗' }));
 			const board = await makeBoardWithDuty('on', toggle);
 			await gotoSettingsRow(board, '上岗状态');
-			board.handleInput('\r');
+			board.handleInput(' ');
 			await sleep(20);
 			expect(toggle).toHaveBeenCalledWith(false);
 		});

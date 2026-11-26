@@ -14,7 +14,9 @@ import { describe, it, expect } from 'vitest';
 import {
 	applyOrgCapability,
 	isOrgTool,
+	missingOrgTools,
 	ORG_TOOL_NAMES,
+	ORG_TOOL_UNAVAILABLE_OPS,
 } from '../../../extensions/auto/org/capability.js';
 
 function fakePi(active: string[]) {
@@ -61,6 +63,42 @@ describe('ORG_TOOL_NAMES', () => {
 		expect(isOrgTool('dispatch_task')).toBe(true);
 		expect(isOrgTool('bash')).toBe(false);
 		expect(isOrgTool('send_to_session')).toBe(false);
+	});
+});
+
+describe('ORG_TOOL_UNAVAILABLE_OPS（ADR-0131 D5：部分缺失要逐项点名）', () => {
+	it('每个 org 工具都有「唯一带不动的操作」，且不多不少', () => {
+		expect(Object.keys(ORG_TOOL_UNAVAILABLE_OPS).sort()).toEqual([...ORG_TOOL_NAMES].sort());
+	});
+
+	it('文案写的是具体做不成的事，不是工具能力的复述', () => {
+		// 钉住两条最容易退化的：它们把「去路」写出来了（请人 / 等这一轮结束）
+		expect(ORG_TOOL_UNAVAILABLE_OPS.org_wake).toContain('请人类');
+		expect(ORG_TOOL_UNAVAILABLE_OPS.org_review).toContain('等待验收');
+	});
+});
+
+describe('missingOrgTools（D1：注册成功 ≠ 模型能调）', () => {
+	it('全部在活动集 → 空数组', () => {
+		expect(missingOrgTools(fakePi(['bash', ...ORG_TOOL_NAMES]).api)).toEqual([]);
+	});
+
+	it('被预设封闭集遮掉时点名缺失的工具（保持 ORG_TOOL_NAMES 顺序）', () => {
+		const pi = fakePi(['bash', 'read', 'org_fleet', 'org_claim']);
+		expect(missingOrgTools(pi.api)).toEqual(
+			ORG_TOOL_NAMES.filter((n) => n !== 'org_fleet' && n !== 'org_claim'),
+		);
+	});
+
+	it('只看活动集，不看注册表：注册了但不在活动集 = 不可用', () => {
+		// getAllTools 不参与判定：getActiveTools 说不在，就是模型看不见
+		expect(missingOrgTools({ getActiveTools: () => [] })).toEqual([...ORG_TOOL_NAMES]);
+	});
+
+	it('不改活动集（只读）：不得自行修复为限制权的第三方', () => {
+		const pi = fakePi(['bash']);
+		missingOrgTools(pi.api);
+		expect(pi.calls).toHaveLength(0);
 	});
 });
 

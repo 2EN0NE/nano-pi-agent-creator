@@ -1,6 +1,7 @@
 # ADR-0036: custom-compaction 触发与选择范式升级——启用集 + per-profile 触发 + 路由规则
 
 - 状态：superseded by ADR-0109（触发与选择范式部分：启用集→触发集→路由择一 已被「方法库 + 有序条件表 + 门/计划」取代；配置分层最小写入与实验归因部分仍然有效）
+- ⚠️ **部分被修订**（2026-11-14，[ADR-0110](0110-compaction-host-layer-coordination.md)）：本条隐含的「触发评估由本插件独占」不成立——pi 自身的 compaction 层也参与触发与决策，分工见 ADR-0110；配置分层最小写入与实验归因部分仍有效。
 - 相关组件：`extensions/context/custom-compaction`（`config.ts`、`trigger.ts`、`index.ts`、`settings-ui.ts`、`settings-panel.ts`、`status.ts`、`switch.ts`）
 - 延伸：ADR-0021（auto-switch 骨架）、ADR-0084（TUI 视觉规范）、ADR-0035（preset 单选交互范式）
 - 术语：见 `GLOSSARY.md`（启用集 / 触发集 / 触发条件 / 触发粒度 / 选择算法 / 路由规则）

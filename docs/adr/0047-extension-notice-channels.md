@@ -1,6 +1,7 @@
 # ADR-0047: 扩展告知通道分层——面向人 vs 面向模型
 
 - 状态：**accepted**（2026-09-12；D1–D3 待落地）
+- ⚠️ **部分被修订**（2026-11-25，[ADR-0131](0131-org-attachment-layer-per-turn-assembly.md) `D1`）：`D1` 通道表中「`before_agent_start` 静态块」一栏对 org **已停用**（2026-11-25 随 [ADR-0131](0131-org-attachment-layer-per-turn-assembly.md) `D1` 落地：org 不再返回 `{ systemPrompt }`，身份/归属/技能指路改走尾部块）；其他扩展不受此限，该栏对它们仍然有效。
 - 相关组件：所有扩展（尤其 `extensions/auto/org`）
 - 姊妹决策：ADR-0046（org 上岗自决）
 - 术语：见 `GLOSSARY.md`（多 agent 框架节：告知通道 / 卡片）

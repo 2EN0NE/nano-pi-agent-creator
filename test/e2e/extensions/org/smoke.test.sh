@@ -72,6 +72,27 @@ cleanup_sandbox() {
 	rm -rf "$SB"
 }
 
+# 沙箱增强：org + control（socket）+ preset（干扰源）+ llm-surface-dump（探针）+ pi-logger（留痕）。
+# 「preset 的封闭集 / skills 白名单作用在 org 的面上」这类跨扩展叠压只能用这一层验。
+setup_org_preset_sandbox() {
+	local SB R
+	SB="$(setup_org_sandbox)"
+	R="$ROOT_DIR"
+	mkdir -p "$SB/home/.pi/agent/extensions/control" \
+		"$SB/home/.pi/agent/extensions/llm-surface-dump" \
+		"$SB/home/.pi/agent/extensions/preset"
+	cp "$R"/extensions/auto/control/*.ts "$SB/home/.pi/agent/extensions/control/"
+	cp "$R"/extensions/auto/control/package.json "$SB/home/.pi/agent/extensions/control/" 2>/dev/null || true
+	cp "$R"/extensions/meta/preset/*.ts "$SB/home/.pi/agent/extensions/preset/"
+	# preset 依赖仓库内本地包（@zenone/pi-state、@zenone/pi-tui-helpers 等，ADR-0074 后不再有 src/ 相对模块）
+	zenone_link_packages "$SB/home/.pi/agent"
+	cp "$R/test/e2e/helpers/llm-surface-dump.ts" "$SB/home/.pi/agent/extensions/llm-surface-dump/index.ts"
+	# 日志扩展：要断言「能力受限」留痕，无它则沙箱不写日志
+	cp -R "$R/extensions/meta/pi-logger" "$SB/home/.pi/agent/extensions/pi-logger"
+	rm -rf "$SB/home/.pi/agent/extensions/pi-logger/node_modules"
+	printf '%s\n' "$SB"
+}
+
 # 在 agent 目录跑一条 /org 命令（print 模式）。注意：respond 文本在 print 模式不可见，
 # 断言一律以账本文件（org.json / tasks / history）系统终态为准（项目 e2e 铁律）。
 run_org_cmd() { # $1=agent目录 $2=命令
@@ -564,7 +585,7 @@ EOF
 		echo "FAIL: 未在岗却看到 org 技能"; node -e 'const fs=require("fs");const r=JSON.parse(fs.readFileSync(process.argv[1],"utf8").trim().split("\n")[0]);console.log("  skillNames=",JSON.stringify(r.skillNames))' "$SB/off.jsonl"; exit 1
 	fi
 	# 简报也不该出现：静态块不在系统提示、动态块不在用户轮次
-	assert_surface "$SB/off.jsonl" '!r.systemPrompt.includes("[org 在岗简报]")' || { echo "FAIL: 未在岗却有静态简报"; exit 1; }
+	assert_surface "$SB/off.jsonl" '!r.systemPrompt.includes("[org")' || { echo "FAIL: 未在岗却往系统提示写了 org 内容"; exit 1; }
 	assert_surface "$SB/off.jsonl" '!r.prompt.includes("[org]")' || { echo "FAIL: 未在岗却有动态简报"; exit 1; }
 
 	# ② 带 flag：写在岗注册、payload 中 org 工具可见
@@ -586,13 +607,24 @@ EOF
 	assert_surface "$SB/on.jsonl" 'r.skillNames.includes("org-member")' || { echo "FAIL: 在岗成员技能里没有 org-member"; exit 1; }
 	assert_surface "$SB/on.jsonl" '!r.skillNames.includes("org-chief")' || { echo "FAIL: 成员不该拿到 org-chief"; exit 1; }
 
-	# 静态简报：系统提示里含定位 + 组织背景 + 角色指路
-	assert_surface "$SB/on.jsonl" 'r.systemPrompt.includes("[org 在岗简报]")' || { echo "FAIL: 系统提示缺静态简报"; exit 1; }
-	assert_surface "$SB/on.jsonl" 'r.systemPrompt.includes("uat-team / 成员（worker-a）")' || { echo "FAIL: 静态简报缺定位"; exit 1; }
+	# ADR-0131 D1：org **不碰系统提示**——归属层全部在用户轮次尾部
+	assert_surface "$SB/on.jsonl" '!r.systemPrompt.includes("[org")' || { echo "FAIL: 系统提示被 org 写入（ADR-0131 D1）"; tail -5 "$SB/on.jsonl"; exit 1; }
 
-	# 动态简报：追在用户轮次尾部（名字+状态+计数，不含简介）
-	assert_surface "$SB/on.jsonl" 'r.prompt.includes("[org] uat-team · 我：成员 worker-a")' || { echo "FAIL: 用户轮次尾部缺动态简报"; exit 1; }
-	assert_surface "$SB/on.jsonl" 'r.prompt.includes("在岗（") && r.prompt.includes("未结：我派")' || { echo "FAIL: 动态简报内容不完整"; exit 1; }
+	# 归属层（每轮现算，ADR-0131 D2）：身份 / 职责 / 来源约定
+	assert_surface "$SB/on.jsonl" 'r.prompt.includes("[org] uat-team · 我：成员 worker-a")' || { echo "FAIL: 尾部块缺身份行"; exit 1; }
+	assert_surface "$SB/on.jsonl" 'r.prompt.includes("职责：") && r.prompt.includes("来源约定")' || { echo "FAIL: 尾部块缺职责/来源约定"; exit 1; }
+
+	# 技能指路（ADR-0131 D3）：名字 + 适用时机 + **绝对路径** + 加载状态
+	assert_surface "$SB/on.jsonl" 'r.prompt.includes("技能：org-member") && r.prompt.includes("SKILL.md")' || { echo "FAIL: 技能指路缺名字或绝对路径（ADR-0131 D3）"; exit 1; }
+	# 拼块时机在 preset 裁剪之前，判不了「可见」→ 任何情形都**不得**声称技能在列表里（ADR-0131 D3）
+	assert_surface "$SB/on.jsonl" '!r.prompt.includes("已在本会话技能列表里")' || {
+		echo "FAIL: 尾部块声称技能「已在本会话技能列表里」（拼块时判不了可见，不得如此声称）"
+		exit 1
+	}
+
+	# 现状层：在岗行带状态时间戳（ADR-0131 D6）+ 计数
+	assert_surface "$SB/on.jsonl" 'r.prompt.includes("状态截至")' || { echo "FAIL: 在岗行缺状态时间戳（ADR-0131 D6）"; exit 1; }
+	assert_surface "$SB/on.jsonl" 'r.prompt.includes("在岗（") && r.prompt.includes("未结：我派")' || { echo "FAIL: 尾部块缺在岗/计数行"; exit 1; }
 
 	echo "PASS: 在岗门控（runtime 落盘 + LLM 可见面）"
 	exit 0
@@ -1070,6 +1102,93 @@ if(checked===0||bad){ console.error("  checked:",checked); console.error("  expe
 	grep -q "派活未自动唤醒" "$LOG" || { echo "FAIL: 派活未唤醒决策未留痕"; tail -12 "$LOG"; exit 1; }
 
 	echo "PASS: preset 同时加载时 org 工具不被吞（三工具可用 + 视图一致 + 派活落 inbox + 留痕齐备）"
+	exit 0
+TEST
+
+# ── 用例 24：封闭集 preset 遮住 org 工具 → 「能力受限」如实告知（ADR-0131 D5 / ADR-0132 D7）──
+# 为什么只能 e2e 验：遮蔽由 preset 的封闭集 overlay 施加，org 只能读 `getActiveTools()` 事后发现；
+# 单测只能 stub 那个返回值，验不到 preset 真的把 10/11 件工具拿走、以及文案落进**用户轮次尾部**。
+# 实测口径：preset 在激活时即应用封闭集，因此本场景**第一拍**就可见（ADR-0131 D5「已知限制」讲的
+# 是「上岗晚于遮蔽」时的第二拍，与这里不同）；两拍都断言，顺带覆盖 `-c` 续会话路径。
+test_it "封闭集 preset 遮住 org 工具：尾部块如实告知「能力受限」（逐项点名 + 给去路 + 留痕）" <<'TEST'
+	set -euo pipefail
+	SB="$(setup_org_preset_sandbox)"
+	R="$ROOT_DIR"
+	cleanup() { cleanup_sandbox; }
+	trap cleanup EXIT
+
+	# preset：只留 read + org_fleet（派活链路断：dispatch_task / org_report / org_review 全被遮）
+	#        skills 白名单只留 org-recover → 本角色的 org-chief 被裁（ADR-0131 D3 的另一半）
+	mkdir -p "$SB/home/.pi/agent/extensions-data/preset"
+	cat >"$SB/home/.pi/agent/extensions-data/preset/config.json" <<'JSON'
+{ "masked": { "tools": ["read", "org_fleet"], "skills": ["org-recover"] } }
+JSON
+
+	cat >"$SB/seed.mts" <<EOF
+import { createOrg } from '$R/extensions/auto/org/orgstore.ts';
+await createOrg('uat-team', { name: 'chief-1', dir: '$SB/chief' });
+EOF
+	ORG_ROOT="$SB/orgdata" npx --prefix "$R" tsx "$SB/seed.mts" >"$SB/seed.log" 2>&1 || {
+		echo "FAIL: seed 组织失败"; cat "$SB/seed.log"; exit 1
+	}
+
+	# ① 第一拍（新会话）：preset 在本轮 before_agent_start 才遮蔽
+	(cd "$SB/chief" && HOME="$SB/home" ORG_ROOT="$SB/orgdata" \
+		LLM_SURFACE_DUMP_FILE="$SB/t1.jsonl" \
+		pi -a --session-control --preset masked --session-id org-mask-e2e -p "第一拍：你好") >"$SB/r1.log" 2>&1 || {
+		echo "FAIL: 第一拍启动失败"; tail -12 "$SB/r1.log"; exit 1; }
+	[[ -s "$SB/t1.jsonl" ]] || { echo "FAIL: 探针未抓到第一拍可见面"; tail -10 "$SB/r1.log"; exit 1; }
+
+	# ② 第二拍（续同一会话）：org 在 input 里看到的是上一轮剔完后的活动集
+	(cd "$SB/chief" && HOME="$SB/home" ORG_ROOT="$SB/orgdata" \
+		LLM_SURFACE_DUMP_FILE="$SB/t2.jsonl" \
+		pi -a --session-control --preset masked -c -p "第二拍：再问一句") >"$SB/r2.log" 2>&1 || {
+		echo "FAIL: 第二拍启动失败"; tail -12 "$SB/r2.log"; exit 1; }
+	[[ -s "$SB/t2.jsonl" ]] || { echo "FAIL: 探针未抓到第二拍可见面"; tail -10 "$SB/r2.log"; exit 1; }
+
+	# ③ preset 真的把 org 工具遮了（否则后面的断言什么都没验）
+	assert_surface "$SB/t1.jsonl" 'r.tools.includes("org_fleet") && !r.tools.includes("dispatch_task")' || {
+		echo "FAIL: preset 封闭集未生效（org 工具没被遮住）"
+		node -e 'const fs=require("fs");for(const l of fs.readFileSync(process.argv[1],"utf8").trim().split("\n")){const r=JSON.parse(l);if(r.tools)console.log("  tools=",JSON.stringify(r.tools))}' "$SB/t1.jsonl"
+		exit 1
+	}
+
+	# ④ 如实告知（ADR-0131 D5）：两拍都必须出现「能力受限」，且**逐项点名**派活链路的那几件
+	for f in "$SB/t1.jsonl" "$SB/t2.jsonl"; do
+		assert_surface "$f" 'r.prompt.includes("能力受限")' || {
+			echo "FAIL: $f 的尾部块没有「能力受限」（工具被遮却不说）"
+			node -e 'const fs=require("fs");for(const l of fs.readFileSync(process.argv[1],"utf8").trim().split("\n")){const r=JSON.parse(l);if(r.prompt)console.log(String(r.prompt).slice(0,400).replace(/\n/g," | "))}' "$f"
+			exit 1
+		}
+		# 部分缺失不得升级为全面失能（D5 硬要求）：这里只缺 10/11，必须落到逐项文案
+		assert_surface "$f" 'r.prompt.includes("dispatch_task 缺 → 派不了活") && !r.prompt.includes("本会话无法派活")' || {
+			echo "FAIL: 部分缺失被写成全面失能（ADR-0131 D5 禁止）"
+			exit 1
+		}
+		# 去路要给：不是只说"不能用"，而是说清怎么恢复
+		assert_surface "$f" 'r.prompt.includes("把工具加回白名单或清除预设")' || {
+			echo "FAIL: 能力受限未给恢复去路（D5）"; exit 1
+		}
+	done
+
+	# ⑤ 技能指路（ADR-0131 D3）：preset 的 skills 白名单裁掉了本角色技能，
+	#    尾部块仍必须给**绝对路径**，且**不得**声称「已在本会话技能列表里」（拼块时判不了可见）
+	assert_surface "$SB/t2.jsonl" 'r.prompt.includes("技能：org-chief") && r.prompt.includes("SKILL.md")' || {
+		echo "FAIL: 技能被裁后尾部块没给绝对路径（D3）"; exit 1
+	}
+	assert_surface "$SB/t2.jsonl" '!r.prompt.includes("已在本会话技能列表里")' || {
+		echo "FAIL: 尾部块声称技能「已在本会话技能列表里」——拼块时判不了可见，不得如此声称（D3）"
+		exit 1
+	}
+
+	# ⑥ 留痕（D5 ①）：按签名变化 warn，点名缺失工具
+	if ! grep -rqh "org 工具不在活动集" "$SB/chief/.pi/logs" 2>/dev/null; then
+		echo "FAIL: 工具被遮却无 warn 留痕（排障只能靠猜）"
+		ls -la "$SB/chief/.pi/logs" 2>&1 | head -5
+		exit 1
+	fi
+
+	echo "PASS: 封闭集遮蔽 → 能力受限如实告知（逐项点名 + 给去路 + 留痕）且技能仍给路径"
 	exit 0
 TEST
 

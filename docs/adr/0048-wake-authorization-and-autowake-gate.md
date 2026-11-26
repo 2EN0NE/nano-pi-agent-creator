@@ -1,6 +1,7 @@
 # ADR-0048: 唤醒授权与自动唤醒门禁
 
 - 状态：**accepted**（2026-09-13 grilling 收敛；落地票见 `.scratch/org-wake-authorization/issues/`）
+- ⚠️ **部分被修订**（2026-11-25，[ADR-0131](0131-org-attachment-layer-per-turn-assembly.md) `D4`）：`D8` 要求的「负责人技能要写清唤醒动作、门禁语义、门禁关闭必须向人明说」仍是契约，但**正文副本改住工具 `description`**（`org_wake` / `dispatch_task`），技能里只留一句指向——同一规则不写两份。技能可能整场未加载（ADR-0131 `D3`），靠工具描述兜底才能让 `D8` 的「不可静默降级」真正生效。
 - 相关组件：`extensions/auto/org`（工具与命令注册、成员生命周期、派发、看板）、`extensions/auto/control`（在岗前提）
 - 延伸：**正式化并修订** ADR-0040 `D2`/`D3`（授权面与门禁语义）；沿用 ADR-0041「人类操作台永远可用」、ADR-0047「不静默 / 面人通道」、ADR-0045（自主闭环验证面）
 - 术语：见 `GLOSSARY.md`（多 agent 框架节：唤醒入口 / 自动唤醒开关（autoWake）/ 主动唤醒 / 显式唤醒 / 可感知状态）

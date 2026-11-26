@@ -1,6 +1,7 @@
 # ADR-0044: 成员消息溯源
 
 - 状态：**accepted**（2026-09-11；D1–D5 **已落地**，单测 + 契约测试防漂移）
+- ⚠️ **部分被修订**（2026-11-25，[ADR-0131](0131-org-attachment-layer-per-turn-assembly.md) `D1`）：`D4` 的落点由「系统提示静态块」改为「归属层每轮尾部块」——org 不再在 `before_agent_start` 返回 `systemPrompt`，来源约定随尾部块每轮出现；`D2`/`D3` 的机器格式（`<sender_info>`）与 `[成员名]:` 渲染不变，`D1`/`D5` 不受影响。**注**：ADR-0131 `D1` 已于 2026-11-25 落地——来源约定现在随尾部块每轮出现（`briefing.ts` 的 `SENDER_CONVENTION`），系统提示里不再有它。
 - 相关组件：`extensions/auto/org`（`dispatch.ts` `deliverMessage` / `index.ts` / `briefing.ts`）、`extensions/auto/control`（消息注入 + renderer + `<sender_info>`）
 - 延伸：落实 ADR-0042 `D2`（静态简报承载来源约定）；向 `GLOSSARY.md` 补术语（成员消息 / 发送者头）
 - 术语：见 `GLOSSARY.md`（多 agent 框架节：成员消息 / 发送者头 / 成员指令）

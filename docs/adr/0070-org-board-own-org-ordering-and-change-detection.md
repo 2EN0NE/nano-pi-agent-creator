@@ -1,6 +1,7 @@
 # ADR-0070: /org 看板的「所属组织」区分、tab 排序，与跨进程变更感知
 
 - 状态：**accepted**（2026-10-28 grilling 收敛；D1–D12 全部定案，实施项见 `.scratch/org-own-org-and-presence-refresh/issues/`）
+- ⚠️ **部分被修订**（2026-11-25，[ADR-0131](0131-org-attachment-layer-per-turn-assembly.md) `D1`）：`D9` 的「不改，只登记」已被取代——org 不再返回 `{ systemPrompt }`，静态简报整体取消（归属层改为每轮现算的尾部块）。`D9` 末尾「若以后要重开此项」给出的 `systemPromptOptions.sections['org-briefing']` 路径已被 ADR-0131「选项 B」**否决**——重开时按 ADR-0131 `D1`/`D2` 的尾部块方案，不要走本节方案。**注**：ADR-0131 `D1` 已于 2026-11-25 落地——本节对「静态简报/`{ systemPrompt }`」的现状描述**已失效**，以 ADR-0131 `D1`/`D2` 为准。
 - 相关组件：`extensions/auto/org`（`board.ts` 看板、`index.ts` 命令面与状态栏、`presence.ts` 巡检、`orgstore.ts` 注册表）
 - 术语：见 [`GLOSSARY.md`](../../GLOSSARY.md)「多 agent 框架」节的 **所属组织（own orgs）**
 - 延伸：修订 ADR-0039（看板交互与身份）的 org tab 部分；修订 ADR-0043 `D3`（状态栏 `z` 的计数口径，见 D12）；承接 ADR-0040 D4/D5（感知四态与「感知与动作分离」）

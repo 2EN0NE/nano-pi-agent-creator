@@ -7,7 +7,9 @@
  *
  * 覆盖：① 现仓无阻塞违规（回归保护）；② 索引层四类违规在临时 fixture 上都被抓到；
  * ③ 骨架规则（`adr-skeleton`）默认 WARN、`--strict` 才阻塞、白名单与章节判据真能红；
- * ④ 墓碑规则（`adr-number-retired`）能抓到编号空洞与「已删除编号被回收」。
+ * ④ 墓碑规则（`adr-number-retired`）能抓到编号空洞与「已删除编号被回收」；
+ * ⑤ 规则 10（`adr-revision-note-missing`，ERROR 级）：声明了修订对方、对方头部没指回注记时真会红，
+ * 补上注记就消失（2026-11-25 ADR-0131 漏给 ADR-0044 / ADR-0070 留注记就是这么出的 P0）。
  */
 import { describe, it, expect } from 'vitest';
 import { execFileSync } from 'node:child_process';
@@ -185,7 +187,7 @@ describe('ADR 门禁', () => {
 		// 半合规（有状态行与决策章节，缺叙事章节）：只 WARN，不阻塞
 		const lax = run(dir, ['--error', '--files', adrFile(2, 'partial')]);
 		expect(lax.code).toBe(0);
-		expect(lax.out).toMatch(/\[adr-skeleton·WARN\] \d+ 处/);
+		expect(lax.out).toMatch(/\[adr-skeleton\] \d+ 处/);
 		expect(lax.out).toContain('缺章节：考虑过的选项、后果');
 
 		// 旧式散文（缺状态行 + 缺决策章节）：ERROR，即使不带 --strict 也阻塞
@@ -197,6 +199,50 @@ describe('ADR 门禁', () => {
 		const ok = run(dir, ['--error', '--files', adrFile(1, 'ok')]);
 		expect(ok.code).toBe(0);
 		expect(ok.out).toContain('骨架全部通过');
+	});
+
+	it('规则 10：声明修订却没在对方头部留注记 → ERROR（不必等 --strict）；补上注记即消失', () => {
+		const { dir, adr } = makeFixture();
+		const withMeta = (n: number, slug: string, extra: string): string =>
+			COMPLIANT(n, slug).replace('- 日期：2026-11-12', `- 日期：2026-11-12\n${extra}`);
+		writeFileSync(
+			join(adr, adrFile(102, 'declares')),
+			withMeta(102, '声明修订', `- 关系：修订 ${ref(103)} D1（落点改变）`),
+		);
+		writeFileSync(join(adr, adrFile(103, 'target')), COMPLIANT(103, '被修订对象'));
+
+		// 只在声明一侧留痕：这是 ERROR 级，`lint:adr` 就阻塞（存量 5 处已于 2026-11-25 回填）
+		const missing = run(dir, ['--error']);
+		expect(missing.code).toBe(1);
+		expect(missing.out).toMatch(/\[adr-revision-note-missing\] \d+ 处/);
+		expect(missing.out).toContain('部分被修订');
+
+		// 给对方头部补一行指回来的注记 → 清零
+		writeFileSync(
+			join(adr, adrFile(103, 'target')),
+			withMeta(
+				103,
+				'被修订对象',
+				`- ⚠️ **部分被修订**（2026-11-25，${ref(102)}）：D1 的落点改变。`,
+			),
+		);
+		const fixed = run(dir, ['--error']);
+		expect(fixed.out).not.toMatch(/\[adr-revision-note-missing\] \d+ 处/);
+	});
+
+	it('规则 10：「待同步 / 须同步」也算修订类动词（落地时才改对方清单的情形）', () => {
+		const { dir, adr } = makeFixture();
+		writeFileSync(
+			join(adr, adrFile(102, 'pending')),
+			COMPLIANT(102, '声明待同步').replace(
+				'- 日期：2026-11-12',
+				`- 日期：2026-11-12\n- 关系：实施 D1 时须同步 ${ref(103)} 的参与方清单`,
+			),
+		);
+		writeFileSync(join(adr, adrFile(103, 'target')), COMPLIANT(103, '参与方清单'));
+		const { code, out } = run(dir, ['--error']);
+		expect(code).toBe(1);
+		expect(out).toMatch(/\[adr-revision-note-missing\] \d+ 处/);
 	});
 
 	it('骨架：章节只有标题没有内容是 ERROR（防空壳）', () => {

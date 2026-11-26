@@ -19,11 +19,16 @@ import {
 } from '../../../extensions/auto/org/orgstore.js';
 import {
 	buildDynamicBriefing,
-	buildStaticBriefing,
+	capabilityLine,
 	countWork,
+	PRESENCE_TTL_MS,
 	remainingText,
+	resetPresenceCache,
+	SKILL_HINT,
 } from '../../../extensions/auto/org/briefing.js';
+import { writeJsonAtomic } from '../../../extensions/auto/org/util.js';
 import { dispatchTask } from '../../../extensions/auto/org/dispatch.js';
+import { ORG_TOOL_NAMES } from '../../../extensions/auto/org/capability.js';
 import { peekInbox } from '../../../extensions/auto/org/inbox.js';
 import { claimSlot } from '../../../extensions/auto/org/slot.js';
 import { orgConfigStore, resolveMemberQueueCap } from '../../../extensions/auto/org/config.js';
@@ -47,6 +52,7 @@ function writeManifest(dir: string, obj: Record<string, unknown>): void {
 beforeEach(async () => {
 	root = mkdtempSync(join(tmpdir(), 'org-brief-'));
 	process.env.ORG_ROOT = root;
+	resetPresenceCache(); // 探活缓存的 key 含 orgDir，但同一临时目录被复用时仍要清（测试隔离）
 	chiefDir = join(root, 'chief');
 	workerDir = join(root, 'worker');
 	workerBDir = join(root, 'worker-b');
@@ -64,73 +70,143 @@ afterEach(async () => {
 	rmSync(root, { recursive: true, force: true });
 });
 
-async function goOnline(name: string, busy = false): Promise<void> {
+async function goOnline(name: string, busy = false): Promise<Server> {
 	const socketPath = join(root, `${name}.sock`);
-	servers.push(await listenFakeControl(socketPath));
+	const server = await listenFakeControl(socketPath);
+	servers.push(server);
 	await writeRuntimeFile(ORG, name, { socketPath, pid: process.pid, busy });
+	return server;
 }
 
-describe('buildStaticBriefing（静态块，ADR-0042 D2）', () => {
-	it('负责人：含组织/角色/简介/背景/技能指路 org-chief', () => {
-		const text = buildStaticBriefing({
-			org: ORG,
-			memberName: 'chief',
-			role: 'chief',
-			description: '定方向',
-			background: '做目录绑定多 agent',
+describe('归属层（ADR-0131 D1/D2/D3：原来的静态块已撒，内容改由尾部块每轮现算）', () => {
+	it('负责人：身份/职责/背景/技能指路（含绝对路径与加载状态）都在尾部块里', async () => {
+		await goOnline('chief');
+		const text = await buildDynamicBriefing(ORG, 'chief', {
+			skill: {
+				name: 'org-chief',
+				hint: SKILL_HINT.chief,
+				path: '/opt/ext/org/skills/org-chief/SKILL.md',
+				loaded: false,
+			},
 		});
-		expect(text).toContain('[org 在岗简报]');
-		expect(text).toContain(`${ORG} / 负责人（chief）`);
+		expect(text).toContain(`[org] ${ORG} · 我：负责人 chief`);
 		expect(text).toContain('职责：定方向');
-		expect(text).toContain('组织背景：做目录绑定多 agent');
-		expect(text).toContain('org-chief');
+		expect(text).toContain('技能：org-chief');
+		expect(text).toContain('/opt/ext/org/skills/org-chief/SKILL.md');
+		expect(text).toContain('本会话未加载');
 		expect(text).not.toContain('org-member');
 	});
 
-	it('成员：技能指路指向 org-member', () => {
-		const text = buildStaticBriefing({
-			org: ORG,
-			memberName: 'worker-a',
-			role: 'member',
-			description: '写解析器',
+	it('成员：技能指路指向 org-member', async () => {
+		await goOnline('worker-a');
+		const text = await buildDynamicBriefing(ORG, 'worker-a', {
+			skill: {
+				name: 'org-member',
+				hint: SKILL_HINT.member,
+				path: '/p/SKILL.md',
+				loaded: true,
+			},
 		});
-		expect(text).toContain('org-member');
+		expect(text).toContain('技能：org-member');
+		expect(text).toContain('/p/SKILL.md');
 		expect(text).not.toContain('org-chief');
 	});
 
-	it('简介/背景缺失时显式标注（未填写），不留空标题', () => {
-		const text = buildStaticBriefing({ org: ORG, memberName: 'w', role: 'member' });
-		expect(text).toContain('职责：（未填写）');
-		expect(text).toContain('组织背景：（未填写）');
+	it('已加载 → 不声称「可见」，只请 agent 自己核对 <skills> 并给出路径（D3 判据）', async () => {
+		await goOnline('worker-a');
+		const text = await buildDynamicBriefing(ORG, 'worker-a', {
+			skill: {
+				name: 'org-member',
+				hint: SKILL_HINT.member,
+				path: '/p/SKILL.md',
+				loaded: true,
+			},
+		});
+		// 拼尾部块时拿不到「经 preset skills 白名单裁剪后」的名单，所以**不许**声称可见
+		expect(text).not.toContain('已在本会话技能列表里');
+		expect(text).not.toContain('本会话未加载');
+		expect(text).toContain('<skills>');
+		expect(text).toContain('/p/SKILL.md');
 	});
 
-	it('含成员消息的来源约定（ADR-0044 D4）：说明带 <sender_info> 的是成员而非人类', () => {
-		const text = buildStaticBriefing({
-			org: ORG,
-			memberName: 'chief',
-			role: 'chief',
-			background: 'bg',
-		});
+	it('职责优先用**实时**简介（ADR-0042 D6③），快照只是兜底', async () => {
+		await goOnline('chief');
+		const text = await buildDynamicBriefing(ORG, 'chief', { selfDescription: '改过的新职责' });
+		expect(text).toContain('职责：改过的新职责');
+		expect(text).not.toContain('职责：定方向');
+		// 不传时回落到 org.json 的快照
+		expect(await buildDynamicBriefing(ORG, 'chief')).toContain('职责：定方向');
+	});
+
+	it('职责缺失时显式标注（未填写），不留空标题', async () => {
+		await goOnline('worker-b');
+		const text = await buildDynamicBriefing(ORG, 'worker-b');
+		expect(text).toContain('职责：（未填写）');
+	});
+
+	it('含成员消息的来源约定（ADR-0044 D4）：说明带 <sender_info> 的是成员而非人类', async () => {
+		await goOnline('chief');
+		const text = await buildDynamicBriefing(ORG, 'chief');
 		expect(text).toContain('来源约定');
 		expect(text).toContain('<sender_info>');
 		expect(text).toContain('不是人类操作者');
 	});
 
-	it('超长组织背景被截断并标注（防止撑爆每轮系统提示）', () => {
-		const text = buildStaticBriefing({
-			org: ORG,
-			memberName: 'chief',
-			role: 'chief',
-			background: '背景'.repeat(1000),
-		});
+	it('超长组织背景被截断并标注（每轮都拼，不能无限长）', async () => {
+		await goOnline('chief');
+		const org = await readOrg(ORG);
+		await writeJsonAtomic(orgFile(ORG), { ...org, background: '背景'.repeat(1000) });
+		resetPresenceCache();
+		const text = await buildDynamicBriefing(ORG, 'chief');
 		expect(text).toContain('（已截断）');
 		const bgLine = text.split('\n').find((l) => l.startsWith('组织背景：')) ?? '';
 		expect(visibleWidth(bgLine)).toBeLessThanOrEqual(1220);
 	});
 
-	it('纯函数：同输入两次结果逐字节相同（系统提示恒定 → 缓存稳定）', () => {
-		const input = { org: ORG, memberName: 'chief', role: 'chief' as const, background: 'b' };
-		expect(buildStaticBriefing(input)).toBe(buildStaticBriefing(input));
+	it('归属每轮现算：成员被踢退后，下一轮块里不再有该 org（无快照可陈）', async () => {
+		await goOnline('chief');
+		expect(await buildDynamicBriefing(ORG, 'chief')).toContain('我：负责人 chief');
+		const { leaveOrg } = await import('../../../extensions/auto/org/orgstore.js');
+		await leaveOrg(ORG, chiefDir, 'test');
+		const after = await buildDynamicBriefing(ORG, 'chief');
+		// 快照会继续报「负责人」；现算则立刻降为成员（角色/成员数都变了）
+		expect(after).toContain('我：成员 chief');
+		expect(after).not.toContain('负责人');
+	});
+});
+
+describe('探活 TTL 与状态时间戳（ADR-0131 D6）', () => {
+	const T0 = Date.parse('2026-11-25T10:00:00');
+
+	it('短 TTL 内复用探活结果：成员刚掉线，下一轮块仍按上次结果（并带时间戳）', async () => {
+		await goOnline('chief');
+		const worker = await goOnline('worker-a');
+		const first = await buildDynamicBriefing(ORG, 'chief', { now: T0 });
+		expect(first).toContain('在岗（2/3）');
+		expect(first).toMatch(/状态截至 \d{2}:\d{2}:\d{2}/);
+		// 只抽掉 worker-a 的 socket（chief 仍在），仍在 TTL 内 → 缓存命中，不重探
+		await closeServers([worker]);
+		const second = await buildDynamicBriefing(ORG, 'chief', { now: T0 + 1_000 });
+		expect(second).toContain('在岗（2/3）');
+	});
+
+	it('超过 TTL 重探：掉线成员从在岗行消失', async () => {
+		await goOnline('chief');
+		const worker = await goOnline('worker-a');
+		expect(await buildDynamicBriefing(ORG, 'chief', { now: T0 })).toContain('在岗（2/3）');
+		await closeServers([worker]);
+		const later = await buildDynamicBriefing(ORG, 'chief', { now: T0 + PRESENCE_TTL_MS + 1 });
+		expect(later).toContain('在岗（1/3）');
+	});
+
+	it('runtime 在但探活失败 → 明说「可能过期」，不把“睡眠”当成事实', async () => {
+		await writeRuntimeFile(ORG, 'worker-a', {
+			socketPath: join(root, 'gone.sock'),
+			pid: process.pid,
+			busy: false,
+		});
+		const text = await buildDynamicBriefing(ORG, 'chief', { now: T0 });
+		expect(text).toContain('可能过期');
 	});
 });
 
@@ -231,12 +307,65 @@ describe('buildDynamicBriefing（动态块，ADR-0042 D3）', () => {
 		expect(text).toContain('在岗（0/3）：（暂时无人在岗）');
 	});
 
+	it('能力受限行（D1）：工具被遮时紧跟在岗行，并明说不可假装已派活', async () => {
+		await goOnline('chief');
+		const text = await buildDynamicBriefing(ORG, 'chief', {
+			unavailableTools: [...ORG_TOOL_NAMES],
+		});
+		const lines = text.split('\n');
+		const statusIdx = lines.findIndex((l) => l.startsWith('在岗（'));
+		expect(lines[statusIdx + 1]).toContain('能力受限');
+		expect(lines[statusIdx + 1]).toContain(`11/11`);
+		expect(lines[statusIdx + 1]).toContain('不要假装已派人');
+	});
+
+	it('能力全部可用 / 未传参时不出现能力受限行（不制造噪点）', async () => {
+		await goOnline('chief');
+		expect(await buildDynamicBriefing(ORG, 'chief')).not.toContain('能力受限');
+		expect(await buildDynamicBriefing(ORG, 'chief', { unavailableTools: [] })).not.toContain(
+			'能力受限',
+		);
+	});
+
 	it('只读：不修改 org.json（mtime 不变）— ADR-0042 D6③', async () => {
 		await goOnline('chief');
 		const before = statSync(orgFile(ORG)).mtimeMs;
 		await new Promise((r) => setTimeout(r, 20));
 		await buildDynamicBriefing(ORG, 'chief');
 		expect(statSync(orgFile(ORG)).mtimeMs).toBe(before);
+	});
+});
+
+describe('capabilityLine（D1：能力受限的文案口径）', () => {
+	it('全部可用 → null（不渲染）', () => {
+		expect(capabilityLine([])).toBeNull();
+	});
+
+	it('全缺 → 总数字 + 出路 + 禁止静默降级', () => {
+		const line = capabilityLine([...ORG_TOOL_NAMES]) ?? '';
+		expect(line).toContain(`11/${ORG_TOOL_NAMES.length}`);
+		expect(line).toContain('如实告知人类');
+		expect(line).toContain('不要假装已派人');
+	});
+
+	it('部分缺 → 逐项点名「工具 → 唯一带不动的操作」，不设上限、不做「等」收口', () => {
+		const few = capabilityLine(['org_wake', 'org_review']) ?? '';
+		expect(few).toContain('2/11');
+		expect(few).toContain('org_wake 缺 → 叫不醒睡眠成员');
+		expect(few).toContain('org_review 缺 → 验收不了');
+
+		const many = capabilityLine(ORG_TOOL_NAMES.slice(0, 6)) ?? '';
+		expect(many).toContain('6/11');
+		// 6 个都带自己的操作句 = 没有被截断成「等」（旧口径最多列 4 个）
+		for (const t of ORG_TOOL_NAMES.slice(0, 6)) expect(many).toContain(`${t} 缺 →`);
+	});
+
+	it('部分缺 → 不得升级为全面失能（ADR-0131 D5）', () => {
+		const line = capabilityLine(['org_wake']) ?? '';
+		expect(line).not.toContain('无法派活');
+		expect(line).not.toContain('不能派活');
+		// 全部缺失才说全面失能
+		expect(capabilityLine([...ORG_TOOL_NAMES]) ?? '').toContain('无法派活、验收或唤醒');
 	});
 });
 

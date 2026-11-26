@@ -15,6 +15,7 @@
 
 import { createConfigStore } from '@zenone/pi-config';
 import type { ConfigStore } from '@zenone/pi-config';
+import type { ReminderMode } from './types.js';
 
 /** 看板界面偏好（用户级，单机全局） */
 export interface BoardPrefs {
@@ -39,8 +40,28 @@ export interface OrgBehaviorDefaults {
 	abandonedSlotReleaseAfterMs: number | false;
 }
 
-/** org 插件配置（界面偏好 + 行为默认） */
-export type OrgPluginConfig = BoardPrefs & OrgBehaviorDefaults;
+/**
+ * 派活顾问的**本机偏好**（ADR-0132 D3「存储位置」）：档位 / 阈值 / 模型选择。
+ *
+ * 为什么不进 `org.json`：一次判定跨本进程**全部所属 org** 的词表并集，档位与阈值若按 org 分裂，
+ * 同一条消息会得出互相矛盾的结论（A org `remind`、B org `observe`）；`provider`/`id` 还是本机凭证
+ * 与成本偏好，写进组织数据会让它带上某个人的资源身份。
+ */
+export interface DispatchAdvisorConfig {
+	/** 一级：标签划分 */
+	tagClassify: ReminderMode;
+	/** 二级：成员路由兜底 */
+	memberRoute: ReminderMode;
+	/** 判定模型 provider（空串 = 未选择 → **一次模型调用都不发**，不回落候选清单） */
+	provider: string;
+	/** 判定模型 id（空串 = 未选择 → 零调用，与 provider 同判据） */
+	id: string;
+	/** 提醒的最低置信度（低于它只记录不提醒） */
+	minConfidence: number;
+}
+
+/** org 插件配置（界面偏好 + 行为默认 + 派活顾问偏好） */
+export type OrgPluginConfig = BoardPrefs & OrgBehaviorDefaults & DispatchAdvisorConfig;
 
 /** 内置默认（新装用户的第一印象） */
 export const DEFAULT_BOARD_PREFS: BoardPrefs = { sortNewFirst: true, annotate: true };
@@ -57,21 +78,80 @@ export const DEFAULT_MEMBER_QUEUE_CAP = 3;
 /** 执行槽僵尸回收阈值默认值（ADR-0055 `D2`，口径与参考实现一致） */
 export const DEFAULT_ABANDONED_SLOT_RELEASE_AFTER_MS = 20 * 60 * 1000;
 
+/** 派活顾问缺省：两级都只记录（先观察判定质量，再决定要不要被打扰）、阈值 0.6、模型不设缺省 id */
+export const DEFAULT_DISPATCH_ADVISOR_CONFIG: DispatchAdvisorConfig = {
+	tagClassify: 'observe',
+	memberRoute: 'observe',
+	// 不写死供应商品牌（ADR-0132 D3「模型不设缺省 id」/ ADR-0111 D6）：空 = **零调用**。
+	// 不回落「候选清单里的第一个」——那等于替用户挑供应商，并在默认 observe 档对每条人类消息真打一次
+	provider: '',
+	id: '',
+	// 与 ADR-0111 D2 的 0.70 不同是有意的：压缩误判毁上下文，派活提醒误报只多一行文本
+	minConfidence: 0.6,
+};
+
 export const DEFAULT_ORG_PLUGIN_CONFIG: OrgPluginConfig = {
 	...DEFAULT_BOARD_PREFS,
+	...DEFAULT_DISPATCH_ADVISOR_CONFIG,
 	memberLaunchArgs: DEFAULT_MEMBER_LAUNCH_ARGS,
 	memberQueueCap: DEFAULT_MEMBER_QUEUE_CAP,
 	abandonedSlotReleaseAfterMs: DEFAULT_ABANDONED_SLOT_RELEASE_AFTER_MS,
 };
 
+function createOrgConfigStore(homeDir?: string): ConfigStore<OrgPluginConfig> {
+	return createConfigStore<OrgPluginConfig>({
+		pluginName: 'org',
+		defaults: DEFAULT_ORG_PLUGIN_CONFIG,
+		...(homeDir ? { homeDir } : {}),
+	});
+}
+
 /**
  * org 插件配置 store（用户级路径：`~/.pi/agent/extensions-data/org/config.json`）。
  * 项目级/会话级覆盖**有意未启用**（见文件头注释）。
  */
-export const orgConfigStore: ConfigStore<OrgPluginConfig> = createConfigStore<OrgPluginConfig>({
-	pluginName: 'org',
-	defaults: DEFAULT_ORG_PLUGIN_CONFIG,
-});
+export let orgConfigStore: ConfigStore<OrgPluginConfig> = createOrgConfigStore();
+
+/**
+ * 测试专用：把插件配置指到临时 HOME（与 org 数据的 `ORG_ROOT` 分开）。
+ *
+ * 不这么做，测试会直写开发者真实的 `~/.pi/agent/extensions-data/org/config.json`——
+ * 档位会被测试残留改掉，且并发跑的用例互相串。ESM 的 live binding 让已经 import 的
+ * 调用方（board / index）看见新实例。
+ */
+export function resetOrgConfigStore(homeDir?: string): void {
+	orgConfigStore = createOrgConfigStore(homeDir);
+}
+
+/**
+ * 派活顾问的**本机偏好**写入口（ADR-0132 D3）：看板是唯一调用方。
+ *
+ * 全量合并写回（同 `togglePref`）：本文件还承载成员启动参数初值等相邻字段，不能抹掉；
+ * `null` = 清除该字段（回到内置缺省），`undefined` = 不改。
+ */
+export function saveDispatchAdvisorConfig(patch: {
+	tagClassify?: ReminderMode | null;
+	memberRoute?: ReminderMode | null;
+	provider?: string | null;
+	id?: string | null;
+	minConfidence?: number | null;
+}): DispatchAdvisorConfig {
+	const cur = orgConfigStore.get();
+	const next: OrgPluginConfig = { ...cur };
+	for (const key of ['tagClassify', 'memberRoute', 'provider', 'id', 'minConfidence'] as const) {
+		const v = patch[key];
+		if (v === undefined) continue;
+		if (v === null) Object.assign(next, { [key]: DEFAULT_DISPATCH_ADVISOR_CONFIG[key] });
+		else Object.assign(next, { [key]: v });
+	}
+	// save 失败时 `pi-config` 只 `log.error` 并返回 false —— 必须查，否则面板会把失败报成「已更新」，
+	// 而设置根本没落盘（ADR-0132 D3 的档位/阈值全靠它）
+	if (!orgConfigStore.save(next, 'user')) {
+		throw new Error('写入插件配置失败（见日志；文件：extensions-data/org/config.json）');
+	}
+	// 读回合并后的值（save 之后 get() 可能仍是缓存；reload 保证与磁盘一致）
+	return orgConfigStore.reload();
+}
 
 /** 加入组织时给新成员的启动参数初值（读插件配置当前值；成员记录一经写入即以其为准） */
 export function defaultMemberLaunchArgs(): string {

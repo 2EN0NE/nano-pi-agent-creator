@@ -35,6 +35,12 @@
  *                          分数间隙 / 题面漂移），在**非定义 ADR** 里出现时同一段必须写明定义处
  *                          （`ADR-0125 D<n>` 或链到该 ADR）。否则各 ADR 会各自重定义同一术语
  *                          （2026-11-21 ADR-0098 就把 fixture 的人工验收标注叫作「摩擦信号」）
+ *  10. adr-revision-note-missing — 头部声明「修订 / 取代 / 停用 ADR-B」时，B 的文件头必须有指回
+ *                          本条的修订注记（`- ⚠️ **部分被修订**（…，ADR-A）：…`）——「待同步 / 须同步」
+ *                          这类「落地时才改对方」的声明同样计入。只改一边会让
+ *                          读者在 A 里读到「已改」、在 B 里读到未改的原文——2026-11-25 ADR-0131 就是
+ *                          这么改了来源约定与 org 静态块，却漏给 ADR-0044 D4 / ADR-0070 D9 留注记
+ *                          （两条 P0 矛盾）。只判「声明了却没留痕」，不判注记写得对不对。
  *
  * 为什么要有 4：裸 `1.`–`n.` 列表让「按引用核对」退化成人工作业——2026-11-12 一次复核就
  * 因此把「ADR-0097 D10」误判为悬空引用（它其实存在，只是没有可锚定标记）。
@@ -503,6 +509,7 @@ function checkFile(file: string): void {
 	checkDocLinks(file, text);
 	checkRelationPassive(file);
 	checkGlossaryTermAnchors(file, text);
+	checkRevisionNotes(file);
 }
 
 // ── 规则 8：关系字段禁写被动语态 ────────────────────────────────────────────
@@ -589,6 +596,100 @@ function checkGlossaryTermAnchors(file: string, text: string): void {
 	}
 }
 
+// ── 规则 10：关系声明修订的对象，必须在该对象头部留注记 ──────────────────────
+
+/** 视为「我改了别人」的动词 */
+const REVISION_VERB = /(修订|取代|停用|修正|待同步|须同步|需同步)/;
+/** 关系行的动词表：用来判断「这个引用归哪个动词管」，非修订动词不触发本规则 */
+const GOVERNING_TOKEN =
+	/(修订|取代|停用|修正|待同步|须同步|需同步|延伸|扩展|复用|遵循|承接|姊妹决策|相关|受|与|和)/g;
+
+/** 头部元数据块：H1 之后到第一个 `##` 之前 */
+function headerBlock(lines: string[]): { start: number; lines: string[] } {
+	const h1 = lines.findIndex((l) => l.startsWith('# '));
+	if (h1 < 0) return { start: 0, lines: [] };
+	const end = lines.findIndex((l, i) => i > h1 && /^#{2,}\s/.test(l));
+	return { start: h1 + 1, lines: lines.slice(h1 + 1, end < 0 ? lines.length : end) };
+}
+
+let adrHeaderCache: Map<string, string> | null = null;
+
+/** 全部 ADR 的头部元数据块（判据要跨文件读，缓存一次） */
+function adrHeaderTexts(): Map<string, string> {
+	if (adrHeaderCache) return adrHeaderCache;
+	const map = new Map<string, string>();
+	if (existsSync(ADR_DIR)) {
+		for (const name of readdirSync(ADR_DIR)) {
+			const m = /^(\d{4})-.+\.md$/.exec(name);
+			if (!m) continue;
+			const lines = readFileSync(join(ADR_DIR, name), 'utf8').split('\n');
+			map.set(m[1], headerBlock(lines).lines.join('\n'));
+		}
+	}
+	adrHeaderCache = map;
+	return map;
+}
+
+/** 该位置是否落在括注里：「（它修正了 ADR-0050…）」是别人的关系，不是本条的声明 */
+function insideParens(text: string, index: number): boolean {
+	const before = text.slice(0, index);
+	return (before.match(/[（(]/g) ?? []).length > (before.match(/[）)]/g) ?? []).length;
+}
+
+/** 这个引用归哪个动词管：同一子句（`；` / `。` 切分）里它之前出现的最后一个关系动词 */
+function governingToken(text: string, index: number): string | null {
+	const clause =
+		text
+			.slice(0, index)
+			.split(/[；;。]/)
+			.pop() ?? '';
+	const all = [...clause.matchAll(GOVERNING_TOKEN)];
+	return all.length > 0 ? all[all.length - 1][1] : null;
+}
+
+/**
+ * 规则 10：关系字段声明「修订 / 取代 / 停用 ADR-B」时，B 的头部必须有指回本条的注记
+ * （`- ⚠️ **部分被修订**（YYYY-MM-DD，ADR-A）：…`）。
+ *
+ * 只改一边的后果是读者在 A 里读到「已改」、在 B 里读到未改的原文：2026-11-25 ADR-0131
+ * 改了来源约定与 org 静态块，却漏给 ADR-0044 D4 / ADR-0070 D9 留注记，两条 P0 矛盾由此而来。
+ *
+ * 层级 ERROR（2026-11-25 起）：此前为 WARN，但存量 5 处未回填让 `--strict` 永远是红的，
+ * 而主门禁不拦——结果既没约束力、又给出「绿 = 关系都成对」的假信号。这 5 处已回填
+ * （`0100`→`0098`、`0110`→`0036`、`0113`→`0104`、`0121`→`0105`、`0130`→`0014`），
+ * 因此升 ERROR：判据仍是启发式（靠动词表），漏判只会少拦，不会再静默放行已声明的单边改动。
+ */
+function checkRevisionNotes(file: string): void {
+	if (!isAdrFile(file)) return;
+	const own = /^docs\/adr\/(\d{4})-/.exec(file)?.[1];
+	if (!own) return;
+	const head = headerBlock(readFileSync(file, 'utf8').split('\n'));
+	const headers = adrHeaderTexts();
+	for (let i = 0; i < head.lines.length; i++) {
+		const line = head.lines[i];
+		if (!RELATION_FIELD.test(line.trim())) continue;
+		for (const m of line.matchAll(/ADR-(\d{4})/g)) {
+			const target = m[1];
+			if (target === own || !adrNums.has(target)) continue;
+			const at = m.index ?? 0;
+			if (insideParens(line, at)) continue;
+			const token = governingToken(line, at);
+			if (!token || !REVISION_VERB.test(token)) continue;
+			// 「不再单独修订 ADR-0006」这类否定式声明不算
+			if (/(不再|未|无需|不必)$/.test(line.slice(Math.max(0, at - 8), at).slice(-3)))
+				continue;
+			if (headers.get(target)?.includes(`ADR-${own}`)) continue;
+			push(
+				file,
+				head.start + i + 1,
+				'adr-revision-note-missing',
+				`关系声明修订 ADR-${target}，但 ADR-${target} 头部没有指回本条的注记：在那里加一行 \`- ⚠️ **部分被修订**（YYYY-MM-DD，ADR-${own}）：…\`（引用层可就地加），否则读者只在一侧看到改动`,
+				'error',
+			);
+		}
+	}
+}
+
 // ── main ────────────────────────────────────────────────────────────────────
 
 const FIX_HINTS: [string, string][] = [
@@ -606,6 +707,10 @@ const FIX_HINTS: [string, string][] = [
 	[
 		'adr-glossary-term-anchor',
 		'术语的定义处只登记在 GLOSSARY 指向的 ADR；别处引用时同段写明 `ADR-XXXX D<n>` 或链到该 ADR',
+	],
+	[
+		'adr-revision-note-missing',
+		'改了别人的决定就得到对方头部留一行指回来的注记（`- ⚠️ **部分被修订**（YYYY-MM-DD，ADR-A）：…`），否则只在一侧看到改动',
 	],
 	['adr-skeleton', '状态行/状态词/章节按 docs/adr/TEMPLATE.md 补齐；章节不得只有标题'],
 ];
@@ -654,11 +759,10 @@ function report(
 	// 骨架层分两档打印：WARN 在非 strict 下只提示（strict 时已并入上面的 blocking，避免
 	// 同一批问题出现两遍）；INFO 永不改退出码，所以两种模式都单独列。
 	if (!strict && warnings.length > 0) {
-		console.log(`\n[adr-skeleton·WARN] ${warnings.length} 处（不阻塞；--strict 才阻塞）：`);
-		for (const f of warnings.slice(0, 20)) {
-			console.log(`  ${relative(process.cwd(), f.file)}:${f.line}  ${f.text}`);
-		}
-		if (warnings.length > 20) console.log(`  …还有 ${warnings.length - 20} 处`);
+		// 按规则分组打印：WARN 层目前只剩骨架一条，但分组本身是给未来的 WARN 规则留的
+		// （2026-11-25 前 `adr-revision-note-missing` 也走这里，已升 ERROR）
+		console.log(`\n[WARN] ${warnings.length} 处（不阻塞；--strict 才阻塞）：`);
+		printGrouped(warnings);
 	}
 	if (infos.length > 0) {
 		console.log(`\n[adr-skeleton·INFO] ${infos.length} 处（仅建议，不计入退出码）：`);

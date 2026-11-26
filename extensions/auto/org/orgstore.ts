@@ -14,6 +14,7 @@ import { createLogger } from '@zenone/pi-logger';
 import type {
 	AgentManifest,
 	AgentRole,
+	ExpertiseTag,
 	JoinDisposition,
 	OrgFile,
 	OrgHistoryRecord,
@@ -628,6 +629,59 @@ export async function setAutoWake(orgName: string, enabled: boolean): Promise<vo
 	org.settings = { ...org.settings, autoWake: enabled };
 	await writeOrg(org);
 	log.info('自动唤醒开关变更', { org: orgName, autoWake: enabled });
+}
+
+/**
+ * 派活顾问**受控词表**的写入口（ADR-0132 D3）——看板人类操作台的唯一写入口。
+ *
+ * 只写词表：档位 / 阈值 / 模型选择是本机偏好，走 `config.saveDispatchAdvisorConfig()`
+ * （`org.json` 只承载按组织的领域数据）。锁内读→改→写：与成员在岗回写简档会撞同一份 `org.json`。
+ * `null` = 清空词表。
+ */
+export async function setAdvisorTags(
+	orgName: string,
+	tags: ExpertiseTag[] | null,
+): Promise<ExpertiseTag[]> {
+	return withOrgLock(orgName, async () => {
+		const org = await readOrg(orgName);
+		const next = [...(tags ?? [])];
+		org.settings = {
+			...org.settings,
+			dispatchAdvisor: next.length > 0 ? { tags: next } : {},
+		};
+		await writeOrg(org);
+		log.info('派活顾问词表变更', { org: orgName, tags: next.map((t) => t.id) });
+		return next;
+	});
+}
+
+/**
+ * 给成员标 / 清擅长标签（ADR-0132 D3）——人类在看板成员视角按 `t` 的写入口。
+ *
+ * 只接受**词表里存在**的 id（引用完整性）：脏 id 会被静默丢弃在渲染层，但在写入口就拒掉更好——
+ * 判定模型的候选项应当永远等于词表。
+ */
+export async function setMemberTags(
+	orgName: string,
+	memberName: string,
+	tags: string[],
+): Promise<OrgMember> {
+	return withOrgLock(orgName, async () => {
+		const org = await readOrg(orgName);
+		const member = findMemberByName(org, memberName);
+		if (!member) throw new Error(`成员 ${memberName} 不在组织「${orgName}」中。`);
+		const vocab = new Set((org.settings?.dispatchAdvisor?.tags ?? []).map((t) => t.id));
+		const unknown = tags.filter((t) => !vocab.has(t));
+		if (unknown.length > 0) {
+			throw new Error(`词表里没有这些标签：${unknown.join('、')}（先在本组织词表里新增）`);
+		}
+		const uniq = [...new Set(tags)];
+		if (uniq.length > 0) member.tags = uniq;
+		else delete member.tags;
+		await writeOrg(org);
+		log.info('成员标签变更', { org: orgName, member: memberName, tags: uniq });
+		return member;
+	});
 }
 
 /**

@@ -6,17 +6,36 @@ import { Type } from 'typebox';
 import { existsSync } from 'node:fs';
 import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import type { ClassifierApi, ClassifierModel } from '@earendil-works/pi-ai';
 import { factDetails, makeFact } from '@zenone/pi-journal';
 import { createLogger } from '@zenone/pi-logger';
 import type {
 	ExtensionAPI,
 	ExtensionCommandContext,
 	ExtensionContext,
+	ModelRegistry,
 } from '@earendil-works/pi-coding-agent';
+import {
+	decideAdvice,
+	gateSkipReason,
+	resolveAdvisorSettings,
+	smokeAdvisor,
+	type AdvisorMemberView,
+	type AdvisorOrgView,
+	type ClassifierPort,
+	type ClassifierResponse,
+	type ResolvedAdvisorSettings,
+} from './advisor.js';
+import { appendAuditEntry } from './advisor-audit.js';
 import type { AgentManifest, AgentRole, OrgFile, OrgMember, Task } from './types.js';
 import { dirExists, ensureDir, nowIso, readJson, writeJsonAtomic } from './util.js';
 import { loadManifest } from './manifest.js';
-import { buildDynamicBriefing, buildStaticBriefing } from './briefing.js';
+import {
+	buildDynamicBriefing,
+	readPresenceCached,
+	SKILL_HINT,
+	type SkillPointer,
+} from './briefing.js';
 import { wakeMember } from './lifecycle.js';
 import {
 	createOrg,
@@ -79,7 +98,13 @@ import {
 	onDutyRefusal,
 	sessionSocketDir,
 } from './onduty.js';
-import { applyOrgCapability } from './capability.js';
+import { applyOrgCapability, missingOrgTools, ORG_TOOL_NAMES } from './capability.js';
+import {
+	DISPATCH_TASK_DESC,
+	ORG_FLEET_DESC,
+	ORG_REPORT_DESC,
+	ORG_REVIEW_DESC,
+} from './contracts.js';
 import { countOrgStatus, formatOrgStatus } from './statusbar.js';
 import {
 	DIR_MISSING_WORD,
@@ -256,13 +281,12 @@ export default function (pi: ExtensionAPI) {
 	}
 
 	/**
-	 * 成员关系变更（create / join）后的**统一后置动作**：在岗则补工具 + 重装简报；
-	 * 未在岗则据实告知出路（走面人通道，不进上下文）。
+	 * 成员关系变更（create / join）后的**统一后置动作**：在岗则补工具；未在岗则据实告知出路
+	 * （走面人通道，不进上下文）。简报不需要重装——它是每轮现算的（ADR-0131 D2）。
 	 */
 	async function afterMembershipChange(ctx: ExtensionCommandContext): Promise<void> {
 		if (onDutyActive) {
 			ensureOrgTools();
-			rearmBriefing();
 			await respond(SKILLS_RELOAD_HINT);
 		} else {
 			await notifyHuman(
@@ -287,54 +311,230 @@ export default function (pi: ExtensionAPI) {
 		registerOrgTools();
 	}
 
-	// ── 在岗简报（ADR-0042）──────────────────────────────────────────────────
-	/** 静态块（进系统提示）：会话内恒定 → 系统提示逐轮一致 → prompt cache 稳定 */
-	let staticBriefing = '';
-	/** 动态块的作用对象（在岗注册时确定；未在岗为空） */
-	let briefingTargets: { org: string; member: string; role: AgentRole }[] = [];
+	/** 上一次留痕的缺失签名：每轮复查按「变化」触发日志，既不刷屏又不错过恢复 */
+	let lastMissingOrgTools = '';
 
-	/** 装配简报：静态块缓存为字符串；动态块每轮现算（只读）。 */
-	async function armBriefing(me: MeState): Promise<void> {
-		briefingTargets = me.orgs.map(({ org, member }) => ({
-			org: org.name,
-			member: member.name,
-			role: member.role,
-		}));
-		const blocks: string[] = [];
-		for (const { org, member } of me.orgs) {
-			blocks.push(
-				buildStaticBriefing({
-					org: org.name,
-					memberName: member.name,
-					role: member.role,
-					// 简介**实时**读自成员目录的 pi.agent.json（只读不写回）— ADR-0042 D6③
-					description: me.manifest?.description ?? member.manifest.description,
-					background: org.background,
-				}),
-			);
-		}
-		staticBriefing = blocks.join('\n\n');
-	}
-
-	/** 加入组织后重装简报（失败只记日志，不打断会话） */
-	function rearmBriefing(): void {
-		void (async () => {
-			try {
-				await armBriefing(await resolveSelf());
-			} catch (e) {
-				log.warn('在岗简报装配失败', { err: e instanceof Error ? e.message : String(e) });
+	/**
+	 * 在岗能力自检（D1）：活动集里是否真有 org 工具。
+	 *
+	 * 为什么需要：`registerTool` 只保证「注册」，不保证「模型能调」。preset 的封闭集 overlay
+	 * （ADR-0049 / ADR-0071）会在 `before_agent_start` 把白名单外的工具从活动集剔除——
+	 * 2026-11-25 wechatbot 实测：chief 在岗、简报照常报「obsidian 空闲」，而 11 个 org 工具
+	 * 都没进活动集，模型只能自己 bash 读文件，且**全链路零日志**。
+	 *
+	 * 只读（`getActiveTools`），**不修正活动集**：限制权只有 preset 与 /tools（ADR-0050），
+	 * org 不得反推或改写。检出后的告知走两条：本函数留痕 + 动态简报的「能力受限」行。
+	 *
+	 * @returns 缺失清单（供简报渲染；空数组 = 全部可用）
+	 */
+	function checkOrgToolAvailability(source: string): string[] {
+		if (!onDutyActive) return [];
+		const missing = missingOrgTools(pi);
+		const sig = missing.join(',');
+		if (missing.length === 0) {
+			if (lastMissingOrgTools) {
+				lastMissingOrgTools = '';
+				log.info('org 工具恢复可用', { source, total: ORG_TOOL_NAMES.length });
 			}
-		})();
+			return [];
+		}
+		if (sig !== lastMissingOrgTools) {
+			lastMissingOrgTools = sig;
+			log.warn('org 工具不在活动集（被预设/工具白名单禁用）', {
+				source,
+				missing,
+				missingCount: missing.length,
+				total: ORG_TOOL_NAMES.length,
+			});
+		}
+		return missing;
 	}
 
 	/**
-	 * 离开 / 删除 / 改名 org 后刷新在岗简报（ADR-0042）。
-	 * 简报是会话级缓存：不重装会让本进程继续注入已离开/已改名组织的静态块，
-	 * 动态块则每轮读旧名失败。仅在本进程在岗时执行（门控，ADR-0041 D2）。
+	 * 把 `ctx.modelRegistry` 适配成顾问需要的两个方法（唯一耦合点）。
+	 *
+	 * 口径同 ADR-0111：无凭证 / 目录不可读 / classify 抛错都**不抛给调用方**，转成 `{error}`，
+	 * 由顾问 fail-open（本轮不提醒）并留痕。判定模型是"能加分的可选件"，坏了不能拖垮对话。
 	 */
-	function refreshBriefingIfOnDuty(): void {
-		if (!onDutyActive) return;
-		rearmBriefing();
+	function advisorPort(
+		registry: ModelRegistry,
+		settings: ResolvedAdvisorSettings,
+	): ClassifierPort {
+		let chosen: { provider: string; id: string } | null = null;
+		// 具体到 `ClassifierModel`：`ReturnType` 会把泛型参数退化成 ModelType 联合，反而对不上 classify()
+		let model: ClassifierModel<ClassifierApi> | null = null;
+		return {
+			async pick() {
+				// ADR-0132 D3「模型不设缺省 id」：**未显式配置时不产生任何模型调用**。
+				// 曾经回落到「候选清单里的第一个」，那等于替用户挑一家供应商，并在默认 `observe`
+				// 档下对每条人类消息都真打一次（多一笔成本与至多 4s 首字节延迟，用户没报名）。
+				if (!settings.provider || !settings.id) {
+					return {
+						error: '未选择判定模型（/org 看板「派活顾问 → 判定模型」里选一个）',
+					};
+				}
+				try {
+					const available = await registry.getAvailableOfType(
+						'classifier',
+						settings.provider,
+					);
+					const exact = available.find(
+						(m) => m.provider === settings.provider && m.id === settings.id,
+					);
+					if (!exact) {
+						// 两种故障分开报：凭证好的但 id 不在目录里，让人去翻 key 只会把排查带到错的方向
+						return {
+							error: available.length
+								? `模型 id 不可用：${settings.provider}/${settings.id} 不在候选清单里（在看板「派活顾问 → 判定模型」里重选）`
+								: `无可用判定模型（${settings.provider} 目录为空或没配凭证）`,
+						};
+					}
+					const picked = exact;
+					model = picked;
+					chosen = { provider: picked.provider, id: picked.id };
+					return chosen;
+				} catch (e) {
+					return {
+						error: `判定模型目录不可读：${e instanceof Error ? e.message : String(e)}`,
+					};
+				}
+			},
+			async classify(_m, payload, opts) {
+				// 未选模型 = 调用顺序错（pick 必先）；仍按 fail-open 返回而不是抛，
+				// 让「判定模型坏了不能拖垮对话」这条口径只有一个出口（顾问统一处理 error）。
+				if (!model) return { stopReason: 'error', errorMessage: '未选判定模型' };
+				const res = await registry.classify(model, payload, opts);
+				// 显式搬运而不是整体断言：顾问只消费这四项，字段名与语义一一对应（不引新假设）
+				const answers: ClassifierResponse['answers'] = {};
+				for (const [key, value] of Object.entries(res.answers ?? {})) {
+					answers[key] = {
+						type: value.type,
+						choice: value.type === 'choice' ? value.choice : undefined,
+						probabilities: value.type === 'choice' ? value.probabilities : undefined,
+					};
+				}
+				return {
+					stopReason: res.stopReason,
+					errorMessage: res.errorMessage,
+					usage: res.usage,
+					answers,
+				};
+			},
+		};
+	}
+
+	/**
+	 * 跑一轮派活顾问（ADR-0132）：对**全部所属负责人 org** 判一次，产出提醒文案。
+	 *
+	 * 只读：不改任务、不唤醒、不改活动工具集。审计**总是**写（不论提醒与否），因为
+	 * 「为什么这条没提醒」是它唯一的用途。
+	 *
+	 * 顺序：先过门槛（纯字符串判定，不读盘、不探活）→ 才装配视图。这样被 D4 挡下的消息
+	 * （`/` 开头、成员消息、空正文、流式插话）也能留一条只含真值部分的记录（D8），而不用付探活成本。
+	 */
+	async function runDispatchAdvisor(
+		me: MeState,
+		text: string,
+		unavailableTools: readonly string[],
+		ctx: ExtensionContext,
+		steer = false,
+	): Promise<string[]> {
+		// 档位/阈值/模型是本机偏好（插件配置，跨全部所属 org 生效；ADR-0132 D3）
+		const settings = resolveAdvisorSettings(orgConfigStore.get());
+		if (settings.tagClassify === 'off' && settings.memberRoute === 'off') return [];
+		// 只把「我是负责人」的 org 放进判定：其他 org 的消息不由本模块判定，记下来只会制造噪音
+		const chiefs = me.orgs.filter(({ member }) => member.role === 'chief');
+		if (chiefs.length === 0) return [];
+
+		// D4 门槛（唯一来源 `gateSkipReason`）：被挡下的消息只写真值部分（时间 / org / 门槛结论），
+		// 不写题面与置信度——「三个月前那次为什么没提醒」正需要这条记录。
+		const skip = gateSkipReason({ onDuty: onDutyActive, isChief: true, text, steer });
+		if (skip) {
+			const ts = nowIso();
+			for (const { org, member } of chiefs) {
+				appendAuditEntry({
+					ts,
+					org: org.name,
+					member: member.name,
+					gate: skip,
+					action: 'gate-skip',
+				});
+			}
+			return [];
+		}
+
+		const views: AdvisorOrgView[] = [];
+		for (const { org, member } of chiefs) {
+			const tasks = await listTasks(org.name);
+			const presence = await readPresenceCached(
+				org.name,
+				org.members.map((m) => m.name),
+				tasks,
+			);
+			const members: AdvisorMemberView[] = org.members.map((m) => ({
+				name: m.name,
+				role: m.role,
+				description: (m.manifest.description ?? '').trim(),
+				tags: m.tags ?? [],
+				presence: presence.presences.get(m.name)?.state ?? 'sleeping',
+			}));
+			views.push({
+				org: org.name,
+				member: member.name,
+				// 词表是唯一住在 org.json 的顾问数据（ADR-0132 D3「存储位置」）
+				tags: org.settings?.dispatchAdvisor?.tags ?? [],
+				members,
+				autoWake: org.settings?.autoWake === true,
+			});
+		}
+		const outcome = await decideAdvice({
+			text,
+			onDuty: onDutyActive,
+			isChief: true,
+			steer,
+			// 缺哪几件由顾问自己按 D7 分层判定：只有派活链路断了才降级，只缺 org_wake 照常提醒
+			unavailableTools,
+			orgs: views,
+			settings,
+			port: advisorPort(ctx.modelRegistry, settings),
+		});
+		const ts = nowIso();
+		for (const entry of outcome.entries) appendAuditEntry({ ts, ...entry });
+		return outcome.reminders;
+	}
+
+	// ── 在岗简报（ADR-0042 → 重构于 ADR-0131）────────────────────────────────
+	//
+	// 简报不再有任何会话级快照：归属与现状都是**每轮现算**（ADR-0131 D2），
+	// 并且全部拼进用户轮次尾部——org 不往系统提示里写东西（D1）。
+
+	/**
+	 * 本角色技能的指路指针（ADR-0131 D3）：名字 + 时机 + **绝对路径** + 是否已加载。
+	 *
+	 * 「是否已加载」用 `pi.getCommands()`（`skill:<name>`）探活，零 I/O；不靠 `resources_discover`
+	 * 有没有跑过——那个事件每会话只触发一次，上岗晚于它就整场缺席。
+	 *
+	 * **不判「可见」**：`input` 先于 `before_agent_start` 执行，org 的 handler 又先于 `preset`
+	 * 串行执行，因此在拼尾部块时拿不到「本 run 经 preset `skills` 白名单裁剪后」的名单；
+	 * 抄一份裁剪前的快照会把被裁掉的技能报成「已加载且可见」，agent 就不去读路径了（正是 D3 要
+	 * 消灭的失效）。所以只承诺「已加载」，并在文案里请 agent 自行核对 `<skills>`（见 briefing.ts）。
+	 */
+	function skillPointerFor(role: AgentRole): SkillPointer | null {
+		const base = ownSkillsDir();
+		if (!base) return null;
+		const name = role === 'chief' ? 'org-chief' : 'org-member';
+		const file = path.join(base, name, 'SKILL.md');
+		if (!existsSync(file)) return null;
+		let loaded = false;
+		try {
+			loaded = pi
+				.getCommands()
+				.some((c) => c.source === 'skill' && c.name === `skill:${name}`);
+		} catch {
+			// 取不到命令表不当作「已加载」：宁可多给一次路径，也不要让 agent 以为技能在
+			loaded = false;
+		}
+		return { name, hint: SKILL_HINT[role], path: file, loaded };
 	}
 
 	/** 惰性催办（ADR-0039 D）：处理人侧 org 操作后提示仍未决的握手（无则不打扰） */
@@ -810,6 +1010,9 @@ export default function (pi: ExtensionAPI) {
 		onDutyActive = true;
 		ensureOrgTools();
 		applyOrgCapability(pi, true);
+		// 放完问一句「真的放上了吗」（D1）：preset 封闭集（ADR-0049）会在 before_agent_start 再剔除，
+		// 这里只能拓到「一开始就没进活动集」的一半；权威复查看 before_agent_start / input。
+		checkOrgToolAvailability('on-duty');
 		const sessionId = ctx.sessionManager.getSessionId();
 		await registerRuntime(me, sessionId ?? '', false);
 
@@ -824,7 +1027,6 @@ export default function (pi: ExtensionAPI) {
 		onDutyAt = Date.now();
 		selfHealGraceLogged = false;
 		turnInFlight = false;
-		await armBriefing(me);
 
 		// 上线补投（ADR-0054 `D3`/`D11`）：先算（只读）→ 注入成功 → 才记账与删除。
 		// 顺序不能颠倒：旧实现「先删后注入」在注入失败时会永久丢消息。
@@ -901,9 +1103,6 @@ export default function (pi: ExtensionAPI) {
 		applyOrgCapability(pi, false);
 		stopStatusTimer();
 		liveCtx?.ui.setStatus('org', undefined);
-		// 简报是会话级缓存：卸掉，避免离岗后仍注入已离岗组织的静态块
-		staticBriefing = '';
-		briefingTargets = [];
 		const me = await resolveSelf();
 		if (me.orgs.length > 0) await clearRuntime(me);
 		// 离岗即释放执行槽：否则"幽灵在跑"会一直占着队列与上限（ADR-0055 `D2`）
@@ -945,41 +1144,82 @@ export default function (pi: ExtensionAPI) {
 		});
 	});
 
-	// 静态块：恒定追加进系统提示（会话内不变，cache 稳定）— ADR-0042 D2
-	pi.on('before_agent_start', (event) => {
-		if (!staticBriefing) return undefined;
-		return { systemPrompt: `${event.systemPrompt}\n\n${staticBriefing}` };
+	// 系统提示：org **不写任何东西**（ADR-0131 D1）。全局描述挂在工具 `description` 与尾部块上，
+	// 这样归属一变不会让整段系统提示失效，也不需要人去 `/reload`。
+	// 这里只做能力自检（不返回值）。
+	pi.on('before_agent_start', () => {
+		// D1 的权威复查点：preset 封闭集就是在这道事件里把白名单外的工具剔除的（另一家扩展也可能），
+		// 所以每轮开场先看一眼，不能只信 goOnDuty 那一次的结论。
+		// 已知局限（一拍的延迟）：handler 按扩展加载顺序（字母序）串行执行，`org` 先于 `preset`，
+		// 所以本回调看到的是**上一轮**剔完后的活动集 —— 刚上岗后的第一轮看不到遮蔽，第二轮起稳定可见。
+		checkOrgToolAvailability('before_agent_start');
 	});
 
-	// 动态块：追在每个用户轮次尾部（随用户消息持久化 → 不破坏前缀缓存）— ADR-0042 D3
-	pi.on('input', async (event) => {
-		if (briefingTargets.length === 0) return { action: 'continue' as const };
-		if (event.streamingBehavior === 'steer') return { action: 'continue' as const };
-		if (event.text.trimStart().startsWith('/')) return { action: 'continue' as const };
+	// 简报：追在每个用户轮次尾部（随用户消息持久化 → 不破坏前缀缓存）— ADR-0042 D3 → ADR-0131
+	pi.on('input', async (event, ctx) => {
+		if (!onDutyActive) return { action: 'continue' as const };
+		// `streamingBehavior: 'steer'` = 流式期间的插话：**不附简报**（那是插话，不是新的一轮），
+		// 但**仍要过顾问的门槛**：ADR-0132 D8 要求人类消息都能回答「为什么没提醒」，
+		// `skip:steer` 就是其中一种（在此提前 return 会让这类消息彻底无记录）。
+		const isSteer = event.streamingBehavior === 'steer';
+		// `/` 开头的消息不附简报（那是命令，不是内容），但**仍要过顾问的门槛**：
+		// ADR-0132 D8 要求「被 D4 门槛挡下的消息也有一条记录」，`skip:slash` 正是其中一种。
+		const isSlash = event.text.trimStart().startsWith('/');
 		try {
-			const blocks: string[] = [];
-			for (const t of briefingTargets) {
-				blocks.push(await buildDynamicBriefing(t.org, t.member));
+			// 归属每轮现算（ADR-0131 D2）：不缓存「我属于哪些 org」，被踢出 / 改名下一轮即生效
+			const me = await resolveSelf();
+			if (me.orgs.length === 0) return { action: 'continue' as const };
+			// 同一份缺失清单喂给各家 org 的简报：能力是**本进程**的属性，与 org 归属无关
+			const unavailableTools = checkOrgToolAvailability('input');
+			// ── 派活顾问（ADR-0132）：在岗负责人专有；只产出一条提醒，不改任何状态 ──
+			const reminders: string[] = [];
+			try {
+				reminders.push(
+					...(await runDispatchAdvisor(me, event.text, unavailableTools, ctx, isSteer)),
+				);
+			} catch (e) {
+				// 顾问坏了不能拖垮对话：本轮不提醒，但必须留痕
+				log.warn('派活顾问执行失败（本轮不提醒）', {
+					err: e instanceof Error ? e.message : String(e),
+				});
 			}
-			if (blocks.length === 0) return { action: 'continue' as const };
+			const blocks: string[] = [];
+			for (const { org, member } of isSlash || isSteer ? [] : me.orgs) {
+				blocks.push(
+					await buildDynamicBriefing(org.name, member.name, {
+						unavailableTools,
+						skill: skillPointerFor(member.role),
+						// ADR-0042 D6③：简介**实时**读本目录 pi.agent.json（只读不写回），
+						// 不拿 org.json 的快照顶替——快照只在在岗注册/看板 r 时回写。
+						selfDescription: me.manifest?.description,
+					}),
+				);
+			}
+			const tail = [...blocks, ...reminders].join('\n\n');
+			if (!tail) return { action: 'continue' as const };
 			return {
 				action: 'transform' as const,
-				text: `${event.text}\n\n${blocks.join('\n\n')}`,
+				text: `${event.text}\n\n${tail}`,
 			};
 		} catch (e) {
-			log.warn('在岗简报动态块生成失败', { err: e instanceof Error ? e.message : String(e) });
+			log.warn('在岗简报生成失败（本轮不附简报）', {
+				err: e instanceof Error ? e.message : String(e),
+			});
 			return { action: 'continue' as const };
 		}
 	});
 
-	// 技能门控：org 技能不再全局安装，**仅在岗时**按角色贡献（ADR-0041 D2 / ADR-0042 D4）
-	pi.on('resources_discover', () => {
-		if (briefingTargets.length === 0) return undefined;
+	// 技能门控：org 技能不全局安装，**仅在岗时**按角色贡献（ADR-0041 D2 的门控语义不变）。
+	// 但技能可见性**不承担正确性**（ADR-0131 D3）：拿了不到也不影响尾部块给路径。
+	pi.on('resources_discover', async () => {
+		if (!onDutyActive) return undefined;
 		const base = ownSkillsDir();
 		if (!base) return undefined;
+		const me = await resolveSelf();
+		if (me.orgs.length === 0) return undefined;
 		const wanted = new Set<string>(['org-recover']);
-		for (const t of briefingTargets) {
-			wanted.add(t.role === 'chief' ? 'org-chief' : 'org-member');
+		for (const { member } of me.orgs) {
+			wanted.add(member.role === 'chief' ? 'org-chief' : 'org-member');
 		}
 		const paths = [...wanted].map((n) => path.join(base, n)).filter((d) => existsSync(d));
 		return paths.length > 0 ? { skillPaths: paths } : undefined;
@@ -1185,6 +1425,47 @@ export default function (pi: ExtensionAPI) {
 											return setDuty(on, c);
 										},
 									},
+									// 派活顾问的判定模型清单（ADR-0132 D3）：看板不持有 modelRegistry，由这里注入。
+									// provider 取自**插件配置**（本机偏好，跨全部所属 org 一致），故不需要 org 参数。
+									advisorModels: {
+										list: async () => {
+											const c = liveCtx;
+											if (!c) return [];
+											try {
+												const settings = resolveAdvisorSettings(
+													orgConfigStore.get(),
+												);
+												const available =
+													await c.modelRegistry.getAvailableOfType(
+														'classifier',
+														settings.provider,
+													);
+												return available.map((m) => ({
+													provider: m.provider,
+													id: m.id,
+												}));
+											} catch (e) {
+												log.warn('判定模型清单读取失败', {
+													err: e instanceof Error ? e.message : String(e),
+												});
+												return [];
+											}
+										},
+									},
+									// 开 remind 之前的真实冲烟（ADR-0132 D3）：真打一次 classify，失败则保持 observe。
+									// 判定编排与「有没有真调用」的判据都在 `advisor.smokeAdvisor()`（可单测）；
+									// 这里只负责拿到 modelRegistry 并注入端口。
+									advisorSmoke: async () => {
+										const c = liveCtx;
+										if (!c) return { ok: false, reason: '会话尚未就绪' };
+										const settings = resolveAdvisorSettings(
+											orgConfigStore.get(),
+										);
+										return smokeAdvisor(
+											advisorPort(c.modelRegistry, settings),
+											settings,
+										);
+									},
 								},
 								ownOrgs,
 							);
@@ -1297,7 +1578,6 @@ export default function (pi: ExtensionAPI) {
 					await respond(
 						`[org] 你（${member.name}）已退出 org「${orgName}」。记录保留可指认；未结任务将留在任务池待派发人改派。`,
 					);
-					refreshBriefingIfOnDuty();
 					return;
 				}
 				const head = open.length
@@ -1320,7 +1600,6 @@ export default function (pi: ExtensionAPI) {
 						? `[org] org「${orgName}」已删除，数据归档于 ${res.archivedTo}（可恢复）。`
 						: `[org] org「${orgName}」不存在。`,
 				);
-				refreshBriefingIfOnDuty();
 				return;
 			}
 			case 'rename': {
@@ -1331,7 +1610,6 @@ export default function (pi: ExtensionAPI) {
 				}
 				try {
 					const res = await renameOrg(oldName, newName);
-					refreshBriefingIfOnDuty();
 					await notifyHuman(
 						ctx,
 						`[org] 公司「${res.from}」已改名为「${res.to}」（目录/任务账本/投影已迁移）。` +
@@ -1833,8 +2111,7 @@ export default function (pi: ExtensionAPI) {
 		pi.registerTool({
 			name: 'dispatch_task',
 			label: '派发任务给子领域 agent（组织）',
-			description:
-				'向 org 成员派发任务（落官方任务记录，可指认）。你是该 org 负责人则单方生效（处理人不可拒）；否则走握手（处理人确认后才形成）。未在岗成员投递 inbox 不丢。可一次派给多个处理人（每人一个子任务）。',
+			description: DISPATCH_TASK_DESC,
 			parameters: Type.Object({
 				org: Type.String({ description: 'org 名（先 /org orgs 查看）' }),
 				title: Type.String({ description: '任务标题' }),
@@ -2048,8 +2325,7 @@ export default function (pi: ExtensionAPI) {
 		pi.registerTool({
 			name: 'org_fleet',
 			label: '查看组织成员与在岗状态',
-			description:
-				'列出指定 org（缺省你所属唯一 org）的成员、角色、在岗/忙闲状态，用于决定派发给谁。',
+			description: ORG_FLEET_DESC,
 			parameters: Type.Object({
 				org: Type.Optional(Type.String({ description: 'org 名（缺省你所属唯一 org）' })),
 			}),
@@ -2163,8 +2439,7 @@ export default function (pi: ExtensionAPI) {
 		pi.registerTool({
 			name: 'org_report',
 			label: '交付任务（回传结果）',
-			description:
-				'完成子任务后回报交付：结果摘要 + 产出文件（可到具体行，--file 不支持则在描述里给路径）。',
+			description: ORG_REPORT_DESC,
 			parameters: Type.Object({
 				taskId: Type.String({ description: '任务编号' }),
 				subTaskId: Type.Optional(
@@ -2191,8 +2466,7 @@ export default function (pi: ExtensionAPI) {
 		pi.registerTool({
 			name: 'org_review',
 			label: '验收 / 打回任务（派发人）',
-			description:
-				'派发人验收已交付任务：accepted 通过并关闭（铁终态）；rejected 打回返工（需说明原因）。',
+			description: ORG_REVIEW_DESC,
 			parameters: Type.Object({
 				taskId: Type.String({ description: '任务编号' }),
 				result: Type.Union([Type.Literal('accepted'), Type.Literal('rejected')], {

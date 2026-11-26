@@ -27,7 +27,9 @@ import {
 	visibleWidth,
 	wrapTextWithAnsi,
 } from '@earendil-works/pi-tui';
-import type { OrgFile, Task } from './types.js';
+import type { ExpertiseTag, OrgFile, ReminderMode, Task } from './types.js';
+import { resolveAdvisorSettings } from './advisor.js';
+import { readRecentAudit, type AdvisorAuditEntry } from './advisor-audit.js';
 import { loadManifest } from './manifest.js';
 import {
 	effectiveDueAt,
@@ -58,7 +60,9 @@ import { deliverMessage, retrySubTask } from './dispatch.js';
 import { setAutoWake } from './orgstore.js';
 import { setBackground } from './orgstore.js';
 import { refreshAllMemberManifests } from './orgstore.js';
+import { setAdvisorTags } from './orgstore.js';
 import { setMemberLaunchArgs } from './orgstore.js';
+import { setMemberTags } from './orgstore.js';
 import { splitLaunchArgs } from './launch-args.js';
 import {
 	DIR_MISSING_WORD,
@@ -73,7 +77,7 @@ import {
 } from './presence.js';
 import { brailleCount, orderOrgTabs, remapOrgIdxByName, type OrgTabEntry } from './orgtabs.js';
 import { readSlot, type SlotRecord } from './slot.js';
-import { resolveMemberQueueCap } from './config.js';
+import { resolveMemberQueueCap, saveDispatchAdvisorConfig } from './config.js';
 import { remainingText } from './briefing.js';
 import {
 	readLastSession,
@@ -169,6 +173,44 @@ export interface BoardHooks {
 	onAction?: (org: string, taskId: string, action: string, detail: string) => void;
 	/** 上岗入口（设置行 + `o` 键；ADR-0046 D3） */
 	duty?: BoardDuty;
+	/**
+	 * 派活顾问的判定模型清单（由 org 侧注入：看板不持有 `modelRegistry`）。
+	 * 返回空数组 = 无可用判定模型（面板要据此提示"先配凭证"，而不是静默显示空列表）。
+	 * provider 取自插件配置（本机偏好，全部 org 一致），故不带 org 参数。
+	 */
+	advisorModels?: { list: () => Promise<{ provider: string; id: string }[]> };
+	/**
+	 * 开启 `remind` 前的真实冲烟（ADR-0132 D3）：失败则保持 `observe` 并明示原因，
+	 * 否则就是一个"开了但永远 401"的假开关。返回 `{ ok }` 由 org 侧用真判定模型打一次最小调用。
+	 */
+	advisorSmoke?: () => Promise<{ ok: boolean; reason?: string }>;
+}
+
+/** 派活顾问设置页的层级（ADR-0132 D3 的看板落点） */
+type AdvisorPage = 'main' | 'advisor' | 'advisor-log' | 'advisor-tags' | 'advisor-model';
+
+/** 三态档位的渲染：`[关] 记录 提醒`，活动档用方括号（单宽 ASCII，§3.6 状态列口径） */
+export function reminderModeLabel(mode: ReminderMode): string {
+	const cell = (on: boolean, s: string): string => (on ? `[${s}]` : ` ${s} `);
+	return `${cell(mode === 'off', '关')}${cell(mode === 'observe', '记录')}${cell(mode === 'remind', '提醒')}`;
+}
+
+/** 三态循环：关 → 记录 → 提醒 → 关 */
+export function nextReminderMode(mode: ReminderMode): ReminderMode {
+	return mode === 'off' ? 'observe' : mode === 'observe' ? 'remind' : 'off';
+}
+
+/**
+ * 审计时间按**本地**时间显示。
+ *
+ * 审计里存的是 UTC ISO（`nowIso()`）；直接 `slice(11,19)` 会把人看的时间差出时区偏移，
+ * 而「三个月前那次为什么没提醒」正是拿本地时钟对照的问题。
+ */
+function localClock(ts: string): string {
+	const d = new Date(ts);
+	if (Number.isNaN(d.getTime())) return ts.slice(11, 19);
+	const p = (n: number): string => String(n).padStart(2, '0');
+	return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
 }
 
 const MAX_BODY_LINES = 10; // 列表区可见行数下限（实际值随终端高度自适应，见 listRows()）
@@ -295,6 +337,16 @@ export class OrgBoard implements Component {
 	private createErr = '';
 	private joinCands: string[] = [];
 	private joinSel = 0;
+	// 派活顾问（ADR-0132）：设置子页导航 + 最近判定 + 判定模型候选 + 标签操作态
+	private advisorPage: AdvisorPage = 'main';
+	private advisorLog: AdvisorAuditEntry[] = [];
+	private advisorLogError = '';
+	private advisorModelCands: { provider: string; id: string }[] = [];
+	private advisorModelError = '';
+	/** 成员标签勾选态（`Space` 勾选、`Enter` 保存、`Esc` 取消） */
+	private tagPick: { member: string; picked: Set<string>; cursor: number } | null = null;
+	/** 标签编辑态：`id === null` = 新增；非空时渲染为输入屏 */
+	private tagEdit: { id: string | null; value: string } | null = null;
 
 	// 渲染缓存
 	private cachedWidth?: number;
@@ -1258,6 +1310,48 @@ export class OrgBoard implements Component {
 
 	// ── 成员视角 ─────────────────────────────────────────────────────────────
 
+	/**
+	 * 标签类列表的可见窗口：光标**始终在窗内**（词表可能比一屏长）。
+	 *
+	 * 不解这个问题会怎样：`withFooter` 在超额时从**尾部** `splice`，被削掉的是排在后面的标签行，
+	 * 而光标仍能移进去——屏幕上连 `>` 都没有，用户以为按键失灵了。
+	 * 预算 = 总高 − 6（标题 2 行 + 「共 N 个 / 已选 N 个」1 行 + footer 3 行）。
+	 */
+	private tagWindow(total: number, cursor: number): { start: number; end: number; page: number } {
+		const page = Math.max(1, Math.min(this.listRows(), this.maxTotal() - 6));
+		const start = Math.max(0, Math.min(cursor - Math.floor(page / 2), total - page));
+		return { start, end: Math.min(total, start + page), page };
+	}
+
+	/** 成员擅长标签勾选：`Space` 勾选 · `Enter` 保存 · `Esc` 取消（ADR-0132 D3） */
+	private renderTagPick(width: number): string[] {
+		const th = this.th;
+		const L = (s: string, style?: (x: string) => string) =>
+			truncateToWidth(style ? style(s) : s, Math.max(8, width));
+		const pick = this.tagPick!;
+		const tags = this.advisorTags();
+		if (pick.cursor >= tags.length) pick.cursor = Math.max(0, tags.length - 1);
+		const win = this.tagWindow(tags.length, pick.cursor);
+		const out: string[] = [];
+		out.push(L(`  给 ${pick.member} 标擅长领域`, th.bold));
+		out.push(L('  标的是"组织认为这人能接什么活"；标签词表在本组织设置里维护', th.dim));
+		for (let i = win.start; i < win.end; i++) {
+			const t = tags[i] as ExpertiseTag;
+			const on = pick.picked.has(t.id);
+			out.push(
+				L(
+					`${i === pick.cursor ? '>' : ' '} ${on ? '[x]' : '[ ]'} ${t.label}  ${th.dim(t.id)}`,
+					i === pick.cursor ? th.selectedBg : undefined,
+				),
+			);
+		}
+		if (tags.length > win.page) {
+			out.push(L(`    …共 ${tags.length} 个标签（↑↓ 滚动）`, th.dim));
+		}
+		out.push(L(`  已选 ${pick.picked.size} 个`, th.dim));
+		return this.withFooter(out, '↑↓ 选择 · Space 勾选 · Enter 保存 · Esc 取消', width);
+	}
+
 	private renderPeople(width: number): string[] {
 		const th = this.th;
 		const L = (s: string, style?: (x: string) => string) =>
@@ -1269,6 +1363,8 @@ export class OrgBoard implements Component {
 
 		// 启动参数编辑屏（从成员面板进入；ADR-0051 D3/D4）
 		if (this.inputMode === 'launch-args') return this.renderLaunchArgsInput(width);
+		// 擅长标签勾选屏（ADR-0132 D3；成员视角按 t 打开）
+		if (this.tagPick) return this.renderTagPick(width);
 		if (this.detailTaskId) {
 			const detail = snap?.tasks.find((t) => t.id === this.detailTaskId);
 			if (detail) return this.renderTaskDetail(width, detail);
@@ -1548,6 +1644,25 @@ export class OrgBoard implements Component {
 			return this.withFooter(out, '↑↓ 选择 · Enter 加入 · Esc 取消', width);
 		}
 
+		// 标签编辑输入屏（新增 / 改名共用）
+		if (this.tagEdit) {
+			out.push(
+				L(
+					this.tagEdit.id ? '编辑标签名（id 不变，成员引用不受影响）' : '新增标签',
+					th.bold,
+				),
+			);
+			out.push(L('  会员的擅长标签就引用这张词表；改名不动 id', th.dim));
+			out.push(L(`名称: ${this.tagEdit.value}_`));
+			return this.withFooter(out, '输入 · 退格删 · Esc 取消 · Enter 保存', width);
+		}
+
+		// 子页：Esc 逐级返回（一级页才关闭面板）
+		if (this.advisorPage === 'advisor') return this.renderAdvisorPage(width);
+		if (this.advisorPage === 'advisor-tags') return this.renderTagPage(width);
+		if (this.advisorPage === 'advisor-model') return this.renderModelPage(width);
+		if (this.advisorPage === 'advisor-log') return this.renderAdvisorLog(width);
+
 		const rows = this.settingsRows();
 		if (this.selIdx >= rows.length) this.selIdx = rows.length - 1;
 		out.push(
@@ -1563,7 +1678,7 @@ export class OrgBoard implements Component {
 		}
 		return this.withFooter(
 			out,
-			`↑↓ 选择 · Enter 执行 · r 刷新 · ←→ 视角 · Esc 关闭${this.dutyHint()}${this.tabHint()}`,
+			`↑↓ 选择 · Enter 进入 · Space 开关 · r 刷新 · ←→ 视角 · Esc 关闭${this.dutyHint()}${this.tabHint()}`,
 			width,
 		);
 	}
@@ -1902,58 +2017,304 @@ export class OrgBoard implements Component {
 	}
 
 	/** 设置页行定义：渲染与按键共用同一来源（避免两处索引错位） */
-	private settingsRows(): { label: string; sub: string; enter: () => void }[] {
-		const rows: { label: string; sub: string; enter: () => void }[] = [
+	/**
+	 * 设置页行定义：渲染与按键共用同一来源（避免两处索引错位）。
+	 *
+	 * 键位语义按 `docs/tui-interaction-patterns.md` §3.6【强制】：
+	 * `Enter` 只进入/编辑，`Space` 才改状态（开关 / 三态档位）。状态列渲染 `[x]/[ ]`。
+	 * 这也是本轮把存量三行 toggle 从 `Enter` 迁到 `Space` 的原因——此前是存量违规。
+	 */
+	private settingsRows(): {
+		label: string;
+		sub: string;
+		/** `toggle` = Space 改状态（Enter 不动）；`enter` = Enter 进入下一级/编辑 */
+		kind: 'toggle' | 'enter';
+		toggle?: () => void;
+		enter?: () => void;
+	}[] {
+		const onOff = (on: boolean): string => (on ? '[x]' : '[ ]');
+		const rows: {
+			label: string;
+			sub: string;
+			kind: 'toggle' | 'enter';
+			toggle?: () => void;
+			enter?: () => void;
+		}[] = [
 			{
-				label: `任务排序：${this.prefs.sortNewFirst ? '新→旧' : '旧→新'}`,
-				sub: 'Enter 切换',
-				enter: () => void this.togglePref('sortNewFirst'),
+				label: `${onOff(this.prefs.sortNewFirst)} 任务排序：${this.prefs.sortNewFirst ? '新→旧' : '旧→新'}`,
+				sub: 'Space 切换',
+				kind: 'toggle',
+				toggle: () => void this.togglePref('sortNewFirst'),
 			},
 			{
-				label: `行尾标注：${this.prefs.annotate ? '开' : '关'}`,
-				sub: 'Enter 切换',
-				enter: () => void this.togglePref('annotate'),
+				label: `${onOff(this.prefs.annotate)} 行尾标注`,
+				sub: 'Space 切换',
+				kind: 'toggle',
+				toggle: () => void this.togglePref('annotate'),
 			},
 			{
-				label: `自动唤醒（本组织）：${this.autoWakeOn() ? '开' : '关'}`,
+				label: `${onOff(this.autoWakeOn())} 自动唤醒（本组织）`,
 				sub: '负责人派活时自动拉起睡眠成员（存本组织 org.json）',
-				enter: () => void this.toggleAutoWake(),
+				kind: 'toggle',
+				toggle: () => void this.toggleAutoWake(),
+			},
+			{
+				label: '派活顾问（本组织）',
+				sub: this.advisorSummary(),
+				kind: 'enter',
+				enter: () => this.openAdvisorPage(),
 			},
 			{
 				label: '组织背景（本组织）',
 				sub: this.backgroundSummary(),
+				kind: 'enter',
 				enter: () => this.beginBackgroundInput(),
 			},
 			{
 				label: '新建公司',
 				sub: '把当前目录设为负责人工作区',
+				kind: 'enter',
 				enter: () => this.beginInput('create'),
 			},
 			{
 				label: '重命名公司',
 				sub: '公司名 + 目录/任务档案同步迁移',
+				kind: 'enter',
 				enter: () => this.beginInput('rename'),
 			},
 			{
 				label: '加入公司',
 				sub: '用当前目录加入本机其他公司',
+				kind: 'enter',
 				enter: () => void this.beginJoinOrg(),
 			},
 			{
 				label: '删除公司',
 				sub: '归档到 ~/.pi/org/.trash（可恢复）',
+				kind: 'enter',
 				enter: () => this.confirmDeleteOrg(),
 			},
 		];
-		// 上岗入口（ADR-0046 D3①）：置顶为一级操作行（仅当 org 侧注入了上岗能力）
+		// 上岗入口（ADR-0046 D3①）：置顶为一级操作行（仅当 org 侧注入了上岗能力）。
+		// 上岗/离岗是**状态**变化 → Space（§3.6），不挂 Enter。
 		if (this.hooks.duty) {
+			const on = this.hooks.duty.state() === 'on';
 			rows.unshift({
-				label: `上岗状态：${this.dutyWord()}`,
+				label: `${on ? '[x]' : '[ ]'} 上岗状态：${this.dutyWord()}`,
 				sub: this.dutySub(),
-				enter: () => void this.runToggleDuty(),
+				kind: 'toggle',
+				toggle: () => void this.runToggleDuty(),
 			});
 		}
 		return rows;
+	}
+
+	/** 派活顾问一级页摘要（两档 + 词表规模） */
+	private advisorSummary(): string {
+		const settings = this.advisorSettings();
+		const holders = (this.currentOrg()?.org.members ?? []).filter(
+			(m) => (m.tags ?? []).length > 0,
+		).length;
+		// 面板是给人看的（§3.8 术语中文化）：不暴露英文档位。子页用对齐版，摘要行把对齐空格压掉
+		const modeText = (m: ReminderMode): string =>
+			reminderModeLabel(m).replace(/ {2,}/g, ' ').trim();
+		return `标签 ${modeText(settings.tagClassify)} · 路由 ${modeText(settings.memberRoute)} · 词表 ${this.advisorTags().length} 个 · ${holders} 人已标`;
+	}
+
+	private currentOrg(): OrgSnapshot | undefined {
+		return this.snap.get(this.orgNames[this.orgIdx] ?? '');
+	}
+
+	/**
+	 * 顾问的**本机偏好**（档位/阈值/模型）：读插件配置，缺省值由 advisor 侧统一解析。
+	 *
+	 * 不读 `org.json`：那五个字段是跨全部所属 org 生效的本机偏好（ADR-0132 D3「存储位置」），
+	 * 按 org 分裂会让同一条消息在不同 org 得出互相矛盾的结论。
+	 */
+	private advisorSettings() {
+		return resolveAdvisorSettings(orgConfigStore.get());
+	}
+
+	/** 当前组织的**词表**（唯一住在 `org.json` 的顾问数据） */
+	private advisorTags(): ExpertiseTag[] {
+		return this.currentOrg()?.org.settings?.dispatchAdvisor?.tags ?? [];
+	}
+
+	private openAdvisorPage(): void {
+		this.advisorPage = 'advisor';
+		this.selIdx = 0;
+		this.refresh();
+	}
+
+	/** 顾问子页的行（同样单一来源：渲染与按键共用） */
+	private advisorRows(): {
+		label: string;
+		sub: string;
+		kind: 'toggle' | 'enter';
+		toggle?: () => void;
+		enter?: () => void;
+	}[] {
+		const settings = this.advisorSettings();
+		const holders = (this.currentOrg()?.org.members ?? []).filter(
+			(m) => (m.tags ?? []).length > 0,
+		).length;
+		return [
+			{
+				label: `标签划分：${reminderModeLabel(settings.tagClassify)}`,
+				sub: 'Space 切档（关 / 只记录 / 提醒）',
+				kind: 'toggle',
+				toggle: () => void this.cycleAdvisorMode('tagClassify'),
+			},
+			{
+				label: `成员路由：${reminderModeLabel(settings.memberRoute)}`,
+				sub: '标签落「无」时按成员介绍兜底（Space 切档）',
+				kind: 'toggle',
+				toggle: () => void this.cycleAdvisorMode('memberRoute'),
+			},
+			{
+				label: `标签词表：${this.advisorTags().length} 个标签`,
+				sub: `${holders} 名成员已标 · Enter 编辑（成员视角按 t 勾选）`,
+				kind: 'enter',
+				enter: () => this.openTagPage(),
+			},
+			{
+				label: `判定模型：${
+					settings.provider && settings.id
+						? `${settings.provider}/${settings.id}`
+						: '未选择（顾问不调用判定模型）'
+				}`,
+				sub: 'Enter 选择（未选择时一次模型调用都不发；ADR-0132 D3）',
+				kind: 'enter',
+				enter: () => void this.openModelPage(),
+			},
+			{
+				label: `提醒阈值：${settings.minConfidence.toFixed(2)}`,
+				sub: 'Space 循环 0.40 / 0.50 / 0.60 / 0.70 / 0.80',
+				kind: 'toggle',
+				toggle: () => void this.cycleConfidence(),
+			},
+			{
+				label: '最近判定',
+				sub: '判定流水（永久审计）· Enter 查看',
+				kind: 'enter',
+				enter: () => this.openAdvisorLog(),
+			},
+		];
+	}
+
+	/** 顾问子页：两档位 + 词表 + 模型 + 阈值 + 最近判定 */
+	private renderAdvisorPage(width: number): string[] {
+		const th = this.th;
+		const L = (s: string, style?: (x: string) => string) =>
+			truncateToWidth(style ? style(s) : s, Math.max(8, width));
+		const rows = this.advisorRows();
+		if (this.selIdx >= rows.length) this.selIdx = rows.length - 1;
+		const out: string[] = [];
+		out.push(L('  派活顾问（本组织）', th.bold));
+		out.push(
+			L('  对每条人类消息判「这属于谁的地盘」，命中就给一条提醒——只提醒，不拦截', th.dim),
+		);
+		for (let i = 0; i < rows.length; i++) {
+			out.push(
+				L(
+					`${i === this.selIdx ? '>' : ' '} ${rows[i].label}  ${th.dim(rows[i].sub)}`,
+					i === this.selIdx ? th.selectedBg : undefined,
+				),
+			);
+		}
+		return this.withFooter(
+			out,
+			`↑↓ 选择 · Enter 进入 · Space 切档 · Esc 返回${this.tabHint()}`,
+			width,
+		);
+	}
+
+	private renderTagPage(width: number): string[] {
+		const th = this.th;
+		const L = (s: string, style?: (x: string) => string) =>
+			truncateToWidth(style ? style(s) : s, Math.max(8, width));
+		const rows = this.tagRows();
+		if (this.selIdx >= rows.length) this.selIdx = rows.length - 1;
+		if (this.selIdx < 0) this.selIdx = 0;
+		const win = this.tagWindow(rows.length, this.selIdx);
+		const out: string[] = [];
+		out.push(L('  标签词表（本组织）', th.bold));
+		if (rows.length === 1) {
+			out.push(L('  （空）先新增一个标签，再去成员视角按 t 勾给人', th.dim));
+		}
+		for (let i = win.start; i < win.end; i++) {
+			out.push(
+				L(
+					`${i === this.selIdx ? '>' : ' '} ${rows[i].label}  ${th.dim(rows[i].sub)}`,
+					i === this.selIdx ? th.selectedBg : undefined,
+				),
+			);
+		}
+		if (rows.length > win.page) {
+			out.push(L(`    …共 ${rows.length} 行（↑↓ 滚动）`, th.dim));
+		}
+		return this.withFooter(out, '↑↓ 选择 · Enter 新增/改名 · d 删除 · Esc 返回', width);
+	}
+
+	private renderModelPage(width: number): string[] {
+		const th = this.th;
+		const L = (s: string, style?: (x: string) => string) =>
+			truncateToWidth(style ? style(s) : s, Math.max(8, width));
+		const settings = this.advisorSettings();
+		const rows = [
+			{
+				label: '不选（顾问不调用判定模型）',
+				active: !settings.provider || !settings.id,
+			},
+			...this.advisorModelCands.map((m) => ({
+				label: `${m.provider}/${m.id}`,
+				active: settings.provider === m.provider && settings.id === m.id,
+			})),
+		];
+		if (this.selIdx >= rows.length) this.selIdx = rows.length - 1;
+		const out: string[] = [];
+		out.push(L('  判定模型（classifier）', th.bold));
+		if (this.advisorModelError) out.push(L(`  ${this.advisorModelError}`, th.error));
+		for (let i = 0; i < rows.length; i++) {
+			out.push(
+				L(
+					`${i === this.selIdx ? '>' : ' '} ${rows[i].active ? '[x]' : '[ ]'} ${rows[i].label}`,
+					i === this.selIdx ? th.selectedBg : undefined,
+				),
+			);
+		}
+		return this.withFooter(out, '↑↓ 选择 · Enter 采用 · Esc 返回', width);
+	}
+
+	private renderAdvisorLog(width: number): string[] {
+		const th = this.th;
+		const L = (s: string, style?: (x: string) => string) =>
+			truncateToWidth(style ? style(s) : s, Math.max(8, width));
+		const out: string[] = [];
+		out.push(L('  最近判定（审计流水，永久保留）', th.bold));
+		if (this.advisorLogError) out.push(L(`  ${this.advisorLogError}`, th.error));
+		if (this.advisorLog.length === 0 && !this.advisorLogError) {
+			out.push(L('  （还没有判定记录）', th.dim));
+			out.push(L('  记录会在负责人收到人类消息时产生；门槛挡掉/能力受限也会留痕', th.dim));
+		}
+		for (const e of this.advisorLog) {
+			const when = localClock(e.ts);
+			const levels = [
+				e.levels?.tag?.picked ? `①${e.levels.tag.picked}` : '',
+				e.levels?.route?.picked ? `②${e.levels.route.picked}` : '',
+			]
+				.filter(Boolean)
+				.join(' ');
+			const cand = e.candidates?.length ? `→ ${e.candidates.join('、')}` : '';
+			out.push(
+				L(
+					`  ${when} ${e.gate === 'pass' ? '' : e.gate} ${levels} ${cand} [${e.action}${
+						e.reason ? `: ${e.reason}` : ''
+					}]`,
+				),
+			);
+		}
+		return this.withFooter(out, 'Esc 返回', width);
 	}
 
 	/** 组织背景的设置页摘要（读当前快照） */
@@ -2181,6 +2542,239 @@ export class OrgBoard implements Component {
 			}`;
 		} catch (e) {
 			this.notice = `设置失败：${e instanceof Error ? e.message : String(e)}`;
+		}
+		this.refresh();
+	}
+
+	// ── 派活顾问的操作（ADR-0132 D3：人类在这里配词表/档位/阈值/模型）──────────
+
+	/** 档位/阈值/模型：写**插件配置**（本机偏好，跨全部所属 org 生效；ADR-0132 D3） */
+	private applyAdvisorConfig(patch: Parameters<typeof saveDispatchAdvisorConfig>[0]): void {
+		try {
+			saveDispatchAdvisorConfig(patch);
+			this.notice = '已更新派活顾问设置（本机插件配置，全部组织生效）';
+		} catch (e) {
+			this.notice = `设置失败：${e instanceof Error ? e.message : String(e)}`;
+		}
+		this.refresh();
+	}
+
+	/** 词表：写**本组织** org.json 再回写快照（不在本地发明状态，重开面板即以磁盘为准） */
+	private async applyAdvisorTags(tags: ExpertiseTag[] | null): Promise<boolean> {
+		const org = this.orgNames[this.orgIdx];
+		if (!org) return false;
+		try {
+			const next = await setAdvisorTags(org, tags);
+			const snap = this.snap.get(org);
+			if (snap) {
+				snap.org.settings = { ...snap.org.settings, dispatchAdvisor: { tags: next } };
+			}
+			this.notice = '已更新标签词表（本组织 org.json）';
+			this.refresh();
+			return true;
+		} catch (e) {
+			this.notice = `设置失败：${e instanceof Error ? e.message : String(e)}`;
+			this.refresh();
+			return false;
+		}
+	}
+
+	private async cycleAdvisorMode(which: 'tagClassify' | 'memberRoute'): Promise<void> {
+		const next = nextReminderMode(this.advisorSettings()[which]);
+		// 从 observe/off 切到 remind 必须先真打一次：否则就是一个"开了但永远 401"的假开关
+		if (next === 'remind') {
+			const smoke = await this.hooks.advisorSmoke?.();
+			// hook 缺失视同失败：ADR-0132 D3 把冲烟定为**硬前提**，静默放行等于把硬前提变成可选
+			if (!smoke) {
+				this.applyAdvisorConfig({ [which]: 'observe' });
+				this.notice =
+					'无法冲烟（本面板没拿到判定模型端口）：保持「记录」——先选好判定模型再开提醒';
+				this.refresh();
+				return;
+			}
+			if (!smoke.ok) {
+				this.applyAdvisorConfig({ [which]: 'observe' });
+				this.notice = `判定模型不可用（${smoke.reason ?? '未知原因'}）：保持「记录」——先选好判定模型（并确认凭证可用）再开提醒`;
+				this.refresh();
+				return;
+			}
+		}
+		this.applyAdvisorConfig({ [which]: next });
+	}
+
+	private cycleConfidence(): void {
+		const presets = [0.4, 0.5, 0.6, 0.7, 0.8];
+		const cur = this.advisorSettings().minConfidence;
+		const i = presets.findIndex((p) => Math.abs(p - cur) < 0.001);
+		const next = presets[(i + 1) % presets.length] as number;
+		this.applyAdvisorConfig({ minConfidence: next });
+	}
+
+	private openTagPage(): void {
+		this.advisorPage = 'advisor-tags';
+		this.selIdx = 0;
+		this.refresh();
+	}
+
+	private openAdvisorLog(): void {
+		this.advisorLogError = '';
+		try {
+			this.advisorLog = readRecentAudit(20);
+		} catch (e) {
+			this.advisorLog = [];
+			this.advisorLogError = e instanceof Error ? e.message : String(e);
+		}
+		this.advisorPage = 'advisor-log';
+		this.selIdx = 0;
+		this.refresh();
+	}
+
+	private async openModelPage(): Promise<void> {
+		this.advisorPage = 'advisor-model';
+		this.advisorModelError = '';
+		this.advisorModelCands = [];
+		this.selIdx = 0;
+		this.refresh();
+		try {
+			const list = (await this.hooks.advisorModels?.list()) ?? [];
+			this.advisorModelCands = list;
+			if (list.length === 0) {
+				this.advisorModelError = '无可用判定模型（先在 pi 里配好 classifier 的凭证）';
+			}
+		} catch (e) {
+			this.advisorModelError = `判定模型目录不可读：${
+				e instanceof Error ? e.message : String(e)
+			}`;
+		}
+		this.refresh();
+	}
+
+	/** 词表行：既有标签 + 末尾「新增」；`d` 删除、Enter 改名 */
+	private tagRows(): {
+		tag?: ExpertiseTag;
+		label: string;
+		sub: string;
+	}[] {
+		const tags = this.advisorTags();
+		const members = this.currentOrg()?.org.members ?? [];
+		const rows: { tag?: ExpertiseTag; label: string; sub: string }[] = tags.map((t) => ({
+			tag: t,
+			label: `${t.label}`,
+			sub: `${t.id} · ${members.filter((m) => (m.tags ?? []).includes(t.id)).length} 人`,
+		}));
+		rows.push({ label: '＋ 新增标签', sub: 'Enter 输入标签名（id 自动生成）' });
+		return rows;
+	}
+
+	private beginTagEdit(id: string | null): void {
+		const tag = id ? this.advisorTags().find((t) => t.id === id) : undefined;
+		this.tagEdit = { id, value: tag?.label ?? '' };
+		this.refresh();
+	}
+
+	private async commitTagEdit(): Promise<void> {
+		const edit = this.tagEdit;
+		if (!edit) return;
+		const label = edit.value.trim();
+		if (!label) {
+			this.tagEdit = null;
+			this.refresh();
+			return;
+		}
+		const tags = [...this.advisorTags()];
+		if (edit.id) {
+			const i = tags.findIndex((t) => t.id === edit.id);
+			if (i >= 0) tags[i] = { id: edit.id, label };
+		} else {
+			// id 自动生成：`tag-<n>` 取未占用最小序号（改名不动 id，成员引用不受影响）
+			let n = tags.length + 1;
+			const used = new Set(tags.map((t) => t.id));
+			while (used.has(`tag-${n}`)) n++;
+			tags.push({ id: `tag-${n}`, label });
+		}
+		this.tagEdit = null;
+		this.refresh();
+		await this.applyAdvisorTags(tags);
+	}
+
+	/** 删除标签：有人引用时二次确认（删标签=把那些人的这条擅长记录一起删掉） */
+	private deleteTag(id: string): void {
+		const org = this.orgNames[this.orgIdx];
+		if (!org) return;
+		const holders = (this.currentOrg()?.org.members ?? []).filter((m) =>
+			(m.tags ?? []).includes(id),
+		);
+		const label = this.advisorTags().find((t) => t.id === id)?.label ?? id;
+		const next = this.advisorTags().filter((t) => t.id !== id);
+		const run = (): void => {
+			void (async () => {
+				// 先清成员引用（引用完整性：成员不得指向词表外的 id）。
+				// 清不掉就**不删词表**：否则成员留下悬空引用，而 `tag-<n>` 会复用该 id，
+				// 新标签会静默继承旧语义（比删不掉更难查）。
+				const failed: string[] = [];
+				for (const m of holders) {
+					const kept = (m.tags ?? []).filter((t) => t !== id);
+					try {
+						await setMemberTags(org, m.name, kept);
+					} catch (e) {
+						failed.push(m.name);
+						log.warn('删除标签时清理成员引用失败', {
+							org,
+							member: m.name,
+							tag: id,
+							err: e instanceof Error ? e.message : String(e),
+						});
+					}
+				}
+				if (failed.length > 0) {
+					this.notice = `未删除「${label}」：${failed.join('、')} 的标记清理失败（见日志），请重试`;
+					this.refresh();
+					return;
+				}
+				await this.applyAdvisorTags(next);
+			})();
+		};
+		if (holders.length === 0) {
+			run();
+			return;
+		}
+		this.confirm = {
+			title: `删除标签「${label}」？`,
+			detail: `${holders.length} 名成员标着它（${holders.map((m) => m.name).join('、')}）；删除会一并清掉这些标记`,
+			run,
+		};
+		this.refresh();
+	}
+
+	// ── 成员标签勾选（成员视角 `t`）──────────────────────────────────────────
+
+	private beginTagPick(member: string): void {
+		const tags = this.advisorTags();
+		if (tags.length === 0) {
+			this.notice = '词表为空：先到「设置 → 派活顾问 → 标签词表」新增标签';
+			this.refresh();
+			return;
+		}
+		const have = new Set(
+			(this.currentOrg()?.org.members ?? []).find((m) => m.name === member)?.tags ?? [],
+		);
+		this.tagPick = { member, picked: have, cursor: 0 };
+		this.refresh();
+	}
+
+	private async commitTagPick(): Promise<void> {
+		const pick = this.tagPick;
+		const org = this.orgNames[this.orgIdx];
+		if (!pick || !org) return;
+		this.tagPick = null;
+		try {
+			const member = await setMemberTags(org, pick.member, [...pick.picked]);
+			const snap = this.snap.get(org);
+			const target = snap?.org.members.find((m) => m.name === member.name);
+			if (target) target.tags = member.tags;
+			this.notice = `${pick.member} 的擅长标签已更新（${(member.tags ?? []).length} 个）`;
+		} catch (e) {
+			this.notice = `保存失败：${e instanceof Error ? e.message : String(e)}`;
 		}
 		this.refresh();
 	}
@@ -2546,6 +3140,39 @@ export class OrgBoard implements Component {
 
 		// 成员视角
 		if (this.view === 'people') {
+			// 标签勾选屏：Space 勾选 / Enter 保存 / Esc 取消（ADR-0132 D3）
+			if (this.tagPick) {
+				const tags = this.advisorTags();
+				if (matchesKey(data, Key.escape)) {
+					this.tagPick = null;
+					this.refresh();
+					return;
+				}
+				if (data === ' ') {
+					const t = tags[this.tagPick.cursor];
+					if (t) {
+						if (this.tagPick.picked.has(t.id)) this.tagPick.picked.delete(t.id);
+						else this.tagPick.picked.add(t.id);
+					}
+					this.refresh();
+					return;
+				}
+				if (matchesKey(data, Key.up)) {
+					if (this.tagPick.cursor > 0) this.tagPick.cursor--;
+					this.refresh();
+					return;
+				}
+				if (matchesKey(data, Key.down)) {
+					if (this.tagPick.cursor < tags.length - 1) this.tagPick.cursor++;
+					this.refresh();
+					return;
+				}
+				if (matchesKey(data, Key.enter)) {
+					void this.commitTagPick();
+					return;
+				}
+				return;
+			}
 			// 启动参数编辑态：所有按键归输入框（Esc 取消 / Enter 保存）
 			if (this.inputMode === 'launch-args') {
 				this.handleTextInputKey(data, {
@@ -2578,6 +3205,11 @@ export class OrgBoard implements Component {
 				}
 				if (data.toLowerCase() === 'p') {
 					this.beginLaunchArgsEdit(this.peopleSel);
+					return;
+				}
+				// t = 标擅长标签（ADR-0132 D3）；与任务视角的 t（重试）不冲突：视角不同
+				if (data.toLowerCase() === 't') {
+					this.beginTagPick(this.peopleSel);
 					return;
 				}
 				if (matchesKey(data, Key.enter)) {
@@ -2641,6 +3273,10 @@ export class OrgBoard implements Component {
 			} else if (data.toLowerCase() === 'p') {
 				const m = this.snap.get(this.orgNames[this.orgIdx])?.org.members[this.selIdx];
 				if (m) this.beginLaunchArgsEdit(m.name);
+				return;
+			} else if (data.toLowerCase() === 't') {
+				const m = this.snap.get(this.orgNames[this.orgIdx])?.org.members[this.selIdx];
+				if (m) this.beginTagPick(m.name);
 				return;
 			} else if (matchesKey(data, Key.enter)) {
 				const m = this.snap.get(this.orgNames[this.orgIdx])?.org.members[this.selIdx];
@@ -2711,8 +3347,102 @@ export class OrgBoard implements Component {
 				});
 				return;
 			}
+			// 标签编辑输入屏（新增 / 改名共用）
+			if (this.tagEdit) {
+				this.handleTextInputKey(data, {
+					value: () => this.tagEdit?.value ?? '',
+					set: (v) => {
+						if (this.tagEdit) this.tagEdit.value = v;
+					},
+					commit: () => void this.commitTagEdit(),
+				});
+				return;
+			}
+			// 子页：Esc 逐级返回（一级页的 Esc 由外层统一关面板）
+			if (this.advisorPage !== 'main') {
+				if (matchesKey(data, Key.escape)) {
+					this.advisorPage = this.advisorPage === 'advisor' ? 'main' : 'advisor';
+					this.selIdx = 0;
+					this.refresh();
+					return;
+				}
+				if (this.advisorPage === 'advisor-log') return; // 只读
+				if (this.advisorPage === 'advisor-model') {
+					if (matchesKey(data, Key.up) && this.selIdx > 0) this.selIdx--;
+					else if (
+						matchesKey(data, Key.down) &&
+						this.selIdx < this.advisorModelCands.length
+					)
+						this.selIdx++;
+					else if (matchesKey(data, Key.enter)) {
+						const pick =
+							this.selIdx === 0 ? null : this.advisorModelCands[this.selIdx - 1];
+						this.applyAdvisorConfig(
+							pick
+								? { provider: pick.provider, id: pick.id }
+								: { provider: null, id: null },
+						);
+						return;
+					}
+					this.refresh();
+					return;
+				}
+				// 两类子页的行形状不同（词表行带 `tag`，顾问行带 toggle/enter）：各自取值，别并成联合类型
+				if (this.advisorPage === 'advisor-tags') {
+					const tagRows = this.tagRows();
+					if (this.selIdx >= tagRows.length) this.selIdx = tagRows.length - 1;
+					if (data.toLowerCase() === 'd') {
+						const tag = tagRows[this.selIdx]?.tag;
+						if (tag) this.deleteTag(tag.id);
+						return;
+					}
+					if (matchesKey(data, Key.enter)) {
+						this.beginTagEdit(tagRows[this.selIdx]?.tag?.id ?? null);
+						return;
+					}
+					if (matchesKey(data, Key.up)) {
+						if (this.selIdx > 0) this.selIdx--;
+						this.refresh();
+						return;
+					}
+					if (matchesKey(data, Key.down)) {
+						if (this.selIdx < tagRows.length - 1) this.selIdx++;
+						this.refresh();
+						return;
+					}
+					return;
+				}
+				const rows = this.advisorRows();
+				if (this.selIdx >= rows.length) this.selIdx = rows.length - 1;
+				if (matchesKey(data, Key.enter)) {
+					rows[this.selIdx]?.enter?.();
+					return;
+				}
+				// §3.6：状态切换只走 Space（Enter 不悄悄改状态）
+				if (data === ' ') {
+					rows[this.selIdx]?.toggle?.();
+					return;
+				}
+				if (matchesKey(data, Key.up)) {
+					if (this.selIdx > 0) this.selIdx--;
+					this.refresh();
+					return;
+				}
+				if (matchesKey(data, Key.down)) {
+					if (this.selIdx < rows.length - 1) this.selIdx++;
+					this.refresh();
+					return;
+				}
+				return;
+			}
+			const rows = this.settingsRows();
 			if (matchesKey(data, Key.enter)) {
-				this.settingsRows()[this.selIdx]?.enter();
+				rows[this.selIdx]?.enter?.();
+				return;
+			}
+			// §3.6：开关/上岗状态只走 Space
+			if (data === ' ') {
+				rows[this.selIdx]?.toggle?.();
 				return;
 			}
 			if (matchesKey(data, Key.up)) {
@@ -2721,7 +3451,7 @@ export class OrgBoard implements Component {
 				return;
 			}
 			if (matchesKey(data, Key.down)) {
-				if (this.selIdx < this.settingsRows().length - 1) this.selIdx++;
+				if (this.selIdx < rows.length - 1) this.selIdx++;
 				this.refresh();
 				return;
 			}

@@ -1,6 +1,7 @@
 # ADR-0066: 技能轴的运行时裁剪走 `systemPromptOptions`，不再做提示词字符串手术
 
 - 状态：**accepted**（2026-10-25）
+- ⚠️ **部分被修订**（2026-11-25，[ADR-0131](0131-org-attachment-layer-per-turn-assembly.md) `D1`）：本节「与 force 路径共存」小节的参与方清单**已随落地同步**——`auto/org` 退出该清单（原 4 个，现 3 个：`context/goal.ts`、`context/claude-rules.ts`、`security/secret-firewall`），顺序分析与兜底不再为 org 计。清单是事实陈述，故按 ADR-0131 的落地要求就地更正（2026-11-25 勘误）。
 - 相关组件：`extensions/meta/preset/skills.ts`（`/skills` 与 preset 的 skills overlay）、`extensions/meta/preset/prompt-editor.ts`（相邻的 force 路径）
 - 术语：见 `GLOSSARY.md`「preset 预设」节
 
@@ -56,7 +57,10 @@ pi.on('before_agent_start', (event) => {
 
 ### 与 force 路径共存（顺序无关）
 
-有 4 个扩展会 `return { systemPrompt: event.systemPrompt + … }`（`context/goal.ts`、`context/claude-rules.ts`、`security/secret-firewall`、`auto/org`），
+有 3 个扩展会 `return { systemPrompt: event.systemPrompt + … }`（`context/goal.ts`、`context/claude-rules.ts`、`security/secret-firewall`；`auto/org` 已于 2026-11-25 退出，见 ADR-0131 `D1`），
+另有两条**条件性**整段替换路径同样走这条路：`meta/preset/prompt-editor.ts`（instructions 组件化编辑，见下节）与
+`context/resources-tree/index.ts`（只在它就地删掉重复的 `Available skills:` 行时才 `return { systemPrompt: cleanedPrompt }`，不是每轮都发生）。
+两者一旦触发也写入 `currentOptions.forceSystemPrompt`，故下面的顺序分析一并对它们生效；清单只列 `+ …` 形态的 3 个，不要读成「全仓只有 3 个 force 参与方」（2026-11-25 勘误）。
 runner 收到后写入 `currentOptions.forceSystemPrompt`，而 pi 在发请求前会用 `_installAgentForcedPromptProjection`
 **整段覆盖 sections**。于是：
 

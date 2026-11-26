@@ -3,6 +3,7 @@
 - 状态：accepted
 - 日期：2026-11-13
 - 关系：延伸 ADR-0074（跨扩展共享代码一律是本地包）、ADR-0092（observability 首批迁移与 `<scope>-analytics` 命名）；相关 ADR-0068（B 类交互判据）、ADR-0076（能力视图缺少 token/cost 归因）
+- ⚠️ **部分被修订**（2026-11-15，[ADR-0113](0113-time-journal-data-model-and-scope.md)）：`D7` 的「落用户级、跨 cwd 统一」改为**默认用户级、项目级导出可显式锚 `repoRoot`**；四件套产物契约与其余各条不变。
 - 涉及路径：`extensions/observability/`（`session-analytics` 为第一个实现者）
 
 ## 背景

@@ -37,6 +37,11 @@ export interface OrgMember {
 	role: AgentRole;
 	/** manifest 摘要快照 */
 	manifest: { label?: string; description?: string; tools?: string[] };
+	/**
+	 * 擅长标签（引用 org 级受控词表的 id）——由**人类**在看板标记（ADR-0132 D3）。
+	 * 不是成员自述：自述在 `manifest.description`；两者分开是为了「谁改的、为什么这么标」可追。
+	 */
+	tags?: string[];
 	/** 登记时间 */
 	joinedAt: string;
 	/**
@@ -66,10 +71,36 @@ export interface OrgFile {
 	background?: string;
 }
 
+/** 派活顾问的提醒档位（ADR-0132 D3）：两级各一档，默认都是 observe。存**插件配置**（本机偏好）。 */
+export type ReminderMode = 'off' | 'observe' | 'remind';
+
+/** 受控词表里的一项擅长领域（org 级；成员用 `id` 引用） */
+export interface ExpertiseTag {
+	/** 稳定标识（成员引用它；改名不改 id） */
+	id: string;
+	/** 人类可读名（同时也是判定模型的候选项文案） */
+	label: string;
+}
+
+/**
+ * 派活顾问的 **org 级**设置（存 `org.json.settings.dispatchAdvisor`）——ADR-0132 D3「存储位置」。
+ *
+ * 这里**只有受控词表**：档位 / 阈值 / 判定模型 provider+id 是**本机偏好**，一律存插件配置
+ * （`extensions-data/org/config.json`），不进 `org.json`。理由：一次判定跨本进程全部所属 org，
+ * 档位按 org 分裂会让同一条消息得出互相矛盾的结论；provider/id 还会让组织数据带上某人的资源身份。
+ * 不要往这里加那些字段——`setAdvisorTags()` 是整块覆盖写入，加进来会被静默丢掉。
+ */
+export interface DispatchAdvisorSettings {
+	/** 受控词表（org 级，成员的 `tags` 引用其 `id`） */
+	tags?: ExpertiseTag[];
+}
+
 /** org 级设置（作用域 = 该组织；区别于插件配置里的界面偏好）— 见 ADR-0040 D8 */
 export interface OrgSettings {
 	/** 负责人派活时是否允许唤醒睡眠成员（缺省 = 关，即维持现状：落 inbox 兜底） */
 	autoWake?: boolean;
+	/** 派活顾问（ADR-0132）；缺省 = 两级都按 observe 跑，不打扰 */
+	dispatchAdvisor?: DispatchAdvisorSettings;
 }
 
 /** 离开档案 ~/.pi/org/<org>/history/<name>.json：离开的成员记录不删除（可指认 + 回归继承依据） */
