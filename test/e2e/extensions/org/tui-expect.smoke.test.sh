@@ -139,13 +139,13 @@ EOF
     send "/org\r"
     wait_for {org:}
     wait_for {dev-team}
-    # 说明：本用例靠方向键导航（右→成员视角、下→选中行），视图切换/选择落定没有
-    # 唯一可匹配的屏幕标记（tab 标签与成员名在切换前就已在屏幕上），故这一段保留
-    # 固定等待——改成 wait_for 会提前发送按键导致选择落错行（实测 FAIL）。
     send "\033\[C"
-    sleep 2
+    # 先等成员列表专用 footer；tab 名和成员名在切换前也可能出现。
+    wait_for {Enter 看名下任务}
+    send "\033\[A"
+    wait_for {w 唤醒}
     send "\033\[B"
-    sleep 2
+    wait_for {s 睡眠}
     send "\r"
     wait_for {成员 worker-a}
   ' 60 100 "$CHIEF_DIR" "$ROOT/preset"
