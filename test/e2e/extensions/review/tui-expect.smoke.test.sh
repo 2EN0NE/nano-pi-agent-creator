@@ -79,8 +79,8 @@ TEST
 test_it "expect: 目标列表出现「某提交之后」一档" <<'TEST'
   tui_expect_test "pi-logger,review" '
     send "/review\r"
-    sleep 2
-    drain_pty 30
+    wait_for {代码审查}
+    wait_for {测试覆盖分析}
     send "\r"
     sleep 2
     drain_pty 30
@@ -88,6 +88,10 @@ test_it "expect: 目标列表出现「某提交之后」一档" <<'TEST'
     sleep 1
     drain_pty 10
   ' 30 110
+
+  if [[ "$TUI_EXIT_CODE" -ne 0 ]]; then
+    echo "FAIL: /review 面板导航 TUI 退出码 $TUI_EXIT_CODE"; exit 1
+  fi
 
   tui_assert_contains "审查目标" "应先进入目标选择器" || exit 1
   tui_assert_contains "某提交之后的代码变更" "目标列表应有 sinceCommit 一档" || exit 1
