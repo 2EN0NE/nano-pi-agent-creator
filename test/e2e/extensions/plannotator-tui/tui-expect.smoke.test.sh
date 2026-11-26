@@ -57,9 +57,8 @@ test_it "expect: menu lists the seven review targets" <<'TEST'
   export HERDR_PANE_ID=e2e:pane
 
   tui_expect_test "plannotator-tui" '
-    send "/plannotator-tui\r"
-    sleep 2
-  ' 20
+    send_and_wait "/plannotator-tui\r" {本 pane 最近终端输出}
+  ' 30
 
   txt="$TUI_TEST_HOME/visible.txt"
   plannotator_visible_text "$TUI_OUTPUT_FILE" >"$txt"
@@ -97,9 +96,8 @@ FAKE
   export PLANNOTATOR_TUI_BIN="$fake_tui"
 
   tui_expect_test "plannotator-tui" '
-    send "/plannotator-tui last\r"
-    sleep 2
-  ' 20
+    send_and_wait "/plannotator-tui last\r" {已在 Herdr 面板打开}
+  ' 30
 
   txt="$TUI_TEST_HOME/visible.txt"
   plannotator_visible_text "$TUI_OUTPUT_FILE" >"$txt"
@@ -135,9 +133,8 @@ FAKE
   export PLANNOTATOR_TUI_BIN="$fake_tui"
 
   tui_expect_test "plannotator-tui" '
-    send "/plannotator-tui send\r"
-    sleep 2
-  ' 20
+    send_and_wait "/plannotator-tui send\r" {终端批注能力已移除}
+  ' 30
 
   txt="$TUI_TEST_HOME/visible.txt"
   plannotator_visible_text "$TUI_OUTPUT_FILE" >"$txt"

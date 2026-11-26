@@ -664,6 +664,37 @@ tui_expect_test() {
 			}
 		}
 
+		# 发命令并等它的可见结果；启动期输入可能被吞（并行池下 pi 初始化更慢，就绪门
+		# 放弃等待时日志里有 [tui-warn]），超时后**复位输入面再重发一次**。
+		# 复位 = ESC（关掉可能已弹开的覆盖层、清掉被吞了一半的命令）+ 间隔 + drain。
+		# **不能直接重发**：命令迟到生效时重发的按键会打进已弹开的面板，其中的 \r 会真
+		# toggle/确认（如 /tools 被多关一个工具、/preset 被确认一项），把用例推到另一个
+		# 状态，失败信息随之指向错误原因。要求命令可安全重复执行。
+		# 用法 \$(send_and_wait "/plannotator-tui last\r" {已在 Herdr 面板打开})
+		proc send_and_wait {text pattern} {
+			global timeout
+			set __saved \$timeout
+			set timeout 15
+			send \$text
+			set __ok 0
+			expect {
+				-re \$pattern { set __ok 1 }
+				timeout { }
+			}
+			if {!\$__ok} {
+				# ESC 与后续按键之间必须留间隔：ESC 紧贴 "/" 会被转义序列吞掉（同收尾段注释）
+				send "\033"
+				sleep 0.6
+				drain_pty 20
+				send \$text
+				expect {
+					-re \$pattern { set __ok 1 }
+					timeout { send_error "TIMEOUT: send_and_wait \$pattern（复位后重发仍未见）\n"; exit 125 }
+				}
+			}
+			set timeout \$__saved
+		}
+
 		# 有界排空：把 PTY 待读输出读走，避免 pi 写满缓冲后同步阻塞（死锁）。
 		# **必须"有时间限"或"有块数限"**：\$(-timeout 0 -re {.+} { exp_continue }) 单用是**无界**的——
 		# 只要 pi 在流式输出（PI_TUI_DEBUG / 工具执行 / agent 活跃）就永远 exp_continue，

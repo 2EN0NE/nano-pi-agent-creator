@@ -15,10 +15,9 @@ test_describe "tools extension (preset /tools subcommand, expect TUI mode)"
 
 test_it "expect: /tools 面板渲染真实工具清单与启用计数" <<'TEST'
   tui_expect_test "pi-logger,preset" '
-    send "/tools\r"
-    sleep 2
+    send_and_wait "/tools\r" {Enabled tools:}
     drain_pty 40
-  ' 20 110
+  ' 30 110
 
   if [[ "$TUI_EXIT_CODE" -ne 0 ]]; then
     echo "FAIL: /tools TUI exited with code $TUI_EXIT_CODE"; exit 1
@@ -48,8 +47,7 @@ TEST
 
 test_it "expect: 回车切换工具会改变生效集并落日志" <<'TEST'
   tui_expect_test "pi-logger,preset" '
-    send "/tools\r"
-    sleep 2
+    send_and_wait "/tools\r" {Enabled tools:}
     drain_pty 20
     send "\r"
     sleep 1
@@ -57,7 +55,7 @@ test_it "expect: 回车切换工具会改变生效集并落日志" <<'TEST'
     send "\033"
     sleep 1
     drain_pty 20
-  ' 25 110
+  ' 30 110
 
   if [[ "$TUI_EXIT_CODE" -ne 0 ]]; then
     echo "FAIL: TUI exited with code $TUI_EXIT_CODE"; exit 1
@@ -93,16 +91,14 @@ TEST
 
 test_it "expect: Esc 关闭面板后输入路径仍可用（无残留覆盖层）" <<'TEST'
   tui_expect_test "pi-logger,preset" '
-    send "/tools\r"
-    sleep 2
+    send_and_wait "/tools\r" {Enabled tools:}
     drain_pty 20
     send "\033"
     sleep 1
     drain_pty 20
-    send "/preset\r"
-    sleep 2
+    send_and_wait "/preset\r" {选择预设}
     drain_pty 40
-  ' 30 110
+  ' 40 110
 
   if [[ "$TUI_EXIT_CODE" -ne 0 ]]; then
     echo "FAIL: TUI exited with code $TUI_EXIT_CODE"; exit 1
