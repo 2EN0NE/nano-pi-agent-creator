@@ -37,12 +37,28 @@ All notable changes to mitsupi are documented here.
 
 ### 功能增强
 
+- **`/review` 循环修复改为三态模式（ADR-0136）**：设置项由「启用/禁用循环修复」换成
+  `循环修复：不开 / 主线修复 / 分支修复`。三种模式的**审查**完全一致（都从会话第一条 user 消息之前分叉冷读），
+  唯一差别是**修复落在哪条会话分支**：`主线修复` 让主分支当工作台账（每轮报告与修复对话都留痕，代价是修复过程的
+  工具输出进入主线上下文），`分支修复` 把修复关在审查旁支里、主分支只在收尾收到一次总结（代价是修复过程在主分支上
+  不可见，回看需 `/tree` 翻旁支）。`分支修复` 停在中途时审查状态保持 active 并提示 `/end-review`，不会把人困在旁支。
+  旧会话的 `loopFixingEnabled: true` 就地迁移为 `主线修复`（行为不变，不写回历史条目），新用户默认 `不开`。
 - **`smart-context` 新增 `toolResults` 配置**（默认 `with-recovery`）：工具结果折叠现在一律登记原文并附
   `recover_context("<id>")`，`bash` / `grep` 的输出可随时取回；设为 `none` 可让工具结果保持逐字原文
   （消息级压缩不受影响）。不提供「折叠但不可恢复」档。当前生效值在 `/smart-context` 状态行可见。
 
 ### 修复
 
+- **循环修复的 fix 交接不再依赖 pi 分支总结（ADR-0135）**：`/review` 循环修复每轮「回到原分支 → 修」原先走
+  `navigateTree({ summarize: true })`，而 pi 的分支总结是**单次** LLM 调用、输出上限等于模型 `maxTokens`，且与
+  **会话思考级别共享**同一份预算（本仓默认 `high`）。方案的 `## summary` 段又要求「不要遗漏任何发现」，于是长
+  审查分支上必然撞满上限 → `stopReason: "length"` → 报
+  「总结失败：Branch summarization failed: generation hit the token cap and the summary is incomplete」，
+  整轮审查作废（用户现象：`Loop fixing pass 1: found blocking findings…` 之后立刻报错）。现在改注入**报告原文**：
+  `summarize: false` 返回 + `<review-report>` 包裹的审查报告 + `## fix` 提示词，关键路径上没有任何输出上限可截断。
+  可观测：`<cwd>/.pi/logs/review_<YYYYMMDD>.log` 的 `Loop fix handoff:` 行（带 `report_chars` 与
+  `summary_skipped=true`），journal 记 `inject` / `route: review-fix-handoff`。已知残留：循环
+  **收尾**（无阻塞 → 返回并总结）仍走 pi 总结，失败时表现为「修复已完成但返回失败」，可重试 `/end-review`。
 - **压缩摘要缺失不再删正文（ADR-0103）**：`smart-context` 的压缩管线在摘要器不可用时（分类器 provider/model
   不存在、鉴权失败、调用报错、返回空）会把整条消息正文换成一行
   `[compressed <role> message — N chars — recover_context("id")]` —— 上下文里堆满这种样例后模型会照抄它当回答，

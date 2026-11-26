@@ -66,6 +66,8 @@ describe('showTargetSelector 循环携带视图状态（§3.7 A）', () => {
 		const rounds: Round[] = [];
 		let navigated = false;
 		let firstInitial = '';
+		let modePanelOpened = false;
+		let pickedMode = '';
 
 		const custom = (factory: Factory): Promise<unknown> =>
 			new Promise((resolve) => {
@@ -75,14 +77,28 @@ describe('showTargetSelector 循环携带视图状态（§3.7 A）', () => {
 				tui.setFocus(wrapper);
 
 				const snapshot = (): string[] => renderToSnapshot(tui, 80, 40);
+				const isTargetPanel = (): boolean =>
+					stripAnsi(snapshot().join('\n')).includes('审查目标');
+
+				// 子面板：三选「循环修复」（ADR-0136）。标题与目标面板不同，据此区分。
+				if (!isTargetPanel()) {
+					modePanelOpened = true;
+					for (let i = 0; i < 10 && !selectedLine(snapshot()).includes('分支修复'); i++) {
+						dispatchInput(tui, '\x1b[B');
+					}
+					pickedMode = selectedLine(snapshot());
+					dispatchInput(tui, '\r'); // 确认「分支修复」
+					return;
+				}
+
 				if (rounds.length === 0) {
 					firstInitial = selectedLine(snapshot());
-					// 第一轮：一直按 ↓ 直到选中行是「循环修复」开关（不写死行号，档位增减不失效）
+					// 第一轮：一直按 ↓ 直到选中行是「循环修复」项（不写死行号，档位增减不失效）
 					for (let i = 0; i < 20 && !selectedLine(snapshot()).includes('循环修复'); i++) {
 						dispatchInput(tui, '\x1b[B');
 					}
 					navigated = selectedLine(snapshot()).includes('循环修复');
-					// 回车确认开关本身（SelectList 的 confirm = onSelect）
+					// 回车 = 进入该行的子选择器（Enter 只进入/编辑，不改值）
 					rounds.push({
 						selected: selectedLine(snapshot()),
 						tui,
@@ -92,7 +108,7 @@ describe('showTargetSelector 循环携带视图状态（§3.7 A）', () => {
 					return;
 				}
 
-				// 第二轮：新实例**构造即渲染**，此刻的选中行就是视图是否被携带的证据
+				// 第二轮目标面板：新实例**构造即渲染**，此刻的选中行就是视图是否被携带的证据
 				const selected = selectedLine(snapshot());
 				rounds.push({ selected, tui, handleInput: wrapper.handleInput });
 				dispatchInput(tui, '\x1b'); // 取消，退出循环
@@ -117,9 +133,11 @@ describe('showTargetSelector 循环携带视图状态（§3.7 A）', () => {
 		// 首轮起点是 smartDefault（有未提交变更 → uncommitted）
 		expect(firstInitial).toContain('审查所有未提交的代码变更');
 
-		// 核心断言：重开时选中行仍在开关上，且标签已从「启用」翻成「禁用」
+		// 核心断言：回车进入三选子面板并选中「分支修复」→ 重开时选中行仍在同一项上，且已显示该模式
+		expect(modePanelOpened).toBe(true);
+		expect(pickedMode).toContain('分支修复');
 		expect(rounds).toHaveLength(2);
-		expect(rounds[1]!.selected).toContain('禁用循环修复');
+		expect(rounds[1]!.selected).toContain('循环修复：分支修复');
 
 		// ESC 取消 → 返回 null（不是伪造一个目标）
 		expect(result).toBeNull();

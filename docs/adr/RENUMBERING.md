@@ -238,6 +238,8 @@ whimsical 与 project-subpath-context 的 vitest / e2e 共 12 个测试文件。
 
 实际先合入 `wt/tool`，org 两份 ADR 保留 `0131` / `0132`；`wt/context` 的压缩策略选组与 TUI 两份提案分别从 `0131` / `0132` 顺延到 `0133` / `0134`，同步标题、链接与引用。
 
+`wt/verification` 随後合入，循环修复交接与三态模式分别从 `0131` / `0132` 顺延到 `0135` / `0136`；只更新 review 相关引用，保留 org 原号。
+
 ### 合入前的旧方案（未采用）
 
 `wt/tool` 的两份 org 草案取了 `0131` / `0132`，与 `wt/context` 同号（后者已于 `a1cd1c40`

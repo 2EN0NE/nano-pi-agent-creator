@@ -309,20 +309,20 @@ describe('review 通用化：连接语与选择器按方案生成', () => {
 		expect(code).toContain('请审查以下范围内的代码变更：');
 	});
 
-	it('选择器：不循环的方案不渲染循环开关', () => {
+	it('选择器：不循环的方案不渲染循环模式项', () => {
 		const values = (p: ReviewProfile) =>
-			buildSelectorItems(p, { loopFixingEnabled: false }).map((item) => item.value);
+			buildSelectorItems(p, { loopFixingMode: 'off' }).map((item) => item.value);
 
-		expect(values(adrReview!)).not.toContain('toggleLoopFixing');
-		expect(values(codeReview)).toContain('toggleLoopFixing');
-		expect(values(testAnalysis)).toContain('toggleLoopFixing');
+		expect(values(adrReview!)).not.toContain('selectLoopFixing');
+		expect(values(codeReview)).toContain('selectLoopFixing');
+		expect(values(testAnalysis)).toContain('selectLoopFixing');
 	});
 
 	it('选择器：自定义指令开关对所有方案可用', () => {
 		for (const p of [adrReview!, codeReview, testAnalysis]) {
-			expect(
-				buildSelectorItems(p, { loopFixingEnabled: false }).map((i) => i.value),
-			).toContain('toggleCustomInstructions');
+			expect(buildSelectorItems(p, { loopFixingMode: 'off' }).map((i) => i.value)).toContain(
+				'toggleCustomInstructions',
+			);
 		}
 	});
 });

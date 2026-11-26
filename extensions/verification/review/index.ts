@@ -308,19 +308,60 @@ let reviewLoopInProgress = false;
 let activeProfileId: string | undefined = undefined;
 /** 最近一次使用的 profile id（直接带 target 的 /review 调用时复用） */
 let lastProfileId: string = DEFAULT_PROFILE.id;
+/**
+ * 循环修复模式（三选，ADR-0136）：
+ *
+ *   - `off`    — 不开循环：单次审查，返回后由用户自己安排修复；
+ *   - `main`   — 审在旁支、**修在主分支**：主分支是工作台账（每轮的报告与修复对话都留痕），
+ *                代价是每轮修复的工具输出（读文件/跑测试）都进主线上下文；
+ *   - `branch` — 审在旁支、**修也留在同一条旁支**：主分支只在收尾收到一次总结，上下文更干净，
+ *                代价是修复过程在主分支上不可见（要看过程得去 `/tree` 翻旁支）。
+ *
+ * 两种模式的**审查**行为完全相同（都从会话第一条 user 消息之前冷读），差别只在修复落在哪条分支，
+ * 这样才能把「落点」这一个变量单独拿出来比较。
+ */
+export type LoopFixingMode = 'off' | 'main' | 'branch';
+
+export const LOOP_FIXING_MODES: readonly LoopFixingMode[] = ['off', 'main', 'branch'];
+
+/** 选择器里的一行文案（值 → 中文名） */
+export const LOOP_FIXING_MODE_LABELS: Record<LoopFixingMode, string> = {
+	off: '不开',
+	main: '主线修复',
+	branch: '分支修复',
+};
+
+/** 每个模式的一行说明：差异只讲「修复落在哪条分支」，因为审查行为三种模式完全一致 */
+export const LOOP_FIXING_MODE_HINTS: Record<LoopFixingMode, string> = {
+	off: '(单次审查，返回后自行安排修复)',
+	main: '(审在旁支，修在主分支：主分支留全过程)',
+	branch: '(审与修都在旁支：主分支只留收尾总结)',
+};
+
+/** 旧持久化字段 `loopFixingEnabled: boolean` → 三态模式（true 等价于主线修复） */
+export function migrateLoopFixingMode(s: {
+	loopFixingMode?: unknown;
+	loopFixingEnabled?: unknown;
+}): LoopFixingMode {
+	const mode = s.loopFixingMode;
+	if (mode === 'off' || mode === 'main' || mode === 'branch') return mode;
+	if (s.loopFixingEnabled === true) return 'main';
+	return 'off';
+}
+
 /** 按 profile 隔离的设置 */
 const profileSettings = new Map<
 	string,
-	{ loopFixingEnabled: boolean; customInstructions?: string }
+	{ loopFixingMode: LoopFixingMode; customInstructions?: string }
 >();
 
 function getProfileSettings(profileId: string): {
-	loopFixingEnabled: boolean;
+	loopFixingMode: LoopFixingMode;
 	customInstructions?: string;
 } {
 	return (
 		profileSettings.get(profileId) ?? {
-			loopFixingEnabled: false,
+			loopFixingMode: 'off',
 			customInstructions: undefined,
 		}
 	);
@@ -331,13 +372,15 @@ let lastPersistedSettingsJson: string | undefined;
 
 function buildSettingsPayload(): {
 	lastProfileId: string;
-	profiles: Record<string, { loopFixingEnabled?: boolean; customInstructions?: string }>;
+	profiles: Record<string, { loopFixingMode?: LoopFixingMode; customInstructions?: string }>;
 } {
-	const profiles: Record<string, { loopFixingEnabled?: boolean; customInstructions?: string }> =
-		{};
+	const profiles: Record<
+		string,
+		{ loopFixingMode?: LoopFixingMode; customInstructions?: string }
+	> = {};
 	for (const [id, s] of profileSettings.entries()) {
 		profiles[id] = {
-			loopFixingEnabled: s.loopFixingEnabled,
+			loopFixingMode: s.loopFixingMode,
 			customInstructions: s.customInstructions,
 		};
 	}
@@ -352,9 +395,9 @@ function persistReviewSettings(pi: ExtensionAPI) {
 	pi.appendEntry(REVIEW_SETTINGS_TYPE, payload);
 }
 
-function setProfileLoopFixing(pi: ExtensionAPI, profileId: string, enabled: boolean) {
+function setProfileLoopFixingMode(pi: ExtensionAPI, profileId: string, mode: LoopFixingMode) {
 	const cur = getProfileSettings(profileId);
-	profileSettings.set(profileId, { ...cur, loopFixingEnabled: enabled });
+	profileSettings.set(profileId, { ...cur, loopFixingMode: mode });
 	persistReviewSettings(pi);
 }
 
@@ -391,7 +434,15 @@ type ReviewSessionState = {
 
 type ReviewSettingsState = {
 	lastProfileId?: string;
-	profiles?: Record<string, { loopFixingEnabled?: boolean; customInstructions?: string }>;
+	profiles?: Record<
+		string,
+		{
+			loopFixingMode?: LoopFixingMode;
+			/** 旧字段：读取时经 `migrateLoopFixingMode` 迁移，不再写入（ADR-0136 D6） */
+			loopFixingEnabled?: boolean;
+			customInstructions?: string;
+		}
+	>;
 };
 
 function setReviewWidget(ctx: ExtensionContext, active: boolean, profile: ReviewProfile) {
@@ -403,10 +454,12 @@ function setReviewWidget(ctx: ExtensionContext, active: boolean, profile: Review
 
 	const verb = profile.verb;
 	ctx.ui.setWidget('review', (_tui, theme) => {
+		const mode = getProfileSettings(profile.id).loopFixingMode;
+		const modeLabel = mode === 'branch' ? '分支修复' : mode === 'main' ? '主线修复' : '';
 		const message = reviewLoopInProgress
-			? `${verb}会话进行中（循环修复运行中）`
-			: getProfileSettings(profile.id).loopFixingEnabled
-				? `${verb}会话进行中（循环修复已启用）`
+			? `${verb}会话进行中（循环修复运行中：${modeLabel || '未开启'}）`
+			: mode !== 'off'
+				? `${verb}会话进行中（循环修复已启用：${modeLabel}）`
 				: `${verb}会话进行中`;
 		const text = new Text(theme.fg('warning', message), 0, 0);
 		return {
@@ -488,7 +541,8 @@ function applyReviewSettings(ctx: ExtensionContext) {
 	if (state?.profiles) {
 		for (const [id, s] of Object.entries(state.profiles)) {
 			profileSettings.set(id, {
-				loopFixingEnabled: s.loopFixingEnabled === true,
+				// 旧字段 loopFixingEnabled 就地迁移（true → 'main'），不写回历史条目
+				loopFixingMode: migrateLoopFixingMode(s),
 				customInstructions: s.customInstructions?.trim() || undefined,
 			});
 		}
@@ -506,7 +560,7 @@ function applyReviewSettings(ctx: ExtensionContext) {
 					'Detected legacy test-analysis-settings state, migrating to test-analysis profile',
 				);
 				profileSettings.set('test-analysis', {
-					loopFixingEnabled: legacy.loopFixingEnabled === true,
+					loopFixingMode: migrateLoopFixingMode(legacy),
 					customInstructions: legacy.customInstructions?.trim() || undefined,
 				});
 			}
@@ -773,6 +827,28 @@ export function degradeLoopTarget(target: ReviewTarget, pass: number): ReviewTar
 	if (pass === 1) return target;
 	if (target.type === 'staged') return { type: 'uncommitted' };
 	return target;
+}
+
+/**
+ * 循环修复的交接消息：审查报告**原文** + `## fix` 提示词。
+ *
+ * 抽成纯函数以便单测（命令 handler 在闭包里，无法直接调用）。报告不截断、不改写——
+ * 截断会静默丢发现项，改写等于又把「复述发现项」这层有损环节加回来。
+ */
+export function buildFixHandoffMessage(
+	verb: string,
+	reviewReport: string,
+	fixPrompt: string,
+): string {
+	return [
+		`以下是本轮${verb}的完整报告原文——直接取自${verb}分支的最后一条消息，未经二次总结，不会丢失任何发现项。它就是本次修复所依据的${verb}结论，请据此实施修复。`,
+		'',
+		'<review-report>',
+		reviewReport.trim(),
+		'</review-report>',
+		'',
+		fixPrompt.trim(),
+	].join('\n');
 }
 
 /**
@@ -1188,11 +1264,11 @@ const TARGET_VALUES = [
 	'pullRequest',
 	'folder',
 ] as const;
-const TOGGLE_LOOP_FIXING_VALUE = 'toggleLoopFixing' as const;
+const SELECT_LOOP_FIXING_VALUE = 'selectLoopFixing' as const;
 const TOGGLE_CUSTOM_INSTRUCTIONS_VALUE = 'toggleCustomInstructions' as const;
 type TargetPresetValue =
 	| (typeof TARGET_VALUES)[number]
-	| typeof TOGGLE_LOOP_FIXING_VALUE
+	| typeof SELECT_LOOP_FIXING_VALUE
 	| typeof TOGGLE_CUSTOM_INSTRUCTIONS_VALUE;
 
 function targetPresetItems(profile: ReviewProfile): SelectItem[] {
@@ -1233,7 +1309,7 @@ function targetPresetItems(profile: ReviewProfile): SelectItem[] {
  */
 export function buildSelectorItems(
 	profile: ReviewProfile,
-	settings: { loopFixingEnabled: boolean; customInstructions?: string },
+	settings: { loopFixingMode: LoopFixingMode; customInstructions?: string },
 ): SelectItem[] {
 	const items = targetPresetItems(profile);
 	items.push({
@@ -1243,9 +1319,9 @@ export function buildSelectorItems(
 	});
 	if (profile.supportsLoopFixing) {
 		items.push({
-			value: TOGGLE_LOOP_FIXING_VALUE,
-			label: settings.loopFixingEnabled ? '禁用循环修复' : '启用循环修复',
-			description: settings.loopFixingEnabled ? '(当前已启用)' : '(当前已禁用)',
+			value: SELECT_LOOP_FIXING_VALUE,
+			label: `循环修复：${LOOP_FIXING_MODE_LABELS[settings.loopFixingMode]}`,
+			description: LOOP_FIXING_MODE_HINTS[settings.loopFixingMode],
 		});
 	}
 	return items;
@@ -1399,8 +1475,8 @@ export async function showTargetSelector(
 	while (true) {
 		const settings = getProfileSettings(profile.id);
 		const items = buildSelectorItems(profile, settings);
-		// 该方案不提供循环修复时，残留的 loopFixingEnabled 一律按无效处理（不静默）。
-		const loopRequested = settings.loopFixingEnabled && profile.supportsLoopFixing;
+		// 该方案不提供循环修复时，残留的循环模式一律按无效处理（不静默）。
+		const loopRequested = settings.loopFixingMode !== 'off' && profile.supportsLoopFixing;
 
 		let panel: ReturnType<typeof createTargetSelectorComponent> | undefined;
 		const result = await ctx.ui.custom<TargetPresetValue | null>((tui, theme, _kb, done) => {
@@ -1432,10 +1508,21 @@ export async function showTargetSelector(
 
 		if (!result) return null;
 
-		if (result === TOGGLE_LOOP_FIXING_VALUE) {
-			const next = !settings.loopFixingEnabled;
-			setProfileLoopFixing(pi, profile.id, next);
-			ctx.ui.notify(next ? '循环修复已启用' : '循环修复已禁用', 'info');
+		if (result === SELECT_LOOP_FIXING_VALUE) {
+			// 三选走子选择器（Enter 进入/编辑，Space 不用在这里——只有单选）：
+			// 二态开关表达不了「主线修复 / 分支修复」这两种都开启但落点不同的模式。
+			const picked = await selectPanel(
+				ctx,
+				'循环修复:',
+				LOOP_FIXING_MODES.map((mode) => LOOP_FIXING_MODE_LABELS[mode]),
+			);
+			const next = LOOP_FIXING_MODES.find((mode) => LOOP_FIXING_MODE_LABELS[mode] === picked);
+			if (!next) {
+				ctx.ui.notify('循环修复未更改', 'info');
+				continue;
+			}
+			setProfileLoopFixingMode(pi, profile.id, next);
+			ctx.ui.notify(`循环修复：${LOOP_FIXING_MODE_LABELS[next]}`, 'info');
 			continue;
 		}
 
@@ -2117,9 +2204,20 @@ export default function reviewExtension(pi: ExtensionAPI) {
 		profile: ReviewProfile,
 		target: ReviewTarget,
 		useFreshSession: boolean,
-		options?: { includeLocalChanges?: boolean; extraInstruction?: string },
+		options?: {
+			includeLocalChanges?: boolean;
+			extraInstruction?: string;
+			/**
+			 * 显式指定「返回目标」（循环修复专供，ADR-0136 D3）。
+			 *
+			 * 缺省 = 取当前 leaf（`main` 模式：修复推进主线，返回目标跟着走）。
+			 * `branch` 模式主线叶子在循环期间不动，必须传循环起点，否则返回目标会变成旁支末端。
+			 */
+			originOverride?: string;
+		},
 	): Promise<boolean> {
-		if (reviewOriginId) {
+		// originOverride 存在 = 循环自己在管返回目标，此时残留的 reviewOriginId 不是「另一轮审查」。
+		if (reviewOriginId && !options?.originOverride) {
 			log.warn('executeReview blocked: review already in progress');
 			ctx.ui.notify('已在审查中，请先使用 /end-review 结束', 'warning');
 			return false;
@@ -2135,7 +2233,7 @@ export default function reviewExtension(pi: ExtensionAPI) {
 		log.debug('Review target details: %j', target);
 
 		if (useFreshSession) {
-			let originId = ctx.sessionManager.getLeafId() ?? undefined;
+			let originId = options?.originOverride ?? ctx.sessionManager.getLeafId() ?? undefined;
 			if (!originId) {
 				pi.appendEntry(REVIEW_ANCHOR_TYPE, { createdAt: new Date().toISOString() });
 				originId = ctx.sessionManager.getLeafId() ?? undefined;
@@ -2385,6 +2483,7 @@ export default function reviewExtension(pi: ExtensionAPI) {
 		ctx: ExtensionCommandContext,
 		profile: ReviewProfile,
 		target: ReviewTarget,
+		mode: LoopFixingMode,
 		extraInstruction?: string,
 	): Promise<void> {
 		if (reviewLoopInProgress) {
@@ -2393,10 +2492,24 @@ export default function reviewExtension(pi: ExtensionAPI) {
 			return;
 		}
 
+		// `branch` 模式的返回目标在循环开始时定死：修复全过程都关在旁支里，主线叶子一直没动，
+		// 若每轮重新取 leaf（`main` 模式的做法）就会把「返回目标」记成旁支末端，`/end-review`
+		// 会把人送回旁支而不是主线。
+		const loopOriginId =
+			mode === 'branch' ? (ctx.sessionManager.getLeafId() ?? undefined) : undefined;
+		// 取不到起点就没法把返回目标钉死；不能让它静默退化成 `main` 语义（那会让「分支修复」
+		// 这个标签与实际落点相反），故 fail fast（ADR-0136 D3）。
+		if (mode === 'branch' && !loopOriginId) {
+			log.error('Loop fixing (branch mode) cannot start: session leaf is unknown');
+			ctx.ui.notify('分支修复无法开始：无法确定会话起点', 'error');
+			return;
+		}
+
 		log.info(
-			'Starting loop-fixing review: profile=%s, target=%s, max_iterations=%d',
+			'Starting loop-fixing review: profile=%s, target=%s, mode=%s, max_iterations=%d',
 			profile.id,
 			target.type,
+			mode,
 			REVIEW_LOOP_MAX_ITERATIONS,
 		);
 		if (extraInstruction) log.debug('Extra instruction: %s', extraInstruction);
@@ -2405,7 +2518,7 @@ export default function reviewExtension(pi: ExtensionAPI) {
 		setReviewWidget(ctx, Boolean(reviewOriginId), profile);
 		try {
 			ctx.ui.notify(
-				`循环${profile.verb}已启用：使用新分支模式循环${profile.verb}，直至无阻塞发现项。`,
+				`循环${profile.verb}已启用（${LOOP_FIXING_MODE_LABELS[mode]}）：循环${profile.verb}直至无阻塞发现项。`,
 				'info',
 			);
 
@@ -2422,6 +2535,7 @@ export default function reviewExtension(pi: ExtensionAPI) {
 				const started = await executeReview(ctx, profile, effectiveTarget, true, {
 					includeLocalChanges: true,
 					extraInstruction,
+					originOverride: loopOriginId,
 				});
 				if (!started) {
 					ctx.ui.notify(
@@ -2495,11 +2609,22 @@ export default function reviewExtension(pi: ExtensionAPI) {
 				);
 
 				const fixBaselineAssistantId = getLastAssistantSnapshot(ctx)?.id;
-				const sentFixPrompt = await executeEndReviewAction(ctx, 'returnAndFix', {
-					showSummaryLoader: true,
-					notifySuccess: false,
-				});
-				if (sentFixPrompt !== 'ok') return;
+				const originId = getActiveReviewOrigin(ctx);
+				if (!originId) {
+					ctx.ui.notify(
+						'Loop fixing stopped: review origin is unknown, cannot return to fix.',
+						'error',
+					);
+					return;
+				}
+				const handedOff = await handoffFindingsToFixPass(
+					ctx,
+					profile,
+					originId,
+					reviewSnapshot.text,
+					mode,
+				);
+				if (handedOff !== 'ok') return;
 
 				const fixTurnStarted = await waitForLoopTurnToStart(ctx, fixBaselineAssistantId);
 				if (!fixTurnStarted) {
@@ -2543,9 +2668,23 @@ export default function reviewExtension(pi: ExtensionAPI) {
 				'warning',
 			);
 		} finally {
-			log.info('Loop fixing review ended: profile=%s, target=%s', profile.id, target.type);
+			log.info(
+				'Loop fixing review ended: profile=%s, target=%s, mode=%s, still_on_branch=%s',
+				profile.id,
+				target.type,
+				mode,
+				mode === 'branch' && Boolean(reviewOriginId),
+			);
 			reviewLoopInProgress = false;
 			setReviewWidget(ctx, Boolean(reviewOriginId), profile);
+			// `branch` 模式停在中途时人在旁支上，且状态是 active（ADR-0136 D4）——必须告诉用户出路，
+			// 否则他看到的只是「循环停了」，而后续对话仍落在这条旁支里。
+			if (mode === 'branch' && reviewOriginId) {
+				ctx.ui.notify(
+					`循环${profile.verb}停在中途：你仍在分支上，输入 /end-review 可返回主分支。`,
+					'warning',
+				);
+			}
 		}
 	}
 
@@ -2734,6 +2873,80 @@ export default function reviewExtension(pi: ExtensionAPI) {
 		return 'ok';
 	}
 
+	/**
+	 * 循环修复的交接：把审查报告**原文**注入修复 pass，不走 pi 的分支总结。
+	 *
+	 * 为什么不用 `navigateTree(originId, { summarize: true })`（即 `executeEndReviewAction('returnAndFix')`）：
+	 * pi 的分支总结是**单次 LLM 调用**，输出上限 = 模型 `maxTokens`，且与**会话思考级别共享**同一
+	 * 预算（思考 token 与答案算在同一个 `max_tokens` 里）。本仓 profile 的 `## summary` 段又要求
+	 * 「不要遗漏任何发现」，在长审查分支上必然撞满上限 → `stopReason: "length"` → pi 抛
+	 * 「Branch summarization failed: generation hit the token cap and the summary is incomplete」
+	 * → 整轮循环中止，白跑一整轮审查。
+	 *
+	 * 修复 pass 真正需要的只是**发现项**，而它已在审查 pass 的最后一条消息里。注入原文既保真
+	 * （不经过有损复述），也不存在被输出上限截断的路径。
+	 */
+	async function handoffFindingsToFixPass(
+		ctx: ExtensionCommandContext,
+		profile: ReviewProfile,
+		originId: string,
+		reviewReport: string,
+		mode: LoopFixingMode,
+	): Promise<EndReviewActionResult> {
+		// `main`：回到主分支再修（ADR-0136 D1）——主线是工作台账，每轮都留痕。
+		// `branch`：不动，就地在本轮审查旁支里修——主线叶子全程不动，收尾才写一次总结（ADR-0136 D5）。
+		if (mode === 'main') {
+			const clearSuppress = suppressRewindTreeRestore(ctx);
+			try {
+				const result = await ctx.navigateTree(originId, { summarize: false });
+				if (result.cancelled) {
+					ctx.ui.notify('导航已取消，循环修复已停止', 'info');
+					return 'cancelled';
+				}
+			} catch (error) {
+				ctx.ui.notify(
+					`返回失败：${error instanceof Error ? error.message : String(error)}`,
+					'error',
+				);
+				return 'error';
+			} finally {
+				clearSuppress();
+			}
+			clearReviewState(ctx);
+		}
+		// `branch` 模式**不清**审查状态：停在中途时人在旁支上，状态清掉后 `/end-review` 会回答
+		// 「没有活跃的审查会话」，用户就被留在旁支里无路可回（ADR-0136 D4）。
+
+		const fixPrompt = profile.prompts.get('fix')!;
+		const message = buildFixHandoffMessage(profile.verb, reviewReport, fixPrompt);
+
+		appendFact(
+			pi,
+			makeFact({
+				kind: 'inject',
+				writer: 'review',
+				channel: 'command',
+				mode: ctx.mode,
+				// 只放锚点与长度，不复制正文（ADR-0107）
+				detail: {
+					route: 'review-fix-handoff',
+					profile: profile.id,
+					loop_fixing_mode: mode,
+					report_chars: reviewReport.length,
+					message_chars: message.length,
+				},
+			}),
+		);
+		log.info(
+			'Loop fix handoff: review report injected verbatim (mode=%s, report_chars=%d, message_chars=%d, summary_skipped=true)',
+			mode,
+			reviewReport.length,
+			message.length,
+		);
+		pi.sendUserMessage(message, { deliverAs: 'followUp' });
+		return 'ok';
+	}
+
 	async function runEndReview(ctx: ExtensionCommandContext): Promise<void> {
 		if (!ctx.hasUI) {
 			ctx.ui.notify('/end-review 需要交互模式', 'error');
@@ -2871,17 +3084,20 @@ export default function reviewExtension(pi: ExtensionAPI) {
 				}
 
 				const settings = getProfileSettings(profile.id);
-				// 方案声明 supportsLoopFixing: false 时，会话里可能还残留 loopFixingEnabled: true
+				// 方案声明 supportsLoopFixing: false 时，会话里可能还残留循环模式
 				// （旧版本写入，或该方案曾支持循环）。一律按无效处理，但必须留痕。
-				if (settings.loopFixingEnabled && !profile.supportsLoopFixing) {
+				if (settings.loopFixingMode !== 'off' && !profile.supportsLoopFixing) {
 					log.info(
-						'Ignoring stale loopFixingEnabled for profile=%s (supportsLoopFixing=false)',
+						'Ignoring stale loopFixingMode=%s for profile=%s (supportsLoopFixing=false)',
+						settings.loopFixingMode,
 						profile.id,
 					);
 				}
-				const loopRequested = settings.loopFixingEnabled && profile.supportsLoopFixing;
+				const loopMode: LoopFixingMode = profile.supportsLoopFixing
+					? settings.loopFixingMode
+					: 'off';
 
-				if (loopRequested && !isLoopCompatibleTarget(target)) {
+				if (loopMode !== 'off' && !isLoopCompatibleTarget(target)) {
 					ctx.ui.notify('循环模式不适用于提交审查', 'error');
 					if (fromSelector) {
 						target = null;
@@ -2890,8 +3106,8 @@ export default function reviewExtension(pi: ExtensionAPI) {
 					return;
 				}
 
-				if (loopRequested) {
-					await runLoopFixingReview(ctx, profile, target, extraInstruction);
+				if (loopMode !== 'off') {
+					await runLoopFixingReview(ctx, profile, target, loopMode, extraInstruction);
 					return;
 				}
 
