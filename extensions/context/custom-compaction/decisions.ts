@@ -52,6 +52,17 @@ export interface DecisionRecord {
 		error?: string;
 	};
 	reason: string;
+	attemptedMethod?: string;
+	tokensAfter?: number;
+	group?: string;
+	skipped?: Decision['skipped'];
+	hostResult?: {
+		before: number;
+		after?: number;
+		error?: string;
+		/** 摘要由扩展（任一 handler）提供，而非 Pi 原生（ADR-0133 D6「只记录实际结果」） */
+		fromExtension?: boolean;
+	};
 	failure?: { methodId: string; attempt: number; error: string };
 	/**
 	 * 压缩**结果**（成功后才写）：G5「连续无效上限」的唯一依据。
@@ -166,6 +177,8 @@ export function buildDecisionRecord(input: {
 		// 判定模型未参与时也必须写出，用于区分"没开"与"开了但没生效"（ADR-0111 D2）
 		advisor: { used: false },
 		reason: decision.reason,
+		group: decision.group,
+		skipped: decision.skipped,
 	};
 }
 

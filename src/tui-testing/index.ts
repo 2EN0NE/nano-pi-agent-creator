@@ -14,7 +14,7 @@
  * import { MockTerminal, renderToSnapshot, dispatchInput, stripAnsi, assertWithinWidth, diffSnapshots } from '../../src/tui-testing/index.js';
  * ```
  *
- * 详细文档：docs/tui-headless-testing.md
+ * 详细文档：docs/ui/template-ui/tui-headless-testing.md
  *
  * @module tui-testing
  */

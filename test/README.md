@@ -113,7 +113,7 @@ npm run test:ci          # CI 模式（JUnit XML）
 > （worktree/merge/rebase），与 `git commit` 环境冲突：pre-commit 的 `npm test` 会排除它们，
 > 但 **pre-push / CI 必须全量跑**（CI `e2e-worktree` job 跑 `worktree*.test.ts` 全 glob）。
 
-TUI 组件的 headless 用例写法见 `test/vitest/extensions/pi-logger.test.ts`（最简样例）与 `docs/tui-headless-testing.md`。
+TUI 组件的 headless 用例写法见 `test/vitest/extensions/pi-logger.test.ts`（最简样例）与 `docs/ui/template-ui/tui-headless-testing.md`。
 
 ### bash e2e 测试（Layer 2）
 

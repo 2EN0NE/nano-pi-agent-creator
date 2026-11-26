@@ -1,6 +1,7 @@
 # ADR-0039: 目录绑定 agent 框架——人类操作台身份模型与健壮性补全
 
 - 状态：accepted
+- 补充（2026-11-25，路径迁移）：§I「交互修正」引用的规范现见 [TUI 交互模式](../ui/template-ui/tui-interaction-patterns.md)。
 
 ## 背景
 

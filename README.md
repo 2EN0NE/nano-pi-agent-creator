@@ -100,7 +100,7 @@ import {
 } from './src/tui-testing/index.js';
 ```
 
-**所有涉及 TUI 渲染的开发必须使用此框架验证。** 详见 [`AGENTS.md#tui-测试强制要求`](AGENTS.md#tui-测试强制要求) 和 [`docs/tui-headless-testing.md`](docs/tui-headless-testing.md)。
+**所有涉及 TUI 渲染的开发必须使用此框架验证。** 详见 [`AGENTS.md#tui-测试强制要求`](AGENTS.md#tui-测试强制要求) 和 [`docs/ui/template-ui/tui-headless-testing.md`](docs/ui/template-ui/tui-headless-testing.md)。
 
 ## 🔄 CI 与 Git Hooks
 

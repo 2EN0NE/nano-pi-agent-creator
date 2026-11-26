@@ -127,7 +127,7 @@ pi-lab（`extensions/meta/pi-lab/`）是实验框架，不自带实验。消费�
 **`ctx.ui.custom` 面板另有三铁律**（① 各视图 `render()` 行数恒定 ② 键位一律 `matchesKey`，禁止
 `data === '\x1b'` ③ 入口用主视图，不传 `overlay`）。违反的典型症状是「Enter 能用、Esc 与切换视图失效、
 整屏像卡死」——2026-10 `/unattended` 面板实测事故。细则与代码见
-[`docs/tui-design-principles.md` §7.3.1](../tui-design-principles.md)；新增硬编码键比较会被
+[`docs/ui/template-ui/AGENTS.md` §7.3.1](../ui/template-ui/AGENTS.md)；新增硬编码键比较会被
 `npm run lint:tui` 的 `hardcoded-key-literal` 拦住（存量登记在 `LEGACY_KEY_LITERAL_FILES`）。
 
 ### 17. `pi.getFlag()`：扩展**加载期**拿不到启动参数真值

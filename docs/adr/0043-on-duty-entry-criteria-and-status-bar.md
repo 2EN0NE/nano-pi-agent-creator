@@ -5,6 +5,7 @@
 - 相关组件：`extensions/auto/control`（socket / flag）、`extensions/auto/org`（`onduty.ts` / `index.ts` / `board.ts`）
 - 延伸：**修订 ADR-0041 `D1`（在岗判据）与 `D2`（门控面）**；向 `GLOSSARY.md` 补术语（在岗入口 / 在岗判据）
 - 术语：见 `GLOSSARY.md`（多 agent 框架节：在岗 / 在岗入口 / 在岗判据 / 可感知状态）
+- 补充（2026-11-25，路径迁移）：D3 引用的状态栏格式现见 [§2.1 格式约定](../ui/template-ui/AGENTS.md#21-格式约定)，格式不变。
 
 ## 背景
 

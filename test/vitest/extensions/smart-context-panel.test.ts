@@ -1,7 +1,7 @@
 /**
  * 装配面板（issues/04）：三铁律 + master-detail + 页脚三行 + 键位语义。
  *
- * 铁律来自 `docs/tui-design-principles.md` §7.3.1（2026-10 事故沉淀）：
+ * 铁律来自 `docs/ui/template-ui/AGENTS.md` §7.3.1（2026-10 事故沉淀）：
  * ① 所有视图行数恒定 ② 键位走 matchesKey（硬编码 '\x1b' 在 Ghostty 下收不到）
  * ③ 主视图不传 overlay（本文件只测组件，挂载方式由 register.ts 保证）。
  */

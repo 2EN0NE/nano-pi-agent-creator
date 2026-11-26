@@ -109,8 +109,10 @@ test_it "expect: /reload 后面板仍读到磁盘上的策略" <<'TEST'
 JSON
 
   tui_expect_test "custom-compaction" '
+    drain_pty 20
     send "/reload\r"
-    sleep 6
+    wait_for {Reloaded keybindings}
+    sleep 1
     send "/custom-compaction-setting\r"
     wait_for {── custom-compaction}
     sleep 1

@@ -801,9 +801,12 @@ import {
 	formatDim,
 } from './policy-ui.js';
 import {
+	ADAPTER_ID_PATTERN,
 	activePolicyScope,
 	computeUnreachableRows,
+	createDefaultPolicyConfig,
 	loadPolicy,
+	loadPolicyForWrite,
 	normalizePolicy,
 	savePolicy,
 	type PolicyConfig,
@@ -812,6 +815,10 @@ import { recentDecisionRecords } from './gates.js';
 import { describeRow, policyPaths } from './policy.js';
 import { isMethodAvailable } from './mechanisms/index.js';
 import { methodLabel } from './labels.js';
+import { migrateToModelGroups } from './policy-migration.js';
+import { setGroupedFocus } from './panel-focus.js';
+import { getNativeTemplates, loadNativeCompaction } from './model-policy-runtime.js';
+import { DEFAULT_COMPACTION_PROMPT } from './types.js';
 
 /** 决策链预览：用量 → 命中行 → base plan → 判定模型 → 门 */
 /**
@@ -870,14 +877,56 @@ function formatPreview(record: {
 	return `${usage} → ${hit} → ${planText}｜${advisorText}｜${gateText}`;
 }
 
-export function buildPolicyPanelData(skillNames?: ReadonlySet<string>): PolicyPanelData {
+function allPolicyRows(cfg: PolicyConfig) {
+	return cfg.policy.modelGroups?.flatMap((group) => group.rows) ?? cfg.policy.rows;
+}
+
+async function showNativePrompt(ctx: ExtensionCommandContext, model?: string) {
+	const templates = getNativeTemplates();
+	if (!templates) {
+		ctx.ui.notify(`摘要模型：${model ?? '未知'}；Pi 原生模板无法预览`, 'info');
+		return;
+	}
+	const labels = ['系统提示', '首次摘要', '更新已有摘要', '轮内前缀摘要'];
+	const selected = await selectPanel(
+		ctx,
+		`Pi 原生 Prompt · 摘要模型：${model ?? '跟随会话模型'}`,
+		labels,
+	);
+	if (selected === undefined) return;
+	const text = [templates.system, templates.initial, templates.update, templates.prefix][
+		labels.indexOf(selected)
+	];
+	if (text) ctx.ui.notify(text, 'info');
+}
+
+/**
+ * 设置页的**值来源**：默认生效层；显式给了编辑目标层时用那一层。
+ *
+ * 只读 `loadPolicyForWrite` 的结果（不做写操作，也不在这里报错）：目标层读不出来时
+ * 退回生效层的值，真正的拒绝发生在 `editablePolicy()`（那里会带上文件路径报错）。
+ */
+function settingsSource(editScope?: 'user' | 'project'): PolicyConfig {
 	const cfg = loadPolicy(loadConfig);
+	if (!editScope || editScope === activePolicyScope()) return cfg;
+	const loaded = loadPolicyForWrite(editScope, createDefaultPolicyConfig());
+	return loaded.ok ? loaded.config : cfg;
+}
+
+export function buildPolicyPanelData(
+	skillNames?: ReadonlySet<string>,
+	/** 编辑目标层：设置页展示的**值**必须来自这一层（Space/Enter 改的就是它） */
+	editScope?: 'user' | 'project',
+): PolicyPanelData {
+	// 策略语义（行序、候选、方法库、预览）一律来自生效层；只有设置页的可编辑值跟随编辑目标层。
+	const cfg = loadPolicy(loadConfig);
+	const edit = settingsSource(editScope);
 	// 预览里的"最后一条决策"必须是**本会话的最新一条**：
 	// jsonl 跨会话共享（要按 sessionId 过滤），且 `recentDecisionRecords` 返回**时间正序**
 	// （取 [0] 会拿到 baseline:start 或 20 条前的旧记录）。
 	const last = recentDecisionRecords(20, {}, getSessionId()).at(-1);
 	const masked = computeUnreachableRows(cfg.policy);
-	const gates = cfg.policy.gates;
+	const gates = edit.policy.gates;
 	return {
 		preview: last ? formatPreview(last) : '（本次会话尚未进入评估）',
 		rows: cfg.policy.rows.map((row, i) => ({
@@ -890,23 +939,48 @@ export function buildPolicyPanelData(skillNames?: ReadonlySet<string>): PolicyPa
 			missing: row.use !== 'wait' && !cfg.policy.candidates.includes(row.use),
 		})),
 		fallback: cfg.policy.fallback,
-		methods: Object.values(cfg.methods).map((m) => ({
-			id: m.id,
-			label: m.label,
-			executor:
-				m.executor.kind === 'external'
-					? `外部(${m.executor.adapterId ?? '?'})`
-					: m.executor.kind === 'passthrough'
-						? '直通'
-						: '自建摘要',
-			loss: m.profile.loss,
-			cost: m.profile.cost,
-			candidate: cfg.policy.candidates.includes(m.id),
-			desc: describeMethod(m),
-			usedBy: cfg.policy.rows.filter((r) => r.use === m.id).length,
-			unavailable: !isMethodAvailable(m),
-			kind: m.executor.kind,
-		})),
+		methods: Object.values(cfg.methods)
+			.sort(
+				(a, b) =>
+					['llm', 'external', 'passthrough'].indexOf(a.executor.kind) -
+					['llm', 'external', 'passthrough'].indexOf(b.executor.kind),
+			)
+			.map((m) => ({
+				promptPreview:
+					m.executor.kind === 'external'
+						? undefined
+						: (
+								m.executor.prompt ||
+								(m.executor.kind === 'passthrough' ||
+								m.executor.promptSource === 'pi'
+									? (getNativeTemplates()?.initial ?? 'Pi 原生 · 无法预览')
+									: DEFAULT_COMPACTION_PROMPT)
+							)
+								.replace(/\s+/g, ' ')
+								.trim(),
+				id: m.id,
+				label:
+					m.executor.kind === 'passthrough' && m.id === 'passthrough'
+						? '默认摘要（Pi 原生）'
+						: m.label,
+				executor:
+					m.executor.kind === 'external'
+						? `外部(${m.executor.adapterId ?? '?'})`
+						: m.executor.kind === 'passthrough'
+							? '直通'
+							: m.executor.model && m.executor.model !== 'current'
+								? m.executor.model
+								: '跟随会话模型',
+				loss: m.profile.loss,
+				cost: m.profile.cost,
+				candidate: cfg.policy.candidates.includes(m.id),
+				desc: describeMethod(m),
+				usedBy: allPolicyRows(cfg).filter(
+					(r) => r.use === m.id || r.alternatives?.includes(m.id),
+				).length,
+				unavailable: !isMethodAvailable(m),
+				kind: m.executor.kind,
+			})),
 		settings: [
 			{ key: 'enabled', label: '自动压缩', value: gates.enabled ? '开' : '关' },
 			// 活跃层：编辑写回的就是这一层（读到哪层写回哪层）
@@ -932,20 +1006,20 @@ export function buildPolicyPanelData(skillNames?: ReadonlySet<string>): PolicyPa
 				key: 'fallback',
 				label: '没命中时',
 				value:
-					cfg.policy.fallback === 'wait'
+					edit.policy.fallback === 'wait'
 						? '不压缩'
-						: cfg.policy.fallback === 'default-order'
+						: edit.policy.fallback === 'default-order'
 							? '按默认顺序'
-							: methodLabel(cfg.policy.fallback),
+							: methodLabel(edit.policy.fallback),
 			},
-			{ key: 'advisor', label: '判定模型', value: cfg.policy.advisor.enabled ? '开' : '关' },
+			{ key: 'advisor', label: '判定模型', value: edit.policy.advisor.enabled ? '开' : '关' },
 		],
 		adapterSkill: {
 			name: ADAPTER_SKILL,
 			available: isSkillAvailable(ADAPTER_SKILL, skillNames),
 		},
-		advisorSummary: cfg.policy.advisor.enabled
-			? `${cfg.policy.advisor.provider ?? '自动'}/${cfg.policy.advisor.id ?? ''} p≥${cfg.policy.advisor.minConfidence}`
+		advisorSummary: edit.policy.advisor.enabled
+			? `${edit.policy.advisor.provider ?? '自动'}/${edit.policy.advisor.id ?? ''} p≥${edit.policy.advisor.minConfidence}`
 			: '关闭（Enter 进入二级页开启，会做一次真实冲烟）',
 		enabled: gates.enabled,
 	};
@@ -953,7 +1027,9 @@ export function buildPolicyPanelData(skillNames?: ReadonlySet<string>): PolicyPa
 
 /** 单行编辑：用量阈值 + 目标方法（原生对话框） */
 async function editRowThreshold(ctx: ExtensionCommandContext, index: number): Promise<void> {
-	const cfg = loadPolicy(loadConfig);
+	const loaded = editablePolicy(ctx);
+	if (!loaded) return;
+	const cfg = loaded.config;
 	const row = cfg.policy.rows[index];
 	if (!row) return;
 	const raw = await ctx.ui.input(
@@ -983,13 +1059,19 @@ async function editRowThreshold(ctx: ExtensionCommandContext, index: number): Pr
  * 当前值只能放进标题）。
  */
 async function editPolicyMethod(ctx: ExtensionCommandContext, methodId: string): Promise<void> {
-	const cfg = loadPolicy(loadConfig);
+	const loaded = editablePolicy(ctx);
+	if (!loaded) return;
+	const cfg = loaded.config;
 	const method = cfg.methods[methodId];
 	if (!method) {
 		ctx.ui.notify(`方法 "${methodId}" 不存在`, 'warning');
 		return;
 	}
 	// 菜单按执行体类型裁剪：外部方法没有模型/提示词，但有 adapter 出口（ADR-0112 D8）
+	if (method.executor.kind === 'passthrough') {
+		await showNativePrompt(ctx, toModelSpec(ctx.model));
+		return;
+	}
 	const fields =
 		method.executor.kind === 'external'
 			? [
@@ -1002,6 +1084,7 @@ async function editPolicyMethod(ctx: ExtensionCommandContext, methodId: string):
 			: [
 					'label（显示名）',
 					'model（current 或 provider/id）',
+					'查看当前 Prompt',
 					'prompt（摘要提示词）',
 					'压完之后：自动续跑',
 					'压完之后：注入可见文本',
@@ -1009,6 +1092,16 @@ async function editPolicyMethod(ctx: ExtensionCommandContext, methodId: string):
 				];
 	const field = await ctx.ui.select(`编辑方法 ${methodId}`, fields);
 	if (field === undefined) return;
+	if (field === '查看当前 Prompt') {
+		const executor = method.executor;
+		if (executor.promptSource === 'pi' && !executor.prompt)
+			await showNativePrompt(
+				ctx,
+				executor.model === 'current' ? toModelSpec(ctx.model) : executor.model,
+			);
+		else ctx.ui.notify(executor.prompt || DEFAULT_COMPACTION_PROMPT, 'info');
+		return;
+	}
 
 	const next = normalizePolicy(structuredClone(cfg));
 	const target = next.methods[methodId];
@@ -1083,14 +1176,18 @@ async function editPolicyMethod(ctx: ExtensionCommandContext, methodId: string):
 		);
 		if (raw === undefined || raw === '') return;
 		target.executor.prompt = raw === '-' ? '' : raw;
+		if (raw === '-') target.executor.promptSource = 'pi';
 	}
 	if (!savePolicyWithNotify(ctx, next)) return;
 	ctx.ui.notify(`已更新方法 ${methodId}`, 'info');
 }
 
 /** 判定模型二级页：查凭证 → 真实冲烟 → 写盘（失败保持关闭） */
-async function openAdvisorPage(ctx: ExtensionCommandContext): Promise<void> {
-	const cfg = loadPolicy(loadConfig);
+async function openAdvisorPage(ctx: ExtensionCommandContext, toggle = false): Promise<void> {
+	// 判定模型是策略字段：底稿与写回都用同一个编辑目标层（否则切换层后改的是另一层）。
+	const loaded = editablePolicy(ctx);
+	if (!loaded) return;
+	const cfg = loaded.config;
 	// 关闭分支必须排在准入检查**之前**：ADR-0111 D4 里"无凭证"是常态，用户换机/凭证失效后
 	// 若先查可用性就永远关不掉（只能手改配置）。
 	if (cfg.policy.advisor.enabled) {
@@ -1101,7 +1198,7 @@ async function openAdvisorPage(ctx: ExtensionCommandContext): Promise<void> {
 			`改置信门限（当前 ${cfg.policy.advisor.minConfidence}）`,
 			'换模型（会重新做一次冲烟）',
 		];
-		const action = await ctx.ui.select('判定模型（当前：开启）', opts);
+		const action = toggle ? opts[0] : await ctx.ui.select('判定模型（当前：开启）', opts);
 		if (action === undefined) return;
 		if (action.startsWith('改置信门限')) {
 			const raw = await ctx.ui.input(
@@ -1222,19 +1319,54 @@ async function runAdvisorSmoke(
 export async function openPolicyPanel(
 	ctx: ExtensionCommandContext,
 	skillNames?: ReadonlySet<string>,
+	initialTab?: 'methods' | 'settings' | 'history',
+	/** 方法库要选中的方法 id（ADR-0112 D4：规则页 `m` 与历史定位都靠它） */
+	focusMethodId?: string,
 ): Promise<void> {
+	await loadNativeCompaction();
 	log.info('policy panel open request (mode=%s)', ctx.mode);
 	if (ctx.mode !== 'tui') {
 		const data = buildPolicyPanelData(skillNames);
 		ctx.ui.notify(`压缩策略：${data.preview}`, 'info');
 		return;
 	}
-	// 重入必须保持视图状态（docs/tui-interaction-patterns.md §3.7）：
+	// 重入必须保持视图状态（docs/ui/template-ui/tui-interaction-patterns.md §3.7）：
 	// 每个动作都会重新 `ctx.ui.custom()`，不带上 tab/选中项就会「按一下 Space 跳回决策表」。
+	if (initialTab === 'history') {
+		await openHistoryPage(ctx);
+		return;
+	}
 	let view = defaultPanelView();
+	if (initialTab) view.tab = initialTab;
+	if (focusMethodId) view = { ...view, tab: 'methods', focusMethodId };
 	while (true) {
 		const cfg = loadPolicy(loadConfig);
-		const data = buildPolicyPanelData(skillNames);
+		const writeScope = panelWriteScope.get(ctx) ?? activePolicyScope();
+		const data = buildPolicyPanelData(skillNames, writeScope);
+		data.grouped = Boolean(cfg.policy.modelGroups);
+		const layer = data.settings.find((item) => item.key === 'layer');
+		if (layer) {
+			// 值来自编辑目标层、写入也到那一层（ADR-0112 D7）：两者必须同时说清，
+			// 否则用户看到的是生效值、改的是另一层，开关按下去“没反应”。
+			const overridden = writeScope !== activePolicyScope();
+			layer.value = `生效 ${activePolicyScope()} · 编辑目标 ${writeScope}${overridden ? '（本页值来自该层，不会影响生效行为）' : ''}`;
+		}
+		const advisorIndex = data.settings.findIndex((item) => item.key === 'advisor');
+		data.settings.splice(advisorIndex + 1, 0, {
+			key: 'advisor-help',
+			label: '作用说明',
+			value: '',
+		});
+		if (!data.grouped)
+			data.settings.push({
+				key: 'migration',
+				label: '模型规则组',
+				value: '审阅差异并迁移旧策略',
+			});
+		if (data.grouped) {
+			data.settings = data.settings.filter((item) => item.key !== 'fallback');
+			data.settings.push({ key: 'host', label: 'Pi 保底', value: '由 Pi 设置管理 · 只读' });
+		}
 		let comp: PolicyPanelComponent | undefined;
 		const action = await ctx.ui.custom<PolicyAction>((_tui, theme, _kb, done) => {
 			comp = new PolicyPanelComponent(data, done, theme, view);
@@ -1246,18 +1378,35 @@ export async function openPolicyPanel(
 			return;
 		}
 
+		// 决策表按**展示行**（生效层）落在**编辑目标层**的同一行上：两层不一致时先拦下。
+		const rowIndexAction = [
+			'edit-threshold',
+			'delete-row',
+			'reorder-row',
+			'edit-target',
+			'edit-condition',
+			'clear-condition',
+			'repair-row',
+		].includes(action.type);
+		if (rowIndexAction && 'index' in action && !rowEditTarget(ctx, data.rows, action.index))
+			continue;
+
 		if (action.type === 'edit-threshold') {
 			await editRowThreshold(ctx, action.index);
 			continue;
 		}
 		if (action.type === 'delete-row') {
-			const next = normalizePolicy(structuredClone(cfg));
+			const base = editablePolicy(ctx);
+			if (!base) continue;
+			const next = normalizePolicy(structuredClone(base.config));
 			next.policy.rows.splice(action.index, 1);
 			savePolicyWithNotify(ctx, next);
 			continue;
 		}
 		if (action.type === 'add-row') {
-			const next = normalizePolicy(structuredClone(cfg));
+			const base = editablePolicy(ctx);
+			if (!base) continue;
+			const next = normalizePolicy(structuredClone(base.config));
 			const method = next.policy.candidates[0];
 			if (!method) {
 				ctx.ui.notify(
@@ -1274,9 +1423,11 @@ export async function openPolicyPanel(
 			continue;
 		}
 		if (action.type === 'reorder-row') {
+			const base = editablePolicy(ctx);
+			if (!base) continue;
 			const to = action.index + action.delta;
-			if (to < 0 || to >= cfg.policy.rows.length) continue;
-			const next = normalizePolicy(structuredClone(cfg));
+			if (to < 0 || to >= base.config.policy.rows.length) continue;
+			const next = normalizePolicy(structuredClone(base.config));
 			const [row] = next.policy.rows.splice(action.index, 1);
 			next.policy.rows.splice(to, 0, row);
 			savePolicyWithNotify(ctx, next);
@@ -1287,7 +1438,9 @@ export async function openPolicyPanel(
 			continue;
 		}
 		if (action.type === 'toggle-candidate') {
-			const next = normalizePolicy(structuredClone(cfg));
+			const base = editablePolicy(ctx);
+			if (!base) continue;
+			const next = normalizePolicy(structuredClone(base.config));
 			const inSet = next.policy.candidates.includes(action.methodId);
 			next.policy.candidates = inSet
 				? next.policy.candidates.filter((id) => id !== action.methodId)
@@ -1300,13 +1453,36 @@ export async function openPolicyPanel(
 			continue;
 		}
 		if (action.type === 'toggle-enabled') {
-			const next = normalizePolicy(structuredClone(cfg));
+			const base = editablePolicy(ctx);
+			if (!base) continue;
+			const next = normalizePolicy(structuredClone(base.config));
 			next.policy.gates.enabled = !next.policy.gates.enabled;
 			savePolicyWithNotify(ctx, next);
 			continue;
 		}
 		if (action.type === 'advisor') {
-			await openAdvisorPage(ctx);
+			await openAdvisorPage(ctx, action.toggle);
+			continue;
+		}
+		if (action.type === 'migrate-model-groups') {
+			// 迁移会把**整份生效策略**重写成 v2：目标是生效层，与「编辑目标层」不同就意味着
+			// 写进去也不会生效（会被另一层覆盖）。像规则表那样先拦下，别静默写错层。
+			if (writeScope !== activePolicyScope()) {
+				ctx.ui.notify(
+					`迁移会整份重写生效层（${activePolicyScope() === 'project' ? '项目级' : '用户级'}），但当前「编辑目标层」是${writeScope === 'project' ? '项目级' : '用户级'}，写进去不会生效。\n请先用「策略层」切回生效层再迁移。`,
+					'warning',
+				);
+				continue;
+			}
+			if (await migrateToModelGroups(ctx, cfg)) return;
+			continue;
+		}
+		if (action.type === 'advisor-help') {
+			await ctx.ui.select('判定模型 · 作用说明', [
+				'只参与插件主动压缩，可重排已合格方法或建议本轮先不压。',
+				'不选模型规则组、不生成摘要、不能阻止 Pi 保底。',
+				'失败沿用原计划，原因写入历史。',
+			]);
 			continue;
 		}
 		if (action.type === 'edit-target') {
@@ -1345,10 +1521,6 @@ export async function openPolicyPanel(
 			await deleteMethod(ctx, action.methodId);
 			continue;
 		}
-		if (action.type === 'use-method-in-new-row') {
-			await addRowForMethod(ctx, action.methodId);
-			continue;
-		}
 		if (action.type === 'history') {
 			await openHistoryPage(ctx);
 			continue;
@@ -1362,6 +1534,38 @@ export async function openPolicyPanel(
 			const nextCfg = loadPolicy(loadConfig);
 			const target = action.methodId;
 			const methodIdx = Object.keys(nextCfg.methods).indexOf(target);
+			if (view.tab === 'methods' && nextCfg.policy.modelGroups) {
+				// `u` 的另一半：选中一条引用就**跳回规则页并聚焦它**（ADR-0134 D2）。
+				// 只报文字等于把双向定位降级成只读清单。
+				const refs = nextCfg.policy.modelGroups.flatMap((group) =>
+					group.rows.flatMap((row, i) =>
+						row.use === target || row.alternatives?.includes(target)
+							? [
+									{
+										label: `${group.model ?? '任意模型'} · 第 ${i + 1} 条`,
+										model: group.model,
+										rowIndex: i,
+									},
+								]
+							: [],
+					),
+				);
+				if (refs.length === 0) {
+					ctx.ui.notify(`没有规则引用 ${target}`, 'info');
+					continue;
+				}
+				const label = await ctx.ui.select(
+					'引用此方法的规则（选择后回到规则页并聚焦）',
+					refs.map((ref) => ref.label),
+				);
+				const pickedRef = refs.find((ref) => ref.label === label);
+				if (pickedRef) {
+					setGroupedFocus(ctx, { model: pickedRef.model, rowIndex: pickedRef.rowIndex });
+					// 关闭本面板：调用方（规则页）会在下一轮 take 到焦点。
+					return;
+				}
+				continue;
+			}
 			if (view.tab === 'methods' && methodIdx >= 0) {
 				view = {
 					...view,
@@ -1390,21 +1594,87 @@ export async function openPolicyPanel(
 
 // ─── 策略面板的动作实现（ADR-0112 D2–D9）───────────────────────────────
 
+const panelWriteScope = new WeakMap<ExtensionCommandContext, 'user' | 'project'>();
+
+/**
+ * 设置面板的**编辑目标层**（ADR-0112 D7）：`loadPolicyForWrite` / 所有编辑写回都读它。
+ *
+ * 导出只为让测试能固定目标层并断言"写到了哪一层"——这正是「切层后编辑仍写生效层」
+ * 那类 bug 的可观测入口。
+ */
+export function setPanelWriteScope(ctx: ExtensionCommandContext, scope: 'user' | 'project'): void {
+	panelWriteScope.set(ctx, scope);
+}
+
 /** 保存并把"落到哪个文件"告诉用户（ADR-0112 D7：不让人猜生效层） */
-function savePolicyWithNotify(
+export function savePolicyWithNotify(
 	ctx: ExtensionCommandContext,
 	next: PolicyConfig,
 	failNote = '保存失败',
 ): boolean {
-	const scope = activePolicyScope();
+	// 写回**面板选中的编辑目标层**：只写生效层会让「策略层」这行的提示变成谎话。
+	const scope = panelWriteScope.get(ctx) ?? activePolicyScope();
 	if (!savePolicy(next, scope)) {
 		ctx.ui.notify(failNote, 'error');
 		return false;
 	}
 	const file = scope === 'project' ? policyPaths().projectFile : policyPaths().userFile;
 	const label = scope === 'project' ? '项目级' : '用户级';
-	ctx.ui.notify(`已保存到${label}配置 → ${file}`, 'info');
+	// 层序是“项目级覆盖用户级”：写进被覆盖的那层不会因为 reload 而生效，文案不能暗示它有效。
+	const effective = activePolicyScope();
+	const masked =
+		scope !== effective
+			? `；被${effective === 'project' ? '项目级' : '用户级'}配置覆盖，本次改动不会生效`
+			: '';
+	ctx.ui.notify(`已保存到${label}配置 → ${file}${masked}`, 'info');
 	return true;
+}
+
+/**
+ * 编辑底稿 = **编辑目标层自己的配置**（不是合并后的生效策略）。
+ *
+ * 若拿合并结果当底稿再写回另一层，等于把生效层的整份策略复制过去（跨层污染）。
+ * 目标层文件存在但读不出来时 `loadPolicyForWrite` 报错，这里只告知，不静默改默认值。
+ */
+export function editablePolicy(
+	ctx: ExtensionCommandContext,
+): { config: PolicyConfig; scope: 'user' | 'project'; file: string } | undefined {
+	const scope = panelWriteScope.get(ctx) ?? activePolicyScope();
+	const loaded = loadPolicyForWrite(scope, createDefaultPolicyConfig());
+	if (!loaded.ok) {
+		ctx.ui.notify(
+			`无法编辑${scope === 'project' ? '项目级' : '用户级'}配置：${loaded.error}\n${loaded.file}`,
+			'error',
+		);
+		return undefined;
+	}
+	return { config: loaded.config, scope, file: loaded.file };
+}
+
+/**
+ * 决策表按**展示行**（生效层）落在**编辑目标层**的同一行上。
+ *
+ * 两层内容可以不同（`switchPolicyLayer` 允许目标层尚未包含新规则）：按索引直接改会
+ * 静默 no-op 或改到另一条语义不同的规则。这里先用人类可读描述核对，不一致就不动手。
+ */
+export function rowEditTarget(
+	ctx: ExtensionCommandContext,
+	shown: readonly { text: string }[],
+	index: number,
+): ReturnType<typeof editablePolicy> {
+	const loaded = editablePolicy(ctx);
+	if (!loaded) return undefined;
+	const expected = shown[index]?.text;
+	const row = loaded.config.policy.rows[index];
+	const actual = row ? describeRow(row) : undefined;
+	if (!row || actual !== expected) {
+		ctx.ui.notify(
+			`当前展示的是生效层规则，而编辑目标是 ${loaded.file}：第 ${index + 1} 行不一致，未做任何修改。\n请先把「策略层」切回生效层再编辑。`,
+			'warning',
+		);
+		return undefined;
+	}
+	return loaded;
 }
 
 const DIM_INPUT: Record<string, { title: string; numeric: boolean }> = {
@@ -1461,7 +1731,9 @@ async function editCondition(
 	index: number,
 	dim: ConditionDim,
 ): Promise<void> {
-	const cfg = loadPolicy(loadConfig);
+	const loaded = editablePolicy(ctx);
+	if (!loaded) return;
+	const cfg = loaded.config;
 	const row = cfg.policy.rows[index];
 	if (!row) return;
 	const next = normalizePolicy(structuredClone(cfg));
@@ -1522,20 +1794,25 @@ async function editCondition(
 
 /** 清空条件行的某一维 */
 function clearCondition(ctx: ExtensionCommandContext, index: number, dim: ConditionDim): void {
-	const cfg = loadPolicy(loadConfig);
+	const loaded = editablePolicy(ctx);
+	if (!loaded) return;
+	const cfg = loaded.config;
 	if (!cfg.policy.rows[index]) return;
 	const next = normalizePolicy(structuredClone(cfg));
 	const target = next.policy.rows[index];
 	if (!target?.when) return;
 	const when = { ...target.when } as Record<string, unknown>;
 	delete when[dim];
-	target.when = when as typeof target.when;
+	// 空对象不是“无条件行”的合法表示（遮蔽检测/告警只认 `when` 缺失），清空最后一维就整个删掉。
+	target.when = Object.keys(when).length > 0 ? (when as typeof target.when) : undefined;
 	savePolicyWithNotify(ctx, next);
 }
 
 /** 失效引用就地修复（ADR-0112 D5）：三选一，不允许把用户推回配置文件 */
 async function repairRow(ctx: ExtensionCommandContext, index: number): Promise<void> {
-	const cfg = loadPolicy(loadConfig);
+	const loaded = editablePolicy(ctx);
+	if (!loaded) return;
+	const cfg = loaded.config;
 	const row = cfg.policy.rows[index];
 	if (!row) return;
 	const options = [
@@ -1574,7 +1851,9 @@ async function editGateNumber(
 	ctx: ExtensionCommandContext,
 	key: 'minMessagesSinceCompact' | 'cooldownMs' | 'maxConsecutiveIneffective',
 ): Promise<void> {
-	const cfg = loadPolicy(loadConfig);
+	const loaded = editablePolicy(ctx);
+	if (!loaded) return;
+	const cfg = loaded.config;
 	const gates = cfg.policy.gates;
 	const titles: Record<typeof key, string> = {
 		minMessagesSinceCompact: '结构性间隔：距上次压缩至少多少条消息（当前 {v}）',
@@ -1600,7 +1879,9 @@ async function editGateNumber(
 
 /** fallback 编辑：没命中任何条件行时做什么 */
 async function editFallback(ctx: ExtensionCommandContext): Promise<void> {
-	const cfg = loadPolicy(loadConfig);
+	const loaded = editablePolicy(ctx);
+	if (!loaded) return;
+	const cfg = loaded.config;
 	const usable = Object.values(cfg.methods)
 		.filter((m) => isMethodAvailable(m))
 		.map((m) => m.id);
@@ -1617,9 +1898,9 @@ async function editFallback(ctx: ExtensionCommandContext): Promise<void> {
 	savePolicyWithNotify(ctx, next);
 }
 
-/** 策略层切换（ADR-0112 D7）：此后编辑写回该层 */
+/** 策略层切换（ADR-0112 D7）：此后**所有**编辑写回该层 */
 async function switchPolicyLayer(ctx: ExtensionCommandContext): Promise<void> {
-	const current = activePolicyScope();
+	const current = panelWriteScope.get(ctx) ?? activePolicyScope();
 	const options = ['用户级（所有项目共用）', '项目级（本仓库所有 worktree 共享，覆盖用户级）'];
 	const picked = await ctx.ui.select(
 		`策略层（当前：${current === 'project' ? '项目级' : '用户级'}）`,
@@ -1627,26 +1908,63 @@ async function switchPolicyLayer(ctx: ExtensionCommandContext): Promise<void> {
 	);
 	if (picked === undefined) return;
 	const scope: 'user' | 'project' = options.indexOf(picked) === 1 ? 'project' : 'user';
-	const cfg = loadPolicy(loadConfig);
-	if (!savePolicy(normalizePolicy(structuredClone(cfg)), scope)) {
-		ctx.ui.notify('切换失败：目标层写入失败', 'error');
+	const target = loadPolicyForWrite(scope, createDefaultPolicyConfig());
+	if (!target.ok) {
+		ctx.ui.notify(
+			`无法编辑${scope === 'project' ? '项目级' : '用户级'}配置：${target.error}\n${target.file}`,
+			'error',
+		);
 		return;
 	}
+	if (target.created) {
+		// 目标层还没配置：整份采用当前生效策略作为起点，行为不变，此后编辑都是增量的。
+		const ok = await ctx.ui.confirm(
+			'该层还没有配置',
+			`将把当前生效策略整份写入
+${target.file}
+作为这一层的起点（此后编辑写回该层）。`,
+		);
+		if (!ok) return;
+		if (!savePolicy(normalizePolicy(structuredClone(loadPolicy(loadConfig))), scope)) {
+			ctx.ui.notify(`写入失败：${target.file}`, 'error');
+			return;
+		}
+	}
+	setPanelWriteScope(ctx, scope);
 	const file = scope === 'project' ? policyPaths().projectFile : policyPaths().userFile;
+	// 与设置页一致：这一层被覆盖时，改动只落在本层、不会影响当前生效行为。
+	const masked =
+		scope !== activePolicyScope() ? '（被另一层覆盖：改动只写这一层，不会影响生效行为）' : '';
 	ctx.ui.notify(
-		`已切到${scope === 'project' ? '项目级' : '用户级'}：此后编辑写回 ${file}（改完 /reload 生效）`,
+		`此后编辑写回${scope === 'project' ? '项目级' : '用户级'}配置${masked}：${file}`,
 		'info',
 	);
 }
 
 /** 新建 LLM 方法（ADR-0112 D1：不能把"新建方法"留成沉默字段） */
 async function createMethod(ctx: ExtensionCommandContext): Promise<void> {
-	const cfg = loadPolicy(loadConfig);
+	const loaded = editablePolicy(ctx);
+	if (!loaded) return;
+	const { config: cfg, scope, file } = loaded;
 	const label = await ctx.ui.input('新方法显示名（如「便宜模型摘要」）', '');
 	if (label === undefined || label.trim() === '') return;
-	const model = await ctx.ui.input('模型（current 或 provider/modelId，留空=current）', '');
+	const kind = await selectPanel(ctx, '新增压缩方案', ['快速摘要', '外部压缩方法']);
+	if (!kind) return;
+	const adapterId =
+		kind === '外部压缩方法' ? (await ctx.ui.input('外部适配器 ID', ''))?.trim() : undefined;
+	if (kind === '外部压缩方法') {
+		if (!adapterId) return;
+		if (!ADAPTER_ID_PATTERN.test(adapterId)) {
+			ctx.ui.notify(
+				'适配器 ID 只能含字母、数字、下划线与连字符，且不能以数字开头（它同时是文件名与导出名）',
+				'warning',
+			);
+			return;
+		}
+	}
+	const model = adapterId ? 'current' : await pickModel(ctx, 'current');
 	if (model === undefined) return;
-	const prompt = await ctx.ui.input('摘要提示词（留空=内置默认）', '');
+	const prompt = adapterId ? '' : await ctx.ui.editor('摘要提示词（留空使用 Pi 原生）', '');
 	if (prompt === undefined) return;
 	const next = normalizePolicy(structuredClone(cfg));
 	let n = 2;
@@ -1655,34 +1973,46 @@ async function createMethod(ctx: ExtensionCommandContext): Promise<void> {
 	next.methods[id] = {
 		id,
 		label: label.trim(),
-		executor: {
-			kind: 'llm',
-			model: (model.trim() || 'current') as 'current' | `${string}/${string}`,
-			...(prompt.trim() ? { prompt: prompt.trim() } : {}),
-		},
-		profile: { loss: 'summarize', cost: 'cheap' },
+		executor: adapterId
+			? { kind: 'external', adapterId }
+			: {
+					kind: 'llm',
+					model: (model.trim() || 'current') as 'current' | `${string}/${string}`,
+					...(prompt.trim() ? { prompt: prompt.trim() } : { promptSource: 'pi' }),
+				},
+		profile: adapterId
+			? { loss: 'unknown', cost: 'expensive' }
+			: { loss: 'summarize', cost: 'cheap' },
 		// 默认与 /continue 同实现：隐形续跑（不注入可见文本）
 		aftermath: { autoContinue: true, injectContinueText: false },
 	};
 	// 新方法默认不进候选：用户显式 Space 才启用（避免建完立刻改变压缩行为）
-	if (savePolicyWithNotify(ctx, next)) {
-		ctx.ui.notify(
-			`已新建方法 ${label.trim()}（id=${id}）：按 Space 加入候选集后才会被使用`,
-			'info',
-		);
+	if (!savePolicy(next, scope)) {
+		ctx.ui.notify(`未能保存方法：${file}`, 'error');
+		return;
 	}
+	const paths = policyPaths();
+	const overridden = scope !== activePolicyScope();
+	ctx.ui.notify(
+		`已新建 ${label.trim()}（id=${id}，未启用）→ ${file}${overridden ? `；当前被 ${paths.projectFile} 覆盖` : ''}`,
+		overridden ? 'warning' : 'info',
+	);
 }
 
 /** 删除方法：内置不可删；被规则引用先确认 */
 async function deleteMethod(ctx: ExtensionCommandContext, methodId: string): Promise<void> {
-	const cfg = loadPolicy(loadConfig);
+	const loaded = editablePolicy(ctx);
+	if (!loaded) return;
+	const cfg = loaded.config;
 	const method = cfg.methods[methodId];
 	if (!method) return;
 	if (BUILTIN_METHOD_IDS.includes(methodId)) {
 		ctx.ui.notify(`${method.label} 是内置方法，不可删除`, 'warning');
 		return;
 	}
-	const refs = cfg.policy.rows.filter((r) => r.use === methodId).length;
+	const refs = allPolicyRows(cfg).filter(
+		(r) => r.use === methodId || r.alternatives?.includes(methodId),
+	).length;
 	if (refs > 0) {
 		const ok = await ctx.ui.confirm(
 			'删除被引用的方法',
@@ -1699,18 +2029,6 @@ async function deleteMethod(ctx: ExtensionCommandContext, methodId: string): Pro
 	savePolicyWithNotify(ctx, next);
 }
 
-/** 用某个方法新建一条规则，并直接进入阈值编辑（ADR-0112 D4 反向建规则） */
-async function addRowForMethod(ctx: ExtensionCommandContext, methodId: string): Promise<void> {
-	const cfg = loadPolicy(loadConfig);
-	if (!cfg.methods[methodId]) return;
-	const next = normalizePolicy(structuredClone(cfg));
-	if (!next.policy.candidates.includes(methodId)) next.policy.candidates.push(methodId);
-	next.policy.rows.push({ when: { minPercent: 60 }, use: methodId });
-	const index = next.policy.rows.length - 1;
-	if (!savePolicyWithNotify(ctx, next)) return;
-	await editRowThreshold(ctx, index);
-}
-
 /** 内置方法：迁移产物，不可删除（删了会破坏默认压缩路径） */
 const BUILTIN_METHOD_IDS = ['default', 'passthrough', 'smart-compact'];
 
@@ -1719,7 +2037,69 @@ const BUILTIN_METHOD_IDS = ['default', 'passthrough', 'smart-compact'];
  * 三项都在这里闭合——用户不需要知道 jsonl 在哪也能"看"和"体检"。
  */
 async function openHistoryPage(ctx: ExtensionCommandContext): Promise<void> {
-	const records = recentDecisionRecords(20, {}, getSessionId());
+	const grouped = Boolean(loadPolicy(loadConfig).policy.modelGroups);
+	// 条数与 baseline 过滤只属于分组历史页：旧路径保持原来的 20 条与内容，
+	// 免得一次「新页面」顺手改掉了未启用模型组用户看到的历史。
+	const records = recentDecisionRecords(grouped ? 30 : 20, {}, getSessionId());
+	const groupedEntries = grouped
+		? records.filter((r) => !r.reason.startsWith('baseline:')).reverse()
+		: [];
+	if (groupedEntries.length > 0) {
+		const cfg = loadPolicy(loadConfig);
+		const entries = groupedEntries;
+		const labels = entries.map((r, i) => {
+			// 谁真正产出了摘要：宿主发起时可能是 Pi 原生，也可能是别的扩展（`fromExtension`）。
+			const produced = r.hostResult
+				? r.hostResult.fromExtension
+					? '摘要（扩展提供）'
+					: '默认摘要（Pi 原生）'
+				: r.attemptedMethod
+					? (cfg.methods[r.attemptedMethod]?.label ?? r.attemptedMethod)
+					: r.finalPlan.map((id) => cfg.methods[id]?.label ?? id).join(' → ') ||
+						'未主动压缩';
+			const outcome =
+				r.hostResult?.error || r.failure
+					? '失败'
+					: r.hostResult || r.attemptedMethod
+						? '已完成'
+						: '决策';
+			return `${i + 1}. ${r.ts.slice(11, 19)} │ ${r.initiator} │ ${produced} │ ${outcome}`;
+		});
+		const picked = await selectPanel(ctx, '决策历史', labels);
+		const entry = picked && entries[labels.indexOf(picked)];
+		if (entry) {
+			const attempts = entry.failure
+				? `失败尝试：第 ${entry.failure.attempt} 次 · ${entry.failure.methodId} · ${entry.failure.error}`
+				: undefined;
+			const advisorNote = entry.advisor.used
+				? `判定模型：${entry.advisor.rejected ? `被否决（${entry.advisor.rejected}）` : (entry.advisor.picked ?? '参与')}${entry.advisor.error ? ` · ${entry.advisor.error}` : ''}`
+				: '判定模型：未参与';
+			ctx.ui.notify(
+				entry.hostResult
+					? [
+							`宿主发起：${entry.initiator}`,
+							`结果：${entry.hostResult.error ?? `${entry.hostResult.before} → ${entry.hostResult.after ?? '未知'} token`}`,
+							`产出：${entry.hostResult.fromExtension ? '扩展提供摘要' : 'Pi 原生摘要'}`,
+						].join('\n')
+					: [
+							`模型组：${entry.group ?? '不适用'}`,
+							`原因：${entry.reason}`,
+							`规则：${entry.rows.map((r) => r.text).join('；') || '无'}`,
+							`跳过：${entry.skipped?.map((r) => `${r.index + 1}:${r.reason}`).join('，') ?? '无'}`,
+							`原计划：${entry.basePlan.join(' → ') || '无'}`,
+							`最终计划：${entry.finalPlan.join(' → ') || '无'}`,
+							`实际尝试：${entry.attemptedMethod ?? '未发起'}`,
+							`本次用量：${entry.usage.tokens} → ${entry.tokensAfter ?? '未知'} token`,
+							attempts,
+							advisorNote,
+						]
+							.filter(Boolean)
+							.join('\n'),
+				'info',
+			);
+		}
+		return;
+	}
 	const options = [
 		`最近 ${Math.min(5, records.length)} 条决策（只读摘要）`,
 		`用 ${AUDIT_SKILL} 体检历史策略（把指令预填到输入框）`,
@@ -1776,6 +2156,14 @@ async function adapterTemplate(
 	const method = cfg.methods[methodId];
 	if (!method) return;
 	const adapterId = method.executor.adapterId ?? methodId;
+	// 配置可能是手写的：ID 会进文件路径和 TS 源码，两处都必须在落盘前校验。
+	if (!ADAPTER_ID_PATTERN.test(adapterId)) {
+		ctx.ui.notify(
+			`适配器 ID "${adapterId}" 不合法：只能含字母、数字、下划线与连字符，且不能以数字开头。\n请先在方法详情里改名，再生成模板。`,
+			'error',
+		);
+		return;
+	}
 	const dir = join(dirname(policyPaths().userFile), 'adapters');
 	const file = join(dir, `${adapterId}.ts`);
 	try {
@@ -1820,8 +2208,8 @@ type CompactionProfile = {
 };
 
 export const adapter = {
-	id: '${adapterId}',
-	name: '${label}',
+	id: ${JSON.stringify(adapterId)},
+	name: ${JSON.stringify(label)},
 	description: 'TODO: 一句话说明这个方法怎么压缩、丢什么、留什么',
 	// 自述画像：决定了它在默认顺序里的位置（unknown 只能被条件行显式指名）
 	profile: { loss: 'unknown' as const, cost: 'expensive' as const },
@@ -1840,7 +2228,9 @@ export const adapter = {
 
 /** 选这一行的目标方法（ADR-0112 D3：列方法库显示名 + 候选状态，不出现裸 id） */
 async function chooseRowMethod(ctx: ExtensionCommandContext, index: number): Promise<void> {
-	const cfg = loadPolicy(loadConfig);
+	const loaded = editablePolicy(ctx);
+	if (!loaded) return;
+	const cfg = loaded.config;
 	const row = cfg.policy.rows[index];
 	if (!row) return;
 	const usable = Object.values(cfg.methods).filter((m) => isMethodAvailable(m));

@@ -37,28 +37,28 @@ pi-rewind 只 checkpoint **会话 cwd 内、未被排除**的文件；cwd 外（
 
 常驻只保留四类：一票否决项 / 验证命令 / 本表 / skill 指针（ADR-0119 D2）；找不到的按本表去读，不要在这里堆细节。
 
-| 你在找什么                                        | 去哪读                                                              |
-| ------------------------------------------------- | ------------------------------------------------------------------- |
-| 加/改一个扩展；8 个分类怎么分                     | 本文件「扩展分类体系」；参考实现见 `docs/extensions-reference.md`   |
-| 扩展目录结构与共享库包                            | `extensions/meta/pi-config/README.md`、`extensions/meta/pi-logger/` |
-| 写单元/组件测试（headless）                       | `docs/tui-headless-testing.md`、`test/README.md`                    |
-| 写 e2e（真实 Pi、只 mock LLM）                    | 技能 `e2e-test`、`test/README.md`、`docs/e2e-performance.md`        |
-| TUI 字符白名单 / 边框 / 对齐                      | `docs/tui-compliance-checklist.md`、`docs/tui-design-principles.md` |
-| TUI 交互模式（入口 / 导航 / 表单 / 键位）         | `docs/tui-interaction-patterns.md`                                  |
-| 弹框 A-B 类与远端豁免                             | `docs/adr/0068-*.md`                                                |
-| 观察分析类插件的导出四件套                        | `extensions/observability/AGENTS.md`                                |
-| 日志（禁止裸 console）                            | 技能 `pi-logger`                                                    |
-| 会话事实流水（自动推进必须埋点）                  | `docs/adr/0107-*.md`、`extensions/meta/pi-journal/`                 |
-| 配置读取（用户级/项目级、锚点）                   | `extensions/meta/pi-config/README.md`                               |
-| 离线打包与离线机安装                              | `docs/offline-deployment.md`                                        |
-| 本地同步 / profile / 退役清单                     | `docs/sync-tool.md`                                                 |
-| 这个决定以前做过吗                                | `docs/adr/INDEX.md`（一次 grep 拿编号+状态）                        |
-| 现在必须为真的验收标准                            | `docs/specs/`（`governed-by` 指回 ADR）                             |
-| 写 ADR（编号、模板、墓碑）                        | `docs/adr/TEMPLATE.md`、`npm run adr:new`                           |
-| worktree 隔离开发 / 合并 / 重建                   | 技能 `worktree`                                                     |
-| 发版与 changelog 基线                             | 技能 `update-changelog`                                             |
-| 提交规范                                          | 技能 `commit`                                                       |
-| Pi 源码里读不到的坑（事件时序、`getFlag` 时机等） | `docs/pi-ext-knowledge/`                                            |
+| 你在找什么                                        | 去哪读                                                                             |
+| ------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| 加/改一个扩展；8 个分类怎么分                     | 本文件「扩展分类体系」；参考实现见 `docs/extensions-reference.md`                  |
+| 扩展目录结构与共享库包                            | `extensions/meta/pi-config/README.md`、`extensions/meta/pi-logger/`                |
+| 写单元/组件测试（headless）                       | `docs/ui/template-ui/tui-headless-testing.md`、`test/README.md`                    |
+| 写 e2e（真实 Pi、只 mock LLM）                    | 技能 `e2e-test`、`test/README.md`、`docs/e2e-performance.md`                       |
+| TUI 字符白名单 / 边框 / 对齐                      | `docs/ui/template-ui/tui-compliance-checklist.md`、`docs/ui/template-ui/AGENTS.md` |
+| TUI 交互模式（入口 / 导航 / 表单 / 键位）         | `docs/ui/template-ui/tui-interaction-patterns.md`                                  |
+| 弹框 A-B 类与远端豁免                             | `docs/adr/0068-*.md`                                                               |
+| 观察分析类插件的导出四件套                        | `extensions/observability/AGENTS.md`                                               |
+| 日志（禁止裸 console）                            | 技能 `pi-logger`                                                                   |
+| 会话事实流水（自动推进必须埋点）                  | `docs/adr/0107-*.md`、`extensions/meta/pi-journal/`                                |
+| 配置读取（用户级/项目级、锚点）                   | `extensions/meta/pi-config/README.md`                                              |
+| 离线打包与离线机安装                              | `docs/offline-deployment.md`                                                       |
+| 本地同步 / profile / 退役清单                     | `docs/sync-tool.md`                                                                |
+| 这个决定以前做过吗                                | `docs/adr/INDEX.md`（一次 grep 拿编号+状态）                                       |
+| 现在必须为真的验收标准                            | `docs/specs/`（`governed-by` 指回 ADR）                                            |
+| 写 ADR（编号、模板、墓碑）                        | `docs/adr/TEMPLATE.md`、`npm run adr:new`                                          |
+| worktree 隔离开发 / 合并 / 重建                   | 技能 `worktree`                                                                    |
+| 发版与 changelog 基线                             | 技能 `update-changelog`                                                            |
+| 提交规范                                          | 技能 `commit`                                                                      |
+| Pi 源码里读不到的坑（事件时序、`getFlag` 时机等） | `docs/pi-ext-knowledge/`                                                           |
 
 验证：逻辑 `npm test`｜交互/e2e `CI=true bash test/e2e/scripts/run-e2e.sh --ext <n>`｜文档 `lint:adr`+`lint:specs`｜TUI `lint:tui`｜配置 `lint:config:anchor`｜健康度 `node scripts/health.mjs`。
 
@@ -153,13 +153,17 @@ e2e 里的 LLM 替身与 `MOCK_LLM_*` 环境变量见 [`test/README.md`](test/RE
 
 TUI 用例的写法（`tui_expect_test` / 就绪门 / 收尾两段式）见 [`test/README.md`](test/README.md)「TUI 模式测试」。
 
+### TUI 设计稿归档
+
+带 TUI 的插件在讨论新界面或交互改版时，把低保真设计稿存到 [`docs/ui/`](docs/ui/README.md)，一插件一份主稿。设计稿必须包含**纯文本字符线框**（页面、关键状态、焦点与键位）和**决策原因**（为什么这么设计、舍弃了什么）；明确区分已确认、待定与已实现。按 [`TEMPLATE.md`](docs/ui/template-ui/TEMPLATE.md) 起稿，设计与验收规则查 [`docs/ui/template-ui/AGENTS.md`](docs/ui/template-ui/AGENTS.md) 及其索引。设计稿不替代 ADR 或实现验收。
+
 ### TUI 设计约定
 
 **禁双宽 emoji / Unicode 图标**（宽度不确定会撑爆行宽），单宽箭头 `↑↓←→` 例外。
-完整清单与替代写法见 [`docs/tui-compliance-checklist.md`](docs/tui-compliance-checklist.md)；机检 `npm run lint:tui`。
+完整清单与替代写法见 [`docs/ui/template-ui/tui-compliance-checklist.md`](docs/ui/template-ui/tui-compliance-checklist.md)；机检 `npm run lint:tui`。
 
 `render()` 返回的每一行都必须 `truncateToWidth(line, width)` 兜底；对齐/截断只用 `visibleWidth`。
-细则见 [`docs/tui-design-principles.md`](docs/tui-design-principles.md) §7。
+细则见 [`docs/ui/template-ui/AGENTS.md`](docs/ui/template-ui/AGENTS.md) §7。
 
 #### 纯横线边框与内容行写法
 
@@ -170,16 +174,16 @@ TUI 用例的写法（`tui_expect_test` / 就绪门 / 收尾两段式）见 [`te
 - **需加固**：内容含 tab / emoji / 嵌套第三方组件输出时，必须额外 `truncateToWidth` 兜底。
 - **口径统一**：对齐/截断只用 `visibleWidth`，禁止混用 `.length`。
 
-完整清单见 [`docs/tui-design-principles.md` 第 7 节](docs/tui-design-principles.md#7-边框与布局) 与 [ADR-0084](docs/adr/0084-tui-visual-spec-completion.md)。
+完整清单见 [`docs/ui/template-ui/AGENTS.md` 第 7 节](docs/ui/template-ui/AGENTS.md#7-边框与布局) 与 [ADR-0084](docs/adr/0084-tui-visual-spec-completion.md)。
 
 #### 状态栏文本 `|` 前缀约定
 
-`ctx.ui.setStatus(key, text)` 的文本必须以半角 `|` 开头（`| prefix:text`，见 `docs/tui-design-principles.md` §2.1）。widget-wrangler 会在中间人层自动补齐缺失的 `|` 前缀并 `log.warn` 留痕——插件侧仍应主动遵守，不要依赖兜底。
+`ctx.ui.setStatus(key, text)` 的文本必须以半角 `|` 开头（`| prefix:text`，见 `docs/ui/template-ui/AGENTS.md` §2.1）。widget-wrangler 会在中间人层自动补齐缺失的 `|` 前缀并 `log.warn` 留痕——插件侧仍应主动遵守，不要依赖兜底。
 
 #### 完整 TUI 设计规范
 
 TUI 按三轴正交分类（入口 → 交互模式 → 导航），硬规矩：`Enter` 只进入/编辑、`Space` 才切换、`Esc` 逐级返回。
-完整规范见 [`docs/tui-design-principles.md`](docs/tui-design-principles.md)（开发 TUI 前先读），九条交互细则见 [`docs/tui-interaction-patterns.md`](docs/tui-interaction-patterns.md)；机检 `npm run lint:tui`。
+完整规范见 [`docs/ui/template-ui/AGENTS.md`](docs/ui/template-ui/AGENTS.md)（开发 TUI 前先读），九条交互细则见 [`docs/ui/template-ui/tui-interaction-patterns.md`](docs/ui/template-ui/tui-interaction-patterns.md)；机检 `npm run lint:tui`。
 
 ### TUI 测试强制要求 【强制】
 
@@ -196,7 +200,7 @@ TUI 按三轴正交分类（入口 → 交互模式 → 导航），硬规矩：
 | 颜色/主题     | ANSI 颜色代码存在于预期行            | 含 ANSI 的 snapshot 断言                        |
 
 TUI 组件必须过 headless snapshot（`renderToSnapshot` / `assertWithinWidth` / `dispatchInput`），模板见
-[`docs/tui-headless-testing.md`](docs/tui-headless-testing.md)。
+[`docs/ui/template-ui/tui-headless-testing.md`](docs/ui/template-ui/tui-headless-testing.md)。
 
 #### 例外
 
@@ -205,7 +209,7 @@ TUI 组件必须过 headless snapshot（`renderToSnapshot` / `assertWithinWidth`
 - 组件渲染依赖 `pi` 扩展生命周期（如 `ctx.ui.custom()` 内部状态），无法在纯 TUI 环境中复现 → 使用 TuiRunner (node-pty) 替代
 - 组件渲染依赖 `@earendil-works/pi-coding-agent` 专有类型，无法在 vitest 中导入 → 使用 TuiRunner 替代
 
-详细用法和 API 参考见 [`docs/tui-headless-testing.md`](docs/tui-headless-testing.md)。框架源码位于 [`src/tui-testing/`](src/tui-testing/)。
+详细用法和 API 参考见 [`docs/ui/template-ui/tui-headless-testing.md`](docs/ui/template-ui/tui-headless-testing.md)。框架源码位于 [`src/tui-testing/`](src/tui-testing/)。
 
 ### 确认对话框与远端豁免（ADR-0068）【强制】
 

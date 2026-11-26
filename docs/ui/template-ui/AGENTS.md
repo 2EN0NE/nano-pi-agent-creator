@@ -4,6 +4,17 @@
 
 本文档系统梳理了 nano-pi-agent-creator 仓库中现有 TUI 扩展的 UI 设计模式与最佳实践，供后续 TUI 开发参考。
 
+## 设计稿与配套规范
+
+| 要做什么                             | 读哪里                                                    |
+| ------------------------------------ | --------------------------------------------------------- |
+| 归档讨论结论、画字符线框             | [设计稿存放约定](../README.md)、[可复制模板](TEMPLATE.md) |
+| 状态栏、列表、颜色、键位、边框与布局 | 本文下方目录                                              |
+| 选入口、导航、表单与交互模式         | [交互模式](tui-interaction-patterns.md)                   |
+| 字符白名单与合规检查                 | [合规清单](tui-compliance-checklist.md)                   |
+| 多宽度快照、按键与焦点测试           | [Headless 测试](tui-headless-testing.md)                  |
+| 复用布局、分隔线和边框组件           | [TUI 辅助模块](tui-helpers.md)                            |
+
 > 目录
 >
 > 1. [核心原则](#1-核心原则)
@@ -65,7 +76,7 @@
 
 ### 2.3 Widget 管理（widget-wrangler）
 
-通过 [widget-wrangler](../extensions/meta/_widget-wrangler/) 统一管理所有 widget 和 status 的显示/隐藏，支持快捷键 `ctrl+shift+g` 打开管理面板。
+通过 [widget-wrangler](../../../extensions/meta/_widget-wrangler/) 统一管理所有 widget 和 status 的显示/隐藏，支持快捷键 `ctrl+shift+g` 打开管理面板。
 
 **工作原理：**
 
@@ -183,7 +194,7 @@ function render(width: number): string[] {
 
 ### 3.4 参考实现：permission-gate TwoTabPanel
 
-**[`two-tab-panel.ts`](../extensions/security/permission-gate/two-tab-panel.ts)** — Strategies & History 双 Tab 面板。
+**[`two-tab-panel.ts`](../../../extensions/security/permission-gate/two-tab-panel.ts)** — Strategies & History 双 Tab 面板。
 
 关键设计：
 
@@ -198,7 +209,7 @@ function render(width: number): string[] {
 
 ### 3.5 参考实现：files/ui.ts — Action Selector
 
-**[`ui.ts`](../extensions/tui/files/ui.ts)** — 使用 `Container` + `TitleBar`(顶边框) + `SelectList` 构建 TUI（底边框用 `DynamicBorder` 纯横线）。
+**[`ui.ts`](../../../extensions/tui/files/ui.ts)** — 使用 `Container` + `TitleBar`(顶边框) + `SelectList` 构建 TUI（底边框用 `DynamicBorder` 纯横线）。
 
 关键模式：
 
@@ -217,7 +228,7 @@ return { render, invalidate, handleInput };
 
 ### 3.6 参考实现：cloud-sessions 配置面板（新）
 
-**[`cloud-sessions/src/index.ts`](../extensions/auto/cloud-sessions/src/index.ts)** — 表单式配置面板。
+**[`cloud-sessions/src/index.ts`](../../../extensions/auto/cloud-sessions/src/index.ts)** — 表单式配置面板。
 
 关键模式：
 
@@ -500,7 +511,7 @@ if (matchesKey(data, Key.enter) || matchesKey(data, Key.return)) confirm();
 
 > 三者均以 `visibleWidth` 计算宽度，禁止混用 `.length`（含宽字符会错位）。
 
-详细 API 文档与使用示例见 [`docs/tui-helpers.md`](tui-helpers.md)。
+详细 API 文档与使用示例见 [`docs/ui/template-ui/tui-helpers.md`](tui-helpers.md)。
 
 > ⚠️ **本模块为「建议参考」，非强制。** 使用前需评估：
 >
@@ -582,7 +593,7 @@ mark_for_review "检查 xxx 渲染"
 
 ### 8.4 测试示例
 
-参考 [`test/e2e/extensions/permission-gate/tui-expect.smoke.test.sh`](../test/e2e/extensions/permission-gate/tui-expect.smoke.test.sh)：
+参考 [`test/e2e/extensions/permission-gate/tui-expect.smoke.test.sh`](../../../test/e2e/extensions/permission-gate/tui-expect.smoke.test.sh)：
 
 - 验证扩展加载（不 crash）
 - 验证 widget 内容出现
@@ -660,7 +671,7 @@ TEST
 | `extensions/auto/cloud-sessions/src/index.ts`          | 表单配置面板      | ctx.ui.custom() 表单编辑、字段聚焦、输入验证              |
 | `extensions/tui/btw.ts`                                | 侧边会话覆盖层    | 自定义 Focusable Container 组件                           |
 | `extensions/meta/pi-tui-helpers/helpers.ts`            | 公共工具          | TitleBar / topBorder / bottomBorder / colLayout / divider |
-| `docs/tui-helpers.md`                                  | 文档              | 公共 TUI 辅助模块 API 说明与示例                          |
+| `docs/ui/template-ui/tui-helpers.md`                   | 文档              | 公共 TUI 辅助模块 API 说明与示例                          |
 
 ## `truncateToWidth` 安全网
 

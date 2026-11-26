@@ -4,6 +4,7 @@
 - 相关组件：`extensions/meta/pi-tui-helpers/`（新）、`extensions/accuracy/uv/`（目录化）、31 处扩展 import、`scripts/offline/{collect.mjs,offline.sh,install.sh}`、`scripts/offline/e2e.sh`
 - 相关 ADR：ADR-0084（TUI 纯横线范式与口径统一）、ADR-0069（离线包源码安装）、ADR-0073（deps backup）
 - 术语：见 `GLOSSARY.md`「本地包与跨扩展共享（local packages）」节（**共享单元**、**本地包**、**包名引用通则**、**扩展私有代码**）
+- 补充（2026-11-25，路径迁移）：后果中提到的三份 TUI 文档现见 [设计规范](../ui/template-ui/AGENTS.md)、[辅助模块](../ui/template-ui/tui-helpers.md)、[合规清单](../ui/template-ui/tui-compliance-checklist.md)。
 
 ## 背景
 

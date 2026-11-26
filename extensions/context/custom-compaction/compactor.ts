@@ -15,6 +15,7 @@
 import { type Api, type Model, complete } from '@earendil-works/pi-ai/compat';
 import {
 	convertToLlm,
+	compact as nativeCompact,
 	serializeConversation,
 	type ExtensionContext,
 	type SessionBeforeCompactEvent,
@@ -294,7 +295,33 @@ function safeSessionId(ctx: ExtensionContext): string | undefined {
  * 3. Summarizes ALL messages using the profile's prompt
  * 4. Returns custom compaction content
  */
+let methodFailure: string | undefined;
+
+export function takeMethodFailure(): string | undefined {
+	const error = methodFailure;
+	methodFailure = undefined;
+	return error;
+}
+
 export function buildCompactionHandler() {
+	const handle = buildCompactionAttempt();
+	return async (event: SessionBeforeCompactEvent, ctx: ExtensionContext) => {
+		const strict =
+			event.reason === 'manual' &&
+			_pendingProfile !== undefined &&
+			Boolean(loadPolicy(loadConfig).policy.modelGroups);
+		try {
+			return await handle(event, ctx);
+		} catch (error) {
+			if (!strict) throw error;
+			methodFailure = error instanceof Error ? error.message : String(error);
+			log.warn('Selected method failed; cancelling Pi fallback: %s', methodFailure);
+			return { cancel: true as const };
+		}
+	};
+}
+
+function buildCompactionAttempt() {
 	return async (
 		event: SessionBeforeCompactEvent,
 		ctx: ExtensionContext,
@@ -310,7 +337,11 @@ export function buildCompactionHandler() {
 		log.debug('session_before_compact fired');
 
 		// 使用策略发起的 profile；为空 = 宿主（pi）发起 → 就地跑决定器（ADR-0110 D2）
+		const grouped = Boolean(loadPolicy(loadConfig).policy.modelGroups);
+		if (grouped && event.reason !== 'manual') return;
 		const pendingProfile = getAndClearPendingProfile();
+		if (grouped && !pendingProfile) return;
+		const strictMethod = grouped;
 		const profile = pendingProfile ?? decideForHostInitiated(event, ctx);
 		if (!profile) {
 			log.warn('Host-initiated compaction: no usable method — falling back to pi default');
@@ -340,6 +371,7 @@ export function buildCompactionHandler() {
 			case 'adapter': {
 				const adapterId = profile.mechanism.adapterId;
 				if (!adapterId) {
+					if (strictMethod) throw new Error('Adapter ID is missing');
 					log.warn(
 						'Mechanism is "adapter" but no adapterId set — passing through to default',
 					);
@@ -347,6 +379,7 @@ export function buildCompactionHandler() {
 				}
 				const adp = getAdapter(adapterId);
 				if (!adp?.beforeCompact) {
+					if (strictMethod) throw new Error(`Adapter ${adapterId} is unavailable`);
 					log.warn(
 						`Adapter "${adapterId}" not found or has no beforeCompact — passing through to default`,
 					);
@@ -357,6 +390,10 @@ export function buildCompactionHandler() {
 					log.info(`Adapter "${adapterId}" handled compaction`);
 					return;
 				}
+				// 计划里点名的方法**没有**真的压缩：这是失败，不是成功。
+				// 旧的 pass-through 语义（交给其它 handler）只在宿主/手动路径保留——
+				// 否则决策记录会把「Pi 原生摘要」记成该方法成功（ADR-0133 D5）。
+				if (strictMethod) throw new Error(`Adapter ${adapterId} declined compaction`);
 				// Adapter did not handle → return without intercepting.
 				// This lets other session_before_compact handlers (e.g. pi-smart-compact's)
 				// or Pi's default compression take over.
@@ -371,7 +408,15 @@ export function buildCompactionHandler() {
 				break;
 		}
 
-		const modelInfo = resolveModel(profile, ctx);
+		const modelInfo =
+			strictMethod && profile.model !== 'current'
+				? ctx.modelRegistry.find(
+						profile.model.split('/')[0],
+						profile.model.slice(profile.model.indexOf('/') + 1),
+					)
+				: resolveModel(profile, ctx);
+		if (!modelInfo && strictMethod)
+			throw new Error(`Summary model ${profile.model} is unavailable`);
 
 		// Distinguish compaction flows (pi >= 0.79.10): manual /compact, context
 		// threshold auto-compaction, and overflow recovery (aborted turn retried).
@@ -406,6 +451,60 @@ export function buildCompactionHandler() {
 			firstKeptEntryId,
 			previousSummary,
 		} = preparation;
+
+		if (profile.nativePrompt) {
+			// 与自建摘要路径同一条失败约定：strict（计划点名的方法）抛给上层取消 Pi 保底，
+			// 否则通知 + 交回 Pi 默认摘要。放在 try 外会让认证/请求失败绕过这条约定，
+			// 只在 runner 的 emitError 里留一行、用户选的摘要模型被静默忽略。
+			try {
+				const auth = await ctx.modelRegistry.getApiKeyAndHeaders(modelInfo);
+				const supplement = getAndClearPendingSupplement();
+				if (!auth.ok) throw new Error(auth.error);
+				const headers =
+					auth.headers &&
+					Object.fromEntries(
+						Object.entries(auth.headers).filter(
+							(entry): entry is [string, string] => typeof entry[1] === 'string',
+						),
+					);
+				// 复用 Pi 原生模板，但**请求参数必须与宿主一致**：认证解析可能给出 baseUrl
+				// （请求级端点覆盖）与 env（自定义 provider），只传 apiKey/headers 会让这类
+				// 模型在普通会话正常、摘要却打到默认端点或直接失败。
+				const requestModel = auth.baseUrl
+					? { ...modelInfo, baseUrl: auth.baseUrl }
+					: modelInfo;
+				const result = await nativeCompact(
+					preparation,
+					requestModel,
+					auth.apiKey,
+					headers,
+					supplement ?? event.customInstructions,
+					signal,
+					undefined,
+					undefined,
+					auth.env,
+				);
+				// 过程指标由 `onComplete` 的 `estimatedTokensAfter` 补齐（本层返回值没有它，
+				// 见 pi 1.6 的 `compact()`）；这里只在宿主顺手给了时先记。
+				if ('estimatedTokensAfter' in result && result.estimatedTokensAfter !== undefined) {
+					setCompactResult({
+						tokensBefore: result.tokensBefore,
+						savedTokens: result.tokensBefore - result.estimatedTokensAfter,
+						summaryLength: result.summary.length,
+					});
+				}
+				const details =
+					result.details && typeof result.details === 'object' ? result.details : {};
+				return { compaction: { ...result, details: { ...details, methodId: profile.id } } };
+			} catch (error) {
+				if (strictMethod) throw error;
+				const message = error instanceof Error ? error.message : String(error);
+				log.error('Native-prompt compaction failed:', message);
+				ctx.ui.notify(`Compaction failed: ${message}`, 'error');
+				// Fall back to default compaction
+				return;
+			}
+		}
 
 		// Combine all messages for full summary
 		const allMessages = [...messagesToSummarize, ...turnPrefixMessages];
@@ -486,6 +585,7 @@ ${conversationText}
 				if (auth.apiKey) completeOptions.apiKey = auth.apiKey;
 				if (auth.headers) completeOptions.headers = auth.headers;
 			} else {
+				if (strictMethod) throw new Error(auth.error);
 				log.error('Auth resolution failed:', auth.error);
 				ctx.ui.notify(`Compaction auth failed: ${auth.error}`, 'error');
 				return; // fall back to default compaction
@@ -496,6 +596,12 @@ ${conversationText}
 				{ messages: summaryMessages },
 				completeOptions as any,
 			);
+
+			if (
+				strictMethod &&
+				(response.stopReason === 'error' || response.stopReason === 'aborted')
+			)
+				throw new Error(response.errorMessage ?? `Summary ${response.stopReason}`);
 
 			// Extract summary: prefer text content, fall back to thinking blocks,
 			// then fall back to raw serialization of all content.
@@ -531,6 +637,7 @@ ${conversationText}
 			}
 
 			if (!summary.trim()) {
+				if (strictMethod) throw new Error('Summary returned no content');
 				if (!signal.aborted) {
 					const errorDetail = response.errorMessage ? `: ${response.errorMessage}` : '';
 					log.error('Empty compaction response', {
@@ -588,6 +695,7 @@ ${conversationText}
 				},
 			};
 		} catch (error) {
+			if (strictMethod) throw error;
 			const message = error instanceof Error ? error.message : String(error);
 			ctx.ui.notify(`Compaction failed: ${message}`, 'error');
 			// Fall back to default compaction

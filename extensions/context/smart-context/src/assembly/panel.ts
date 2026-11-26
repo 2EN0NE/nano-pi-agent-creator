@@ -1,5 +1,5 @@
 /**
- * 装配面板（ADR-0127 D4 / `docs/tui-design-principles.md` §7.3.1 三铁律）。
+ * 装配面板（ADR-0127 D4 / `docs/ui/template-ui/AGENTS.md` §7.3.1 三铁律）。
  *
  * 三铁律：① 所有视图 `render()` 行数恒定（不足补空行）② 键位一律 `matchesKey`
  * ③ 主视图（`ctx.ui.custom` 不传 `overlay` —— 交给调用方）。

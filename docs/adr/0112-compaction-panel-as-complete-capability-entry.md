@@ -3,7 +3,9 @@
 - 状态：accepted
 - 日期：2026-11-15
 - 关系：延伸 ADR-0109（策略模型）/ ADR-0111（判定模型可选）；实现契约见 `extensions/context/custom-compaction/`
-- 涉及路径：`extensions/context/custom-compaction/`、`docs/tui-interaction-patterns.md`、`AGENTS.md`
+- 涉及路径：`extensions/context/custom-compaction/`、`docs/ui/template-ui/tui-interaction-patterns.md`、`AGENTS.md`
+- 被修订：ADR-0134（待审提案，拟调整 D4 的 `a` 键和 D6 的条件字段）
+- 补充（2026-11-25，路径迁移）：正文引用的 §3.7／§3.8 均指 [TUI 交互模式](../ui/template-ui/tui-interaction-patterns.md)。
 
 ## 背景
 

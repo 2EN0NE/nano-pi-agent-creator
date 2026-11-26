@@ -140,7 +140,7 @@ export class TimePanel implements Component {
 	/**
 	 * 列表视口：光标跟随的窗口切片。
 	 *
-	 * 一级列表**必须**带滚动上限（ADR-0122 `D7`；`docs/tui-interaction-patterns.md`）：
+	 * 一级列表**必须**带滚动上限（ADR-0122 `D7`；`docs/ui/template-ui/tui-interaction-patterns.md`）：
 	 * 90 天档实测 349 段，全量 push 出去会顶穿 fullscreen 的「总高 ≤ 视口」。
 	 */
 	private visible<T>(items: readonly T[]): { items: T[]; offset: number; total: number } {

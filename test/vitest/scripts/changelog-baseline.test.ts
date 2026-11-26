@@ -12,23 +12,20 @@
  *      （`merge-base --is-ancestor` 那种恒真校验抓不到 tag 打错分支，故不采用）；
  *      AGENTS 与 README 的发版流程必须用 annotated tag 并推送（`--follow-tags`，
  *      远端的 tag 是基线的唯一来源），且在发版规则处（现为 `update-changelog` 技能的「Tag 与 changelog 基线」小节）登记基线口径。
- *   ② 执行层（仅本机全量 clone）：把技能里那段 bash 原样跑一遍，确认能吐
- *      「基线=vX.Y.Z 未发布提交=N」——防的是"文档看着对、粘出来跑不通"。
- *      ⚠️ 浅克隆/CI 里 `origin/main` 与 tag 都不存在（actions/checkout 默认
- *      fetch-depth: 1 且不取 tag），执行层用 skipIf 跳过，只剩文本层保护；
- *      因此这条门禁**不能**当成 CI 上的 tag 一致性门禁（那条需要 fetch-depth: 0）。
+ *   ② 执行层：在临时 Git 仓库中运行技能配方，验证分叉历史下的基线和提交数。
+ *      不依赖当前 checkout 的远端缓存、标签或克隆深度，也不充当真实远端的发布门禁。
  *   ③ 防过期层：该小节只写稳定规则，不得写 tag 清单/计数
  *      （「现存 N 个 tag」「N 个 lightweight」这类说法每次发版都会失真，实测快照应留在
  *      SKILL.md 并标注为日期化快照）。
  *
- * 负向分支（tag 不在 main 上 / 名字不合规）不在此处造数据验证：造 tag 属于 git 状态变更。
- * 但「校验本身没在跑」这个失效模式必须挡住 —— 2026-10-30 的版本提取只吃空格，而本仓库
+ * 「校验本身没在跑」这个失效模式必须挡住 —— 2026-10-30 的版本提取只吃空格，而本仓库
  * package.json 用 tab 缩进 → `MAIN_VERSION` 恒空 → `[ -n ... ] &&` 短路成死代码，执行层
  * 仍然全绿。故：文本层禁止该短路写法，执行层补一条「基线被篡改必须 exit 1」的负向用例。
  */
-import { describe, expect, it } from 'vitest';
-import { spawnSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -46,11 +43,6 @@ const SKILL_BASELINE_HEADING = '## Tag 与 changelog 基线';
 
 /** 裸 `--abbrev=0`（后面没跟 `origin/main`）= 未锚分支的基线命令，必错。 */
 const BARE_DESCRIBE = /--abbrev=0(?!\s+origin\/main)/;
-
-function git(args: string[]): { ok: boolean; out: string } {
-	const res = spawnSync('git', args, { cwd: REPO_ROOT, encoding: 'utf8' });
-	return { ok: res.status === 0, out: (res.stdout ?? '').trim() };
-}
 
 /** 取出同名标题下的小节正文（遇到同级或更高级标题即止；**跳过围栏代码块内的 `# 注释`**）。 */
 function section(markdown: string, heading: string): string {
@@ -144,8 +136,38 @@ describe('changelog 基线口径（文档层）', () => {
 });
 
 describe('changelog 基线口径（执行层）', () => {
-	const hasOriginMain = git(['rev-parse', '--verify', '--quiet', 'refs/remotes/origin/main']).ok;
-	const hasVersionTag = git(['tag', '--list', 'v[0-9]*.[0-9]*.[0-9]*']).out !== '';
+	let cwd: string;
+	const env = { ...process.env };
+	for (const key of Object.keys(env)) {
+		if (key.startsWith('GIT_')) delete env[key];
+	}
+	env.GIT_CONFIG_NOSYSTEM = '1';
+	env.GIT_CONFIG_GLOBAL = '/dev/null';
+
+	beforeEach(() => {
+		cwd = mkdtempSync(join(tmpdir(), 'changelog-baseline-'));
+		const git = (...args: string[]) => execFileSync('git', args, { cwd, env, stdio: 'pipe' });
+		git('init', '-q', '-b', 'main');
+		git('config', 'user.name', 'Fixture');
+		git('config', 'user.email', 'fixture@example.invalid');
+		const release = (version: string) => {
+			writeFileSync(
+				join(cwd, 'package.json'),
+				JSON.stringify({ version }, null, '\t') + '\n',
+			);
+			git('add', 'package.json');
+			git('commit', '-qm', `release: v${version}`);
+			git('tag', '-a', `v${version}`, '-m', `release: v${version}`);
+		};
+		release('0.2.0');
+		git('branch', 'dev');
+		release('0.3.0');
+		git('update-ref', 'refs/remotes/origin/main', 'HEAD');
+		git('checkout', '-q', 'dev');
+		git('commit', '--allow-empty', '-qm', 'feat: unreleased change');
+	});
+
+	afterEach(() => rmSync(cwd, { recursive: true, force: true }));
 
 	/** 技能第 1 步的配方，剔除联网的 fetch 行后原样执行（基线计算与校验都按文档原样跑）。 */
 	function recipe(): string {
@@ -155,28 +177,21 @@ describe('changelog 基线口径（执行层）', () => {
 			.join('\n');
 	}
 
-	it.skipIf(!hasOriginMain || !hasVersionTag)(
-		'技能里的配方可原样跑通并吐出基线与未发布提交数',
-		() => {
-			const res = spawnSync('bash', ['-c', recipe()], { cwd: REPO_ROOT, encoding: 'utf8' });
+	it('在 dev 上仍使用 origin/main 的发布标签，并只统计未发布提交', () => {
+		const res = spawnSync('bash', ['-c', recipe()], { cwd, env, encoding: 'utf8' });
 
-			expect(res.status, `配方执行失败：\n${res.stderr}`).toBe(0);
-			const matched = (res.stdout ?? '').match(/基线=(\S+) 未发布提交=(\d+)/);
-			expect(matched, `输出缺少基线行：\n${res.stdout}`).not.toBeNull();
-			expect(matched?.[1]).toMatch(/^v\d+\.\d+\.\d+$/);
-			// 0 是合法状态（HEAD 正好停在 release tag），不强制 > 0
-			expect(Number(matched?.[2])).toBeGreaterThanOrEqual(0);
-		},
-	);
+		expect(res.status, `配方执行失败：\n${res.stderr}`).toBe(0);
+		expect(res.stdout).toContain('基线=v0.3.0 未发布提交=1');
+	});
 
 	// 防「守卫没在跑」：把 describe 换成错误 tag，交叉校验必须红（2026-10-30 的静默失效即此类）
-	it.skipIf(!hasOriginMain || !hasVersionTag)('基线被篡改时交叉校验必须 exit 1', () => {
+	it('基线被篡改时交叉校验必须 exit 1', () => {
 		const describeLine = 'git describe --tags --abbrev=0 origin/main';
 		const original = recipe();
 		const doctored = original.replace(describeLine, 'echo v0.0.1');
 		expect(doctored, `未能在配方里定位「${describeLine}」`).not.toBe(original);
 
-		const res = spawnSync('bash', ['-c', doctored], { cwd: REPO_ROOT, encoding: 'utf8' });
+		const res = spawnSync('bash', ['-c', doctored], { cwd, env, encoding: 'utf8' });
 
 		expect(res.status, `守卫未生效（基线篡改为 v0.0.1 仍通过）：\n${res.stdout}`).toBe(1);
 		// 报文本身也必须可读：`$VAR` 后紧跟全角标点会被吞进变量名（bash 3.2，见 AGENTS.md §9），

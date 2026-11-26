@@ -159,6 +159,7 @@ export interface CompactionProfile {
 	 * For adapter mechanisms, the adapter may also consult this.
 	 */
 	prompt: string;
+	nativePrompt?: boolean;
 	/** Whether to automatically resume work after compaction succeeds */
 	autoContinue: boolean;
 	/**

@@ -1,5 +1,5 @@
 /**
- * review — 目标选择器的视图状态契约（`tui-interaction-patterns.md` §3.7 A）
+ * review — 目标选择器的视图状态契约（`docs/ui/template-ui/tui-interaction-patterns.md` §3.7 A）
  *
  * 这一屏是 `while (true)` + `ctx.ui.custom` 的结构：切「循环修复」开关或改自定义指令后会
  * **重建**组件。若新实例用默认选中项，用户按一下开关就被弹回第一行——体感等于界面重启。
@@ -13,7 +13,7 @@
  * 注意：同一次调用内条目数是恒定的（开关只改 label，条数只受 `supportsLoopFixing` 影响），
  * 所以「条目变少」只作为**防御性**夹紧来测，不代表生产会出现短列表重开。
  *
- * @see docs/tui-interaction-patterns.md §3.7
+ * @see docs/ui/template-ui/tui-interaction-patterns.md §3.7
  */
 
 import { describe, it, expect } from 'vitest';

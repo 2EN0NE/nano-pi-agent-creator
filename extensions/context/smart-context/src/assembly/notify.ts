@@ -31,7 +31,7 @@ export function failureNotice(kind: FailureClass): string {
 
 /**
  * 状态栏文本：只在「非默认包 / 已 pin / 有失败」时显示，
- * 且必须以 `|` 开头（`docs/tui-design-principles.md` §2.1）。
+ * 且必须以 `|` 开头（`docs/ui/template-ui/AGENTS.md` §2.1）。
  */
 export function statusText(input: {
 	outcome: AssemblyOutcome;

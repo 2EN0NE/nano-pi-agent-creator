@@ -1,6 +1,6 @@
 # TUI 交互模式规范
 
-本文档是 `docs/tui-design-principles.md`（视觉/布局规范）的姊妹篇，回答一个它没回答的问题：**面对一个 UI 任务，开发者该把界面设计成什么结构？**
+本文档是 `docs/ui/template-ui/AGENTS.md`（视觉/布局规范）的姊妹篇，回答一个它没回答的问题：**面对一个 UI 任务，开发者该把界面设计成什么结构？**
 
 > 目录
 >
@@ -80,7 +80,7 @@ ctx.ui.setFooter((tui, theme, footerData) => new MyFooter(/* ... */));
 无焦点交互，纯信息展示。用于统计详情、结果面板。
 
 - 键盘：仅 `Esc` 关闭
-- 内容过长用 `Ctrl+Shift+O` 折叠（见 `tui-design-principles.md` §6.2）
+- 内容过长用 `Ctrl+Shift+O` 折叠（见 `AGENTS.md` §6.2）
 - 参考：pi-lab 统计详情视图
 
 ### 3.2 导航选择 【强制 master-detail】
@@ -292,7 +292,7 @@ ctx.ui.setFooter((tui, theme, footerData) => new MyFooter(/* ... */));
 
 - 能用 `SelectList` 表达的选择 → **组件化**（省事，diff 渲染，焦点自动管理）
 - 布局不规则、多区域嵌套、需要精确控制每行 → **手绘**（answer.ts 的 QnA 布局）
-- **无论哪种**：每行 `truncateToWidth` 兜底、对齐只用 `visibleWidth`（见 `tui-design-principles.md` §1/§7.5）
+- **无论哪种**：每行 `truncateToWidth` 兜底、对齐只用 `visibleWidth`（见 `AGENTS.md` §1/§7.5）
 
 **Focusable 何时加**：只有当组件内需要**硬件光标定位**（输入框、IME 候选框）时才实现 `focused: boolean` + 输出 `CURSOR_MARKER`。纯选择/展示组件不需要。
 
@@ -334,13 +334,13 @@ ctx.ui.setFooter((tui, theme, footerData) => new MyFooter(/* ... */));
 2. **交互模式**：只读 / 导航选择 / 表单编辑 / 确认菜单，四选一。
 3. **导航选择** → 是否 master-detail 两级？一级列表是否带滚动上限？
 4. **实现策略**：规则选择 → 组件化；不规则复杂布局 → 手绘。
-5. **视觉规范**：无 emoji、theme 颜色、每行 `truncateToWidth`、对齐 `visibleWidth`（见 `tui-design-principles.md`）。
+5. **视觉规范**：无 emoji、theme 颜色、每行 `truncateToWidth`、对齐 `visibleWidth`（见 `AGENTS.md`）。
 6. **测试**：headless snapshot 2+ 宽度 + 按键状态切换（见 `tui-headless-testing.md`）。
 
 ---
 
 相关文档：
 
-- 视觉/布局规范：`docs/tui-design-principles.md`
-- headless 测试：`docs/tui-headless-testing.md`
+- 视觉/布局规范：`docs/ui/template-ui/AGENTS.md`
+- headless 测试：`docs/ui/template-ui/tui-headless-testing.md`
 - 分类决策：`docs/adr/0020-tui-interaction-model.md`

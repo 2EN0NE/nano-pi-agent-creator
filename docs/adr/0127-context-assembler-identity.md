@@ -4,6 +4,7 @@
 - 日期：2026-11-22
 - 关系：装配器落地前沿用旧契约；落地后仅取代 ADR-0006 第 1 节及附录 B 中 smart-context 的旧路由与 Tab 展示契约，以及 ADR-0103 D6 的旧命令及联动开关契约。ADR-0006 §2 / §3 与其余压缩 fail-open、验证约束不受本次替代影响。
 - 涉及路径：`extensions/context/smart-context/`
+- 补充（2026-11-25，路径迁移）：D4 引用的主视图规范现见 [TUI 设计规范](../ui/template-ui/AGENTS.md) §7.3.1 ③，键位规范现见 [TUI 交互模式](../ui/template-ui/tui-interaction-patterns.md) §3.6；面板决定不变。
 
 ## 背景
 

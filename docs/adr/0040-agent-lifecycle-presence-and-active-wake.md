@@ -4,6 +4,7 @@
 - 相关组件：`extensions/auto/org`（`board.ts` / `index.ts` / `orgstore.ts` / `dispatch.ts`）、`extensions/auto/control`（控制 socket = 在岗判定前提）、`tmux`（唤醒宿主）
 - 延伸：落实 ADR-0038 `D5 唤醒机制`（「spawn 为主 + inbox 兜底」）中**从未落地**的那一半；修订 ADR-0039 §I 的两条人员展示条目；补充 `GLOSSARY.md` 术语
 - 术语：见 `GLOSSARY.md`（多 agent 框架节：可感知状态 / 主动唤醒 / 睡眠 / 巡检 / 唤醒入口 / autoWake）
+- 补充（2026-11-25，路径迁移）：D5 引用的颜色规范现见 [§5.1 默认色](../ui/template-ui/AGENTS.md#51-默认色)；正文坐标属于旧文档，状态色仍用 `dim` 与 `accent`。
 
 ## 背景
 

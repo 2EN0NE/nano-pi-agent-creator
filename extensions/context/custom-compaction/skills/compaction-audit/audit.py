@@ -204,27 +204,45 @@ def audit_decisions(path: Path) -> None:
 
     # 一次压缩落两条记录：进入评估时的预判（`row:*` / `fallback:*` / `gate:*`）与结果记录
     # （`reason="done:<method>"`）。混在一起统计会把压缩次数算成两倍，故分开口径。
+    # 宿主保底（`host:native`，ADR-0133 D6）既不是插件决策也不是 `done:*` 结果：单列一桶，
+    # 否则会把“Pi 自己压了一次”算进 `decision: compact`。
     baseline = [r for r in records if reason(r).startswith("baseline:")]
     results = [r for r in records if reason(r).startswith("done:")]
+    host = [r for r in records if reason(r) == "host:native"]
     decisions = [
         r
         for r in records
-        if not reason(r).startswith("baseline:") and not reason(r).startswith("done:")
+        if not reason(r).startswith("baseline:")
+        and not reason(r).startswith("done:")
+        and reason(r) != "host:native"
     ]
     print(
-        f"决策记录：{len(decisions)} 条（不含基线/结果），"
-        f"结果记录 {len(results)} 条，基线 {len(baseline)} 条，来源 {path}"
+        f"决策记录：{len(decisions)} 条（不含基线/结果/宿主保底），"
+        f"结果记录 {len(results)} 条，宿主保底 {len(host)} 条，基线 {len(baseline)} 条，来源 {path}"
     )
     by_kind: dict[str, int] = {}
     by_gate: dict[str, int] = {}
+    by_group: dict[str, int] = {}
+    skipped: dict[str, int] = {}
     advisor_used = 0
     for r in decisions:
         by_kind[str(r.get("decision"))] = by_kind.get(str(r.get("decision")), 0) + 1
         by_gate[str(r.get("gate"))] = by_gate.get(str(r.get("gate")), 0) + 1
+        group = r.get("group")
+        if group:
+            by_group[str(group)] = by_group.get(str(group), 0) + 1
+        for s in r.get("skipped") or []:
+            if isinstance(s, dict):
+                skipped[str(s.get("reason"))] = skipped.get(str(s.get("reason")), 0) + 1
         if (r.get("advisor") or {}).get("used"):
             advisor_used += 1
     print(f"  decision: {by_kind}")
     print(f"  gate: {by_gate}")
+    if by_group:
+        print(f"  模型组: {by_group}")
+    if skipped:
+        # 跳过原因是 ADR-0133 D5 的可观测出口：分不清“未启用 / 不可用 / 证据未知”就修不对规则。
+        print(f"  跳过原因: {skipped}")
     print(f"  判定模型参与: {advisor_used}/{len(decisions)}")
     if results:
         effective = sum(1 for r in results if (r.get("outcome") or {}).get("effective"))
@@ -233,6 +251,16 @@ def audit_decisions(path: Path) -> None:
             f"  压缩结果: 有效 {effective} / 无效 {len(results) - effective - unknown} / 无指标 {unknown}"
             "（无指标 = adapter / 直通，判定不了有效性）"
         )
+    if host:
+        # 宿主发起的事实由 `hostResult` 描述（没有 outcome，也不继承插件计划）。
+        by_initiator: dict[str, int] = {}
+        for r in host:
+            by_initiator[str(r.get("initiator"))] = by_initiator.get(str(r.get("initiator")), 0) + 1
+        failed = [r for r in host if (r.get("hostResult") or {}).get("error")]
+        from_ext = sum(1 for r in host if (r.get("hostResult") or {}).get("fromExtension"))
+        print(f"  宿主保底: {by_initiator} · 失败 {len(failed)} · 扩展提供摘要 {from_ext}")
+        for r in failed[-5:]:
+            print(f"    - {r.get('initiator')}: {(r.get('hostResult') or {}).get('error')}")
     failures = [r for r in decisions if r.get("failure")]
     if failures:
         print(f"  失败的压缩尝试: {len(failures)}")

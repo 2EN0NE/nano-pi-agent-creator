@@ -195,7 +195,7 @@ function heldRenderResult(
 // 检测 5：handleInput 里用原始字节字面量判键（data === '\x1b' / '\r' / '\x1b[A' 等）。
 // 根因（实测）：终端按键编码不统一 —— Ghostty 走 Kitty keyboard protocol，Esc 发 `\x1b[27u`；
 // tmux/screen 发 `\x1b`。硬编码比较会让同一个键在部分终端**完全收不到**（现象：面板卡死、Esc 没反应）。
-// 一律用 matchesKey(data, Key.xxx)（docs/tui-design-principles.md §8 按键规则）。
+// 一律用 matchesKey(data, Key.xxx)（docs/ui/template-ui/AGENTS.md §8 按键规则）。
 // 变量名不限于 `data`：`handleInput(input)` 这类形参叫 input/ch/s/str/key 的写法同样要抓
 // （曾经只认 `data`，`input === '\x1b'` 能静默绕过门禁）。
 // 豁免：同一行已有 matchesKey(...) 或 key === '...' 的规范化兜底。

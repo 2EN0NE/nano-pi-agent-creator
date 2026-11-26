@@ -9,7 +9,7 @@
  * 交互（编辑态）：文本输入新键（空格分隔），Enter 确认（冲突校验），Esc 取消。
  * 改子键立即生效（registry.setRemap）+ 持久化；改前缀键持久化后提示重启生效。
  *
- * 遵守 docs/tui-design-principles.md：
+ * 遵守 docs/ui/template-ui/AGENTS.md：
  *   - 无 emoji、上下边框（pi-lab 风格 ┌── 标题 ──┐ / └──┘，无左右竖线）
  *   - Tab 导航（Tab 键切换，当前标签 bold+accent 高亮）
  *   - 选项解释统一放底部（description 不进行内）

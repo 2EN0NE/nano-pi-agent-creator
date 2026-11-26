@@ -105,6 +105,65 @@ function render(comp: PolicyPanelComponent, width = 80): string[] {
 }
 
 describe('PolicyPanelComponent', () => {
+	it('判定开关与同行说明分别聚焦，说明不触发切换', () => {
+		const { comp, actions } = mount(
+			fixture({
+				settings: [
+					{ key: 'advisor', label: '判定模型', value: '关' },
+					{ key: 'advisor-help', label: '作用说明', value: '' },
+					{ key: 'host', label: 'Pi 保底', value: '只读' },
+				],
+			}),
+			{ tab: 'settings', selected: { table: 0, methods: 0, settings: 0 } },
+		);
+		comp.handleInput('\x1b[B');
+		const line = render(comp).find((row) => row.includes('>[作用说明]'));
+		expect(line).toContain('判定模型: 关');
+		comp.handleInput('\r');
+		expect(actions).toEqual([{ type: 'advisor-help' }]);
+		comp.handleInput('\x1b[A');
+		comp.handleInput(' ');
+		expect(actions.at(-1)).toEqual({ type: 'advisor', toggle: true });
+	});
+
+	it('方法库 a 新增方案；窄屏缩短 Prompt 而不是撑宽', () => {
+		const data = fixture();
+		data.methods[0].promptPreview = 'An exact prompt prefix. '.repeat(12);
+		const { comp, actions } = mount(data, {
+			tab: 'methods',
+			selected: { table: 0, methods: 0, settings: 0 },
+		});
+		const lengths = [55, 120].map((width) => {
+			const lines = render(comp, width);
+			assertWithinWidth(lines, width);
+			return lines.find((line) => line.includes('An exact'))?.length ?? 0;
+		});
+		expect(lengths[1]).toBeGreaterThan(lengths[0]);
+		comp.handleInput('a');
+		expect(actions).toEqual([{ type: 'create-method' }]);
+	});
+	it('模型组模式下 Tab 在方法库/设置之间环绕，不把 Tab 变成关闭', () => {
+		const { comp, actions } = mount(fixture({ grouped: true }), {
+			tab: 'settings',
+			selected: { table: 0, methods: 0, settings: 0 },
+		});
+		comp.handleInput('\t'); // settings → methods（规则表由首页承接，不在 tab 循环里）
+		expect(actions).toEqual([]);
+		expect(render(comp).some((line) => line.includes('[方法库]'))).toBe(true);
+		comp.handleInput('\t'); // methods → settings
+		expect(actions).toEqual([]);
+		expect(render(comp).some((line) => line.includes('[设置]'))).toBe(true);
+	});
+	it('模型组模式不渲染到不了的决策表 tab（tab 条与键位同一判据）', () => {
+		const { comp } = mount(fixture({ grouped: true }), {
+			tab: 'methods',
+			selected: { table: 0, methods: 0, settings: 0 },
+		});
+		const tabs = render(comp).find((line) => line.includes('[方法库]')) ?? '';
+		expect(tabs).not.toContain('决策表');
+		expect(tabs).toContain('设置');
+	});
+
 	it('三种宽度下都不超宽', () => {
 		for (const width of [80, 60, 40]) {
 			const comp = new PolicyPanelComponent(fixture(), () => {}, makeMockTheme());
@@ -155,7 +214,7 @@ describe('PolicyPanelComponent', () => {
 		comp.handleInput('\x1b[C'); // →
 		const methods = render(comp).join('\n');
 		expect(methods).toContain('方法库');
-		expect(methods).toContain('损失=摘要');
+		expect(methods).toContain('快速摘要');
 		expect(methods).toContain('[x]');
 	});
 
@@ -260,7 +319,7 @@ describe('PolicyPanelComponent', () => {
 		const methods = render(comp).join('\n');
 		expect(methods).toContain('这里定义"用什么压"');
 		expect(methods).toContain('Enter 看/写 adapter');
-		expect(methods).toContain('Enter 编辑');
+		expect(methods).toContain('Enter 详情');
 
 		comp.handleInput('\x1b[C'); // → 设置
 		const settings = render(comp).join('\n');

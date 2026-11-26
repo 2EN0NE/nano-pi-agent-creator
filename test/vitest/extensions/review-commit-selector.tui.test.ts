@@ -5,7 +5,7 @@
  * 讲清楚；同时它是最容易踩铁律①（行数恒定）与「硬编码键位」的地方——
  * 两者都不会崩，只会让覆盖层抖动或 Esc 失效，只有快照断言能抓。
  *
- * @see docs/tui-design-principles.md §7.3.1（ctx.ui.custom 三铁律）
+ * @see docs/ui/template-ui/AGENTS.md §7.3.1（ctx.ui.custom 三铁律）
  * @see docs/adr/0121-review-since-commit-target.md D5
  */
 

@@ -3,12 +3,12 @@
  *
  * 纯渲染 + 键盘导航（无 Pi 运行时依赖，可 headless 测试）。交互契约：
  *  - ←/→ 切换 tab（决策表 / 方法库 / 设置），↑/↓ 选择条目，Esc/q 关闭
- *  - 键位语义（docs/tui-interaction-patterns.md §3.6）：**Enter 只负责「进入/编辑」，
+ *  - 键位语义（docs/ui/template-ui/tui-interaction-patterns.md §3.6）：**Enter 只负责「进入/编辑」，
  *    改变状态一律用 Space**（方法入库/出库、自动压缩开关）
  *  - 重入保持视图（§3.7）：`getView()` / 构造参数 `initial`，含二级页栈
  *  - 自解释页脚（§3.8）：说明 / 选中项上下文 / 键位；**条目行只写"是什么+当前值"**（ADR-0112 D9）
  *
- * 遵守 TUI 铁律（docs/tui-design-principles.md）：
+ * 遵守 TUI 铁律（docs/ui/template-ui/AGENTS.md）：
  *  - 标题行固定文案；内容行每行 truncateToWidth + visibleWidth；单页高度恒定（滚动视口）
  *  - 纯横线边框；无 emoji / 双宽图标；键位判定一律 matchesKey
  */
@@ -22,7 +22,6 @@ import {
 } from '@earendil-works/pi-tui';
 import { bottomBorder, makeThemeColors, topBorder } from '@zenone/pi-tui-helpers';
 import type { Theme } from '@earendil-works/pi-coding-agent';
-import { costLabel, lossLabel } from './labels.js';
 
 export type PolicyTab = 'table' | 'methods' | 'settings';
 
@@ -67,9 +66,11 @@ export interface PolicyMethodView {
 	unavailable?: boolean;
 	/** 执行体类型：external 时在选中行给出 adapter 出口（ADR-0112 D8） */
 	kind?: 'llm' | 'passthrough' | 'external';
+	promptPreview?: string;
 }
 
 export interface PolicyPanelData {
+	grouped?: boolean;
 	/** 决策链预览：用量 → 命中行 → base plan → 判定模型 → 门 */
 	preview: string;
 	rows: PolicyRowView[];
@@ -97,8 +98,9 @@ export type PolicyAction =
 	| { type: 'edit-method'; methodId: string }
 	| { type: 'create-method' }
 	| { type: 'delete-method'; methodId: string }
-	| { type: 'use-method-in-new-row'; methodId: string }
-	| { type: 'advisor' }
+	| { type: 'advisor'; toggle?: boolean }
+	| { type: 'advisor-help' }
+	| { type: 'migrate-model-groups' }
 	| { type: 'toggle-enabled' }
 	| {
 			type: 'set-gate';
@@ -117,7 +119,7 @@ export interface RowDetailEntry {
 }
 
 /**
- * 视图状态（跨面板重入保留，docs/tui-interaction-patterns.md §3.7）：
+ * 视图状态（跨面板重入保留，docs/ui/template-ui/tui-interaction-patterns.md §3.7）：
  * 每次动作后 `openPolicyPanel` 会重新 `ctx.ui.custom()` 构造组件，
  * 不带上这个状态就会「按一下 Space 跳回第一个 tab、光标回到第一行」。
  */
@@ -127,6 +129,8 @@ export interface PolicyPanelView {
 	selected: Record<PolicyTab, number>;
 	/** 二级页栈：保留"从哪进、选到第几项" */
 	stack?: RowDetailEntry[];
+	/** 一次性焦点：进方法库时选中该方法（ADR-0112 D4 双向定位），消费后丢弃 */
+	focusMethodId?: string;
 }
 
 export function defaultPanelView(): PolicyPanelView {
@@ -191,6 +195,10 @@ export class PolicyPanelComponent implements Component {
 			this.tab = initial.tab;
 			this.selectedByTab = { ...this.selectedByTab, ...initial.selected };
 			this.stack = [...(initial.stack ?? [])];
+			if (initial.focusMethodId) {
+				const index = this.data.methods.findIndex((m) => m.id === initial.focusMethodId);
+				if (index >= 0) this.selectedByTab.methods = index;
+			}
 		}
 		this.clampSelection();
 	}
@@ -299,16 +307,14 @@ export class PolicyPanelComponent implements Component {
 		}
 		if (this.tab === 'methods') {
 			const m = this.data.methods[this.selected];
-			if (input === 'n') {
+			// `a` = 新增方案（ADR-0134 修订 ADR-0112 D4 的 `a`）。旧「用此方法建规则」入口已撤销：
+			// 建规则统一走规则页，避免在方法库写出引用了未启用方法的规则。
+			if (input === 'n' || input === 'a') {
 				this.onDone({ type: 'create-method' });
 				return true;
 			}
 			if (input === 'x') {
 				if (m) this.onDone({ type: 'delete-method', methodId: m.id });
-				return true;
-			}
-			if (input === 'a') {
-				if (m) this.onDone({ type: 'use-method-in-new-row', methodId: m.id });
 				return true;
 			}
 			if (input === 'u') {
@@ -333,6 +339,7 @@ export class PolicyPanelComponent implements Component {
 		if (this.tab === 'settings') {
 			const row = this.data.settings[this.selected];
 			if (row?.key === 'enabled') this.onDone({ type: 'toggle-enabled' });
+			if (row?.key === 'advisor') this.onDone({ type: 'advisor', toggle: true });
 		}
 	}
 
@@ -355,7 +362,9 @@ export class PolicyPanelComponent implements Component {
 		}
 		const row = this.data.settings[this.selected];
 		if (!row) return;
-		if (row.key === 'advisor') this.onDone({ type: 'advisor' });
+		if (row.key === 'migration') this.onDone({ type: 'migrate-model-groups' });
+		else if (row.key === 'advisor-help') this.onDone({ type: 'advisor-help' });
+		else if (row.key === 'advisor') this.onDone({ type: 'advisor' });
 		else if (row.key === 'layer') this.onDone({ type: 'switch-layer' });
 		else if (row.key === 'fallback') this.onDone({ type: 'set-fallback' });
 		else if (row.key === 'interval')
@@ -420,10 +429,19 @@ export class PolicyPanelComponent implements Component {
 			' '.repeat(Math.max(0, inner - 1 - visibleWidth(content)));
 	}
 
+	private tabs(): typeof TABS {
+		// 模型组模式下规则表由首页承接（ADR-0134 D1）：tab 条与键位必须用同一份列表，
+		// 否则会渲染出一个永远到不了的入口。
+		return this.data.grouped ? TABS.filter((t) => t.tab !== 'table') : TABS;
+	}
+
 	private switchTab(delta: 1 | -1): void {
-		const i = TABS.findIndex((t) => t.tab === this.tab);
-		const next = (i + delta + TABS.length) % TABS.length;
-		this.tab = TABS[next].tab;
+		// 同一面板两套 Tab 语义会让「从设置切回方法库」误触退出。默认视图即首页。
+		const tabs = this.tabs();
+		const i = tabs.findIndex((t) => t.tab === this.tab);
+		const next = tabs[(i + delta + tabs.length) % tabs.length];
+		if (!next) return;
+		this.tab = next.tab;
 		// 每个 tab 各记各的选中位置：切回来时用户不该重新找一遍
 		this.selected = this.clamp(this.selected, this.items());
 		this.invalidate();
@@ -443,9 +461,9 @@ export class PolicyPanelComponent implements Component {
 		lines.push(truncateToWidth(topBorder('── custom-compaction ', width), width));
 		lines.push(row(this.gray('预览  ') + this.data.preview));
 		lines.push(truncateToWidth('─'.repeat(width), width));
-		const tabs = TABS.map((t) =>
-			t.tab === this.tab ? this.bold(`[${t.label}]`) : this.dim(` ${t.label} `),
-		).join('  ');
+		const tabs = this.tabs()
+			.map((t) => (t.tab === this.tab ? this.bold(`[${t.label}]`) : this.dim(` ${t.label} `)))
+			.join('  ');
 		lines.push(row(tabs));
 		lines.push(truncateToWidth('─'.repeat(width), width));
 
@@ -496,19 +514,26 @@ export class PolicyPanelComponent implements Component {
 			const idx = this.data.methods.indexOf(m);
 			const mark = idx === this.selected ? '>' : ' ';
 			const cand = m.candidate ? this.green('[x]') : this.dim('[ ]');
-			const uses =
-				m.usedBy === undefined
-					? ''
-					: m.usedBy > 0
-						? ` · 用于 ${m.usedBy} 条规则`
-						: ' · 未被规则使用';
-			const label = `${mark} ${cand} ${m.label}  ${this.dim(`损失=${lossLabel(m.loss)} · 代价=${costLabel(m.cost)}${uses}`)}`;
+			const category =
+				m.kind === 'external'
+					? '外部压缩方法'
+					: m.kind === 'passthrough'
+						? '内置保底'
+						: '快速摘要';
+			const label = `${mark} ${cand} ${category} · ${m.label} │ ${m.executor} │ ${m.promptPreview ?? (m.unavailable ? '执行体不可用' : '由适配器管理')}`;
 			content.push(row(idx === this.selected ? this.cyan(label) : label));
 		}
 		const picks = this.data.methods.filter((m) => m.candidate).length;
 		const sel = this.data.methods[this.selected];
-		const summary = sel?.desc
-			? ` ${sel.label}：${sel.desc}${sel.unavailable ? '（未检测到执行体）' : ''}`
+		// 引用数是「方法库 ↔ 规则页」的互链证据：删掉它，用户就看不出这方法到底在用没有。
+		const refs =
+			sel?.usedBy === undefined
+				? ''
+				: sel.usedBy > 0
+					? ` · 用于 ${sel.usedBy} 条规则`
+					: ' · 未被规则使用';
+		const summary = sel
+			? ` ${sel.label}${refs}${sel.unavailable ? '（未检测到执行体）' : ''}${sel.desc ? `：${sel.desc}` : ''}`
 			: ` 候选: ${picks}/${this.data.methods.length} 个方法`;
 		content.push(row(this.dim(summary)));
 	}
@@ -517,7 +542,10 @@ export class PolicyPanelComponent implements Component {
 		for (const s of this.viewport(this.data.settings)) {
 			const idx = this.data.settings.indexOf(s);
 			const mark = idx === this.selected ? '>' : ' ';
-			const label = `${mark} ${s.label}: ${s.value}`;
+			if (s.key === 'advisor-help') continue;
+			const help = s.key === 'advisor';
+			const helpFocused = help && this.data.settings[this.selected]?.key === 'advisor-help';
+			const label = `${mark} ${s.label}: ${s.value}${help ? `   ${helpFocused ? '>' : ''}[作用说明]` : ''}`;
 			content.push(row(idx === this.selected ? this.cyan(label) : label));
 		}
 		if (!this.data.advisorSummary.startsWith('关闭')) {
@@ -561,9 +589,7 @@ export class PolicyPanelComponent implements Component {
 					` 说明  这里定义"用什么压"（[x] 才可用，当前 ${picks}/${this.data.methods.length}）；「决策表」(←) 决定何时压`,
 				),
 				this.dim(` 选中  ${this.methodRowHint(m)}`),
-				this.dim(
-					' Enter 编辑   Space 候选   n 新建   x 删除   u 回决策表   a 建规则   t 模板',
-				),
+				this.dim(' Enter 详情   a 新增方案   Space 候选   x 删除   u 引用   t 模板'),
 			];
 		}
 		const row = this.data.settings[this.selected];

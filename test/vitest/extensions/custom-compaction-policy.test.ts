@@ -10,6 +10,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import {
 	__setPolicyPathsForTest,
+	computeUnreachableRows,
 	conditionMatches,
 	decide,
 	defaultOrder,
@@ -324,6 +325,41 @@ describe('defaultOrder / decide', () => {
 		expect(d.rowIndex).toBe(0);
 		expect(d.plan[0]).toBe('structured');
 		expect(d.maskedRows).toEqual([1, 2]);
+	});
+
+	it('`when: {}`（清空最后一个条件的残留）等同无条件行，后继行仍算遮蔽', () => {
+		// 空对象的条件求值恒真，行为就是无条件行；只判 `when === undefined` 会漏报遮蔽。
+		const p = policy({
+			rows: [
+				{ when: { minPercent: 60 }, use: 'structured' },
+				{ when: {}, use: 'cheap' },
+				{ when: { minPercent: 10 }, use: 'aggressive' },
+			],
+		});
+		expect([...computeUnreachableRows(p)]).toEqual([2]);
+	});
+
+	it('旧路径（无 modelGroups）把分组专用条件当“不参与”，不是“永不命中”', () => {
+		// 手写配置把这两个维度写进全局表时，旧路径求不出值；告警后忽略该维度，
+		// 不得把整行变成永远走不到的死行。
+		expect(
+			conditionMatches(
+				{ minCompressibleTokens: 20_000 },
+				{ usage: usageAt(70), available: [] },
+			),
+		).toBe(true);
+		expect(
+			conditionMatches(
+				{ projectedRemainingAtMost: 10_000, minPercent: 60 },
+				{ usage: usageAt(70), available: [] },
+			),
+		).toBe(true);
+		expect(
+			conditionMatches(
+				{ projectedRemainingAtMost: 10_000, minPercent: 60 },
+				{ usage: usageAt(10), available: [] },
+			),
+		).toBe(false);
 	});
 
 	it('use=wait 时计划为空', () => {

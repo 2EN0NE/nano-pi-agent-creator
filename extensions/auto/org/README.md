@@ -141,4 +141,4 @@ TUI 看板 `/org` 是人的操作台：查看/验收/踢退/负责人转移/公�
 
 > 若你在成员目录里跑的 pi **没带** `--session-control`（也未在会话里执行过 `/control on` + `/org on`），它就不是该成员的在岗进程——org 工具与简报都不出现，这是设计而非故障。让它上岗：启动时 `pi -a --session-control --no-permission-gate`（`--no-permission-gate` 的理由见上文「启动参数」），先在会话里 `/control on` 再 `/org on`，或在看板里唤醒它。
 >
-> 决策与背景见 [ADR-0039](../../../docs/adr/0039-directory-bound-agent-human-ops.md)、[ADR-0040](../../../docs/adr/0040-agent-lifecycle-presence-and-active-wake.md)、[ADR-0041](../../../docs/adr/0041-on-duty-gating.md)、[ADR-0042](../../../docs/adr/0042-on-duty-briefing.md)；TUI 视觉规范见 [docs/tui-design-principles.md](../../../docs/tui-design-principles.md)。
+> 决策与背景见 [ADR-0039](../../../docs/adr/0039-directory-bound-agent-human-ops.md)、[ADR-0040](../../../docs/adr/0040-agent-lifecycle-presence-and-active-wake.md)、[ADR-0041](../../../docs/adr/0041-on-duty-gating.md)、[ADR-0042](../../../docs/adr/0042-on-duty-briefing.md)；TUI 视觉规范见 [docs/ui/template-ui/AGENTS.md](../../../docs/ui/template-ui/AGENTS.md)。

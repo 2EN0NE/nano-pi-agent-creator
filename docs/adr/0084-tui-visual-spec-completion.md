@@ -1,7 +1,8 @@
 # ADR-0084: TUI 视觉规范补全——字符白名单、纯横线边框范式与三层验收
 
 - 状态：accepted（2026-08-22）
-- 相关组件：`docs/tui-design-principles.md`、`docs/tui-interaction-patterns.md`、`src/tui-testing/`、全体 TUI 扩展
+- 相关组件：`docs/ui/template-ui/AGENTS.md`、`docs/ui/template-ui/tui-interaction-patterns.md`、`src/tui-testing/`、全体 TUI 扩展
+- 补充（2026-11-25，路径迁移）：现行边框规范见 [TUI 设计规范](../ui/template-ui/AGENTS.md) §7.1。背景与备选方案里的「原 §7.5」指本 ADR 定稿前的旧竖线边框规范，不是现行 §7.5 的纯横线内容行写法。
 
 ## 背景
 

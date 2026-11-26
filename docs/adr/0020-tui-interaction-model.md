@@ -1,7 +1,8 @@
 # ADR-0020: TUI 交互模式三轴分类与规范落地三件套
 
 - 状态：accepted（2026-08-17）
-- 相关组件：`docs/tui-interaction-patterns.md`、`src/`（后续脚手架）、全体 TUI 扩展
+- 相关组件：`docs/ui/template-ui/tui-interaction-patterns.md`、`src/`（后续脚手架）、全体 TUI 扩展
+- 补充（2026-11-25，路径迁移）：背景中的视觉规范现见 [TUI 设计规范](../ui/template-ui/AGENTS.md)；决策第 3 项的交互规范现见 [TUI 交互模式](../ui/template-ui/tui-interaction-patterns.md)。
 
 ## 背景
 

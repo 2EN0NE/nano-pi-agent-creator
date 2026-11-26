@@ -48,6 +48,7 @@ export function buildSnapshot(input: {
 	branch: readonly SnapshotEntry[];
 	usage: { tokens: number | null; percent: number | null } | null | undefined;
 	window?: number;
+	includeEvents?: boolean;
 }): ContextSnapshot {
 	const branch = input.branch ?? [];
 	const usageTokens = input.usage?.tokens;
@@ -68,7 +69,7 @@ export function buildSnapshot(input: {
 	const messagesSinceCompact = afterCompaction.filter(isMessageEntry).length;
 
 	const eventCounts: Partial<Record<FactKind, number>> = {};
-	let recording = isFactRecordingEnabled();
+	let recording = input.includeEvents !== false && isFactRecordingEnabled();
 	if (recording) {
 		try {
 			// 与 `messagesSinceCompact` 用同一切片：事件族阈值是"**自最近一次压缩以来**"的累计，

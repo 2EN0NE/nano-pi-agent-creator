@@ -3,7 +3,7 @@
  *
  * 交互：按子键（可多级）触发对应 handler 并关闭；Esc/Enter 关闭；
  * 条目超过一屏时 Tab 向后翻页、Shift+Tab 向前翻页（高度自适应终端）。
- * 遵守 docs/tui-design-principles.md：无 emoji、上下边框（无左右竖线）、
+ * 遵守 docs/ui/template-ui/AGENTS.md：无 emoji、上下边框（无左右竖线）、
  * 每行 truncateToWidth 兜底。列表项为「prefixKey keys — 说明」参考卡片，
  * description 是主要内容（单行截断），非选择器故不适用「解释放底部」规则。
  */

@@ -4,7 +4,7 @@
 //   y = 在岗数量 —— 正常色
 //   z = 本 org 注册成员数 —— 暗色（dim）
 //
-// 状态栏文本必须以半角 `|` 开头（docs/tui-design-principles.md §2.1）。
+// 状态栏文本必须以半角 `|` 开头（docs/ui/template-ui/AGENTS.md §2.1）。
 // 本模块是**纯函数**：不读盘、不探 socket；在岗数量由调用方从 presence 快照算出，
 // 以满足「感知不写副作用」（ADR-0040 D4）。
 

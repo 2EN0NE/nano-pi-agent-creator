@@ -342,9 +342,9 @@ All notable changes to mitsupi are documented here.
 ### 文档
 
 - [`README.md`](README.md) —— 快速开始、目录说明、测试与 CI
-- [`docs/tui-design-principles.md`](docs/tui-design-principles.md) —— TUI 设计规范
-- [`docs/tui-interaction-patterns.md`](docs/tui-interaction-patterns.md) —— 交互模式规范
-- [`docs/tui-headless-testing.md`](docs/tui-headless-testing.md) —— headless snapshot 测试
+- [`docs/ui/template-ui/AGENTS.md`](docs/ui/template-ui/AGENTS.md) —— TUI 设计规范
+- [`docs/ui/template-ui/tui-interaction-patterns.md`](docs/ui/template-ui/tui-interaction-patterns.md) —— 交互模式规范
+- [`docs/ui/template-ui/tui-headless-testing.md`](docs/ui/template-ui/tui-headless-testing.md) —— headless snapshot 测试
 - [`docs/sync-tool.md`](docs/sync-tool.md) —— 同步工具
 - [`AGENTS.md`](AGENTS.md) —— 工程规范与 Pi 插件开发补充知识
 

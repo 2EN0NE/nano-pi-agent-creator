@@ -14,7 +14,11 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
-import { buildCompactionHandler } from '../../../extensions/context/custom-compaction/compactor.js';
+import {
+	buildCompactionHandler,
+	setPendingProfile,
+	takeMethodFailure,
+} from '../../../extensions/context/custom-compaction/compactor.js';
 import {
 	__setPolicyPathsForTest,
 	createDefaultPolicyConfig,
@@ -24,6 +28,10 @@ import {
 	type PolicyConfig,
 } from '../../../extensions/context/custom-compaction/policy.js';
 import type { DecisionRecord } from '../../../extensions/context/custom-compaction/decisions.js';
+import {
+	__clearAdaptersForTest,
+	registerAdapter,
+} from '../../../extensions/context/custom-compaction/mechanisms/index.js';
 
 type Handler = ReturnType<typeof buildCompactionHandler>;
 type CompactEvent = Parameters<Handler>[0];
@@ -102,6 +110,100 @@ function readDecisions(): DecisionRecord[] {
 }
 
 describe('session_before_compact —— 宿主发起路径', () => {
+	it('模型组方式执行失败时取消宿主隐式摘要，并保留失败原因给计划执行器', async () => {
+		const cfg = createDefaultPolicyConfig();
+		cfg.v = 2;
+		cfg.policy.modelGroups = [];
+		writeFileSync(userFile, JSON.stringify(cfg));
+		reloadPolicy();
+		setPendingProfile({
+			id: 'removed-adapter',
+			mechanism: { type: 'adapter', adapterId: 'missing' },
+		} as Parameters<typeof setPendingProfile>[0]);
+		const handle = buildCompactionHandler();
+		expect(await handle(makeEvent('overflow'), makeCtx(95_000, 95))).toBeUndefined();
+		expect(await handle(makeEvent('manual'), makeCtx(95_000, 95))).toEqual({ cancel: true });
+		expect(takeMethodFailure()).toBe('Adapter missing is unavailable');
+	});
+	it('原生模板方法认证失败时通知并交回 Pi 默认摘要（不抛给 runner）', async () => {
+		// 回归：`promptSource:'pi'` 分支曾把认证失败直接抛出 try/catch，
+		// 只有 runner 的 emitError 留痕、用户选的摘要模型被静默忽略。
+		const cfg = createDefaultPolicyConfig();
+		cfg.methods.native = {
+			id: 'native',
+			label: '原生模板',
+			executor: { kind: 'llm', model: 'current', promptSource: 'pi' },
+			profile: { loss: 'summarize', cost: 'cheap' },
+			aftermath: { autoContinue: false, injectContinueText: false },
+		};
+		cfg.policy.rows = [{ use: 'native' }];
+		writeFileSync(userFile, JSON.stringify(cfg));
+		reloadPolicy();
+		setPendingProfile({
+			id: 'native',
+			label: '原生模板',
+			model: 'current',
+			mechanism: { type: 'summarize' },
+			nativePrompt: true,
+			autoContinue: false,
+		} as unknown as Parameters<typeof setPendingProfile>[0]);
+		const notifications: string[] = [];
+		const ctx = {
+			...makeCtx(95_000, 95),
+			hasUI: true,
+			ui: { notify: (message: string) => notifications.push(message) },
+			modelRegistry: {
+				getApiKeyAndHeaders: async () => ({ ok: false, error: 'no credentials' }),
+			},
+		} as unknown as CompactCtx;
+		const handle = buildCompactionHandler();
+		await expect(handle(makeEvent('manual'), ctx)).resolves.toBeUndefined();
+		expect(notifications.some((text) => text.includes('no credentials'))).toBe(true);
+	});
+	it('合作型适配器（未真正压缩）在模型组模式下按失败处理，而不是记成功', async () => {
+		// smart_compact 就是这种 adapter：注册了、beforeCompact 恒返回 false，
+		// 真压缩由别的扩展做。计划里点名它却什么都没发生时，必须走失败降级（ADR-0133 D5），
+		// 否则决策记录会把 Pi 原生摘要记成该方法成功。
+		registerAdapter({
+			id: 'collab',
+			name: 'Collaboration',
+			description: 'declines',
+			beforeCompact: async () => false,
+		});
+		try {
+			const cfg = createDefaultPolicyConfig();
+			cfg.v = 2;
+			cfg.policy.modelGroups = [{ rows: [{ use: 'default' }] }];
+			writeFileSync(userFile, JSON.stringify(cfg));
+			reloadPolicy();
+			setPendingProfile({
+				id: 'collab',
+				label: 'Collaboration',
+				mechanism: { type: 'adapter', adapterId: 'collab' },
+			} as unknown as Parameters<typeof setPendingProfile>[0]);
+			const handle = buildCompactionHandler();
+			expect(await handle(makeEvent('manual'), makeCtx(95_000, 95))).toEqual({
+				cancel: true,
+			});
+			expect(takeMethodFailure()).toContain('declined compaction');
+		} finally {
+			__clearAdaptersForTest();
+		}
+	});
+	it.each(['threshold', 'overflow'] as const)(
+		'模型组模式不拦截 Pi %s，也不写插件决策',
+		async (reason) => {
+			const cfg = createDefaultPolicyConfig();
+			cfg.v = 2;
+			cfg.policy.modelGroups = [{ rows: [{ use: 'default' }] }];
+			writeFileSync(userFile, JSON.stringify(cfg));
+			reloadPolicy();
+			expect(
+				await buildCompactionHandler()(makeEvent(reason), makeCtx(95_000, 95)),
+			).toBeUndefined();
+			expect(readDecisions()).toEqual([]);
+		},
+	);
 	it('overflow：绕过条件表，单元素 passthrough 计划，initiator 留痕', async () => {
 		// 条件表里只有 wait 行：overflow 必须无视它（ADR-0110 D5）
 		writePolicy([{ when: { minPercent: 1 }, use: 'wait' }]);

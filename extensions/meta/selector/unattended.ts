@@ -366,7 +366,7 @@ export function initUnattended(pi: ExtensionAPI): void {
 							onClose: () => done(undefined),
 						}),
 					// 不传 overlay（= 主视图），与 pi-session-tree 的 openPanel 一致：
-					// 规范优先「下半部分主视图」而非浮窗（docs/tui-interaction-patterns.md §2）。
+					// 规范优先「下半部分主视图」而非浮窗（docs/ui/template-ui/tui-interaction-patterns.md §2）。
 					// 前提是组件高度恒定（PANEL_ROWS 填充），否则会挤压输入 dock。
 				);
 				return;

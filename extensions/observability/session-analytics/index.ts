@@ -432,7 +432,7 @@ function padLeft(s: string, n: number): string {
  *
  * `padRight`/`padLeft` 用 `.length`，只对纯 ASCII 成立；能力视图的表头/数据含 `≤`
  * 这类非 ASCII 字符（`≥7d`），且 a) 不能保证将来不出宽字符，b) 仓库规范要求
- * 对齐一律走 `visibleWidth`（docs/tui-design-principles.md「口径统一」）。
+ * 对齐一律走 `visibleWidth`（docs/ui/template-ui/AGENTS.md「口径统一」）。
  */
 function padRightW(s: string, n: number): string {
 	const delta = n - visibleWidth(s);

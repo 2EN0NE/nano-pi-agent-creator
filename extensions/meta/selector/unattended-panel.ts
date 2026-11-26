@@ -42,7 +42,7 @@ const ARMED_ITEMS: readonly ActionKey[] = ['disarm', 'scope', 'close'];
 const IDLE_ITEMS: readonly ActionKey[] = ['scope', 'close'];
 
 /**
- * 面板固定总高（docs/tui-design-principles.md §7.3 最小高度填充）。
+ * 面板固定总高（docs/ui/template-ui/AGENTS.md §7.3 最小高度填充）。
  * 三视图（menu/confirm/detail）与三态（armed/idle/off）都以它为准，不足补空行。
  * 行数随视图变化 → overlay 高度抖动 → fullscreen 下渲染溢出（UAT 实测：整屏冻结）。
  */

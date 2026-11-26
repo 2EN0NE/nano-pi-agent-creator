@@ -249,8 +249,8 @@ src/tui-testing/                             ← 框架源码
 
 - `test/vitest/experiments/headless-snapshot-poc.test.ts` — 快照渲染 POC（15 用例全通过）
 - `test/vitest/experiments/headless-interactive-poc.test.ts` — 交互流程 POC（8 用例全通过）
-- Pi TUI 设计文档：`docs/tui-design-principles.md`
-- Pi TUI 辅助函数：`docs/tui-helpers.md`
+- Pi TUI 设计文档：`docs/ui/template-ui/AGENTS.md`
+- Pi TUI 辅助函数：`docs/ui/template-ui/tui-helpers.md`
 
 ## 快速模板（snapshot 断言）
 

@@ -5,7 +5,7 @@ import type { ExtensionAPI } from '@earendil-works/pi-coding-agent';
 import docReviewExtension from '../../../extensions/verification/doc-review/index.js';
 
 /**
- * 键位契约（docs/tui-interaction-patterns.md §3.5.1）：**插件只在自己的面板打开时拥有 Esc**。
+ * 键位契约（docs/ui/template-ui/tui-interaction-patterns.md §3.5.1）：**插件只在自己的面板打开时拥有 Esc**。
  *
  * 面板关闭后（长时间评审在跑、主输入框里），Esc 必须完全归 pi 原生（中断当前轮）。
  * pi **有** `registerShortcut`（1.5.0），但本插件**刻意不注册**任何全局键位，所以这条约束靠两点守住：

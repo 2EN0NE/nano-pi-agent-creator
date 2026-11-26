@@ -1299,7 +1299,7 @@ async function showProfileSelector(ctx: ExtensionContext): Promise<ReviewProfile
 export type TargetSelectorView = { selected: number };
 
 /**
- * 把上一次的选中项夹紧到当前条目范围内（`tui-interaction-patterns.md` §3.7）。
+ * 把上一次的选中项夹紧到当前条目范围内（`docs/ui/template-ui/tui-interaction-patterns.md` §3.7）。
  *
  * 说明：**同一次 `showTargetSelector()` 调用内条目数是恒定的**——`buildSelectorItems()` 只受
  * `profile.supportsLoopFixing` 影响（决定有没有「某提交之后」那一档），两个开关只改 label。
@@ -1362,7 +1362,7 @@ export function createTargetSelectorComponent(opts: {
 
 	return {
 		render(width: number) {
-			// 每行兜底截断（docs/tui-design-principles.md：render() 的每一行都要 truncateToWidth）。
+			// 每行兜底截断（docs/ui/template-ui/AGENTS.md：render() 的每一行都要 truncateToWidth）。
 			return container.render(width).map((line) => truncateToWidth(line, width));
 		},
 		invalidate() {
@@ -1925,7 +1925,7 @@ export function createCommitSelectorComponent(opts: {
 				}
 			}
 			// 逐行兜底截断：子组件自己会截，但补位/回收空行后行宽不受控，
-			// 超宽会触发 `Rendered line exceeds terminal width`（docs/tui-design-principles.md §4.3）。
+			// 超宽会触发 `Rendered line exceeds terminal width`（docs/ui/template-ui/AGENTS.md §4.3）。
 			return lines.map((line) => truncateToWidth(line, width));
 		},
 		invalidate() {

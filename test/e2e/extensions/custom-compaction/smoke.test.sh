@@ -329,6 +329,27 @@ JSONEOF
   exit $F
 TEST
 
+test_it "model-group policy skips unavailable method and records exact routing" <<'TEST'
+  cleanup_config && mkdir -p "$CONFIG_DIR"
+  cat > "$CONFIG_DIR/config.json" <<'JSONEOF'
+{"v":2,"methods":{"alt":{"id":"alt","label":"备用","executor":{"kind":"passthrough"},"profile":{"loss":"summarize","cost":"free"}}},"policy":{"gates":{"minMessagesSinceCompact":0},"candidates":["default","passthrough"],"modelGroups":[{"model":"mock-llm/mock-model-1","rows":[{"when":{"minTokens":0},"use":"missing"},{"when":{"minTokens":0},"use":"alt"},{"when":{"minTokens":0},"use":"default"}]},{"rows":[{"use":"passthrough"}]}]}}
+JSONEOF
+  cd "$TEST_HOME"
+  timed_run 30 env HOME="$ISOLATED_HOME" "$(which pi)" -a --no-session -e "$ROOT_DIR/extensions/context/custom-compaction" -e "$ROOT_DIR/extensions/meta/pi-logger" -e "$ROOT_DIR/test/e2e/helpers/mock-llm.ts" -p "Model group routing test" >"$TEST_HOME/model-group.log" 2>&1
+  cd "$ROOT_DIR"
+  DEC=$(find_decisions_jsonl)
+  node - "$DEC" <<'NODE'
+const records = require('node:fs').readFileSync(process.argv[2], 'utf8').trim().split('\n').map(JSON.parse);
+const match = records.find(r => r.group === 'mock-llm/mock-model-1' && r.rows[0]?.index === 2);
+const reasons = match?.skipped?.map(s => s.reason).join(',');
+if (!match || match.basePlan.join(',') !== 'default' || reasons !== 'method-missing,method-not-enabled') {
+  console.error(records);
+  process.exit(1);
+}
+console.log('[PASS] exact group, skipped row and exclusive plan recorded');
+NODE
+TEST
+
 # 注：隐形 continue 集成链路（压缩成功 → marker 发送 → context 过滤 → LLM 零文本
 # → 新 turn 恢复）已迁移到 tui-expect.smoke.test.sh 的 TUI 用例——--no-session 下
 # ctx.compact() 是 fire-and-forget，pi 处理完 prompt 即退出，摘要→onComplete 异步链

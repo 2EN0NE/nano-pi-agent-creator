@@ -5,6 +5,7 @@
 - 关系：延伸 [`ADR-0063`](0063-pi-version-base-and-latest-probe.md)（D1 两层同版本、D3 显式提交）；上游变更面评估口径沿用 [`ADR-0067`](0067-pi-0.85-to-1.4-change-surface-and-compat.md)
 - 术语：见 [`GLOSSARY.md`](../../GLOSSARY.md)「pi 版本基座」节（**基座**、**基座提升**、**基座消费者**）
 - 观测与逐条取证：`.scratch/pi-1.6-upgrade/`（`README.md` 破坏面清单、`decisions.md` D1–D9）
+- 补充（2026-11-25，路径迁移）：背景所引「先复制再改」示例现见 [TUI 设计规范](../ui/template-ui/AGENTS.md) §4.3。
 
 ## 背景
 

@@ -6,7 +6,7 @@
  *   - divider      — 全宽分隔线
  *   - checkAlignment — 离线对齐检测（用于测试）
  *
- * 用法示例见 docs/tui-helpers.md。
+ * 用法示例见 docs/ui/template-ui/tui-helpers.md。
  */
 
 import { Text, truncateToWidth, visibleWidth } from '@earendil-works/pi-tui';

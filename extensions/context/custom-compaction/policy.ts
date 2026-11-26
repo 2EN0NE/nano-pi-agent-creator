@@ -9,7 +9,7 @@
  * 迁移（migrateLegacyConfig）是纯的，便于 vitest 直接断言。
  */
 
-import { existsSync, copyFileSync, mkdirSync } from 'node:fs';
+import { existsSync, copyFileSync, mkdirSync, readFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { dirname, join } from 'node:path';
 import { readJsonFile, resolveConfigPaths, writeJsonAtomic } from '@zenone/pi-config';
@@ -33,6 +33,7 @@ export interface MethodExecutor {
 	model?: 'current' | `${string}/${string}`;
 	/** kind='llm' 时的摘要提示词（空 = 内置默认） */
 	prompt?: string;
+	promptSource?: 'pi';
 	/** kind='external' 时使用 */
 	adapterId?: string;
 	adapterConfig?: Record<string, unknown>;
@@ -78,6 +79,8 @@ export interface Condition {
 	model?: string;
 	complexity?: ComplexityLevel;
 	eventAccelerated?: boolean;
+	minCompressibleTokens?: number;
+	projectedRemainingAtMost?: number;
 }
 
 /** 无条件行的 `use` 保留字：这次不压 */
@@ -88,6 +91,12 @@ export interface ConditionRow {
 	when?: Condition;
 	/** 方法 id 或 USE_WAIT */
 	use: string;
+	alternatives?: string[];
+}
+
+export interface ModelRuleGroup {
+	model?: string;
+	rows: ConditionRow[];
 }
 
 export interface PolicyGates {
@@ -115,6 +124,7 @@ export interface CompactionPolicy {
 	gates: PolicyGates;
 	/** 有序条件表：首命中生效 */
 	rows: ConditionRow[];
+	modelGroups?: ModelRuleGroup[];
 	/** 无行命中时的动作：'wait'（默认）/ 'default-order' / 方法 id */
 	fallback: 'wait' | 'default-order' | string;
 	/** 候选方法集（顺序仅在默认序并列时作为稳定键） */
@@ -380,6 +390,8 @@ export interface DecideInput {
 	eventAccelerated?: boolean;
 	/** 运行期可用的方法 id（过滤掉未注册的 adapter 等） */
 	available: string[];
+	compressibleTokens?: Record<string, number>;
+	projectedRemaining?: number;
 }
 
 export interface Decision {
@@ -389,6 +401,8 @@ export interface Decision {
 	rowIndex?: number;
 	rowText?: string;
 	reason: string;
+	group?: string;
+	skipped?: Array<{ index: number; reason: string }>;
 	/** 在给定状态下永远走不到的行索引（首命中的遮蔽效应） */
 	maskedRows: number[];
 }
@@ -399,33 +413,138 @@ function modelMatches(pattern: string, spec: string): boolean {
 	return p === t || t.startsWith(p) || t.includes(p);
 }
 
+/** 条件维度（与 `Condition` 的字段一一对应；面板逐项展示用同一份清单） */
+export const CONDITION_FIELDS = [
+	'minPercent',
+	'maxPercent',
+	'minTokens',
+	'maxTokens',
+	'remainingBelow',
+	'minCompressibleTokens',
+	'projectedRemainingAtMost',
+	'complexity',
+	'model',
+	'eventAccelerated',
+] as const;
+
+export type ConditionField = (typeof CONDITION_FIELDS)[number];
+
+export type ConditionStatus = 'met' | 'unmet' | 'unknown';
+
+/**
+ * 单个条件维度的求值（**唯一实现**）：决定器与面板/详情共用，避免两处判据漂移。
+ *
+ * `undefined` = 该维度缺必需证据（未知），不是「不满足」——调用方自行决定如何呈现。
+ * `methodId` 只在 `minCompressibleTokens`（方法相关量）时会用到。
+ */
+export function evaluateConditionField(
+	field: ConditionField,
+	value: unknown,
+	input: DecideInput,
+	methodId?: string,
+): boolean | undefined {
+	const { usage } = input;
+	switch (field) {
+		case 'minPercent':
+			if (usage.percent === null) return undefined;
+			return usage.percent >= Number(value);
+		case 'maxPercent':
+			if (usage.percent === null) return undefined;
+			return usage.percent <= Number(value);
+		case 'minTokens':
+			return usage.tokens >= Number(value);
+		case 'maxTokens':
+			return usage.tokens <= Number(value);
+		case 'remainingBelow': {
+			if (usage.window === undefined || usage.window <= 0) return undefined;
+			return usage.window - usage.tokens <= Number(value);
+		}
+		case 'minCompressibleTokens': {
+			if (!methodId) return undefined;
+			const known = input.compressibleTokens?.[methodId];
+			if (known === undefined) return undefined;
+			return known >= Number(value);
+		}
+		case 'projectedRemainingAtMost':
+			if (input.projectedRemaining === undefined) return undefined;
+			return input.projectedRemaining <= Number(value);
+		case 'complexity':
+			if (input.complexity === undefined) return undefined;
+			return input.complexity === value;
+		case 'model':
+			if (!input.modelSpec) return undefined;
+			return modelMatches(String(value), input.modelSpec);
+		case 'eventAccelerated':
+			if (input.eventAccelerated === undefined) return undefined;
+			return input.eventAccelerated === value;
+		default:
+			return undefined;
+	}
+}
+
+/** 条件维度 → 三态（面板详情用：未知与不满足必须可区分） */
+export function conditionFieldStatus(
+	field: ConditionField,
+	value: unknown,
+	input: DecideInput,
+	methodId?: string,
+): ConditionStatus {
+	const verdict = evaluateConditionField(field, value, input, methodId);
+	return verdict === undefined ? 'unknown' : verdict ? 'met' : 'unmet';
+}
+
+/**
+ * 行内全部条件求值。**未知按不满足处理**（ADR-0133 D2「依赖该输入的条件不命中」）。
+ */
+export function rowConditionsPass(
+	when: Condition | undefined,
+	input: DecideInput,
+	methodId?: string,
+): { pass: boolean; unmet: ConditionField[]; unknown: ConditionField[] } {
+	const unmet: ConditionField[] = [];
+	const unknown: ConditionField[] = [];
+	if (when) {
+		for (const field of CONDITION_FIELDS) {
+			const value = (when as Record<string, unknown>)[field];
+			if (value === undefined) continue;
+			const status = conditionFieldStatus(field, value, input, methodId);
+			if (status === 'unmet') unmet.push(field);
+			if (status === 'unknown') unknown.push(field);
+		}
+	}
+	return { pass: unmet.length === 0 && unknown.length === 0, unmet, unknown };
+}
+
+let warnedGroupOnlyConditions = false;
+
+/**
+ * 分组策略专用维度：非分组路径既没有「目标方法」也没有增长预测输入，求不出值。
+ *
+ * `projectedRemainingAtMost` 与 `minCompressibleTokens` 同属这一类——只告一个会有盲区：
+ * 另一条条件会变成永远不命中的死行且无任何留痕。
+ */
+const GROUP_ONLY_CONDITIONS = ['minCompressibleTokens', 'projectedRemainingAtMost'] as const;
+
+/** 一次性告警：分组专用条件在非分组策略里无法求值。 */
+function warnGroupOnlyConditionsIgnored(fields: readonly ConditionField[]): void {
+	if (warnedGroupOnlyConditions) return;
+	warnedGroupOnlyConditions = true;
+	log.warn(
+		'condition(s) %s ignored: they need a model-group policy (v=2 + policy.modelGroups). Migrate the policy or remove the condition.',
+		fields.map((f) => `\`${f}\``).join(', '),
+	);
+}
+
 /** 条件求值（AND 组合）。任一维度没有输入 → 该维度不参与（视为满足）。 */
 export function conditionMatches(condition: Condition | undefined, input: DecideInput): boolean {
 	if (!condition) return true;
-	const { usage } = input;
-
-	if (condition.minPercent !== undefined) {
-		if (usage.percent === null || usage.percent < condition.minPercent) return false;
-	}
-	if (condition.maxPercent !== undefined) {
-		if (usage.percent === null || usage.percent > condition.maxPercent) return false;
-	}
-	if (condition.minTokens !== undefined && usage.tokens < condition.minTokens) return false;
-	if (condition.maxTokens !== undefined && usage.tokens > condition.maxTokens) return false;
-	if (condition.remainingBelow !== undefined) {
-		if (usage.window === undefined || usage.window <= 0) return false;
-		if (usage.window - usage.tokens > condition.remainingBelow) return false;
-	}
-	if (condition.model !== undefined) {
-		if (!input.modelSpec || !modelMatches(condition.model, input.modelSpec)) return false;
-	}
-	if (condition.complexity !== undefined) {
-		if (input.complexity !== condition.complexity) return false;
-	}
-	if (condition.eventAccelerated !== undefined) {
-		if ((input.eventAccelerated === true) !== condition.eventAccelerated) return false;
-	}
-	return true;
+	// 旧路径求不出这些维度；静默当成满足会让手写配置里的条件凭空失效，所以至少大声告一次（ADR-0133 D2）。
+	const ignored = GROUP_ONLY_CONDITIONS.filter((field) => condition[field] !== undefined);
+	if (ignored.length > 0) warnGroupOnlyConditionsIgnored(ignored);
+	return rowConditionsPass(
+		{ ...condition, minCompressibleTokens: undefined, projectedRemainingAtMost: undefined },
+		input,
+	).pass;
 }
 
 /** 默认全序：loss 升序 → cost 升序 → 候选顺序（`unknown` 不参与；ADR-0109 D6） */
@@ -471,12 +590,22 @@ function computeMaskedRows(policy: CompactionPolicy, hitIndex: number | undefine
  *
  * 面板与决策记录共用同一个判据来源，避免「面板说被遮蔽、记录里没遮蔽」。
  */
+/**
+ * 无条件行判据（**唯一实现**）：`when` 缺失，或清空条件后留下的空对象。
+ *
+ * `when: {}` 的条件求值恒真，行为上就是无条件行；若这里只判 `undefined`，
+ * 遮蔽检测与 D5 告警都会漏报（后续行实际永远走不到却显示"没有被遮蔽"）。
+ */
+function isUnconditionalRow(row: ConditionRow): boolean {
+	return row.when === undefined || Object.keys(row.when).length === 0;
+}
+
 export function computeUnreachableRows(policy: CompactionPolicy): Set<number> {
 	const unreachable = new Set<number>();
 	let seenUnconditional = false;
 	policy.rows.forEach((row, i) => {
 		if (seenUnconditional) unreachable.add(i);
-		if (!row.when) seenUnconditional = true;
+		if (isUnconditionalRow(row)) seenUnconditional = true;
 	});
 	return unreachable;
 }
@@ -492,6 +621,7 @@ export function decide(
 	methods: Record<string, CompactionMethod>,
 	input: DecideInput,
 ): Decision {
+	if (policy.modelGroups) return decideModelGroup(policy, methods, input);
 	// 候选集是 D1 的第一道闸：adapter 不可用 / 用户未启用都不进计划。
 	const usable = (id: string) =>
 		policy.candidates.includes(id) && input.available.includes(id) && methods[id] !== undefined;
@@ -561,6 +691,117 @@ export function decide(
 	return { kind: 'wait', plan: [], reason: 'fallback:unavailable', maskedRows: [] };
 }
 
+export function selectModelGroup(
+	groups: ModelRuleGroup[],
+	model?: string,
+): ModelRuleGroup | undefined {
+	return (
+		(model ? groups.find((group) => group.model === model) : undefined) ??
+		groups.find((group) => group.model === undefined)
+	);
+}
+
+/**
+ * 组内静态不可达行：位于「无条件行」之后的每一行永远走不到。
+ *
+ * 与 `computeUnreachableRows` 同一判据（ADR-0109 D5），只是作用在组内行而非全局表；
+ * 分组路径的 `maskedRows` 必须由它给出，否则面板/记录会一致地显示「没有遮蔽」。
+ */
+function maskedGroupRows(rows: readonly ConditionRow[]): number[] {
+	const masked: number[] = [];
+	let seenUnconditional = false;
+	for (const [i, row] of rows.entries()) {
+		if (seenUnconditional) masked.push(i);
+		if (isUnconditionalRow(row)) seenUnconditional = true;
+	}
+	return masked;
+}
+
+function decideModelGroup(
+	policy: CompactionPolicy,
+	methods: PolicyConfig['methods'],
+	input: DecideInput,
+): Decision {
+	const selected = selectModelGroup(policy.modelGroups ?? [], input.modelSpec);
+	const group = selected?.model ?? '*';
+	const skipped: NonNullable<Decision['skipped']> = [];
+	const rows = selected?.rows ?? [];
+	// 启用集与执行前提是两个独立判据（ADR-0133 D5）：合并成一个布尔会把
+	// 「方法库未启用」误报成「方法不可用」。
+	const usable = (id: string) =>
+		Object.hasOwn(methods, id) &&
+		policy.candidates.includes(id) &&
+		input.available.includes(id);
+	const blocked = (id: string): string | undefined => {
+		if (!Object.hasOwn(methods, id)) return 'method-missing';
+		if (!policy.candidates.includes(id)) return 'method-not-enabled';
+		return input.available.includes(id) ? undefined : 'method-unavailable';
+	};
+	const maskedRows = maskedGroupRows(rows);
+	for (const [index, row] of rows.entries()) {
+		const w = row.when;
+		// 替补必须用**自身**的方法相关输入验证（ADR-0133 D5）。
+		const historyMatches = (id: string) =>
+			rowConditionsPass({ minCompressibleTokens: w?.minCompressibleTokens }, input, id).pass;
+		// 方法缺失/未启用/执行体不可用必须在求值条件**之前**判定：这类行即便条件
+		// 也不满足，真实原因仍是「引用失效」（改条件修不好），报成 `condition-unknown`
+		// 会把用户指向错误的方向。
+		const blockedReason = row.use === USE_WAIT ? undefined : blocked(row.use);
+		let reason: string | undefined;
+		if (w?.model !== undefined || w?.eventAccelerated !== undefined) {
+			reason = 'legacy-condition';
+		} else if (blockedReason) {
+			reason = blockedReason;
+		} else {
+			const verdict = rowConditionsPass(w, input, row.use);
+			if (!verdict.pass)
+				reason = verdict.unmet.length > 0 ? 'condition-unmet' : 'condition-unknown';
+		}
+		if (reason) {
+			skipped.push({ index, reason });
+			continue;
+		}
+		const plan =
+			row.use === USE_WAIT
+				? []
+				: [
+						...new Set([
+							row.use,
+							...(row.alternatives ?? []).filter(
+								(id) => id !== USE_WAIT && usable(id) && historyMatches(id),
+							),
+						]),
+					];
+		return {
+			kind: plan.length ? 'compact' : 'wait',
+			plan,
+			group,
+			skipped,
+			rowIndex: index,
+			rowText: describeRow(row),
+			reason: `row:${row.use}`,
+			maskedRows,
+		};
+	}
+	return { kind: 'wait', plan: [], group, skipped, reason: 'fallback:wait', maskedRows };
+}
+
+/**
+ * 行身份判据：面板展示的行来自**生效层**，编辑落在**编辑目标层**同下标行。
+ * 两层内容可以不同，按索引直接改会改到另一条语义不同的规则——
+ * 同一行的判据是「人类可读描述相等」，两个面板共用这一个实现。
+ */
+export function sameRowIdentity(
+	displayed: ConditionRow | undefined,
+	live: ConditionRow | undefined,
+): boolean {
+	return (
+		displayed !== undefined &&
+		live !== undefined &&
+		describeRow(displayed) === describeRow(live)
+	);
+}
+
 /** 行的人类可读描述（面板/日志/决策记录共用） */
 export function describeRow(row: ConditionRow): string {
 	const parts: string[] = [];
@@ -571,6 +812,10 @@ export function describeRow(row: ConditionRow): string {
 		if (w.minTokens !== undefined) parts.push(`token ≥ ${w.minTokens}`);
 		if (w.maxTokens !== undefined) parts.push(`token ≤ ${w.maxTokens}`);
 		if (w.remainingBelow !== undefined) parts.push(`剩余 < ${w.remainingBelow}`);
+		if (w.minCompressibleTokens !== undefined)
+			parts.push(`可压历史 ≥ ${w.minCompressibleTokens}`);
+		if (w.projectedRemainingAtMost !== undefined)
+			parts.push(`预计下一轮剩余 ≤ ${w.projectedRemainingAtMost}`);
 		if (w.model !== undefined) parts.push(`模型 ~ ${w.model}`);
 		if (w.complexity !== undefined) parts.push(`复杂度 ${w.complexity}`);
 		if (w.eventAccelerated !== undefined)
@@ -615,6 +860,9 @@ export function deriveLegacyView(config: PolicyConfig): CompactionConfig {
 						? { type: 'pass_through' as const }
 						: { type: 'summarize' as const },
 			prompt: m.executor.prompt ?? '',
+			...(m.executor.promptSource === 'pi' && !m.executor.prompt?.trim()
+				? { nativePrompt: true }
+				: {}),
 			autoContinue: m.aftermath.autoContinue ?? true,
 			injectContinueText: m.aftermath.injectContinueText ?? false,
 			autoContinueMessage: m.aftermath.message ?? '',
@@ -758,14 +1006,44 @@ function legacyLayer(opts: { cwd?: string; homeDir?: string }): {
  * 违反时不修改数据（避免静默丢弃用户配置），只大声告警——首命中语义下，
  * 中间的无条件行会把后面所有行变成永远走不到的"被遮蔽行"。
  */
-function warnInvalidRows(policy: CompactionPolicy): void {
-	policy.rows.forEach((row, i) => {
-		if (row.when !== undefined || i === policy.rows.length - 1) return;
+/**
+ * `policy.modelGroups` 存在但 `v` 不是 2：手写配置最容易漏版本号。
+ *
+ * 不能静默丢弃（那样专用组会变成全局阈值），也不能静默改写文件——告警后按 v2 解读，
+ * 下一次保存会把 `v: 2` 补上。判据与 `warnInvalidRows` 同一风格：大声、可查。
+ */
+function warnSchemaVersion(raw: PolicyConfig): void {
+	const grouped = Array.isArray(raw.policy?.modelGroups);
+	if (grouped && raw.v !== 2) {
 		log.warn(
-			'policy row %d has no `when` but is not the last row — it masks every later row (ADR-0109 D5)',
-			i + 1,
+			'policy.modelGroups present but v=%s (expected 2) — reading as v2 model-group policy; saving will write v: 2',
+			String(raw.v),
 		);
-	});
+	}
+	// 反向缺口：写了 v=2 却没写 modelGroups。v2 的语义由 modelGroups 定义，这里按 v1 读，
+	// 但版本号会被下一次保存改写成 1——这条不能静默发生。
+	if (!grouped && raw.v === 2) {
+		log.warn(
+			'v=2 but policy.modelGroups is absent — reading as v1 row policy; saving will write v: 1',
+		);
+	}
+}
+
+function warnInvalidRows(policy: CompactionPolicy): void {
+	const check = (rows: readonly ConditionRow[], where: string): void => {
+		rows.forEach((row, i) => {
+			if (!isUnconditionalRow(row) || i === rows.length - 1) return;
+			log.warn(
+				'%s row %d has no `when` but is not the last row — it masks every later row (ADR-0109 D5)',
+				where,
+				i + 1,
+			);
+		});
+	};
+	check(policy.rows, 'policy');
+	// 分组行受同一条 D5 约束：首命中语义下组内中间的无条件行同样遮蔽后续行，
+	// 只是它不在 `policy.rows` 里——漏检就等于分组策略永远不告警。
+	for (const group of policy.modelGroups ?? []) check(group.rows, `group ${group.model ?? '*'}`);
 }
 
 function backup(file: string): string | undefined {
@@ -796,6 +1074,7 @@ export function loadPolicy(
 		if (!existsSync(file)) continue;
 		const raw: unknown = readJsonFile(file);
 		if (looksLikePolicy(raw)) {
+			warnSchemaVersion(raw);
 			const loaded = normalizePolicy(raw);
 			// 手写的 `config.json` 也要过 D5 约束检查：这条路是 D5 最容易被违反的入口
 			// （无条件行放进中间 → 后续行永久遮蔽），不在这里告警就等于永不告警。
@@ -825,6 +1104,48 @@ export function loadPolicy(
 	return cached;
 }
 
+/**
+ * 外部适配器 ID：既当文件名（`adapters/<id>.ts`）又当 TS 标识符，只允许标识符形态。
+ * 校验必须在**写入路径**一侧再做一次——配置可能是手写的或来自旧版本。
+ */
+export const ADAPTER_ID_PATTERN = /^[A-Za-z_][A-Za-z0-9_-]*$/;
+
+export type PolicyForWrite =
+	| { ok: true; config: PolicyConfig; file: string; created: boolean }
+	| { ok: false; error: string; file: string };
+
+/**
+ * 读取**可写目标层**的配置。
+ *
+ * 与 `loadPolicy` 的区别：目标层文件不存在时用 `fallback` 初始化（首次建该层）；
+ * 文件存在但读不出来/不是策略形状时**报错**，绝不拿 `fallback` 顶上——
+ * 否则随后的保存会把另一层的策略整份覆盖进这一层（跨层污染 + 原文件内容丢失）。
+ */
+export function loadPolicyForWrite(
+	scope: 'user' | 'project',
+	fallback: PolicyConfig,
+): PolicyForWrite {
+	const paths = policyPaths();
+	const file = scope === 'project' ? paths.projectFile : paths.userFile;
+	if (!existsSync(file)) return { ok: true, config: fallback, file, created: true };
+	let raw: unknown;
+	try {
+		raw = JSON.parse(readFileSync(file, 'utf8'));
+	} catch (e) {
+		return {
+			ok: false,
+			file,
+			error: `配置无法解析：${e instanceof Error ? e.message : String(e)}`,
+		};
+	}
+	if (looksLikeLegacy(raw))
+		return { ok: false, file, error: '配置还是旧形状（profiles），请先走迁移' };
+	if (!looksLikePolicy(raw))
+		return { ok: false, file, error: '配置不是策略形状（缺 methods/policy）' };
+	warnSchemaVersion(raw as PolicyConfig);
+	return { ok: true, config: normalizePolicy(raw as PolicyConfig), file, created: false };
+}
+
 export function reloadPolicy(): void {
 	cached = null;
 }
@@ -835,15 +1156,20 @@ export function reloadPolicy(): void {
  * `scope` 省略时写回**活跃层**（读到哪一层就写回哪一层），而不是固定用户级——
  * 固定用户级会让项目级策略存在时的面板编辑在下次启动被整体遮蔽。
  */
-export function savePolicy(config: PolicyConfig, scope?: 'user' | 'project'): boolean {
+export function savePolicy(
+	config: PolicyConfig,
+	scope?: 'user' | 'project',
+	options?: { backupBeforeWrite?: boolean },
+): boolean {
 	const { userFile, projectFile } = policyPaths();
 	const target = scope ?? activePolicyScope();
 	const file = target === 'project' ? projectFile : userFile;
 	try {
 		warnInvalidRows(config.policy);
+		if (options?.backupBeforeWrite && existsSync(file) && !backup(file)) return false;
 		mkdirSync(dirname(file), { recursive: true });
 		writeJsonAtomic(file, config);
-		cached = config;
+		cached = target === 'user' && activePolicyScope() === 'project' ? null : config;
 		log.info('policy saved to %s', file);
 		return true;
 	} catch (e) {
@@ -866,10 +1192,14 @@ export function normalizePolicy(raw: PolicyConfig): PolicyConfig {
 	const base = createDefaultPolicyConfig();
 	const methods: Record<string, CompactionMethod> = { ...base.methods, ...(raw.methods ?? {}) };
 	const p = raw.policy ?? base.policy;
+	// 写了 `policy.modelGroups` 就是 v2 的意图：丢字段等于把用户的专用规则静默换成全局阈值
+	// （ADR-0133 要消除的正是这种提前压缩）。缺 `v` 只在读取处大声告警，不在归一化里改写语义。
+	const grouped = Array.isArray(p.modelGroups);
 	return {
-		v: POLICY_SCHEMA_VERSION,
+		v: grouped ? 2 : POLICY_SCHEMA_VERSION,
 		methods,
 		policy: {
+			...(grouped ? { modelGroups: p.modelGroups } : {}),
 			id: p.id ?? 'policy',
 			label: p.label ?? '策略',
 			gates: { ...base.policy.gates, ...(p.gates ?? {}) },
