@@ -2,34 +2,37 @@
 	"name": "@zenone/pi-smart-context",
 	"version": "0.4.1",
 	"description": "Context assembler for Pi: model-aware guidance pack selection with pluggable deciders",
-	"main": "./src/index.ts",
 	"type": "module",
+	"main": "./src/index.ts",
 	"files": [
 		"src"
 	],
+	"pi": {
+		"extensions": [
+			"./src/index.ts"
+		],
+		"requiresOptional": [
+			"@zenone/pi-lab",
+			"@zenone/pi-preset"
+		]
+	},
 	"scripts": {
 		"build": "tsc",
 		"dev": "tsc --watch",
 		"lint": "tsc --noEmit"
 	},
+	"repository": {
+		"type": "git",
+		"url": "https://github.com/2EN0NE/nano-pi-agent-creator.git",
+		"directory": "extensions/context/smart-context"
+	},
+	"keywords": [
+		"pi-package"
+	],
+	"license": "MIT",
 	"devDependencies": {
 		"@types/node": "^20.10.0",
 		"typebox": "1.1.38",
 		"typescript": "^5.3.0"
-	},
-	"pi": {
-		"extensions": [
-			"./src/index.ts"
-		]
-	},
-	"repository": {
-		"type": "git",
-		"url": "https://github.com/arvoreeducacao/arvore-pi-extensions.git",
-		"directory": "packages/smart-context"
-	},
-	"author": "Arvore",
-	"license": "MIT",
-	"keywords": [
-		"pi-package"
-	]
+	}
 }

@@ -3,6 +3,7 @@ name: analyze-sessions
 description: >
     分析 Pi 会话 JSONL 文件，统计 Edit 工具使用模式、技能工具调用情况，
     支持多会话汇总比对，帮助了解编码行为和工具使用趋势。
+version: 0.1.0
 ---
 
 # Analyze Sessions

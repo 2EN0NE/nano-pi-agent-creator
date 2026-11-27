@@ -5,7 +5,7 @@
  */
 import { describe, it, expect } from 'vitest';
 import { assertWithinWidth, stripAnsi } from '../../../src/tui-testing/index.js';
-import { renderCard, type SessionCardData } from '../../../extensions/tui/quit.js';
+import { renderCard, type SessionCardData } from '../../../extensions/tui/quit/index.js';
 
 const mockTheme: any = {
 	fg: (_c: any, text: string) => text,

@@ -1,5 +1,9 @@
 # @zenone/widget-wrangler 🤠
 
+**一句话**：把所有扩展注册的 widget 与状态栏收进一个面板，逐项显示/隐藏。
+**解决什么**：装了十几个扩展后状态栏被挤爆，想关掉某个 widget 却不知道归谁注册。
+**别用它**：只管理显示开关，不改各扩展行为；也不解决 widget 内容本身的宽度/样式问题（那是各扩展自己的 lint:tui 责任）。
+
 把零散的小组件都圈起来。每个 Pi 扩展都可以通过 `ctx.ui.setWidget(...)` 在编辑器上方或下方绘制一个小组件。装了几个扩展后，屏幕很快就会变得杂乱。**小组件管理（Widget Wrangler）** 把所有扩展的所有小组件都收进一个面板，你可以逐个切换**显示**或**隐藏**。
 
 它完全通用：不关心你运行哪些扩展。任何调用 `setWidget` 的扩展都会自动出现在围栏中。
@@ -50,3 +54,36 @@ pi --widget-wrangler-key=
 ## License
 
 MIT
+
+## 接口
+
+| 类型   | 名称                    | 说明                                   |
+| ------ | ----------------------- | -------------------------------------- |
+| 命令   | `/wrangle`              | 打开统合一览，逐项切换 widget / 状态栏 |
+| 快捷键 | leader `w`              | leader-key 下折叠/展开                 |
+| flag   | `--widget-wrangler-key` | 覆盖 leader-key 前缀                   |
+
+## 配置
+
+不读 `extensions-data` 配置；开关状态由 pi 的 widget 注册表决定。
+
+## 可观测性
+
+| 想确认什么   | 看哪里                                      |
+| ------------ | ------------------------------------------- |
+| 开关是否生效 | `~/.pi/logs/widget-wrangler_<YYYYMMDD>.log` |
+
+## 已知边界
+
+- 只对**已注册**的 widget 生效；扩展卸载后残留的状态栏文本不会被它清掉。
+- 状态栏文本缺 `|` 前缀时会在中间人层补齐并 `log.warn`（见 `docs/ui/template-ui/AGENTS.md` §2.1）。
+
+## 依赖与版本
+
+- 运行时依赖：包内提供 `@zenone/pi-config`、`@zenone/pi-logger`；无需单独启用其他扩展。
+- 随包共享库：`@zenone/pi-config`、`@zenone/pi-logger`、`@zenone/pi-state`、`@zenone/pi-tui-helpers`。
+- 版本：见 `package.json` 的 `version`；独立升版本（ADR-0137 D5）
+
+## 相关 ADR
+
+- [ADR-0137 自包含插件包](../../../docs/adr/0137-self-contained-plugin-packages.md)

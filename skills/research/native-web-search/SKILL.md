@@ -1,6 +1,7 @@
 ---
 name: native-web-search
 description: '触发原生网络搜索。当需要进行快速互联网调研，需要简洁摘要和完整来源 URL 时使用。'
+version: 0.1.0
 ---
 
 # 原生网络搜索技能

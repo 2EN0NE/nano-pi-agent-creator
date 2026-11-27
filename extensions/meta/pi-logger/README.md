@@ -1,5 +1,9 @@
 # pi-logger: Unified Logging System for pi Extensions
 
+**一句话**：扩展的统一日志：按插件分文件、按配置控级别、自动捕获第三方扩展生命周期。
+**解决什么**：每个插件 `console.log` 到 stdout，既污染 TUI，又没法事后查。
+**别用它**：不是审计：要审计危险操作/事实流水用 `permission-gate`、`pi-journal`；也不负责脱敏（那是 `secret-firewall`）。
+
 A centralized logging system for pi extensions, inspired by Java's SLF4J/Logback architecture.
 
 ## Architecture Overview
@@ -131,8 +135,8 @@ Given logger "review.file-scanner":
 ```
 /log config                     Show current configuration
 /log config reload              Reload config files
-/log config level <name>        Show level for a logger
-/log config level <name> <lvl>  Set level for a logger
+/log config level pi-logger        Show level for a logger
+/log config level pi-logger <lvl>  Set level for a logger
 /log tail [n]                   Show last n log entries (default: 20)
 /log path                       Show current log file path
 /log set-output file|console|both  Change output mode
@@ -201,7 +205,7 @@ pi -e pi-logger
 
 ### Log file output
 
-Default location: `~/.pi/logs/YYYY-MM-DD.log`
+Default location: `~/.pi/logs/<source>_<YYYYMMDD>.log`（每个 logger 一个文件，冒号转下划线，如 `permission-gate_model_20260115.log`）
 
 ```
 [2026-01-15T10:30:00.123] [INFO ] [__lifecycle__] [session] → a1b2c3  reason=startup
@@ -262,3 +266,40 @@ log.error('错误');
 > 使得 jiti（pi 的扩展加载器）可以解析 `import { createLogger } from "@zenone/pi-logger"`。
 
 日志输出由 pi-logger 的配置文件统一管控（`pi-logger.json`），扩展本身无需关心输出目的地和级别过滤。详细说明见 [pi-logger 内嵌技能](skills/pi-logger/SKILL.md)
+
+## 安装
+
+- 依赖（运行时）：`@zenone/pi-config`、`@zenone/pi-tui-helpers`
+
+## 接口
+
+| 类型 | 名称          | 说明              |
+| ---- | ------------- | ----------------- |
+| 命令 | `/log`        | 查看/切换日志级别 |
+| flag | `--log-level` | 启动时指定级别    |
+
+## 配置
+
+- 文件：`~/.pi/agent/extensions-data/pi-logger/config.json`
+- 键：按 logger 名分别设定级别（内置默认见 `pi-logger.json`）
+
+## 可观测性
+
+| 想确认什么   | 看哪里                               |
+| ------------ | ------------------------------------ |
+| 任意插件日志 | `~/.pi/logs/<logger>_<YYYYMMDD>.log` |
+
+## 已知边界
+
+- 多副本（每插件自带一份）时事件总线靠 `globalThis` 共享，但各副本的文件句柄独立。
+- 级别按 logger 名生效，不按进程。
+
+## 依赖与版本
+
+- 运行时依赖：`@zenone/pi-config`、`@zenone/pi-tui-helpers`
+- 随包共享库：同上
+- 版本：见 `package.json` 的 `version`；独立升版本（ADR-0137 D5）
+
+## 相关 ADR
+
+- [ADR-0137 自包含插件包](../../../docs/adr/0137-self-contained-plugin-packages.md)

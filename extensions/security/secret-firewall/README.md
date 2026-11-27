@@ -1,5 +1,9 @@
 # @zenone/pi-secret-firewall
 
+**一句话**：把密钥从模型上下文与工具输出里抹掉，只留可引用的 `$SECRET_*` 变量名。
+**解决什么**：`.env`、token 一旦进上下文就永远留在会话记录里，脱敏无从谈起。
+**别用它**：不是加密存储：密钥仍在环境里，只是模型看不到明文；也不防“agent 主动把密钥写进文件”。
+
 Pi/Kiro Agent 的秘钥防火墙。它将**秘钥值**彻底挡在模型上下文之外，仅将其作为 shell 环境变量暴露，模型可以*按名称引用*但**永远不能读取**。在秘钥值原本会出现的位置，模型看到的是一个自描述的占位符，指明了要使用的确切 shell 变量，例如：
 `«SECRET DATABASE_URL redacted — the real value is live in your shell env; read it in bash as "$DATABASE_URL"»`。
 
@@ -45,3 +49,41 @@ pnpm build   # tsc -> dist/
 pnpm test    # node --test 对 dist/ 运行测试
 pnpm lint    # tsc --noEmit
 ```
+
+## 安装
+
+- 依赖（运行时）：无额外依赖
+- pi 版本下限：跟随本仓基线
+
+## 接口
+
+| 类型 | 名称                      | 说明                |
+| ---- | ------------------------- | ------------------- |
+| 命令 | `/secret-firewall`        | 查看 / 配置脱敏规则 |
+| 命令 | `/secret-firewall-toggle` | 临时开关            |
+| 命令 | `/secret-firewall-rescan` | 重新扫描已加载内容  |
+
+## 配置
+
+不读 `extensions-data` 配置；规则内置，开关走 `/secret-firewall-toggle`。
+
+## 可观测性
+
+| 想确认什么 | 看哪里                                                                        |
+| ---------- | ----------------------------------------------------------------------------- |
+| 脱敏命中   | `~/.local/state/pi/secret-firewall.log` 或启动探针输出（本版本无独立 logger） |
+
+## 已知边界
+
+- 只覆盖“模型可见面”：shell 里 `echo $SECRET` 仍会被工具输出捕获后再脱敏一次。
+- 硬拦截不受远端无人值守豁免（ADR-0068）。
+
+## 依赖与版本
+
+- 运行时依赖：无
+- 随包共享库：无
+- 版本：见 `package.json` 的 `version`；独立升版本（ADR-0137 D5）
+
+## 相关 ADR
+
+- [ADR-0068 弹框分类与远端豁免](../../../docs/adr/0068-remote-mode-confirm-exemption-cwd-scoped.md)

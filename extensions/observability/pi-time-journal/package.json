@@ -2,20 +2,24 @@
 	"name": "@zenone/pi-time-journal",
 	"version": "0.1.0",
 	"description": "PI extension: local time ledger — how much time went into which project, as human presence vs agent activity",
-	"main": "./index.ts",
 	"type": "module",
+	"main": "./index.ts",
 	"pi": {
 		"extensions": [
 			"./index.ts"
 		]
 	},
-	"author": "Arvore",
-	"license": "MIT",
+	"repository": {
+		"type": "git",
+		"url": "https://github.com/2EN0NE/nano-pi-agent-creator.git",
+		"directory": "extensions/observability/pi-time-journal"
+	},
 	"keywords": [
 		"pi-package",
 		"pi",
 		"extension",
 		"observability",
 		"time-tracking"
-	]
+	],
+	"license": "MIT"
 }

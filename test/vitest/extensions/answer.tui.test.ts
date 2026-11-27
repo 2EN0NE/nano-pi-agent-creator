@@ -11,7 +11,7 @@ import {
 	assertWithinWidth,
 	stripAnsi,
 } from '../../../src/tui-testing/index.js';
-import { QnAComponent } from '../../../extensions/tui/answer.js';
+import { QnAComponent } from '../../../extensions/tui/answer/index.js';
 
 function mockTheme(): any {
 	return {

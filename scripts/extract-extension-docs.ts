@@ -18,7 +18,7 @@
  */
 
 import { readdirSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
-import { join, relative, basename } from 'node:path';
+import { join, relative, basename, extname } from 'node:path';
 import { transform } from 'esbuild';
 import { parse } from 'acorn';
 import { format as formatWithPrettier, resolveConfig } from 'prettier';
@@ -27,18 +27,18 @@ import { format as formatWithPrettier, resolveConfig } from 'prettier';
 //  类型
 // ═══════════════════════════════════════════════════
 
-interface ShortcutDoc {
+export interface ShortcutDoc {
 	keys: string[];
 	description: string;
 	kind: 'hub' | 'direct';
 }
 
-interface NamedDoc {
+export interface NamedDoc {
 	name: string;
 	description: string;
 }
 
-interface ExtensionDoc {
+export interface ExtensionDoc {
 	file: string;
 	category: string;
 	name: string;
@@ -70,14 +70,18 @@ const CATEGORY_LABELS: Record<string, string> = {
 //  文件收集
 // ═══════════════════════════════════════════════════
 
-function collectTsFiles(dir: string, out: string[] = []): string[] {
+export function isRegistrationSource(path: string): boolean {
+	return /\.[cm]?[jt]sx?$/.test(path) && !/\.d\.[cm]?ts$/.test(path);
+}
+
+function collectSourceFiles(dir: string, out: string[] = []): string[] {
 	for (const entry of readdirSync(dir, { withFileTypes: true })) {
 		if (entry.name.startsWith('.')) continue;
 		const full = join(dir, entry.name);
 		if (entry.isDirectory()) {
 			if (SKIP_DIRS.has(entry.name)) continue;
-			collectTsFiles(full, out);
-		} else if (entry.name.endsWith('.ts') && !entry.name.endsWith('.d.ts')) {
+			collectSourceFiles(full, out);
+		} else if (isRegistrationSource(entry.name)) {
 			out.push(full);
 		}
 	}
@@ -158,7 +162,10 @@ function descriptionOf(obj: any): string | null {
 }
 
 /** 从 ObjectExpression 提取 name + keys + description */
-function extractObject(obj: any): {
+function extractObject(
+	obj: any,
+	spreadName?: (node: any) => string | null,
+): {
 	name: string | null;
 	keys: string[] | null;
 	description: string | null;
@@ -170,6 +177,10 @@ function extractObject(obj: any): {
 	};
 	if (obj?.type !== 'ObjectExpression') return result;
 	for (const prop of obj.properties) {
+		if (prop.type === 'SpreadElement' && spreadName) {
+			result.name = spreadName(prop.argument) ?? result.name;
+			continue;
+		}
 		if (prop.type !== 'Property') continue;
 		const key = prop.key?.name ?? prop.key?.value;
 		if (key === 'name') result.name = stringOf(prop.value);
@@ -188,7 +199,7 @@ function extractObject(obj: any): {
 // ═══════════════════════════════════════════════════
 
 function extName(rel: string, filePath: string): string {
-	const base = basename(filePath, '.ts');
+	const base = basename(filePath, extname(filePath));
 	if (base !== 'index') return base;
 	const parts = rel.split('/');
 	// index.ts → 取所在目录名（跳过通用 src/）
@@ -202,19 +213,32 @@ function extName(rel: string, filePath: string): string {
 //  单文件扫描
 // ═══════════════════════════════════════════════════
 
-async function scanFile(filePath: string): Promise<ExtensionDoc | null> {
+export async function scanFile(filePath: string): Promise<ExtensionDoc | null> {
 	const code = readFileSync(filePath, 'utf8');
+	const ext = extname(filePath);
+	const loader =
+		ext === '.tsx' ? 'tsx' : ext === '.jsx' ? 'jsx' : ext.endsWith('ts') ? 'ts' : 'js';
 	let js: string;
 	try {
-		js = (await transform(code, { loader: 'ts', format: 'esm', target: 'es2022' })).code;
-	} catch {
-		return null;
+		js = (
+			await transform(code, {
+				loader,
+				format: 'esm',
+				target: 'es2022',
+				legalComments: 'inline',
+			})
+		).code;
+	} catch (error) {
+		throw new Error(
+			`${filePath}: ${loader === 'ts' || loader === 'tsx' ? 'TypeScript' : 'JavaScript'} 转换失败`,
+			{ cause: error },
+		);
 	}
 	let ast: any;
 	try {
 		ast = parse(js, { ecmaVersion: 'latest', sourceType: 'module' });
-	} catch {
-		return null;
+	} catch (error) {
+		throw new Error(`${filePath}: JavaScript 解析失败`, { cause: error });
 	}
 
 	const rel = relative(EXT_DIR, filePath);
@@ -228,6 +252,47 @@ async function scanFile(filePath: string): Promise<ExtensionDoc | null> {
 		flags: [],
 	};
 
+	const bashFactories = new Set<string>();
+	walk(ast, (node) => {
+		if (
+			node.type !== 'ImportDeclaration' ||
+			node.source.value !== '@earendil-works/pi-coding-agent'
+		)
+			return;
+		for (const spec of node.specifiers)
+			if (spec.type === 'ImportSpecifier' && spec.imported.name === 'createBashTool')
+				bashFactories.add(spec.local.name);
+	});
+	const flagConstants = new Map<string, string>();
+	for (const statement of ast.body) {
+		const declaration =
+			statement.type === 'ExportNamedDeclaration' ? statement.declaration : statement;
+		if (declaration?.type !== 'VariableDeclaration' || declaration.kind !== 'const') continue;
+		for (const { id, init } of declaration.declarations) {
+			if (
+				id.type !== 'Identifier' ||
+				(init?.type !== 'Literal' && init?.expressions?.length !== 0)
+			)
+				continue;
+			const value = stringOf(init);
+			if (value !== null) flagConstants.set(id.name, value);
+		}
+	}
+	const toolDefinitions = new Map<string, ReturnType<typeof extractObject>>();
+	const isBashFactory = (node: any): boolean =>
+		node?.type === 'CallExpression' && bashFactories.has(node.callee?.name);
+	walk(ast, (node) => {
+		if (
+			node.type !== 'VariableDeclarator' ||
+			node.id?.type !== 'Identifier' ||
+			node.init?.type !== 'CallExpression'
+		)
+			return;
+		if (node.init.callee?.name === 'defineTool')
+			toolDefinitions.set(node.id.name, extractObject(node.init.arguments[0]));
+		else if (isBashFactory(node.init))
+			toolDefinitions.set(node.id.name, { name: 'bash', keys: null, description: null });
+	});
 	walk(ast, (node) => {
 		if (node.type !== 'CallExpression') return;
 		const callee = node.callee;
@@ -240,17 +305,29 @@ async function scanFile(filePath: string): Promise<ExtensionDoc | null> {
 		if (method === 'registerShortcut') {
 			const key = keyOf(node.arguments[0]);
 			const desc = descriptionOf(node.arguments[1]);
-			if (key) doc.shortcuts.push({ keys: [key], description: desc ?? '', kind: 'direct' });
+			// A configurable registration can declare its public default/backup keys next to the call.
+			const annotation = /\/\*!\s+@doc-shortcuts\s+([^\r\n*]+?)\s*\*\/\s*$/.exec(
+				js.slice(0, node.start),
+			);
+			const keys = key ? [key] : (annotation?.[1].split(/\s+/) ?? []);
+			for (const declared of keys)
+				doc.shortcuts.push({ keys: [declared], description: desc ?? '', kind: 'direct' });
 		} else if (method === 'registerCommand') {
 			const name = stringOf(node.arguments[0]);
 			const desc = descriptionOf(node.arguments[1]);
 			if (name) doc.commands.push({ name, description: desc ?? '' });
 		} else if (method === 'registerFlag') {
-			const name = stringOf(node.arguments[0]);
+			const arg = node.arguments[0];
+			const name = arg?.type === 'Identifier' ? flagConstants.get(arg.name) : stringOf(arg);
 			const desc = descriptionOf(node.arguments[1]);
 			if (name) doc.flags.push({ name, description: desc ?? '' });
 		} else if (method === 'registerTool') {
-			const extracted = extractObject(node.arguments[0]);
+			const arg = node.arguments[0];
+			const extracted =
+				toolDefinitions.get(arg?.name) ??
+				extractObject(arg, (node) =>
+					isBashFactory(node) ? 'bash' : (toolDefinitions.get(node?.name)?.name ?? null),
+				);
 			if (extracted.name)
 				doc.tools.push({ name: extracted.name, description: extracted.description ?? '' });
 		} else if (method === 'register' && /hub|shortcut/i.test(obj.name)) {
@@ -361,7 +438,7 @@ function render(docs: ExtensionDoc[]): string {
 // ═══════════════════════════════════════════════════
 
 async function main(): Promise<void> {
-	const files = collectTsFiles(EXT_DIR);
+	const files = collectSourceFiles(EXT_DIR);
 	const docs: ExtensionDoc[] = [];
 	for (const f of files) {
 		const doc = await scanFile(f);
@@ -378,4 +455,5 @@ async function main(): Promise<void> {
 	console.log(`Generated ${OUT_FILE}: ${docs.length} extensions, ${files.length} files scanned`);
 }
 
-void main();
+// 仅在作为 CLI 直接执行时生成文档；被 check-plugin-readme 导入时不产生副作用。
+if (process.argv[1]?.endsWith('extract-extension-docs.ts')) void main();

@@ -60,7 +60,7 @@ async function loadTool(armed: boolean) {
 	if (armed) selector.arm('wechat');
 
 	const tools: Tool[] = [];
-	const questionnaire = await import('../../../extensions/tui/questionnaire');
+	const questionnaire = await import('../../../extensions/tui/questionnaire/index');
 	(questionnaire.default as (pi: unknown) => void)({
 		registerTool: (tool: Tool) => tools.push(tool),
 	});

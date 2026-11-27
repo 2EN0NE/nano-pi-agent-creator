@@ -113,7 +113,7 @@ function collectAttributionSources(pi: ExtensionAPI): AttributionSource[] {
 	return [...byId.values()];
 }
 
-/** `/repo/extensions/context/claude-rules.ts` → `claude-rules`；`…/foo/index.ts` → `foo`。 */
+/** `/repo/extensions/context/claude-rules/index.ts` → `claude-rules`；`…/foo/index.ts` → `foo`。 */
 function provenanceLabel(path: string, fallback: string): string {
 	const parts = path.split(/[/\\]/).filter((p) => p.length > 0);
 	const file = parts.pop();

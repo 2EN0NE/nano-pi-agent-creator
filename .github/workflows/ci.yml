@@ -135,6 +135,10 @@ jobs:
               run: npm run lint:adr
             - name: SPEC gate
               run: npm run lint:specs
+            - name: Plugin version sources (blocking)
+              run: npm run lint:version-sources
+            - name: Plugin README contract (blocking)
+              run: npm run lint:readme
             - name: Check config anchor rule (blocking)
               run: npm run lint:config:anchor
             - name: Check config compliance (warning, non-blocking)

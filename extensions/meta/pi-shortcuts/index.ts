@@ -82,6 +82,7 @@ export default function piShortcuts(pi: ExtensionAPI): void {
 	if (config.prefixKey) prefixKeys.add(config.prefixKey);
 	prefixKeys.add('ctrl+shift+space'); // 备用前缀键（ADR 0015）
 	for (const key of prefixKeys) {
+		/*! @doc-shortcuts alt+. ctrl+shift+space */
 		pi.registerShortcut(key as Parameters<typeof pi.registerShortcut>[0], {
 			description: '扩展快捷键',
 			handler: prefixHandler,

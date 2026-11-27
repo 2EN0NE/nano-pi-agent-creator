@@ -2,6 +2,7 @@
 name: writing-great-skills
 description: 编写和编辑优秀技能的参考——使技能可预测的词汇和原则。
 disable-model-invocation: true
+version: 0.1.0
 ---
 
 一个技能的存在是为了从随机系统中提取确定性。**可预测性（Predictability）**——agent 每次运行采用相同的_过程_，而不是产生相同的输出——是根本美德；下面的每个杠杆都服务于它。

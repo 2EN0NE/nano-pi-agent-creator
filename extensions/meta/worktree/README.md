@@ -1,3 +1,9 @@
+# pi-worktree 隔离开发切换器
+
+**一句话**：基于 git worktree 的隔离开发切换器：创建 / 进入 / 删除 / 合并 / 重建。
+**解决什么**：并行开发多个特性时同一工作区互相踩；手工 `git worktree` 又容易漏掉 `.pi`、`.env` 等未跟踪资产。
+**别用它**：不做代码审查或冲突解决（那是 `git-merge-and-resolve`）；也不替你决定分支策略。
+
 pi-worktree
 ===========
 
@@ -78,12 +84,12 @@ Worktree 环境设置（symlink 与本地 exclude）
 --------
 
 ```bash
-/worktree create [--name <n>]            # 创建 worktree（分支 wt/<name>）
-/worktree use <name>                     # 会话切换到 worktree cwd
-/worktree sync <name>                    # 同步到上游最新（= rebase 别名，本地操作）
+/worktree create [--name <n>]            # 创建 worktree（分支 wt/pi-worktree）
+/worktree use pi-worktree                     # 会话切换到 worktree cwd
+/worktree sync pi-worktree                    # 同步到上游最新（= rebase 别名，本地操作）
 /worktree merge --source <n> [--target b] [--strategy merge|squash|rebase-ff]
 /worktree clean [--dry-run]              # 清理已合并 worktree
-/worktree delete <name>                  # 单个删除
+/worktree delete pi-worktree                  # 单个删除
 
 /worktree group list                     # 列出所有组（成员状态 + 目标分支）
 /worktree group create <组>              # 只补建缺失成员
@@ -105,3 +111,39 @@ Worktree 环境设置（symlink 与本地 exclude）
 
 > 注意：pi-logger 的 FILE appender 在**进程退出时**刷盘；进程被强杀或未走完退出流程时，最后几行可能缺失。
 > �；进程被强杀或未走完退出流程时，最后几行可能缺失。
+
+## 安装
+
+- 依赖（运行时）：`@zenone/pi-config`、`@zenone/pi-journal`、`@zenone/pi-logger`
+
+## 接口
+
+| 类型 | 名称        | 说明                               |
+| ---- | ----------- | ---------------------------------- |
+| 命令 | `/worktree` | 创建 / 切换 / 删除 / 合并 worktree |
+
+## 配置
+
+- 文件：`~/.pi/agent/extensions-data/pi-worktree/config.json`
+- 键：worktree 根目录、命名规则
+
+## 可观测性
+
+| 想确认什么         | 看哪里                                  |
+| ------------------ | --------------------------------------- |
+| 建 / 删 / 合并动作 | `~/.pi/logs/pi-worktree_<YYYYMMDD>.log` |
+
+## 已知边界
+
+- 删除前应用 `status --ignored` 列出会静默丢失的文件；本插件会提示但不做备份。
+- `reset --hard` / `clean -fd` 这类破坏性操作它自身遵守禁用约定。
+
+## 依赖与版本
+
+- 运行时依赖：`@zenone/pi-config`、`@zenone/pi-journal`、`@zenone/pi-logger`
+- 随包共享库：同上
+- 版本：见 `package.json` 的 `version`；独立升版本（ADR-0137 D5）
+
+## 相关 ADR
+
+- [ADR-0137 自包含插件包](../../../docs/adr/0137-self-contained-plugin-packages.md)

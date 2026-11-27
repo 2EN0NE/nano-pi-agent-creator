@@ -1,5 +1,9 @@
 # @zenone/pi-lab — 实验框架（Experiment / A/B Testing）
 
+**一句话**：实验框架：注册实验、选臂、收反馈、贝叶斯决策（Thompson / ε-greedy）。
+**解决什么**：想比较两套策略谁更好时没有统一的分配与记录，结论只能靠印象。
+**别用它**：不做统计推断之外的评测（离线配对评测用 `bench/`）；不注册 UI，实验结论要靠消费方展示。
+
 > 一个不绑定具体场景的多臂实验框架：**分配臂 → 收集反馈 → 出分析结论**。
 > 它不做「切换决策」——切换归消费方（如 smart-context），它只做「结论的镜子」。
 
@@ -356,3 +360,39 @@ edit 的 contextKey 是 `provider:model`，所以「分桶」里每个模型一�
 - `docs/adr/0012-pi-lab-ingestion-sources.md` — 信号入口（TAG/日志）
 - `docs/adr/0013-pi-lab-traffic-allocation.md` — 流量分配
 - `docs/adr/0014-pi-lab-panel-conclusion-display.md` — 面板结论展示
+
+## 安装
+
+- 依赖（运行时）：`@zenone/pi-logger`、`@zenone/pi-config`、`@zenone/pi-session-tree`
+
+## 接口
+
+| 类型 | 名称   | 说明                       |
+| ---- | ------ | -------------------------- |
+| 命令 | `/lab` | 查看实验、臂分配与当前反馈 |
+
+## 配置
+
+- 文件：`~/.pi/agent/extensions-data/pi-lab/config.json`
+- 键：实验开关、分配策略、最小样本量（见 `config` 默认值）
+
+## 可观测性
+
+| 想确认什么 | 看哪里                                                              |
+| ---------- | ------------------------------------------------------------------- |
+| 分配与反馈 | `~/.pi/logs/pi-lab_<YYYYMMDD>.log`、`pi-lab_storage_<YYYYMMDD>.log` |
+
+## 已知边界
+
+- 结论只在样本足够时有意义；小样本下偏向早期赢家（探索不足）。
+- 实验臂的副作用不隔离：两个臂写同一份数据会互相污染。
+
+## 依赖与版本
+
+- 运行时依赖：`@zenone/pi-logger`、`@zenone/pi-config`、`@zenone/pi-session-tree`
+- 随包共享库：同上
+- 版本：见 `package.json` 的 `version`；独立升版本（ADR-0137 D5）
+
+## 相关 ADR
+
+- [ADR-0137 自包含插件包](../../../docs/adr/0137-self-contained-plugin-packages.md)

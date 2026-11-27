@@ -1,5 +1,9 @@
 # project-subpath-context
 
+**一句话**：按项目子路径注入上下文（子目录有自己的规则/说明）。
+**解决什么**：monorepo 里不同子包有不同约定，一份根 AGENTS.md 说不清。
+**别用它**：它只做追加：不会抑制根上下文；路径匹配是前缀匹配，嵌套过深时可能同时命中多层。
+
 按文件访问提取**项目子路径上下文**：当工具访问 cwd 之下的某个文件时，把它所在目录链上的后代
 `AGENTS.md`（以及该目录的 `.agents/skills`）取进模型上下文，追加到**那一次的工具结果**里。
 
@@ -39,6 +43,22 @@ The following project instructions were loaded from directories accessed during 
 
 选**工具结果**而不是 system prompt 是为了前缀缓存：每条指令一生只发一次，不会因为新增一个后代文件就
 重发整段提示（含根 `AGENTS.md` 的 60KB 量级正文）。系统提示完全不变。
+
+## 安装
+
+- 依赖（运行时）：`@zenone/pi-config`、`@zenone/pi-logger`
+- 软桥接：`@zenone/pi-preset`（缺失即降级）
+- pi 版本下限：跟随本仓基线
+- 三种落点：
+    - 用户级：先复制到 Pi 的 agent 目录，再在其 `settings.json` 的 `packages` 登记 `./nano-pi-agent-creator/project-subpath-context`。
+    - 项目级：先复制到项目的 `.pi/`，再在该目录的 `settings.json` 登记同一相对路径。
+    - 离线：按取件说明复制并登记，不直接引用导出目录。
+
+## 接口
+
+| 类型 | 名称       | 说明                      |
+| ---- | ---------- | ------------------------- |
+| 命令 | `/subpath` | 查看/切换项目子路径上下文 |
 
 ## 配置
 
@@ -125,3 +145,24 @@ e2e 的判据是 **mock-llm 实际收到的请求**（`MOCK_LLM_DUMP_PAYLOAD`）
 5. 验收 B：让模型复述「你刚看到的这个目录的规范」——它应能说出 `CANARY-UAT-RULE`
 6. 验收 C：会话 JSONL 里 `grep -c 'directory-instructions'` 应为注入次数，同文件不会重复
 7. 清理：删掉 UAT 目录，`/subpath off` 可临时关闭本插件
+
+## 可观测性
+
+| 想确认什么 | 看哪里                                              |
+| ---------- | --------------------------------------------------- |
+| 关键动作   | `~/.pi/logs/project-subpath-context_<YYYYMMDD>.log` |
+
+## 已知边界
+
+- 依赖 cwd 与相对路径；用 `cd` 切目录后需要重新装配。
+- 与 preset 的 skills 白名单叠加时以交集为准。
+
+## 依赖与版本
+
+- 运行时依赖：见「安装」
+- 随包共享库：同上
+- 版本：见 `package.json` 的 `version`；独立升版本（ADR-0137 D5）
+
+## 相关 ADR
+
+- [ADR-0137 自包含插件包](../../../docs/adr/0137-self-contained-plugin-packages.md)

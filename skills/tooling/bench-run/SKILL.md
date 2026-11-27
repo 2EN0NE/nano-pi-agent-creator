@@ -4,6 +4,7 @@ description: >
     在后台运行插件有效性 bench 评测（bench/ 下的 DeepSWE 风格离线配对基准），
     并以「后台跑 + 用户问进度 + agent 查询反馈」的模式交付。
     适用于用户要求验证「某个插件是否有用」「跑个 bench 看看」「deepswe 验证插件」等场景。
+version: 0.1.0
 ---
 
 # Bench Run — 后台运行插件有效性评测

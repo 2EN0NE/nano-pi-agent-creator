@@ -3,6 +3,7 @@
 	"version": "0.1.0",
 	"description": "Unified configuration store for pi extensions — multi-layer config (default, user, project, session), deep merge, atomic writes, /config inspector command",
 	"type": "module",
+	"main": "./api.ts",
 	"exports": {
 		".": {
 			"import": "./api.ts",
@@ -12,6 +13,16 @@
 			"import": "./types.ts"
 		}
 	},
+	"pi": {
+		"extensions": [
+			"./index.ts"
+		]
+	},
+	"repository": {
+		"type": "git",
+		"url": "https://github.com/2EN0NE/nano-pi-agent-creator.git",
+		"directory": "extensions/meta/pi-config"
+	},
 	"keywords": [
 		"pi-extension",
 		"config",
@@ -20,6 +31,5 @@
 	],
 	"devDependencies": {
 		"typescript": "^7.0.2"
-	},
-	"main": "./api.ts"
+	}
 }

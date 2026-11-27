@@ -1,17 +1,24 @@
 {
-	"name": "pi-extension-org",
-	"private": true,
+	"name": "@zenone/pi-org",
 	"version": "0.1.0",
 	"type": "module",
+	"pi": {
+		"requires": [
+			"@zenone/pi-control"
+		],
+		"extensions": [
+			"./index.ts"
+		]
+	},
 	"scripts": {
 		"clean": "echo 'nothing to clean'",
 		"build": "echo 'nothing to build'",
 		"check": "echo 'nothing to check'"
 	},
-	"pi": {
-		"extensions": [
-			"./index.ts"
-		]
+	"repository": {
+		"type": "git",
+		"url": "https://github.com/2EN0NE/nano-pi-agent-creator.git",
+		"directory": "extensions/auto/org"
 	},
 	"devDependencies": {
 		"typescript": "^7.0.2"

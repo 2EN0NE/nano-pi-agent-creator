@@ -1,5 +1,9 @@
 # pi-rate-limiter
 
+**一句话**：给模型调用加限流，避免瞬时打爆配额。
+**解决什么**：并发跑几个 agent 时，容易一起撞上 provider 的频率限制。
+**别用它**：它不排队重试：超限就是等/失败；也不能提升配额。
+
 pi.dev 大模型调用频率限制器插件，解决本地大模型服务商输出流式结果时突然报错 **"432-输入Token数已达每分钟上限"** 导致工作中断的问题。
 
 ## 功能
@@ -14,38 +18,45 @@ pi.dev 大模型调用频率限制器插件，解决本地大模型服务商输�
 
 ## 安装
 
-```bash
-# 1. 克隆仓库
-git clone https://github.com/your-username/pi-rate-limiter.git
+- 依赖（运行时）：`@zenone/pi-config`、`@zenone/pi-journal`、`@zenone/pi-tui-helpers`
+- pi 版本下限：跟随本仓基线
+- 三种落点：
+    - 用户级：先复制到 Pi 的 agent 目录，再在其 `settings.json` 的 `packages` 登记 `./nano-pi-agent-creator/pi-rate-limiter`。
+    - 项目级：先复制到项目的 `.pi/`，再在该目录的 `settings.json` 登记同一相对路径。
+    - 离线：按取件说明复制并登记，不直接引用导出目录。
 
-# 2. 复制到 pi 扩展目录
-cp -r pi-rate-limiter/rate-limiter ~/.pi/agent/extensions/
+## 接口
 
-# 3. 重启 pi 或在当前会话加载
-pi -e ~/.pi/agent/extensions/rate-limiter
-```
-
-pi 启动时会自动发现 `~/.pi/agent/extensions/rate-limiter/` 目录下的 `index.ts`。
+| 类型 | 名称                | 说明                      |
+| ---- | ------------------- | ------------------------- |
+| 命令 | `/rate-limit`       | 配置限流阈值与自适应模式  |
+| 命令 | `/rate-limit-retry` | 连续 429 后建分支会话重试 |
 
 ## 配置
 
-配置采用 **四层覆盖**，优先级从低到高：
+配置采用**两层覆盖**（`@zenone/pi-config` 标准路径，优先级从低到高）：
 
-1. **代码硬编码默认值**
-2. **扩展内置配置**：`pi-rate-limiter.yaml`（本目录）
-3. **全局配置**：`~/.pi/agent/extensions-data/pi-rate-limiter/pi-rate-limiter.yaml`
-4. **项目级配置**（最高优先级）：`<project>/.pi/agent/extensions/pi-rate-limiter.yaml`
+1. **代码硬编码默认值**（`utils.ts` 的 `DEFAULT_CONFIG`）
+2. **用户级**：`~/.pi/agent/extensions-data/pi-rate-limiter/config.json`
+3. **项目级**（最高优先级）：`<cwd>/.pi/extensions-data/pi-rate-limiter/config.json`
+
+> 本目录下的 `pi-rate-limiter.yaml` 当前不参与读取（历史遗留文件），改它不会生效。
 
 ### 配置项
 
-| 配置项                     | 类型    | 默认值   | 说明                                                |
-| -------------------------- | ------- | -------- | --------------------------------------------------- |
-| `maxRequestsPerMinute`     | number  | 10       | 每分钟最大请求数（0 表示不限）                      |
-| `maxTokensPerMinute`       | number  | 256000   | 每分钟最大输入 Token 数（0 表示不限）               |
-| `autoResumeOn432`          | boolean | true     | 遇到 432 是否自动继续                               |
-| `tokenEstimateRatio`       | number  | 4        | Token 估算分母（字符数 ÷ 该值）                     |
-| `throttleThresholdPercent` | number  | 80       | 达到上限百分之多少时开始主动限流                    |
-| `adaptiveRateLimit`        | string  | `'both'` | 自适应限流算法：`off` / `bayesian` / `ucb` / `both` |
+| 配置项                     | 类型    | 默认值  | 说明                                                                                                    |
+| -------------------------- | ------- | ------- | ------------------------------------------------------------------------------------------------------- |
+| `maxRequestsPerMinute`     | number  | 10      | 每分钟最大请求数（0 表示不限）                                                                          |
+| `maxTokensPerMinute`       | number  | 8000    | 每分钟最大输入 Token 数（0 表示不限）                                                                   |
+| `autoResumeOn432`          | boolean | false   | 遇到 432 是否自动继续                                                                                   |
+| `tokenEstimateRatio`       | number  | 4       | Token 估算分母（字符数 ÷ 该值）                                                                         |
+| `throttleThresholdPercent` | number  | 80      | 达到上限百分之多少时开始主动限流                                                                        |
+| `globalRateLimit`          | boolean | true    | 是否跨进程共享用量（`~/.pi/agent/extensions-data/pi-rate-limiter/`）                                    |
+| `heartbeatIntervalMs`      | number  | 500     | 全局用量文件的续约心跳间隔（跨进程共享时用）                                                            |
+| `lockTimeoutMs`            | number  | 5000    | 争抢全局状态锁的超时                                                                                    |
+| `staleProcessTimeoutMs`    | number  | 30000   | 判定其它进程心跳过期的阈值                                                                              |
+| `modelProfiles`            | array   | `[]`    | 按模型覆盖阈值：`{ modelPattern, maxRequestsPerMinute, maxTokensPerMinute, throttleThresholdPercent? }` |
+| `adaptiveRateLimit`        | string  | `'off'` | 自适应限流算法：`off` / `bayesian` / `ucb` / `both`                                                     |
 
 ### 自适应限流算法对比
 
@@ -66,15 +77,17 @@ pi 启动时会自动发现 `~/.pi/agent/extensions/rate-limiter/` 目录下的 
 
 ### 示例配置
 
-在项目根目录创建 `.pi/agent/extensions/pi-rate-limiter.yaml`：
+在项目根目录创建 `.pi/extensions-data/pi-rate-limiter/config.json`：
 
-```yaml
-maxRequestsPerMinute: 10
-maxTokensPerMinute: 256000
-autoResumeOn432: true
-tokenEstimateRatio: 4
-throttleThresholdPercent: 80
-adaptiveRateLimit: 'both'
+```json
+{
+	"maxRequestsPerMinute": 10,
+	"maxTokensPerMinute": 8000,
+	"autoResumeOn432": false,
+	"tokenEstimateRatio": 4,
+	"throttleThresholdPercent": 80,
+	"adaptiveRateLimit": "both"
+}
 ```
 
 ## 使用
@@ -115,3 +128,24 @@ Rate: 3/10 req/min · 1.2k/256k tok/min
 ## License
 
 MIT
+
+## 可观测性
+
+| 想确认什么 | 看哪里                                                                                            |
+| ---------- | ------------------------------------------------------------------------------------------------- |
+| 关键动作   | `~/.pi/agent/extensions-data/pi-rate-limiter/extension.log`（自带 logger，非 pi-logger 分域文件） |
+
+## 已知边界
+
+- 同机多进程默认共享同一份用量（`globalRateLimit: true`，JSON 状态文件 + 目录锁）；关掉它才各算各的。
+- 只拦模型调用，不拦工具执行。
+
+## 依赖与版本
+
+- 运行时依赖：见「安装」
+- 随包共享库：同上
+- 版本：见 `package.json` 的 `version`；独立升版本（ADR-0137 D5）
+
+## 相关 ADR
+
+- [ADR-0137 自包含插件包](../../../docs/adr/0137-self-contained-plugin-packages.md)

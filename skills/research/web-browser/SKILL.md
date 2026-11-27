@@ -2,6 +2,7 @@
 name: web-browser
 description: '通过执行点击按钮、填写表单、导航链接等操作与网页交互。通过 Chrome DevTools Protocol (CDP) 远程控制 Google Chrome 或 Chromium 浏览器来实现。当 Claude 需要浏览网页时，可以使用此技能。'
 license: Stolen from Mario
+version: 0.1.0
 ---
 
 # 网页浏览器技能

@@ -1,5 +1,5 @@
 {
-	"name": "@zenone/custom-rename",
+	"name": "@zenone/pi-custom-rename",
 	"version": "0.1.0",
 	"description": "pi extension that auto-renames a new session after its first successful turn with a slug-style title from the session tree's core work",
 	"type": "module",
@@ -8,6 +8,11 @@
 		"extensions": [
 			"./index.ts"
 		]
+	},
+	"repository": {
+		"type": "git",
+		"url": "https://github.com/2EN0NE/nano-pi-agent-creator.git",
+		"directory": "extensions/tui/custom-rename"
 	},
 	"keywords": [
 		"pi-extension",

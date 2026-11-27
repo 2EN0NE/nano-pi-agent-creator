@@ -2,6 +2,7 @@
 name: to-spec
 description: 将当前对话转换为 spec 并发布到项目 issue tracker——不进行采访，仅综合已讨论的内容。
 disable-model-invocation: true
+version: 0.1.0
 ---
 
 本技能获取当前对话上下文和代码库理解，并生成一个 spec（你可能知道这个文档叫 PRD）。**不要**采访用户——只需综合你已经知道的内容。

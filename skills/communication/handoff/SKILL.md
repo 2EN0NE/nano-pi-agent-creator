@@ -3,6 +3,7 @@ name: handoff
 description: 将当前对话压缩为交接文档，供另一个 agent 继续工作。
 argument-hint: '下一个会话将用于什么？'
 disable-model-invocation: true
+version: 0.1.0
 ---
 
 编写一个交接文档，总结当前对话，以便一个新的 agent 可以继续工作。保存到用户操作系统的临时目录——不是当前工作区。

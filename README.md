@@ -282,63 +282,63 @@ Pi Coding Agent 的扩展在 [extensions](extensions) 目录中，按功能分�
 
 | 扩展                                                        | 说明                                                               | 快捷键          |
 | ----------------------------------------------------------- | ------------------------------------------------------------------ | --------------- |
-| [`answer.ts`](extensions/tui/answer.ts)                     | 逐个回答问题的交互式 TUI                                           | `a`             |
-| [`btw.ts`](extensions/tui/btw.ts)                           | 简易的 `/btw` 侧边聊天弹窗，关闭时可把摘要回注入主会话             |                 |
+| [`answer.ts`](extensions/tui/answer/index.ts)               | 逐个回答问题的交互式 TUI                                           | `a`             |
+| [`btw.ts`](extensions/tui/btw/index.ts)                     | 简易的 `/btw` 侧边聊天弹窗，关闭时可把摘要回注入主会话             |                 |
 | [`files.ts`](extensions/tui/files.ts)                       | 统一的文件浏览器，整合 git 状态、会话引用、reveal/open/edit/diff   | `f o, f r, f q` |
-| [`questionnaire.ts`](extensions/tui/questionnaire.ts)       | 问卷工具，支持单选/多标签页                                        |                 |
-| [`split-fork.ts`](extensions/tui/split-fork.ts)             | `/split-fork` 命令，分叉到 Ghostty 分屏新 pi 进程                  |                 |
+| [`questionnaire.ts`](extensions/tui/questionnaire/index.ts) | 问卷工具，支持单选/多标签页                                        |                 |
+| [`split-fork.ts`](extensions/tui/split-fork/index.ts)       | `/split-fork` 命令，分叉到 Ghostty 分屏新 pi 进程                  |                 |
 | [`whimsical/`](extensions/tui/whimsical/)                   | working 行显示「Pi 此刻在干什么」的俏皮话（事件驱动，见 ADR-0114） |                 |
 | [`session-tree-label/`](extensions/tui/session-tree-label/) | 快捷键给会话树节点打标签（子键 `l` + g/b 标记）                    | `l`             |
 
 #### 🧩 [context/](extensions/context) — 上下文组装
 
-| 扩展                                                                                        | 说明                                                                                   | 快捷键 |
-| ------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- | ------ |
-| [`claude-rules.ts`](extensions/context/claude-rules.ts)                                     | 扫描 `.claude/rules/` 注入 system prompt                                               |        |
-| [`custom-compaction/`](extensions/context/custom-compaction/)                               | 自定义 compaction（触发时机 + 压缩机制双维度、adapter 插件体系、/custom-compact 命令） |        |
-| [`goal.ts`](extensions/context/goal.ts)                                                     | 可选的 `/goal` 模式，支持长期目标持久化、状态控制                                      |        |
-| [`DEMO:input-transform-streaming.ts`](extensions/context/DEMO:input-transform-streaming.ts) | 流式输入转换（演示：streamingBehavior）                                                |        |
-| [`DEMO:prompt-customizer.ts`](extensions/context/DEMO:prompt-customizer.ts)                 | 根据活跃工具和技能自定义 system prompt（演示）                                         |        |
-| [`prompt-editor.ts`](extensions/meta/prompt-editor.ts)                                      | 检查和控制 Pi 发送给模型的 prompt 组装过程，支持组件启用/禁用和内容编辑                | `e`    |
-| [`resources-tree/`](extensions/context/resources-tree/)                                     | 资源树扫描，在 system header 中展示可用资源                                            | `r`    |
+| 扩展                                                                                              | 说明                                                                                   | 快捷键 |
+| ------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- | ------ |
+| [`claude-rules.ts`](extensions/context/claude-rules/index.ts)                                     | 扫描 `.claude/rules/` 注入 system prompt                                               |        |
+| [`custom-compaction/`](extensions/context/custom-compaction/)                                     | 自定义 compaction（触发时机 + 压缩机制双维度、adapter 插件体系、/custom-compact 命令） |        |
+| [`goal.ts`](extensions/context/goal/index.ts)                                                     | 可选的 `/goal` 模式，支持长期目标持久化、状态控制                                      |        |
+| [`DEMO:input-transform-streaming.ts`](extensions/context/DEMO:input-transform-streaming/index.ts) | 流式输入转换（演示：streamingBehavior）                                                |        |
+| [`DEMO:prompt-customizer.ts`](extensions/context/DEMO:prompt-customizer/index.ts)                 | 根据活跃工具和技能自定义 system prompt（演示）                                         |        |
+| [`prompt-editor.ts`](extensions/meta/prompt-editor.ts)                                            | 检查和控制 Pi 发送给模型的 prompt 组装过程，支持组件启用/禁用和内容编辑                | `e`    |
+| [`resources-tree/`](extensions/context/resources-tree/)                                           | 资源树扫描，在 system header 中展示可用资源                                            | `r`    |
 
 #### 🔒 [security/](extensions/security) — 审计与安全
 
-| 扩展                                                                   | 说明                                              | 快捷键 |
-| ---------------------------------------------------------------------- | ------------------------------------------------- | ------ |
-| [`confirm-destructive.ts`](extensions/security/confirm-destructive.ts) | 破坏性操作前确认（clear/switch/branch）           |        |
-| [`dirty-repo-guard.ts`](extensions/security/dirty-repo-guard.ts)       | 有未提交变更时阻止会话切换                        |        |
-| [`permission-gate/`](extensions/security/permission-gate/)             | 危险 bash 命令前确认（rm -rf / sudo / chmod 777） |        |
-| [`protected-paths.ts`](extensions/security/protected-paths.ts)         | 阻止 write/edit 到敏感路径（.env / .git/）        |        |
-| [`trust-github-repos.ts`](extensions/security/trust-github-repos.ts)   | 自动记住受信 GitHub 所有者的检出信任状态          |        |
-| [`sandbox/`](extensions/security/sandbox/)                             | OS 级沙箱执行 bash（sandbox-exec / bubblewrap）   |        |
+| 扩展                                                                         | 说明                                              | 快捷键 |
+| ---------------------------------------------------------------------------- | ------------------------------------------------- | ------ |
+| [`confirm-destructive.ts`](extensions/security/confirm-destructive/index.ts) | 破坏性操作前确认（clear/switch/branch）           |        |
+| [`dirty-repo-guard.ts`](extensions/security/dirty-repo-guard/index.ts)       | 有未提交变更时阻止会话切换                        |        |
+| [`permission-gate/`](extensions/security/permission-gate/)                   | 危险 bash 命令前确认（rm -rf / sudo / chmod 777） |        |
+| [`protected-paths.ts`](extensions/security/protected-paths/index.ts)         | 阻止 write/edit 到敏感路径（.env / .git/）        |        |
+| [`trust-github-repos.ts`](extensions/security/trust-github-repos/index.ts)   | 自动记住受信 GitHub 所有者的检出信任状态          |        |
+| [`sandbox/`](extensions/security/sandbox/)                                   | OS 级沙箱执行 bash（sandbox-exec / bubblewrap）   |        |
 
 #### ⚙️ [auto/](extensions/auto) — 自动化
 
-| 扩展                                                              | 说明                                                                   | 快捷键 |
-| ----------------------------------------------------------------- | ---------------------------------------------------------------------- | ------ |
-| [`auto-stage-on-exit.ts`](extensions/auto/auto-stage-on-exit.ts)  | 退出时自动暂存变更文件                                                 |        |
-| [`file-trigger.ts`](extensions/auto/file-trigger.ts)              | 文件触发器，外部系统可通过写入文件发消息                               |        |
-| [`pi-rewind/`](extensions/auto/pi-rewind/)                        | 自动 checkpoint + `/rewind`/`/checkpoint` 回滚与存储管理               |        |
-| [`git-merge-and-resolve`](extensions/auto/git-merge-and-resolve/) | 自动合并上游跟踪分支；`/git-merge-and-resolve` 控制面板                |        |
-| [`go-to-bed.ts`](extensions/auto/go-to-bed.ts)                    | 深夜安全保护，超过午夜后要求显式确认                                   |        |
-| [`loop.ts`](extensions/auto/loop.ts)                              | 快速迭代编码的提示循环，支持可选自动继续                               |        |
-| [`no-sleep.ts`](extensions/auto/no-sleep.ts)                      | 防止 macOS 在 agent 运行时休眠                                         |        |
-| [`notify.ts`](extensions/auto/notify.ts)                          | 代理任务结束后发送桌面原生通知                                         |        |
-| [`continue.ts`](extensions/auto/continue.ts)                      | `/continue` 隐形续跑（模型零文本），忙时排队；落一条 `resume` 事件条目 | `c`    |
-| [`control/`](extensions/auto/control/)                            | 会话控制辅助工具（列出可控会话、跨会话通信，需 --session-control）     |        |
-| [`pi-rate-limiter/`](extensions/auto/pi-rate-limiter/)            | 速率限制，主动节流 + 自动恢复                                          |        |
+| 扩展                                                                   | 说明                                                                   | 快捷键 |
+| ---------------------------------------------------------------------- | ---------------------------------------------------------------------- | ------ |
+| [`auto-stage-on-exit.ts`](extensions/auto/auto-stage-on-exit/index.ts) | 退出时自动暂存变更文件                                                 |        |
+| [`file-trigger.ts`](extensions/auto/file-trigger/index.ts)             | 文件触发器，外部系统可通过写入文件发消息                               |        |
+| [`pi-rewind/`](extensions/auto/pi-rewind/)                             | 自动 checkpoint + `/rewind`/`/checkpoint` 回滚与存储管理               |        |
+| [`git-merge-and-resolve`](extensions/auto/git-merge-and-resolve/)      | 自动合并上游跟踪分支；`/git-merge-and-resolve` 控制面板                |        |
+| [`go-to-bed.ts`](extensions/auto/go-to-bed/index.ts)                   | 深夜安全保护，超过午夜后要求显式确认                                   |        |
+| [`loop.ts`](extensions/auto/loop/index.ts)                             | 快速迭代编码的提示循环，支持可选自动继续                               |        |
+| [`no-sleep.ts`](extensions/auto/no-sleep/index.ts)                     | 防止 macOS 在 agent 运行时休眠                                         |        |
+| [`notify.ts`](extensions/auto/notify/index.ts)                         | 代理任务结束后发送桌面原生通知                                         |        |
+| [`continue.ts`](extensions/auto/continue/index.ts)                     | `/continue` 隐形续跑（模型零文本），忙时排队；落一条 `resume` 事件条目 | `c`    |
+| [`control/`](extensions/auto/control/)                                 | 会话控制辅助工具（列出可控会话、跨会话通信，需 --session-control）     |        |
+| [`pi-rate-limiter/`](extensions/auto/pi-rate-limiter/)                 | 速率限制，主动节流 + 自动恢复                                          |        |
 
 #### 🎯 [accuracy/](extensions/accuracy) — 更精准强大信息获取与操作工具
 
-| 扩展                                                               | 说明                                                        | 快捷键 |
-| ------------------------------------------------------------------ | ----------------------------------------------------------- | ------ |
-| [`bash-timeout.ts`](extensions/accuracy/bash-timeout.ts)           | bash 工具默认超时兜底（mac 无 GNU timeout，默认 300s 可配） |        |
-| [`edit/`](extensions/accuracy/edit/)                               | 替换内置 edit，支持批量 multi 和 Codex 风格 patch 及预检验  |        |
-| [`structured-output.ts`](extensions/accuracy/structured-output.ts) | 结构化输出工具，支持 terminate: true                        |        |
-| [`todos/`](extensions/accuracy/todos/)                             | 基于文件存储的 todo 管理扩展                                |        |
-| [`truncated-tool.ts`](extensions/accuracy/truncated-tool.ts)       | 工具输出截断示例（rg 包装器）                               |        |
-| [`uv/`](extensions/accuracy/uv/)                                   | 面向 uv 的 Python 工作流辅助工具                            |        |
+| 扩展                                                                     | 说明                                                        | 快捷键 |
+| ------------------------------------------------------------------------ | ----------------------------------------------------------- | ------ |
+| [`bash-timeout.ts`](extensions/accuracy/bash-timeout/index.ts)           | bash 工具默认超时兜底（mac 无 GNU timeout，默认 300s 可配） |        |
+| [`edit/`](extensions/accuracy/edit/)                                     | 替换内置 edit，支持批量 multi 和 Codex 风格 patch 及预检验  |        |
+| [`structured-output.ts`](extensions/accuracy/structured-output/index.ts) | 结构化输出工具，支持 terminate: true                        |        |
+| [`todos/`](extensions/accuracy/todos/)                                   | 基于文件存储的 todo 管理扩展                                |        |
+| [`truncated-tool.ts`](extensions/accuracy/truncated-tool/index.ts)       | 工具输出截断示例（rg 包装器）                               |        |
+| [`uv/`](extensions/accuracy/uv/)                                         | 面向 uv 的 Python 工作流辅助工具                            |        |
 
 #### ✅ [verification/](extensions/verification) — 验证与评估
 

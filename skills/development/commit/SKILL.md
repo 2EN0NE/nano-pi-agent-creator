@@ -1,6 +1,7 @@
 ---
 name: commit
 description: '在创建 git 提交前阅读此技能'
+version: 0.1.0
 ---
 
 使用简洁的 Conventional Commits 风格主题为当前更改创建 git 提交。

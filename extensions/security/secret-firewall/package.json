@@ -2,21 +2,32 @@
 	"name": "@zenone/pi-secret-firewall",
 	"version": "0.3.0",
 	"description": "Redacts secrets (env vars, .env files, token patterns) from the model context and tool outputs, exposing them only as $SECRET_* shell env vars the model can reference but never read",
-	"main": "dist/index.js",
-	"types": "dist/index.d.ts",
 	"type": "module",
+	"main": "./src/index.ts",
+	"types": "dist/index.d.ts",
 	"files": [
-		"dist"
+		"src"
 	],
+	"pi": {
+		"extensions": [
+			"./src/index.ts"
+		]
+	},
 	"scripts": {
 		"build": "tsc",
 		"dev": "tsc --watch",
 		"lint": "tsc --noEmit",
 		"test": "tsc && node --test --experimental-strip-types --disable-warning=ExperimentalWarning test/*.test.ts"
 	},
-	"peerDependencies": {
-		"@earendil-works/pi-coding-agent": ">=0.74.0"
+	"repository": {
+		"type": "git",
+		"url": "https://github.com/2EN0NE/nano-pi-agent-creator.git",
+		"directory": "extensions/security/secret-firewall"
 	},
+	"keywords": [
+		"pi-package"
+	],
+	"license": "MIT",
 	"devDependencies": {
 		"@earendil-works/pi-coding-agent": "^0.79.4",
 		"@earendil-works/pi-ai": "^0.79.4",
@@ -25,19 +36,7 @@
 		"typebox": "1.1.38",
 		"typescript": "^5.3.0"
 	},
-	"pi": {
-		"extensions": [
-			"./dist/index.js"
-		]
-	},
-	"repository": {
-		"type": "git",
-		"url": "https://github.com/arvoreeducacao/arvore-pi-extensions.git",
-		"directory": "packages/secret-firewall"
-	},
-	"author": "Arvore",
-	"license": "MIT",
-	"keywords": [
-		"pi-package"
-	]
+	"peerDependencies": {
+		"@earendil-works/pi-coding-agent": ">=0.74.0"
+	}
 }

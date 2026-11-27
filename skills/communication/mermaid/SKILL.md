@@ -1,6 +1,7 @@
 ---
 name: mermaid
 description: '创建/编辑 mermaid 图表的必读指南，附带验证工具'
+version: 0.1.0
 ---
 
 # Mermaid 技能

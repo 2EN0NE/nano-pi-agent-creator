@@ -30,6 +30,7 @@ import {
 	readFileSync,
 	existsSync,
 	mkdirSync,
+	lstatSync,
 	statSync,
 	cpSync,
 	rmSync,
@@ -51,6 +52,15 @@ import {
 import { PackageManager } from './lib/package-manager.js';
 import type { LinkReconcileSummary } from './lib/package-manager.js';
 import { BridgeBuilder } from './lib/bridge-builder.js';
+import {
+	distributionScopeNote,
+	distributionScopes,
+	extensionInstallId,
+	installedPackages,
+	materialize,
+	readCatalog,
+	readJson,
+} from './lib/materialize.mjs';
 import {
 	classifyDeletionCandidates,
 	computeDeletionDecision,
@@ -168,6 +178,8 @@ interface CLIOptions {
 	inlinePrompts: string[];
 	inlineTarget: string | null;
 	purge: boolean;
+	/** 落盘形态：flat（旧，平铺拷贝）| package（自包含包 + catalog，ADR-0137） */
+	layout: 'flat' | 'package';
 }
 
 function parseArgs(): CLIOptions {
@@ -184,6 +196,7 @@ function parseArgs(): CLIOptions {
 		inlinePrompts: [],
 		inlineTarget: null,
 		purge: false,
+		layout: 'flat',
 	};
 
 	for (let i = 0; i < args.length; i++) {
@@ -222,6 +235,16 @@ function parseArgs(): CLIOptions {
 				opts.inlineTarget = args[++i] ?? null;
 				if (opts.inlineTarget) opts.inline = true;
 				break;
+			case '--layout':
+			case '-l': {
+				const v = args[++i] ?? '';
+				if (v !== 'flat' && v !== 'package') {
+					console.error(`✖ --layout 只接受 flat | package（收到 ${JSON.stringify(v)}）`);
+					process.exit(1);
+				}
+				opts.layout = v;
+				break;
+			}
 			case '--purge':
 				opts.purge = true;
 				break;
@@ -273,6 +296,7 @@ Options:
   --all              -a   Sync all defined profiles (default when no --profile)
   --dry-run          -n   Preview only, no writes
   --config <path>    -c   Path to YAML config (default: scripts/sync-profiles.yaml)
+  --layout <layout>  -l   flat (default) or package (offline packages; no --purge)
 
 Resource selection:
   --ext <name>            Extension name (repeatable)
@@ -591,37 +615,32 @@ function findExtensionByName(
  */
 function scanTargetExistingItems(type: ResourceType, targetDir: string): string[] {
 	const typeDir = join(targetDir, type);
-	if (!existsSync(typeDir)) return [];
+	if (!lstatSync(typeDir, { throwIfNoEntry: false })) return [];
 
 	const items: string[] = [];
-	try {
-		const entries = readdirSync(typeDir, { withFileTypes: true });
-		for (const entry of entries) {
-			const name = entry.name;
-			if (name.startsWith('.')) continue;
+	for (const entry of readdirSync(typeDir, { withFileTypes: true })) {
+		const name = entry.name;
+		if (name.startsWith('.')) continue;
 
-			if (type === 'extensions') {
-				if (entry.isFile() && name.endsWith('.ts')) {
-					items.push(name.slice(0, -3));
-				} else if (entry.isDirectory() && existsSync(join(typeDir, name, 'index.ts'))) {
-					items.push(name);
-				}
-			} else if (type === 'skills') {
-				if (entry.isDirectory() && existsSync(join(typeDir, name, 'SKILL.md'))) {
-					items.push(name);
-				}
-			} else if (type === 'themes') {
-				if (entry.isFile() && name.endsWith('.json')) {
-					items.push(name.slice(0, -5));
-				}
-			} else if (type === 'prompts') {
-				if (entry.isFile() || entry.isDirectory()) {
-					items.push(name);
-				}
+		if (type === 'extensions') {
+			if (entry.isFile() && name.endsWith('.ts')) {
+				items.push(name.slice(0, -3));
+			} else if (entry.isDirectory() && existsSync(join(typeDir, name, 'index.ts'))) {
+				items.push(name);
+			}
+		} else if (type === 'skills') {
+			if (entry.isDirectory() && existsSync(join(typeDir, name, 'SKILL.md'))) {
+				items.push(name);
+			}
+		} else if (type === 'themes') {
+			if (entry.isFile() && name.endsWith('.json')) {
+				items.push(name.slice(0, -5));
+			}
+		} else if (type === 'prompts') {
+			if (entry.isFile() || entry.isDirectory()) {
+				items.push(name);
 			}
 		}
-	} catch {
-		return [];
 	}
 	return items.sort();
 }
@@ -1287,6 +1306,188 @@ function logLinkReconcile(fix: LinkReconcileSummary, targetDir: string, dryRun: 
  * Sync a single profile: resolve resources, copy files, run npm install, log results.
  */
 
+/**
+ * `--layout=package`：自包含包布局（ADR-0137 D1/D3/D7/D11/D12）
+ *
+ * 与 flat 布局的区别：不再平铺拷贝到 `<target>/extensions/`、不在目标跑 npm install，
+ * 而是把「选中单元 + 依赖闭包」物化成 `<target>/<namespace>/<id>/`（各自带
+ * `node_modules/@zenone/*` 副本），写 `catalog.json`，并在 `settings.json` 的
+ * `packages[]` 里以相对路径声明。剪枝只发生在本命名空间内。
+ */
+async function processProfilePackageLayout(
+	name: string,
+	profile: ProfileConfig,
+	resources: ResolvedResource[],
+	opts: CLIOptions,
+	targetDir: string,
+	filterActive: boolean,
+	retiredAssets: Partial<Record<ResourceType, string[]>>,
+): Promise<ProfileSummary> {
+	const rootPkg = JSON.parse(readFileSync(join(PROJECT_ROOT, 'package.json'), 'utf8')) as {
+		version?: string;
+		piBundle?: { namespace?: string };
+	};
+	const namespace = rootPkg.piBundle?.namespace;
+	if (!namespace || !/^[\w][\w.-]*$/.test(namespace))
+		throw new Error('缺少有效的 piBundle.namespace');
+	const targetRoot = join(targetDir, namespace);
+
+	const ids = resources.flatMap((r) =>
+		r.type === 'extensions'
+			? [`extension:${r.name}`]
+			: r.type === 'skills'
+				? [`skill:${r.name}`]
+				: [],
+	);
+	const settingsPath = join(targetDir, 'settings.json');
+	const pruneKinds: Array<'extension' | 'skill'> = [];
+	const prune = !filterActive && !opts.inline;
+	if (prune) {
+		if (profile.extensions !== undefined) pruneKinds.push('extension');
+		if (profile.skills !== undefined) pruneKinds.push('skill');
+	}
+
+	const assets = resources.filter((r) => r.type === 'themes' || r.type === 'prompts');
+	const staleAssets = (['themes', 'prompts'] as const).flatMap((type) => {
+		if (!prune || declaredResource(profile, type) === undefined) return [];
+		const assetDir = join(targetDir, type);
+		if (lstatSync(assetDir, { throwIfNoEntry: false })?.isSymbolicLink())
+			throw new Error(`拒绝剪枝符号链接目录：${assetDir}`);
+		const effective = new Set(
+			assets.filter((item) => item.type === type).map((item) => item.name),
+		);
+		const inventory = new Set([
+			...resolveSourceItems(type, '*', [], PROJECT_ROOT),
+			...(retiredAssets[type] ?? []),
+		]);
+		const { managed } = classifyDeletionCandidates(
+			scanTargetExistingItems(type, targetDir),
+			effective,
+			inventory,
+			PROTECTED_EXTERNAL[type],
+		);
+		return managed.map((name) => buildResource(type, name, PROJECT_ROOT, targetDir));
+	});
+
+	console.log(`  📦 [${name}] layout=package → ${namespace}/ (${ids.length} 个单元)`);
+	writeLog('INFO', distributionScopeNote(targetDir));
+
+	let result: ReturnType<typeof materialize>;
+	try {
+		result = materialize({
+			repoRoot: PROJECT_ROOT,
+			targetRoot,
+			namespace,
+			selectedIds: ids,
+			mode: 'sync',
+			targetKind: name === 'user-install' ? 'user' : 'project',
+			dryRun: opts.dryRun,
+			pruneKinds,
+			settingsFile: settingsPath,
+			// 同步场景里 resources 可能含内嵌技能（随扩展走）与第三方技能，不是独立分发单元 → 跳过并点名
+			onUnknown: 'skip',
+		});
+	} catch (error) {
+		const message = error instanceof Error ? error.message : String(error);
+		writeLog('ERROR', `materialize failed for profile "${name}": ${message}`);
+		throw error;
+	}
+
+	// settings.json：只碰本命名空间条目，第三方 npm: 包原样保留（ADR-0137 D3）
+	const { prior, settingsChange: merged } = result;
+	for (const warning of result.pruneWarnings) {
+		console.warn(`      ${warning}`);
+		writeLog('WARN', warning);
+	}
+	if (merged?.changed) {
+		console.log(
+			`      📝 settings.json ${opts.dryRun ? '将更新' : '已更新'}：+${merged.added.length} / -${merged.removed.length}`,
+		);
+		for (const path of merged.added) console.log(`        + ${path}`);
+		for (const path of merged.removed) console.log(`        - ${path}`);
+	}
+	if (result.skippedUnknown.length) {
+		console.log(
+			`      ⏭️  非独立分发单元（内嵌技能 / 第三方），随宿主或另行管理：${result.skippedUnknown.join(', ')}`,
+		);
+	}
+	if (result.removed.length) {
+		console.log(
+			`      🗑️  ${opts.dryRun ? '将删除' : '已删除'} ${result.removed.length} 个本命名空间内的旧单元：${result.removed.join(', ')}`,
+		);
+	}
+	console.log(
+		`      🧾 catalog: ${join(targetRoot, 'catalog.json')}（${result.catalog.items.length} 条目）`,
+	);
+	writeLog(
+		'INFO',
+		`Profile "${name}" (layout=package): ${ids.length} units, ${result.removed.length} pruned`,
+	);
+
+	const newItems = emptyByType();
+	const updatedItems = emptyByType();
+	const requested = new Map(
+		resources.flatMap(({ type, name }) =>
+			type === 'extensions'
+				? [[extensionInstallId(name), name] as const]
+				: type === 'skills'
+					? [[`skill-${name}`, name] as const]
+					: [],
+		),
+	);
+	for (const item of result.catalog.items) {
+		const isSkill = item.kind === 'skill';
+		const id = requested.get(item.id);
+		if (!id) continue;
+		const previous = prior?.items.find((entry) => entry.id === item.id);
+		if (!previous) newItems[isSkill ? 'skills' : 'extensions'].push(id);
+		else if (previous.sha256 !== item.sha256) {
+			updatedItems[isSkill ? 'skills' : 'extensions'].push(id);
+			const line = `${isSkill ? 'skill' : 'ext'} ${id} ${previous.version} → ${item.version}`;
+			console.log(`      ${line}`);
+			writeLog('INFO', line);
+		}
+	}
+	for (const resource of assets) {
+		const { action } = syncResource(resource, opts.dryRun, false);
+		if (action === 'SKIP') continue;
+		(action === 'NEW' ? newItems : updatedItems)[resource.type].push(resource.name);
+		writeLog('INFO', `[${action}] ${resource.type}/${resource.name} → ${resource.targetPath}`);
+	}
+	const empty = emptyByType();
+	const stale = emptyByType();
+	for (const { type, name, targetPath } of staleAssets) {
+		const action = opts.dryRun ? 'would delete' : 'DELETE';
+		if (!opts.dryRun) rmSync(targetPath, { recursive: type === 'prompts', force: true });
+		console.log(`      [${action}] ${type}:${name} → ${targetPath}`);
+		writeLog('WARN', `[${action}] ${type}:${name} → ${targetPath}`);
+		stale[type].push(name);
+	}
+	const removed = new Set(result.removed);
+	for (const item of prior?.items ?? []) {
+		if (!removed.has(item.id)) continue;
+		if (item.kind === 'skill') stale.skills.push(item.id.slice('skill-'.length));
+		else stale.extensions.push(item.id);
+	}
+	return {
+		name,
+		target: profile.target,
+		resources: ids.length - result.skippedUnknown.length + assets.length,
+		newItems,
+		updatedItems,
+		staleItems: stale,
+		staleRemovedItems: stale,
+		staleKeptItems: empty,
+		formConflictsRemoved: [],
+		extensionNames: result.catalog.items.filter((i) => i.kind === 'extension').map((i) => i.id),
+		npmCount: 0,
+		npmSkippedCount: 0,
+		npmFailCount: 0,
+		npmBuildCount: 0,
+		npmBuildFailCount: 0,
+	};
+}
+
 async function processProfile(
 	name: string,
 	profile: ProfileConfig,
@@ -1312,6 +1513,58 @@ async function processProfile(
 		writeLog('WARN', `名称过滤生效（${picked}）：只同步点名资产，跳过 stale 剪枝`);
 	}
 
+	if (opts.layout === 'package' && opts.purge)
+		throw new Error('--layout package 不支持 --purge；只剪除 catalog 记录的包');
+
+	const selectedExtensions = resources.filter((item) => item.type === 'extensions');
+	const selectedSkills = new Set(
+		resources.filter((item) => item.type === 'skills').map((item) => item.name),
+	);
+	if (opts.layout === 'flat' && (selectedExtensions.length || selectedSkills.size)) {
+		const { piBundle } = readJson(join(PROJECT_ROOT, 'package.json')) as {
+			piBundle: { namespace: string };
+		};
+		const scopes = distributionScopes(targetDir).map((scope) => ({
+			scope,
+			installed: installedPackages(
+				readJson(join(scope, 'settings.json'), true) ?? {},
+				scope,
+				piBundle.namespace,
+			),
+		}));
+		const installed = scopes.flatMap((scope) => scope.installed);
+		const active = new Set(installed.map(({ id }) => id));
+		const clashes = selectedExtensions.filter(({ name }) =>
+			active.has(extensionInstallId(name)),
+		);
+		if (clashes.length)
+			throw new Error(
+				`检测到同名 package 布局扩展，请先撤销包声明：${clashes.map(({ name }) => name).join(', ')}`,
+			);
+		if (selectedSkills.size && active.size) {
+			const collisions = scopes.flatMap(({ scope, installed }) => {
+				if (!installed.length) return [];
+				const catalog = readCatalog(
+					join(scope, piBundle.namespace),
+					piBundle.namespace,
+					true,
+				);
+				return (
+					catalog?.items
+						.filter(({ id }) => installed.some((item) => item.id === id))
+						.flatMap(({ skills }) =>
+							skills
+								.map((skill) => basename(skill))
+								.filter((skill) => selectedSkills.has(skill)),
+						) ?? []
+				);
+			});
+			if (collisions.length)
+				throw new Error(
+					`检测到同名 package 布局技能，请先撤销包声明：${collisions.join(', ')}`,
+				);
+		}
+	}
 	if (resources.length === 0) {
 		console.log(`  📦 [${name}] No resources to sync.`);
 		writeLog('INFO', `Profile "${name}" completed (0 resources)`);
@@ -1348,6 +1601,18 @@ async function processProfile(
 			npmBuildCount: 0,
 			npmBuildFailCount: 0,
 		};
+	}
+
+	if (opts.layout === 'package') {
+		return await processProfilePackageLayout(
+			name,
+			profile,
+			resources,
+			opts,
+			targetDir,
+			filterActive,
+			retiredAssets,
+		);
 	}
 
 	console.log(`  📦 [${name}] ${profile.description || ''}`);

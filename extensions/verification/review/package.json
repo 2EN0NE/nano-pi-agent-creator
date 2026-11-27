@@ -1,6 +1,5 @@
 {
-	"name": "pi-extension-review",
-	"private": true,
+	"name": "@zenone/pi-review",
 	"version": "0.1.0",
 	"type": "module",
 	"pi": {
@@ -9,7 +8,15 @@
 		],
 		"skills": [
 			"./skills"
+		],
+		"requiresOptional": [
+			"@zenone/pi-rewind"
 		]
+	},
+	"repository": {
+		"type": "git",
+		"url": "https://github.com/2EN0NE/nano-pi-agent-creator.git",
+		"directory": "extensions/verification/review"
 	},
 	"devDependencies": {
 		"typescript": "^7.0.2"

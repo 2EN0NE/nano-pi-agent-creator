@@ -34,7 +34,7 @@ interface Harness {
 /** 每次动态 import 拿到全新模块实例，避免 module 级指纹表跨用例污染 */
 async function loadHarness(): Promise<{ h: Harness; fmtTime: (ms: number, now?: Date) => string }> {
 	vi.resetModules();
-	const mod = await import('../../../extensions/tui/message-time');
+	const mod = await import('../../../extensions/tui/message-time/index');
 	const handlers = new Map<string, Handler[]>();
 	let transformer!: Transformer;
 	const pi = {

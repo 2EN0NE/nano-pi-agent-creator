@@ -32,6 +32,23 @@
 
 > 现状：`pi-logger` 已迁移为内嵌技能；`e2e-test` 是纯技能（无对应扩展），留在 `skills/tooling/` 不变。
 
+## 版本口径：扩展取 manifest、顶层技能取 frontmatter、内嵌技能无版本
+
+ADR-0137 D5 定死三种分发单元的版本来源，**不得有第二处真相**：
+
+| 单元类型                            | 版本载体                            | 门禁                            |
+| ----------------------------------- | ----------------------------------- | ------------------------------- |
+| 扩展（`extensions/<cat>/<name>/`）  | `package.json` 的 `version`         | `npm run lint:version-sources`  |
+| 顶层技能（`skills/<cat>/<name>/`）  | `SKILL.md` frontmatter 的 `version` | 同上                            |
+| 内嵌技能（`extensions/**/skills/`） | **不设版本**，跟随宿主扩展          | 同上（带了 `version` 反而报错） |
+
+要点：
+
+- **顶层技能必须有 `version`**：它会被单独取件（离线导出、vendor 进别人仓库），脱离原目录后要能自证版本。
+- **内嵌技能不得有 `version`**：它永远随宿主扩展目录走，单独设版本会产生「扩展 1.2.0 里装着技能 0.3.0」的双真相。
+- **pi 侧不消费该键**：skill frontmatter 只读 `description` / `name` / `disable-model-invocation`，未知键静默忽略，所以 `version` 只为本仓工具链（物化器、catalog、门禁）服务。
+- **升级口径**：breaking＝步骤或契约变（老用法会错）、minor＝新增能力、patch＝措辞/修错/补例。改技能或扩展的同一轮工作里顺手升版本。
+
 ## 扩展的快捷键设计
 
 建议以alt（option)+插件英文首字母或关联字母为插件相关快捷键，一个插件不应占用太多快捷键，建议一个插件有众多功能都需要分配快捷键时，采用二级组合按键的形式进行设计。

@@ -11,7 +11,7 @@ import {
 	stripAnsi,
 	makeMockTheme,
 } from '../../../src/tui-testing/index.js';
-import { BtwOverlay } from '../../../extensions/tui/btw.js';
+import { BtwOverlay } from '../../../extensions/tui/btw/index.js';
 
 const mockTheme: any = makeMockTheme();
 

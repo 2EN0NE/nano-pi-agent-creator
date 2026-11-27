@@ -1,7 +1,10 @@
 {
-	"name": "mitsupi",
+	"name": "nano-pi-agent-creator",
 	"version": "0.3.0",
 	"description": "zenone's pi coding agent commands, skills, extensions, and themes",
+	"piBundle": {
+		"namespace": "nano-pi-agent-creator"
+	},
 	"repository": {
 		"type": "git",
 		"url": "https://github.com/2EN0NE/nano-pi-agent-creator.git"
@@ -89,13 +92,18 @@
 		"test:watch": "vitest",
 		"test:ci": "CI=true vitest run --pool forks --reporter default --reporter junit",
 		"e2e": "bash test/e2e/scripts/run-e2e.sh",
-		"check": "npm run format:check && npm run typecheck && npm run semgrep:ci && npm run lint && npm run lint:tui && npm run lint:adr && npm run lint:specs && npm run lint:config:anchor && npm run lint:config",
+		"check": "npm run format:check && npm run typecheck && npm run semgrep:ci && npm run lint && npm run lint:tui && npm run lint:adr && npm run lint:specs && npm run lint:version-sources && npm run lint:readme && npm run lint:config:anchor && npm run lint:config",
 		"lint:adr": "tsx scripts/check-adr-refs.ts --error && node scripts/gen-adr-index.mjs --check",
 		"lint:specs": "tsx scripts/check-specs.ts --error",
+		"lint:version-sources": "node scripts/check-version-sources.mjs --error",
+		"lint:readme": "tsx scripts/check-plugin-readme.ts --error",
 		"lint:specs:strict": "tsx scripts/check-specs.ts --error --strict",
 		"lint:adr:strict": "tsx scripts/check-adr-refs.ts --error --strict && node scripts/gen-adr-index.mjs --check",
 		"adr:new": "tsx scripts/new-adr.ts",
 		"adr:index": "node scripts/gen-adr-index.mjs",
+		"export:plugins": "node scripts/export-plugins.mjs",
+		"dist:verify": "node scripts/check-distribution.mjs --verify --verify-catalog --verify-deps --error",
+		"migrate:layout": "node scripts/migrate-to-package-layout.mjs",
 		"health": "node scripts/health.mjs"
 	},
 	"lint-staged": {

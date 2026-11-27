@@ -1,20 +1,28 @@
 {
-	"name": "pi-extension-preset",
-	"private": true,
+	"name": "@zenone/pi-preset",
 	"version": "0.1.0",
 	"type": "module",
-	"scripts": {
-		"clean": "echo 'nothing to clean'",
-		"build": "echo 'nothing to build'",
-		"check": "echo 'nothing to check'"
-	},
 	"pi": {
 		"extensions": [
 			"./index.ts"
 		],
 		"skills": [
 			"./skills"
+		],
+		"requiresOptional": [
+			"@zenone/pi-lab",
+			"@zenone/pi-shortcuts"
 		]
+	},
+	"scripts": {
+		"clean": "echo 'nothing to clean'",
+		"build": "echo 'nothing to build'",
+		"check": "echo 'nothing to check'"
+	},
+	"repository": {
+		"type": "git",
+		"url": "https://github.com/2EN0NE/nano-pi-agent-creator.git",
+		"directory": "extensions/meta/preset"
 	},
 	"devDependencies": {
 		"typescript": "^7.0.2"

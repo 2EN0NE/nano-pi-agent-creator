@@ -2,6 +2,7 @@
 name: tmux
 description: '通过发送按键和抓取面板输出来远程控制 tmux 会话，用于交互式 CLI（python、gdb 等）。'
 license: Vibecoded
+version: 0.1.0
 ---
 
 # tmux 技能

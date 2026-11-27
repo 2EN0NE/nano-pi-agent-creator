@@ -1,3 +1,9 @@
+# pi-config 所有扩展共用的配置读取层：多层合并 + 缓存 + 原子写 + `/config` 检视
+
+**一句话**：所有扩展共用的配置读取层：多层合并 + 缓存 + 原子写 + `/config` 检视。
+**解决什么**：每个插件自己拼路径、自己 deepMerge，结果是同一份配置在三个插件里读出三种结果。
+**别用它**：不是通用设置面板：只读 `extensions-data/` 下的插件配置；pi 自己的 `settings.json` 归 pi 管，不经过这里。
+
 pi-config
 ==========
 
@@ -39,10 +45,10 @@ Each layer deep-merges into the previous (plain-object recursive, array replacem
 Commands
 --------
 
-| Command          | Description                                    |
-| ---------------- | ---------------------------------------------- |
-| `/config`        | List all plugins and their config file status  |
-| `/config <name>` | Show detailed layer information for one plugin |
+| Command             | Description                                    |
+| ------------------- | ---------------------------------------------- |
+| `/config`           | List all plugins and their config file status  |
+| `/config pi-config` | Show detailed layer information for one plugin |
 
 ## 项目级配置的解析锚点：仓库级 vs 目录级
 
@@ -82,3 +88,38 @@ Commands
 > ⚠️ **pi-logger 例外**：pi-logger 是其他扩展依赖的基础设施，为避免循环依赖，保留自身配置加载机制，但搜索路径已对齐到标准 `extensions-data/pi-logger/config.json`。
 
 > 机检：`npm run lint:config:anchor`（CI `config-compliance` job 与 pre-push 阻塞）。
+
+## 安装
+
+- 依赖（运行时）：`@zenone/pi-logger`、`@zenone/pi-state`
+
+## 接口
+
+| 类型 | 名称      | 说明                             |
+| ---- | --------- | -------------------------------- |
+| 命令 | `/config` | 检视各插件当前生效配置与来源层级 |
+
+## 配置
+
+- 不由本插件自身读取；`/config` 读取的是**其他插件**在 `extensions-data/<plugin>/` 下的配置。
+
+## 可观测性
+
+| 想确认什么   | 看哪里                                                                           |
+| ------------ | -------------------------------------------------------------------------------- |
+| 读到了哪一层 | `~/.pi/logs/pi-config_<YYYYMMDD>.log`、`~/.pi/logs/pi-config_ext_<YYYYMMDD>.log` |
+
+## 已知边界
+
+- 缓存是**每实例**一份（非全局）：多副本并存时存在不一致窗口（ADR-0137 已知限制）。
+- 不做配置校验（JSON 合法即可），错误值由消费方兜底。
+
+## 依赖与版本
+
+- 运行时依赖：见「安装」
+- 随包共享库：同上
+- 版本：见 `package.json` 的 `version`；独立升版本（ADR-0137 D5）
+
+## 相关 ADR
+
+- [ADR-0137 自包含插件包](../../../docs/adr/0137-self-contained-plugin-packages.md)

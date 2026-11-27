@@ -9,7 +9,7 @@
  *     当前分支标记正确。
  */
 import { describe, it, expect } from 'vitest';
-import { aggregateBranchCosts, aggregateModelUsage } from '../../../extensions/tui/quit.js';
+import { aggregateBranchCosts, aggregateModelUsage } from '../../../extensions/tui/quit/index.js';
 import type { SessionEntry, SessionTreeNode } from '@earendil-works/pi-coding-agent';
 
 function usage(

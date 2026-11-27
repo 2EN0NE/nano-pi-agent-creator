@@ -2,7 +2,7 @@
 
 > 从 `AGENTS.md`「开发Pi插件一些补充信息」#14 移出（该节有 200 行上限）。
 
-Pi 内置 bash 工具的 `timeout` 参数 schema 是 `optional, no default timeout`——agent 不显式传就无限等待（macOS 无 GNU `timeout`，尤为危险）。`bash-timeout` 扩展（`extensions/accuracy/bash-timeout.ts`）在 `tool_call` 钩子里补默认 300s 兜底（`@zenone/pi-config` 双层可配，配置项 `defaultTimeoutSeconds`，设 0 即禁用），仅当 agent 未指定时注入、不设上限。
+Pi 内置 bash 工具的 `timeout` 参数 schema 是 `optional, no default timeout`——agent 不显式传就无限等待（macOS 无 GNU `timeout`，尤为危险）。`bash-timeout` 扩展（`extensions/accuracy/bash-timeout/index.ts`）在 `tool_call` 钩子里补默认 300s 兜底（`@zenone/pi-config` 双层可配，配置项 `defaultTimeoutSeconds`，设 0 即禁用），仅当 agent 未指定时注入、不设上限。
 
 干预内置 bash 工具有两条路径，单个扩展须二选一。两条路径可共存（tool_call 钩子注入不与 sandbox 的 operations 替换冲突）；真正互斥的是同用 operations 替换的多个扩展之间：
 

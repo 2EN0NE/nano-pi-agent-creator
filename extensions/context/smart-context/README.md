@@ -1,5 +1,9 @@
 # @zenone/pi-smart-context — 上下文装配器
 
+**一句话**：上下文装配器：按模型与场景选择提示包（guidance pack）并送达。
+**解决什么**：不同模型对指令的敏感度不同，同一份系统提示对有的模型是噪音。
+**别用它**：它不是压缩：不改写历史消息，只决定“装哪些指导材料”。
+
 **按当前模型（可选叠加任务类型）决定这一次请求该带哪些指导文件，并把它装到位。**
 
 旧身份（模型路由 + 提示压缩）已按 [ADR-0127](../../../docs/adr/0127-context-assembler-identity.md) 降级：
@@ -25,6 +29,23 @@ session_start / model_select / 命令
         │
         └─ 可选：会话语义预热（静态文件、每 (session,model,pack) 一次）
 ```
+
+## 安装
+
+- 依赖（运行时）：`@zenone/pi-config`、`@zenone/pi-journal`、`@zenone/pi-logger`、`@zenone/pi-session-tree`
+- 软桥接：`@zenone/pi-lab`、`@zenone/pi-preset`（缺失即降级）
+- pi 版本下限：跟随本仓基线
+- 三种落点：
+    - 用户级：先复制到 Pi 的 agent 目录，再在其 `settings.json` 的 `packages` 登记 `./nano-pi-agent-creator/smart-context`。
+    - 项目级：先复制到项目的 `.pi/`，再在该目录的 `settings.json` 登记同一相对路径。
+    - 离线：按取件说明复制并登记，不直接引用导出目录。
+
+## 接口
+
+| 类型 | 名称              | 说明                                         |
+| ---- | ----------------- | -------------------------------------------- |
+| 工具 | `recover_context` | 取回被压缩消息的完整原文                     |
+| 命令 | `/smart-context`  | 装配面板（`pin`/`auto`/`on`/`off`/`status`） |
 
 ## 配置
 
@@ -83,3 +104,24 @@ session_start / model_select / 命令
 压缩流水线与 `recover_context` 工具仍在，但默认关闭；打开方式：
 `config.json` 的 `compression.enabled: true`（或 `SMART_CONTEXT_COMPRESSION=1` 临时）。
 是否退役由实测 `saved=` 数据决定（见 `.scratch/context-assembler/spec.md` §8）。
+
+## 可观测性
+
+| 想确认什么 | 看哪里                                             |
+| ---------- | -------------------------------------------------- |
+| 关键动作   | `~/.pi/logs/smart-context_assembly_<YYYYMMDD>.log` |
+
+## 已知边界
+
+- 决策器可插拔，判定错时表现为“该有的指导没出现”。
+- 与 preset 的 instructions 维度可能叠加，注意别写重复指令。
+
+## 依赖与版本
+
+- 运行时依赖：见「安装」
+- 随包共享库：同上
+- 版本：见 `package.json` 的 `version`；独立升版本（ADR-0137 D5）
+
+## 相关 ADR
+
+- [ADR-0137 自包含插件包](../../../docs/adr/0137-self-contained-plugin-packages.md)

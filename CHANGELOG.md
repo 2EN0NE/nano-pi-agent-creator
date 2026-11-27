@@ -1,6 +1,6 @@
 # Changelog
 
-All notable changes to mitsupi are documented here.
+All notable changes to nano-pi-agent-creator are documented here.
 
 ## Unreleased
 

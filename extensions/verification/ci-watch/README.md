@@ -1,8 +1,15 @@
 # @zenone/pi-ci-watch
 
-监控 GitHub PR **或分支**的 CI 状态并自动修复失败。缩短 CI 与编码 Agent 之间的反馈循环。
+**一句话**：监控 PR/分支的 CI，失败时把失败日志取回来。
+**解决什么**：提交后要反复刷网页看 CI，失败还得自己去翻日志。
+**别用它**：它不做修复：只报告失败；也不替代本地验证（本地先跑通再 push 更省时间）。
+
+监控 GitHub PR **或分支**的 CI 状态，失败时把失败日志取回来。缩短 CI 与编码 Agent 之间的反馈循环。
 
 ## 安装
+
+- 依赖（运行时）：`@zenone/pi-config`、`@zenone/pi-journal`、`@zenone/pi-logger`
+- pi 版本下限：`@earendil-works/pi-coding-agent` >= 0.74.0；`@zenone/pi-logger` >= 0.1.0
 
 ```bash
 pi install npm:@zenone/pi-ci-watch
@@ -89,3 +96,37 @@ tag push（`* [new tag]`）不会触发分支监控。
 
 - 已安装并认证 `gh` CLI（v2.12.0+；分支模式使用 `gh run list --branch` 服务端过滤，旧版本会报错并被当作"分支无 run"处理）
 - 启用了 GitHub Actions CI 的仓库
+
+## 接口
+
+| 类型 | 名称        | 说明                              |
+| ---- | ----------- | --------------------------------- |
+| 工具 | `ci_watch`  | 监控 PR/分支 CI，等待并回失败日志 |
+| 命令 | `/ci-watch` | 监控 CI（不带参数开交互面板）     |
+
+## 配置
+
+- 文件：`~/.pi/agent/extensions-data/ci-watch/config.json`（用户级）/ `<cwd>/.pi/extensions-data/ci-watch/config.json`（项目级）
+- 键：`pollConfig`（轮询间隔与等待参数）、`autoMaxWaitMs`（自动监控最长等待，默认 `600000`）
+- 读取失败时回落默认值（扩展不会因为配置坏了而不可用）
+
+## 可观测性
+
+| 想确认什么 | 看哪里                               |
+| ---------- | ------------------------------------ |
+| 关键动作   | `~/.pi/logs/ci-watch_<YYYYMMDD>.log` |
+
+## 已知边界
+
+- 需要 `gh` 可用且有仓库权限。
+- 只监控已推送的分支/PR，未推送的本地改动看不到。
+
+## 依赖与版本
+
+- 运行时依赖：见「安装」
+- 随包共享库：同上
+- 版本：见 `package.json` 的 `version`；独立升版本（ADR-0137 D5）
+
+## 相关 ADR
+
+- [ADR-0137 自包含插件包](../../../docs/adr/0137-self-contained-plugin-packages.md)

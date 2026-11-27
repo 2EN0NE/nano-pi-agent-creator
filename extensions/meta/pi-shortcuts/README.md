@@ -1,5 +1,9 @@
 # @zenone/pi-shortcuts — 快捷键中心
 
+**一句话**：快捷键中心：leader-key 前缀模式，集中注册、分发与冲突裁决。
+**解决什么**：十几个插件各占自己的 alt+ 组合键，键位很快不够用，冲突时也没有仲裁者。
+**别用它**：不做跨进程快捷键（只在本进程内分发）；也不替你决定用哪个键——语义仍归各插件。
+
 leader-key 前缀模式：扩展快捷键不再各自占用 `ctrl+shift+[字母]`（与 pi 原生键域冲突），而是统一挂在前缀键 `alt+.` 之下，按「子键」触发。子键在扩展专属子键域内分配，与 pi 原生键域彻底隔离。
 
 设计见 [`docs/adr/0015-shortcut-hub-architecture.md`](../../../../docs/adr/0015-shortcut-hub-architecture.md)。
@@ -44,6 +48,18 @@ if (hub?.register) {
 - 子键默认取**插件名首字母**；单功能插件一级直达（`f`），多功能插件两级（`f` + 功能键 `o`/`r`）。
 - 冲突（完全同子键、或互为前缀）由中心裁决：**先注册者胜，后者告警**。
 
+## 安装
+
+- 依赖（运行时）：包内提供 `@zenone/pi-config`、`@zenone/pi-logger`；无需单独启用其他扩展。
+
+## 接口
+
+| 类型   | 名称               | 说明                                |
+| ------ | ------------------ | ----------------------------------- |
+| 命令   | `/shortcuts`       | 查看已注册快捷键与冲突              |
+| 快捷键 | `alt+.`            | 默认前缀键，可通过 `prefixKey` 配置 |
+| 快捷键 | `ctrl+shift+space` | 始终注册的备用前缀键                |
+
 ## 配置
 
 双层路径（项目级覆盖用户级覆盖默认值）：`pi-config` 管理。
@@ -71,3 +87,24 @@ core/registry.ts  # 子键注册表 + 冲突裁决 + match
 core/dispatcher.ts# 子键分发状态机（静默模式）
 ui/palette.ts     # 快捷面板（TUI）
 ```
+
+## 可观测性
+
+| 想确认什么 | 看哪里                                   |
+| ---------- | ---------------------------------------- |
+| 注册与冲突 | `~/.pi/logs/pi-shortcuts_<YYYYMMDD>.log` |
+
+## 已知边界
+
+- 其他插件是**软依赖**：本插件不在岗时它们退化为直接 `pi.registerShortcut`。
+- 冲突裁决是确定性的（先注册者优先），不会询问用户。
+
+## 依赖与版本
+
+- 运行时依赖：见「安装」。
+- 随包共享库：`@zenone/pi-config`、`@zenone/pi-logger`、`@zenone/pi-state`、`@zenone/pi-tui-helpers`。
+- 版本：见 `package.json` 的 `version`；独立升版本（ADR-0137 D5）
+
+## 相关 ADR
+
+- [ADR-0137 自包含插件包](../../../docs/adr/0137-self-contained-plugin-packages.md)

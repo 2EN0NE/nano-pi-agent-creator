@@ -1,5 +1,9 @@
 # permission-gate 权限门禁
 
+**一句话**：按危险分级拦截危险命令，并做全量审计、自适应放行与外部通道确认。
+**解决什么**：agent 一条 `rm -rf` / `sudo` / 读 `.env` 就可能造成不可逆后果，事后还查不到完整记录。
+**别用它**：不替代沙箱（`sandbox` 管执行环境）、也不替代路径保护（`protected-paths`）；三者叠加时各自规则独立生效。
+
 拦截危险命令与敏感文件操作，按**危险分级**决定放行策略，支持全量审计、外部通道确认与拦截强度回检。
 
 ## 危险分级模型
@@ -215,7 +219,7 @@ interface ConfirmGateApi {
 
 ## 系统通知
 
-复用 `extensions/auto/notify.ts`（升级 osascript，不引入 alerter 重依赖），通过 `globalThis.__notifyApi` 弱桥接调用；仅在 `ask`（拦截需人工确认）时触发。
+复用 `extensions/auto/notify/index.ts`（升级 osascript，不引入 alerter 重依赖），通过 `globalThis.__notifyApi` 弱桥接调用；仅在 `ask`（拦截需人工确认）时触发。
 
 ## 面板 tabs：分层 + 历史/分析按来源范围
 
@@ -234,6 +238,42 @@ interface ConfirmGateApi {
     - **时间粒度**：7 / 30 / 90 / 180 天；范围 = 本次会话 / 当前项目 / 全部项目。
 
 复杂异常检测（统计离群等）留待未来智能自适应算法，第一版不做。
+
+## 安装
+
+- 依赖（运行时）：包内提供下列共享库及 `tree-sitter-bash` / `web-tree-sitter`；无需单独启用其他扩展。
+- 软桥接：`@zenone/pi-notify`（系统通知，缺失即降级）
+
+## 接口
+
+| 类型 | 名称                   | 说明                                 |
+| ---- | ---------------------- | ------------------------------------ |
+| 命令 | `/permission-gate`     | 打开面板：审计、放行规则、策略与历史 |
+| flag | `--no-permission-gate` | 本次启动禁用门禁（不推荐）           |
+
+## 配置
+
+- 文件：`~/.pi/agent/extensions-data/permission-gate/config.json`（用户级）/ `<cwd>/.pi/extensions-data/permission-gate/config.json`（项目级）
+- 键：pattern 清单与级别标注、阈值、外部确认通道（见 `/permission-gate` 面板展示的有效值）
+
+## 可观测性
+
+| 想确认什么     | 看哪里                                                                                                                                                   |
+| -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 全部命令审计   | `~/.pi/agent/extensions-data/permission-gate/`（按天分片 JSONL）                                                                                         |
+| 判级与放行决策 | `~/.pi/logs/permission-gate*_<YYYYMMDD>.log`（分域按 logger 名展开：`:model` → `permission-gate_model_<YYYYMMDD>.log`，同理 `_veto`、`_approval-store`） |
+
+## 已知边界
+
+- 判级优先用 tree-sitter-bash；解析不可用或没有提取到命令时，回退到手写提取并照常匹配规则。未命中规则就不升级为 warning；不要把解析失败当作默认拦截。
+- 自适应放行的沉淀层级由危险等级决定（critical 会话级 / warning 项目级 / info 用户级）。
+- 硬拦截不受远端无人值守豁免（ADR-0068）。
+
+## 依赖与版本
+
+- 运行时依赖：见「安装」
+- 随包共享库：`@zenone/pi-config`、`@zenone/pi-logger`、`@zenone/pi-selector`、`@zenone/pi-state`、`@zenone/pi-tui-helpers`。
+- 版本：见 `package.json` 的 `version`；独立升版本（ADR-0137 D5）
 
 ## 相关 ADR
 

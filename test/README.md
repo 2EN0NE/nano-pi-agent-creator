@@ -377,7 +377,7 @@ npx husky run pre-commit
    全局性回归（脚本语法、参数解析、分片选择、沙箱/expect 助手失效）。全量由 CI 分片矩阵覆盖。
 
 ```bash
-# 修改 extensions/auto/loop.ts → 推送前自动运行:
+# 修改 extensions/auto/loop/index.ts → 推送前自动运行:
 bash test/e2e/scripts/run-e2e.sh --ext loop
 ```
 

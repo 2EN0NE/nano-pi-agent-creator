@@ -1,6 +1,7 @@
 ---
 name: sentry
 description: '获取并分析 Sentry 的 issue、事件、事务和日志。帮助代理调试错误、查找根因、了解特定时间发生的情况。'
+version: 0.1.0
 ---
 
 # Sentry 技能

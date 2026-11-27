@@ -51,12 +51,12 @@ test_it "inline mode actually syncs extension to .pi/test" <<'TEST'
   clean_test_dir
 TEST
 
-# ── 用例 4：内联模式同步文件扩展（.ts 文件） ──
-test_it "inline mode syncs single-file extension" <<'TEST'
+# ── 用例 4：内联模式同步目录包装的扩展 ──
+test_it "inline mode syncs a directory-wrapped extension" <<'TEST'
   clean_test_dir
   npx tsx "$SYNC_SCRIPT" --ext quit --target ./.pi/test 2>&1
-  [[ -f "$ROOT_DIR/.pi/test/extensions/quit.ts" ]] || { echo "quit.ts not found"; exit 1; }
-  echo "Verified: quit.ts synced correctly"
+  [[ -f "$ROOT_DIR/.pi/test/extensions/quit/index.ts" ]] || { echo "quit/index.ts not found"; exit 1; }
+  echo "Verified: quit/index.ts synced correctly"
   clean_test_dir
 TEST
 
@@ -82,7 +82,7 @@ test_it "inline mode syncs multiple extensions" <<'TEST'
   clean_test_dir
   npx tsx "$SYNC_SCRIPT" --ext pi-logger --ext quit --theme nightowl --target ./.pi/test 2>&1
   [[ -d "$ROOT_DIR/.pi/test/extensions/pi-logger" ]] || { echo "pi-logger missing"; exit 1; }
-  [[ -f "$ROOT_DIR/.pi/test/extensions/quit.ts" ]] || { echo "quit.ts missing"; exit 1; }
+  [[ -f "$ROOT_DIR/.pi/test/extensions/quit/index.ts" ]] || { echo "quit/index.ts missing"; exit 1; }
   [[ -f "$ROOT_DIR/.pi/test/themes/nightowl.json" ]] || { echo "nightowl.json missing"; exit 1; }
   echo "Verified: all 3 resources synced"
   clean_test_dir
@@ -256,7 +256,7 @@ YAML
   # third-party-ext 不在源清单 → 默认保留
   [[ -f "$target/extensions/third-party-ext/index.ts" ]] || { echo "third-party asset deleted by default"; exit 1; }
   # quit 应正常同步
-  [[ -f "$target/extensions/quit.ts" ]] || { echo "quit.ts not synced"; exit 1; }
+  [[ -f "$target/extensions/quit/index.ts" ]] || { echo "quit/index.ts not synced"; exit 1; }
   echo "Verified: managed pruned, third-party kept, in-profile synced"
   rm -rf "$tmp_root"
 TEST
@@ -284,7 +284,7 @@ YAML
   "$ROOT_DIR/node_modules/.bin/tsx" "$SYNC_SCRIPT" --config "$cfg" --profile prune-test --purge 2>&1
   [[ ! -e "$target/extensions/edit" ]] || { echo "managed asset 'edit' survived --purge"; exit 1; }
   [[ ! -e "$target/extensions/third-party-ext" ]] || { echo "third-party asset survived --purge"; exit 1; }
-  [[ -f "$target/extensions/quit.ts" ]] || { echo "quit.ts not synced"; exit 1; }
+  [[ -f "$target/extensions/quit/index.ts" ]] || { echo "quit/index.ts not synced"; exit 1; }
   echo "Verified: --purge removed managed + third-party"
   rm -rf "$tmp_root"
 TEST
@@ -423,7 +423,7 @@ YAML
   [[ ! -e "$target/extensions/mode-switcher.ts" ]] || { echo "legacy retired key not mapped to extensions"; exit 1; }
   [[ ! -e "$target/skills/tdd" ]] || { echo "retired skills/tdd survived default prune"; exit 1; }
   [[ -f "$target/skills/third-party-skill/SKILL.md" ]] || { echo "third-party skill deleted by default"; exit 1; }
-  [[ -f "$target/extensions/quit.ts" ]] || { echo "quit.ts not synced"; exit 1; }
+  [[ -f "$target/extensions/quit/index.ts" ]] || { echo "quit/index.ts not synced"; exit 1; }
   [[ -f "$target/skills/e2e-test/SKILL.md" ]] || { echo "e2e-test skill not synced"; exit 1; }
   echo "Verified: both-type tombstones pruned (incl. legacy retired key), third-party kept, in-profile assets synced"
   rm -rf "$tmp_root"
@@ -448,7 +448,7 @@ YAML
   out=$("$ROOT_DIR/node_modules/.bin/tsx" "$SYNC_SCRIPT" --config "$cfg" --profile omit-test 2>&1)
   [[ "$out" == *"未声明的资源类型"* ]] || { echo "missing unmanaged warning: $out"; exit 1; }
   [[ -f "$target/themes/dayowl.json" ]] || { echo "omitted type pruned a managed asset"; exit 1; }
-  [[ -f "$target/extensions/quit.ts" ]] || { echo "quit.ts not synced"; exit 1; }
+  [[ -f "$target/extensions/quit/index.ts" ]] || { echo "quit/index.ts not synced"; exit 1; }
   echo "Verified: omitted type neither synced nor pruned"
   rm -rf "$tmp_root"
 TEST
@@ -550,7 +550,7 @@ YAML
   [[ $code -ne 0 ]] || { echo "expected fast-fail, got exit 0: $out"; exit 1; }
   [[ "$out" == *"未声明 themes"* ]] || { echo "missing actionable error: $out"; exit 1; }
   [[ "$out" == *"--theme dayowl"* ]] || { echo "error does not name the offending flag: $out"; exit 1; }
-  [[ ! -e "$target/extensions/quit.ts" ]] || { echo "wrote before validation"; exit 1; }
+  [[ ! -e "$target/extensions/quit" ]] || { echo "wrote before validation"; exit 1; }
   echo "Verified: filter on unmanaged type fails fast, target untouched"
   rm -rf "$tmp_root"
 TEST
@@ -604,7 +604,7 @@ YAML
   set -e
   [[ $code -ne 0 ]] || { echo "invalid profile did not fail: $out"; exit 1; }
   [[ "$out" == *"取值非法"* ]] || { echo "missing validation error: $out"; exit 1; }
-  [[ ! -e "$first/extensions/quit.ts" ]] || { echo "first profile written before validation"; exit 1; }
+  [[ ! -e "$first/extensions/quit" ]] || { echo "first profile written before validation"; exit 1; }
   [[ -f "$first/extensions/btw.ts" ]] || { echo "first profile pruned before validation"; exit 1; }
   echo "Verified: pre-flight validation leaves all targets untouched"
   rm -rf "$tmp_root"

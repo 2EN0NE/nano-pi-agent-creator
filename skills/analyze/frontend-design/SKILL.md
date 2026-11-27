@@ -1,6 +1,7 @@
 ---
 name: frontend-design
 description: '设计和实现具有独特审美方向、可直接投入生产的前端界面。在需要创建或重设计网页、组件或应用程序（HTML/CSS/JS、React、Vue 等）时使用。'
+version: 0.1.0
 ---
 
 # 前端设计技能

@@ -3,6 +3,7 @@ name: teach
 description: 在此工作区内教用户一项新技能或新概念。
 disable-model-invocation: true
 argument-hint: '你想学习什么？'
+version: 0.1.0
 ---
 
 用户请你教他们一些东西。这是一个有状态的请求——他们打算在多个会话中学习该主题。

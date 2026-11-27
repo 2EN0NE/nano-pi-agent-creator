@@ -1,6 +1,7 @@
 ---
 name: pi-classifier-doctor
 description: '诊断并修复 pi 的判定模型（classifier，俗称「决策模型」，如 typesafe/jev-latest）问题：模型背书不生效、危险命令确认从不 PASS、advisor 静默不工作、classifier 报 401/model_not_found，或需要知道当前决策模型怎么配、怎么用、怎么验。含可执行探针与判据表。'
+version: 0.1.0
 ---
 
 # Pi 判定模型（决策模型）诊断

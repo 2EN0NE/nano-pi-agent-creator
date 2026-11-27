@@ -13,6 +13,16 @@
 			"import": "./types.ts"
 		}
 	},
+	"pi": {
+		"extensions": [
+			"./index.ts"
+		]
+	},
+	"repository": {
+		"type": "git",
+		"url": "https://github.com/2EN0NE/nano-pi-agent-creator.git",
+		"directory": "extensions/meta/pi-session-tree"
+	},
 	"keywords": [
 		"pi-extension",
 		"session-tree",

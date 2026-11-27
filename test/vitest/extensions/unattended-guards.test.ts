@@ -9,8 +9,8 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 type AnyFn = (...args: unknown[]) => unknown;
 
 const GUARD_MODULES = {
-	'confirm-destructive': () => import('../../../extensions/security/confirm-destructive'),
-	'dirty-repo-guard': () => import('../../../extensions/security/dirty-repo-guard'),
+	'confirm-destructive': () => import('../../../extensions/security/confirm-destructive/index'),
+	'dirty-repo-guard': () => import('../../../extensions/security/dirty-repo-guard/index'),
 } as const;
 
 function makeFakePi(opts: { flags?: Record<string, unknown>; gitStdout?: string } = {}) {

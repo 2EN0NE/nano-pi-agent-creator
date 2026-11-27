@@ -667,9 +667,9 @@ TEST
 | `extensions/security/permission-gate/index.ts`         | Widget + 命令入口 | 状态栏 widget、命令注册、TUI overlay 入口                 |
 | `extensions/tui/files/ui.ts`                           | 选择器面板        | Container + TitleBar + SelectList 组件化                  |
 | `extensions/meta/_widget-wrangler/src/index.ts`        | Widget 管理       | 劫持 setWidget/setStatus 实现 toggle                      |
-| `extensions/tui/quit.ts`                               | 简单 TUI          | 基础命令注册                                              |
+| `extensions/tui/quit/index.ts`                         | 简单 TUI          | 基础命令注册                                              |
 | `extensions/auto/cloud-sessions/src/index.ts`          | 表单配置面板      | ctx.ui.custom() 表单编辑、字段聚焦、输入验证              |
-| `extensions/tui/btw.ts`                                | 侧边会话覆盖层    | 自定义 Focusable Container 组件                           |
+| `extensions/tui/btw/index.ts`                          | 侧边会话覆盖层    | 自定义 Focusable Container 组件                           |
 | `extensions/meta/pi-tui-helpers/helpers.ts`            | 公共工具          | TitleBar / topBorder / bottomBorder / colLayout / divider |
 | `docs/ui/template-ui/tui-helpers.md`                   | 文档              | 公共 TUI 辅助模块 API 说明与示例                          |
 

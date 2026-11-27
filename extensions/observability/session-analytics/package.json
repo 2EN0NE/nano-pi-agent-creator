@@ -2,20 +2,24 @@
 	"name": "@zenone/pi-session-analytics",
 	"version": "1.0.0",
 	"description": "PI extension: interactive 7/30/90-day session usage analytics with an exportable snapshot (CSV + meta + static HTML)",
-	"main": "./index.ts",
 	"type": "module",
+	"main": "./index.ts",
 	"pi": {
 		"extensions": [
 			"./index.ts"
 		]
 	},
-	"author": "Arvore",
-	"license": "MIT",
+	"repository": {
+		"type": "git",
+		"url": "https://github.com/2EN0NE/nano-pi-agent-creator.git",
+		"directory": "extensions/observability/session-analytics"
+	},
 	"keywords": [
 		"pi-package",
 		"pi",
 		"extension",
 		"observability",
 		"analytics"
-	]
+	],
+	"license": "MIT"
 }

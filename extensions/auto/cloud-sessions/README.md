@@ -1,5 +1,9 @@
 # @zenone/pi-cloud-sessions
 
+**一句话**：把本地会话同步到云端/在设备间对账。
+**解决什么**：换机器后会话历史断掉，接力开发要重述上下文。
+**别用它**：它不是备份：冲突时按对账规则取舍，可能丢一侧；也不加密你的内容。
+
 将你的 pi 会话同步到云端后端，这样你可以在一台机器上开始对话，在另一台机器上继续。完整的会话内容——消息、树结构、标签和会话名称——都会通过镜像 pi 存储在 `~/.pi/agent/sessions/` 下的 JSONL 文件进行同步。
 
 支持两个后端：
@@ -21,27 +25,27 @@ pi 将会话存储为 `<agent-dir>/sessions/--<project-path>--/<timestamp>_<uuid
 
 ## 设置
 
-在 pi 内运行设置命令：
+在 pi 内打开面板选后端：
 
 ```bash
-/cloud-sessions-setup
+/cloud-sessions      # 面板内「配置后端」页
 ```
 
-它会询问后端并写入 `~/.config/pi/cloud-sessions.json`。
+它会询问后端并写入 `~/.pi/agent/extensions-data/cloud-sessions/config.json`。
 
 ### Git 后端
 
 创建一个**空的私有仓库**（例如 `git@github.com:you/pi-sessions.git`），并确保你的本地 `git` 可以推送（SSH 密钥或 `gh auth`）。然后：
 
 ```jsonc
-// ~/.config/pi/cloud-sessions.json
+// ~/.pi/agent/extensions-data/cloud-sessions/config.json
 {
 	"provider": "git",
 	"git": { "repo": "git@github.com:you/pi-sessions.git", "branch": "main" },
 }
 ```
 
-该仓库会被克隆到 `~/.config/pi/cloud-sessions/repo` 并保持同步。
+该仓库会被克隆到 `~/.pi/agent/extensions-data/cloud-sessions/cloud-sessions/repo` 并保持同步。
 
 ### iCloud 后端
 
@@ -91,9 +95,22 @@ pi 将会话存储为 `<agent-dir>/sessions/--<project-path>--/<timestamp>_<uuid
 
 - `/cloud-sessions` — 打开统一 TUI 面板，在一个界面中完成所有操作：**手动同步**、**配置后端**（git/icloud）、**查看状态**、以及**调整高级设置**（autoPush、轮询间隔、项目路径匹配等）。（需 TUI 模式）
 
+## 安装
+
+- 依赖（运行时）：`@zenone/pi-config`、`@zenone/pi-logger`、`@zenone/pi-selector`
+- pi 版本下限：`@earendil-works/pi-coding-agent` >= 0.74.0
+
+先从源码仓库运行 `npm run export:plugins -- --ext cloud-sessions -o <导出目录>`。把导出的命名空间复制到项目 `.pi/` 或 Pi 的用户 agent 目录，再按取件说明把 `./nano-pi-agent-creator/cloud-sessions` 登记到安装位置旁的 `settings.json`；包内已带依赖副本。不要直接引用导出目录，`pi install` 不会复制本地包。
+
+## 接口
+
+| 类型 | 名称              | 说明                             |
+| ---- | ----------------- | -------------------------------- |
+| 命令 | `/cloud-sessions` | 云会话面板：同步/配置后端/看状态 |
+
 ## 配置
 
-所有选项都可以在 `~/.config/pi/cloud-sessions.json` 中设置，或通过环境变量设置：
+所有选项都可以在 `~/.pi/agent/extensions-data/cloud-sessions/config.json`（用户级）中设置，或通过环境变量设置：
 
 | 设置项        | JSON 键          | 环境变量                          | 默认值                   |
 | ------------- | ---------------- | --------------------------------- | ------------------------ |
@@ -113,10 +130,23 @@ pi 将会话存储为 `<agent-dir>/sessions/--<project-path>--/<timestamp>_<uuid
 
 会话可能包含你输入的任何内容或 Agent 读取的任何文件内容。请使用**私有**仓库，并将后端视为敏感数据。没有加密层——JSONL 按原样存储。
 
-## 安装
+## 可观测性
 
-将构建后的扩展放置在受信任的 pi 扩展目录中，或直接加载：
+| 想确认什么 | 看哪里                                        |
+| ---------- | --------------------------------------------- |
+| 关键动作   | `~/.pi/logs/pi-cloud-sessions_<YYYYMMDD>.log` |
 
-```bash
-pi -e ./packages/cloud-sessions/dist/index.js
-```
+## 已知边界
+
+- 需要外部服务可用，离线环境不可用。
+- 同步粒度是会话文件，不是单条消息。
+
+## 依赖与版本
+
+- 运行时依赖：见「安装」
+- 随包共享库：同上
+- 版本：见 `package.json` 的 `version`；独立升版本（ADR-0137 D5）
+
+## 相关 ADR
+
+- [ADR-0137 自包含插件包](../../../docs/adr/0137-self-contained-plugin-packages.md)

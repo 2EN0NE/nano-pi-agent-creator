@@ -1,6 +1,7 @@
 ---
 name: summarize
 description: '使用 `uvx markitdown` 获取 URL 或将本地文件（PDF/DOCX/HTML 等）转换为 Markdown，可选地生成摘要'
+version: 0.1.0
 ---
 
 将"各种内容"（URL、PDF、Word 文档、PowerPoint、HTML 页面、文本文件等）转换为 **Markdown**，以便像普通文本一样检查/引用/处理。

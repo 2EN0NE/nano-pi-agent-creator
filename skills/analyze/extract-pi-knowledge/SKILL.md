@@ -1,6 +1,7 @@
 ---
 name: extract-pi-knowledge
 description: '分析 Pi 会话历史（~/.pi/agent/sessions/）中关于扩展开发的失败模式与 tree 分叉路径，提取可复用的关键知识，补充到 AGENTS.md 的 `## 开发Pi插件一些补充信息` 节下。帮助后续 agent 一次改对，无需阅读 Pi 源码。'
+version: 0.1.0
 ---
 
 从 Pi 会话历史中提取扩展开发关键知识，补充到 AGENTS.md。

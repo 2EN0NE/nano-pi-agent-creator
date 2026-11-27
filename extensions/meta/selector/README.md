@@ -1,5 +1,9 @@
 # pi-selector 共享选择器
 
+**一句话**：共享选择 / 确认对话框：统一交互、Tab 补全、无人值守降级。
+**解决什么**：每个插件自己写一遍选择器，键位、宽度、Esc 行为各不相同。
+**别用它**：不是表单框架（多字段录入请用各插件自己的面板）；也不做业务校验。
+
 为 pi 扩展提供统一的选择 / 确认对话框（`showSelect` / `showConfirm` / `showConfirmDestructive`），
 支持键盘导航、`Tab` 补充信息、外部取消信号，并向 `pi-tmux-status` 通告对话框开关状态。
 
@@ -149,3 +153,39 @@ D5 的闸门只能拦 `showSelect` / `showConfirm`。而这些命令的对话框
 > **不要**据此把命令加进白名单。
 >
 > 结论：远端通道的命令白名单只应放**非交互型**命令（`/new`、`/stop`、`/status` 这类）。
+
+## 安装
+
+- 依赖（运行时）：`@zenone/pi-logger`、`@zenone/pi-tui-helpers`
+
+## 接口
+
+| 类型 | 名称                   | 说明                                     |
+| ---- | ---------------------- | ---------------------------------------- |
+| 命令 | `/unattended`          | 查看 / 切换无人值守模式下的默认选择      |
+| flag | `--unattended-confirm` | 在启动时许可远端确认豁免；不直接激活豁免 |
+
+## 配置
+
+不读 `extensions-data` 配置；无人值守默认值由调用方传入。
+
+## 可观测性
+
+| 想确认什么   | 看哪里                                                            |
+| ------------ | ----------------------------------------------------------------- |
+| 降级是否发生 | `~/.pi/logs/selector_<YYYYMMDD>.log`、`unattended_<YYYYMMDD>.log` |
+
+## 已知边界
+
+- 无人值守降级由调用方的 `unattendedDefault` 决定，本库只负责执行。
+- 渲染依赖 `@zenone/pi-tui-helpers` 的纯横线范式。
+
+## 依赖与版本
+
+- 运行时依赖：`@zenone/pi-logger`、`@zenone/pi-tui-helpers`
+- 随包共享库：同上
+- 版本：见 `package.json` 的 `version`；独立升版本（ADR-0137 D5）
+
+## 相关 ADR
+
+- [ADR-0068 弹框分类与远端豁免](../../../docs/adr/0068-remote-mode-confirm-exemption-cwd-scoped.md)

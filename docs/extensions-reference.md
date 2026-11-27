@@ -15,6 +15,14 @@
 
 - `edit` — 通过替换精确文本来编辑文件。oldText 必须完全匹配（包括空白字符）。用于精准、外科手术式的编辑。支持 `multi` 参数跨一个或多个文件批量编辑，以及 `patch` 参数进行 Codex 风格的补丁。
 
+### structured-output
+
+路径: `extensions/accuracy/structured-output/index.ts`
+
+**工具**
+
+- `structured_output` — 返回最终的结构化答案。当用户要求结构化输出、类 JSON 输出或机器可读的摘要时，将其作为你的最后一个动作使用。
+
 ### todos
 
 路径: `extensions/accuracy/todos/index.ts`
@@ -33,7 +41,7 @@
 
 ### truncated-tool
 
-路径: `extensions/accuracy/truncated-tool.ts`
+路径: `extensions/accuracy/truncated-tool/index.ts`
 
 **工具**
 
@@ -59,7 +67,7 @@
 
 ### continue
 
-路径: `extensions/auto/continue.ts`
+路径: `extensions/auto/continue/index.ts`
 
 **快捷键**
 
@@ -125,6 +133,15 @@ CLI 桥接（用于 shell 脚本/后台任务）：
 
 - `list_sessions` — 列出暴露控制 socket 的活跃会话（可附带会话名称）。仅用于发现；在 shell/bash 中获取当前会话 ID 请使用 $PI_SESSION_ID。
 
+**Flags**
+
+- `session-control` — 启用 per-session 控制 socket，路径为 ~/.pi/session-control/<session-id>.sock
+- `control-session` — 目标会话名称或会话 ID，用于启动时发送控制消息
+- `send-session-message` — 启动时发送给 --control-session 的消息内容
+- `send-session-mode` — 启动发送模式：steer（立刻处理）或 follow_up（当前任务完成后）
+- `send-session-wait` — 启动发送等待模式：turn_end（等待 AI 回复）或 message_processed（仅确认送达）
+- `send-session-include-sender-info` — 在启动发送消息中包含 <sender_info>（高级选项，默认关闭）
+
 ### git-merge-and-resolve
 
 路径: `extensions/auto/git-merge-and-resolve/index.ts`
@@ -135,7 +152,7 @@ CLI 桥接（用于 shell 脚本/后台任务）：
 
 ### loop
 
-路径: `extensions/auto/loop.ts`
+路径: `extensions/auto/loop/index.ts`
 
 **命令**
 
@@ -147,7 +164,7 @@ CLI 桥接（用于 shell 脚本/后台任务）：
 
 ### no-sleep
 
-路径: `extensions/auto/no-sleep.ts`
+路径: `extensions/auto/no-sleep/index.ts`
 
 **命令**
 
@@ -163,17 +180,17 @@ CLI 桥接（用于 shell 脚本/后台任务）：
 
 **工具**
 
-- `dispatch_task` — 向 org 成员派发任务（落官方任务记录，可指认）。你是该 org 负责人则单方生效（处理人不可拒）；否则走握手（处理人确认后才形成）。未在岗成员投递 inbox 不丢。可一次派给多个处理人（每人一个子任务）。
+- `dispatch_task` — —
 - `org_wake` — 把一个睡眠成员叫起来（在其注册目录启动在岗进程）。幂等、不改组织数据、不产生任务——与派活分离（只需叫醒、不必建任务时用它）。受「自动唤醒」门禁：该组织关闭时会被**明确拒绝**并给出出路（不会静默跳过）。仅该 org 负责人可调用。
 - `org_abort` — 中断某个在岗成员**当前正在跑的这一轮**（相当于在它终端按 ESC）：进程、会话与记忆都保留，随后可以继续派活、重试或换人。不唤醒、不杀进程、不改组织数据。仅该 org 负责人可调用；成员不在岗、或它的控制通道不支持中断（进程版本旧）时会**据实拒绝**并说明原因，绝不假装成功。
 - `org_urgent` — 在成员**正在干活**时把紧急事项推给它：默认只插话（`steer`：当前工具调用结束后、下一次模型调用前插入，不打断它这一轮、不丢进度）；`hard: true` 先中断其当前轮再投递（仅当方向已错、继续跑就是浪费时用）。仅该 org 负责人可调用；不在岗、或进程版本旧不支持中断时**据实回报**。
-- `org_fleet` — 列出指定 org（缺省你所属唯一 org）的成员、角色、在岗/忙闲状态，用于决定派发给谁。
+- `org_fleet` — —
 - `org_my_tasks` — 列出我在各 org 作为处理人（待确认/进行中/待交付/返工）与作为派发人的任务。
 - `org_accept` — 非负责人派发来的任务需你确认后才生效：同意接手一个子任务。
 - `org_reject` — 非负责人派发的任务可拒绝（负责人派发不可拒）。拒绝必须带原因。
 - `org_claim` — 领取指派给你的子任务（负责人派发直接开工；握手任务需先 accept）。
-- `org_report` — 完成子任务后回报交付：结果摘要 + 产出文件（可到具体行，--file 不支持则在描述里给路径）。
-- `org_review` — 派发人验收已交付任务：accepted 通过并关闭（铁终态）；rejected 打回返工（需说明原因）。
+- `org_report` — —
+- `org_review` — —
 
 ### pi-rate-limiter
 
@@ -205,7 +222,7 @@ CLI 桥接（用于 shell 脚本/后台任务）：
 
 ### goal
 
-路径: `extensions/context/goal.ts`
+路径: `extensions/context/goal/index.ts`
 
 **命令**
 
@@ -334,6 +351,11 @@ CLI 桥接（用于 shell 脚本/后台任务）：
 
 路径: `extensions/meta/pi-shortcuts/index.ts`
 
+**快捷键**
+
+- `alt+.` （降级键） — 扩展快捷键
+- `ctrl+shift+space` （降级键） — 扩展快捷键
+
 **命令**
 
 - `/shortcuts` — 编辑扩展快捷键
@@ -392,6 +414,10 @@ CLI 桥接（用于 shell 脚本/后台任务）：
 
 - `/unattended` — 远端豁免模式：无参打开运维面板；status | arm | disarm
 
+**Flags**
+
+- `unattended-confirm` — 允许远端通道在无人值守时豁免确认（ADR-0068）
+
 ### worktree
 
 路径: `extensions/meta/worktree/index.ts`
@@ -440,6 +466,10 @@ CLI 桥接（用于 shell 脚本/后台任务）：
 
 - `/sandbox` — 显示沙箱配置
 
+**工具**
+
+- `bash` — —
+
 **Flags**
 
 - `no-sandbox` — 禁用 bash 命令的 OS 级沙箱
@@ -458,7 +488,7 @@ CLI 桥接（用于 shell 脚本/后台任务）：
 
 ### answer
 
-路径: `extensions/tui/answer.ts`
+路径: `extensions/tui/answer/index.ts`
 
 **快捷键**
 
@@ -471,7 +501,7 @@ CLI 桥接（用于 shell 脚本/后台任务）：
 
 ### btw
 
-路径: `extensions/tui/btw.ts`
+路径: `extensions/tui/btw/index.ts`
 
 **命令**
 
@@ -527,7 +557,7 @@ CLI 桥接（用于 shell 脚本/后台任务）：
 
 ### questionnaire
 
-路径: `extensions/tui/questionnaire.ts`
+路径: `extensions/tui/questionnaire/index.ts`
 
 **工具**
 
@@ -555,7 +585,7 @@ CLI 桥接（用于 shell 脚本/后台任务）：
 
 ### split-fork
 
-路径: `extensions/tui/split-fork.ts`
+路径: `extensions/tui/split-fork/index.ts`
 
 **命令**
 

@@ -7,7 +7,7 @@
  */
 import { describe, it, expect } from 'vitest';
 import { assertWithinWidth, stripAnsi } from '../../../src/tui-testing/index.js';
-import { renderOptions } from '../../../extensions/tui/questionnaire.js';
+import { renderOptions } from '../../../extensions/tui/questionnaire/index.js';
 
 /** 透传主题：所有颜色/样式方法返回纯文本，便于宽度与文本断言。 */
 function passthroughTheme(): any {

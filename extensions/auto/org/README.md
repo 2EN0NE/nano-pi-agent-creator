@@ -1,5 +1,9 @@
 # org — 目录绑定 agent 组织（人类操作台）
 
+**一句话**：目录绑定 agent 组织：加入/派发/指认/注意力/健康度。
+**解决什么**：多个 pi 会话各干各的，谁在做什么、谁该接哪件事，全靠人脑记。
+**别用它**：它不是任务队列：派发需要对方在岗（control socket 可连）；离岗的成员不会被唤醒。
+
 一台电脑一个数据根：**`~/.pi/org/`**（可用环境变量 `ORG_ROOT` 覆盖，测试/沙箱用）。
 「公司」= 该根下的一棵数据目录树；「成员」= 绑定各自工作目录的 agent（成员目录与公司名无关）。
 TUI 看板 `/org` 是人的操作台：查看/验收/踢退/负责人转移/公司 CRUD 都在这里完成，落账 `human@<目录名>`。
@@ -123,12 +127,12 @@ TUI 看板 `/org` 是人的操作台：查看/验收/踢退/负责人转移/公�
 
 **在岗 = 该 cwd 已注册为 org 成员 且 本进程的 control 控制 socket 真的可连**（ADR-0043 D2：socket 可连才是「能收发成员消息」的物理真相；`--session-control` flag 只表示"启动时请求建 socket"，不作判据）。进入在岗：用 `pi -a --session-control --no-permission-gate` 启动（自动上岗；第二个参数的理由见第 4 节「启动参数」），或先 `/control on` 建好 socket 再 `/org on` 显式上岗（ADR-0046 D4：运行中人工切换只到「可上岗」，是否上岗由 org 自决）。
 
-| 面                   | 未在岗                     | 在岗                                                                     |
-| -------------------- | -------------------------- | ------------------------------------------------------------------------ |
-| LLM 工具（8 个 org） | 不注册（LLM 看不到）       | 全部可用                                                                 |
-| org 技能             | 不贡献（系统提示里没有）   | 按角色贡献（负责人 `org-chief` / 成员 `org-member`，另附 `org-recover`） |
-| 在岗简报             | 无                         | 静态块进系统提示 + 动态块追在用户轮次尾部                                |
-| `/org` 命令与看板    | **照常可用**（人类操作台） | 照常可用                                                                 |
+| 面                    | 未在岗                     | 在岗                                                                     |
+| --------------------- | -------------------------- | ------------------------------------------------------------------------ |
+| LLM 工具（11 个 org） | 不注册（LLM 看不到）       | 全部可用                                                                 |
+| org 技能              | 不贡献（系统提示里没有）   | 按角色贡献（负责人 `org-chief` / 成员 `org-member`，另附 `org-recover`） |
+| 在岗简报              | 无                         | 静态块进系统提示 + 动态块追在用户轮次尾部                                |
+| `/org` 命令与看板     | **照常可用**（人类操作台） | 照常可用                                                                 |
 
 **在岗简报**（`[org 在岗简报]`）：
 
@@ -142,3 +146,66 @@ TUI 看板 `/org` 是人的操作台：查看/验收/踢退/负责人转移/公�
 > 若你在成员目录里跑的 pi **没带** `--session-control`（也未在会话里执行过 `/control on` + `/org on`），它就不是该成员的在岗进程——org 工具与简报都不出现，这是设计而非故障。让它上岗：启动时 `pi -a --session-control --no-permission-gate`（`--no-permission-gate` 的理由见上文「启动参数」），先在会话里 `/control on` 再 `/org on`，或在看板里唤醒它。
 >
 > 决策与背景见 [ADR-0039](../../../docs/adr/0039-directory-bound-agent-human-ops.md)、[ADR-0040](../../../docs/adr/0040-agent-lifecycle-presence-and-active-wake.md)、[ADR-0041](../../../docs/adr/0041-on-duty-gating.md)、[ADR-0042](../../../docs/adr/0042-on-duty-briefing.md)；TUI 视觉规范见 [docs/ui/template-ui/AGENTS.md](../../../docs/ui/template-ui/AGENTS.md)。
+
+## 安装
+
+- 随包共享库：`@zenone/pi-config`、`@zenone/pi-journal`、`@zenone/pi-logger`。
+- 硬依赖：`@zenone/pi-control` 必须作为独立扩展启用；导出时同时传 `--ext org --ext control`。
+- pi 版本下限：跟随本仓基线。
+- 三种落点：
+    - 用户级：先将两个包复制到 Pi 的 agent 目录下的 `nano-pi-agent-creator/`，再在 agent 的 `settings.json` 中登记相对路径；不直接引用导出目录。
+    - 项目级：将两个包放入 `.pi/nano-pi-agent-creator/`，并在该项目的 `.pi/settings.json` 声明两者。
+    - 离线：整拷 `nano-pi-agent-creator`，按取件说明合并两个包的 `settings.json` 声明。
+
+## 接口
+
+| 类型 | 名称            | 说明                                      |
+| ---- | --------------- | ----------------------------------------- |
+| 工具 | `dispatch_task` | 派发任务（负责人单方生效，否则走握手）    |
+| 工具 | `org_wake`      | 唤醒睡眠成员，在它目录启动在岗进程        |
+| 工具 | `org_abort`     | 中断成员当前这一轮（保留进程与会话）      |
+| 工具 | `org_urgent`    | 成员在忙时插入紧急事项（`steer` / 打断）  |
+| 工具 | `org_fleet`     | 列出成员角色与在岗忙闲，派活前先看        |
+| 工具 | `org_my_tasks`  | 列出我在各 org 的待办与派发记录           |
+| 工具 | `org_accept`    | 同意接手非负责人派来的任务                |
+| 工具 | `org_reject`    | 拒绝非负责人派来的任务（须带原因）        |
+| 工具 | `org_claim`     | 领取指派给自己的子任务                    |
+| 工具 | `org_report`    | 交付子任务：摘要 + 产出文件路径           |
+| 工具 | `org_review`    | 派发人验收：accepted 关闭 / rejected 返工 |
+| 命令 | `/org`          | 组织看板（建/加入/唤醒/任务/验收/踢退）   |
+
+## 配置
+
+- 文件：`~/.pi/agent/extensions-data/org/config.json`（用户级，单机全局）/ `<cwd>/.pi/extensions-data/org/config.json`（项目级）
+
+| 键                            | 类型                     | 默认                   | 作用                                         |
+| ----------------------------- | ------------------------ | ---------------------- | -------------------------------------------- |
+| `sortNewFirst`                | boolean                  | `true`                 | 看板新任务排在最前                           |
+| `annotate`                    | boolean                  | `true`                 | 看板显示标注                                 |
+| `memberLaunchArgs`            | string                   | `--no-permission-gate` | 新成员加入时的启动参数初值（只影响此后加入） |
+| `memberQueueCap`              | number                   | `3`                    | 每成员「待领取」上限，`0` = 不限             |
+| `abandonedSlotReleaseAfterMs` | number \| false          | `1200000`（20min）     | 执行槽僵尸回收阈值（钳位 5min–24h）          |
+| `tagClassify` / `memberRoute` | `off`/`observe`/`remind` | `observe`              | 派活顾问两级档位（只记录 / 提醒）            |
+| `provider` / `id`             | string                   | `''`                   | 判定模型；空串 = 一次模型调用都不发          |
+| `minConfidence`               | number                   | `0.6`                  | 低于它只记录不提醒                           |
+
+## 可观测性
+
+| 想确认什么 | 看哪里                                                                                                             |
+| ---------- | ------------------------------------------------------------------------------------------------------------------ |
+| 关键动作   | `~/.pi/logs/org_<YYYYMMDD>.log`（另有 `org-board_*` / `org-tmux_*`；`org_advisor-audit_*` 仅在配了判定模型后才有） |
+
+## 已知边界
+
+- “在岗”判定以 runtime 记录 + socket 可连为准（ADR-0043）。
+- 数据按 `~/.pi/org/<org名>/` 独立存放，不共享。
+- 依赖 `control` 才有进程间通信能力。
+
+## 依赖与版本
+
+- 必须启用的扩展与随包库：见「安装」。
+- 版本：见 `package.json` 的 `version`；独立升版本（ADR-0137 D5）
+
+## 相关 ADR
+
+- [ADR-0137 自包含插件包](../../../docs/adr/0137-self-contained-plugin-packages.md)

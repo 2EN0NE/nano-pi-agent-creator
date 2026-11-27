@@ -3,18 +3,22 @@
 	"version": "0.1.0",
 	"description": "Shared TUI helpers for pi extensions — borders (TitleBar/topBorder/bottomBorder), colLayout, theme colors and the unified selectPanel. Pure library: not an extension, resolved as a local package (@zenone/pi-tui-helpers).",
 	"type": "module",
+	"main": "./api.ts",
 	"exports": {
 		".": {
 			"import": "./api.ts",
 			"default": "./api.ts"
 		}
 	},
-	"main": "./api.ts",
+	"repository": {
+		"type": "git",
+		"url": "https://github.com/2EN0NE/nano-pi-agent-creator.git",
+		"directory": "extensions/meta/pi-tui-helpers"
+	},
 	"keywords": [
 		"pi-extension",
 		"tui",
 		"helpers",
 		"select-panel"
-	],
-	"private": true
+	]
 }

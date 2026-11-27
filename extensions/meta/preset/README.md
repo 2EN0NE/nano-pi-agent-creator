@@ -1,5 +1,9 @@
 # preset 扩展
 
+**一句话**：tools / skills / instructions / model / thinking 的唯一策略声明者。
+**解决什么**：想按场景（plan / implement）限制工具与技能时只能靠临时 `--tools` 参数，切来切去还会污染长期状态。
+**别用它**：不是权限系统：只对**声明过的维度**生效，未声明即不约束；也不能并行施加两套预设。
+
 定义具名预设（preset），统一切换模型、思考级别、工具集、技能集与 system prompt 指令。
 
 ## 来源与优先级
@@ -180,3 +184,50 @@ preset 的 skills 子模块通过 `globalThis.__skillsApi` 对其他扩展暴露
 手工关掉几个技能属偏好，不构成策略。消费方据此把运行期才发现的技能（如
 `extensions/context/project-subpath-context` 的后代技能）纳入封闭集语义——见
 [ADR-0115](../../../docs/adr/0115-project-subpath-context-and-preset-boundary.md) `D4`。
+
+## 安装
+
+- 依赖（运行时）：`@zenone/pi-config`、`@zenone/pi-journal`、`@zenone/pi-logger`、`@zenone/pi-selector`、`@zenone/pi-state`、`@zenone/pi-tui-helpers`
+- 软桥接：`@zenone/pi-lab`、`@zenone/pi-shortcuts`（缺失即降级）
+
+## 接口
+
+| 类型   | 名称                                   | 说明                                |
+| ------ | -------------------------------------- | ----------------------------------- |
+| 命令   | `/preset`                              | 选择 / 编辑 / 清除预设              |
+| 命令   | `/tools`                               | 查看/修改预设的工具维度             |
+| 命令   | `/skills`                              | 查看/修改预设的技能维度             |
+| 命令   | `/prompt`                              | 查看/修改预设的 instructions 维度   |
+| 命令   | `/mode`                                | 临时切换 model + thinking（会话级） |
+| 命令   | `/commands`                            | 命令列表（带搜索）                  |
+| 快捷键 | leader `p`、`ctrl+shift+p`、leader `e` | leader-key 下编辑 / 切换            |
+| flag   | `--preset`                             | 启动时指定预设                      |
+
+## 配置
+
+- 文件：`~/.pi/agent/extensions-data/preset/*.json`（预设库）
+- 目录级策略链：`<cwd 及祖先>/.agents/preset.jsonc`
+- 键：`tools` / `skills` / `instructions` / `model` / `thinking`（三态：省略=不约束、`[]`=空集、`±name`=增减）
+
+## 可观测性
+
+| 想确认什么         | 看哪里                                                      |
+| ------------------ | ----------------------------------------------------------- |
+| 本次启动施加了什么 | 启动横幅的「净效果」行 + `~/.pi/logs/preset_<YYYYMMDD>.log` |
+
+## 已知边界
+
+- 激活即锁定声明维度；要改只能走 `/preset` 或先清除。
+- 与 `tool-range` 实验叠加时退避（ADR-0050）。
+- 目录级策略链在测试环境由 `PI_PRESET_CHAIN=off` 关闭。
+
+## 依赖与版本
+
+- 运行时依赖：见「安装」
+- 随包共享库：同上
+- 版本：见 `package.json` 的 `version`；独立升版本（ADR-0137 D5）
+
+## 相关 ADR
+
+- [ADR-0049 preset 硬策略](../../../docs/adr/0049-preset-hard-policy-source-and-subtool-lock.md)
+- [ADR-0072 目录级策略链](../../../docs/adr/0072-cwd-preset-policy-chain.md)

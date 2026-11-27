@@ -11,7 +11,7 @@ import { resolve } from 'node:path';
 import { createSandbox, destroySandbox, runPi, hasErrorInLogs } from '../helpers/sandbox.js';
 
 const ROOT_DIR = resolve(import.meta.dirname, '../../..');
-const GOAL_SRC = resolve(ROOT_DIR, 'extensions/context/goal.ts');
+const GOAL_SRC = resolve(ROOT_DIR, 'extensions/context/goal/index.ts');
 
 function readSource(): string {
 	return readFileSync(GOAL_SRC, 'utf-8');

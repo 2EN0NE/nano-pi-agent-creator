@@ -1,6 +1,7 @@
 ---
 name: librarian
 description: '在 ~/.cache/checkouts/<host>/<org>/<repo> 下缓存和刷新远程 git 仓库，以便后续引用可以复用本地副本。当用户指向远程 git 仓库作为参考，或通过其他方式遇到远程 git 仓库时使用此技能。'
+version: 0.1.0
 ---
 
 当用户指向远程 git 仓库（GitHub/GitLab/Bitbucket URL、`git@...` 或 `owner/repo` 简写）时使用此技能。

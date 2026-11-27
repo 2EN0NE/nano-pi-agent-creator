@@ -29,7 +29,7 @@ vi.mock('@zenone/pi-config', () => ({
 	}),
 }));
 
-import bashTimeout, { applyDefaultTimeout } from '../../../extensions/accuracy/bash-timeout';
+import bashTimeout, { applyDefaultTimeout } from '../../../extensions/accuracy/bash-timeout/index';
 
 describe('applyDefaultTimeout — 纯函数', () => {
 	it('timeout 为空（undefined）时注入默认值', () => {

@@ -3,6 +3,7 @@
 	"version": "0.1.0",
 	"description": "Layered persistence state base for pi extensions — layered state store (user/project/session), incremental upsert, session lifecycle, atomic writes",
 	"type": "module",
+	"main": "./api.ts",
 	"exports": {
 		".": {
 			"import": "./api.ts",
@@ -12,6 +13,11 @@
 			"import": "./types.ts"
 		}
 	},
+	"repository": {
+		"type": "git",
+		"url": "https://github.com/2EN0NE/nano-pi-agent-creator.git",
+		"directory": "extensions/meta/pi-state"
+	},
 	"keywords": [
 		"pi-extension",
 		"state",
@@ -20,6 +26,5 @@
 	],
 	"devDependencies": {
 		"typescript": "^7.0.2"
-	},
-	"main": "./api.ts"
+	}
 }

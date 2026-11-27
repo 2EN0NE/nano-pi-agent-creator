@@ -1,6 +1,7 @@
 ---
 name: github
 description: '使用 `gh` CLI 与 GitHub 交互。使用 `gh issue`、`gh pr`、`gh run` 和 `gh api` 处理 issue、PR、CI 运行和高级查询。'
+version: 0.1.0
 ---
 
 # GitHub 技能
