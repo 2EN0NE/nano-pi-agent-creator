@@ -23,19 +23,15 @@ setup_sandbox() {
     "$test_home/.pi/extensions" \
     "$test_home/.pi/logs"
 
-  # ci-watch：带 dist 的目录扩展（pi 靠 package.json 的 pi.extensions 发现入口）
-  # dist 被 gitignore，**每次都重建**：只在「目录不存在」时构建会让源码改了、dist 陈旧时
-  # 被测的是旧编译产物（实测 `src` 已换 import 而 `dist` 仍指向 1.5.0 已删除的导出，用例却照样绿）。
-  echo "Building ci-watch dist (always, to keep dist in sync with src)..."
-  (cd "$ROOT_DIR/extensions/verification/ci-watch" && npx tsc) || {
-    echo "FAIL: ci-watch build failed"
-    exit 1
-  }
+  # ci-watch：目录扩展（pi 靠 package.json 的 pi.extensions 发现入口）。
+  # 入口自 ADR 分发单元改造后为 ./src/index.ts（不再是 dist/index.js），因此复制 src
+  # 而不是 dist——只复制 dist 会让沙箱里的 package.json 指向不存在的入口，
+  # 扩展静默不加载（实测 smoke 用例全红且日志缺失，且不报错）。
   mkdir -p "$test_home/.pi/extensions/ci-watch"
   cp "$ROOT_DIR/extensions/verification/ci-watch/package.json" \
     "$test_home/.pi/extensions/ci-watch/package.json"
-  cp -r "$ROOT_DIR/extensions/verification/ci-watch/dist" \
-    "$test_home/.pi/extensions/ci-watch/dist"
+  cp -r "$ROOT_DIR/extensions/verification/ci-watch/src" \
+    "$test_home/.pi/extensions/ci-watch/src"
 
   # pi-logger：日志基础设施
   cp -r "$ROOT_DIR/extensions/meta/pi-logger" \
