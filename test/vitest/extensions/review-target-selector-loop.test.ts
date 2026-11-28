@@ -31,6 +31,9 @@ const PROFILE: ReviewProfile = {
 	label: '代码审查',
 	verb: '审查',
 	object: '代码变更',
+	snapshotObject: '代码',
+	description: '',
+	isDefault: true,
 	supportsLoopFixing: true,
 	prompts: new Map(),
 };
@@ -131,7 +134,7 @@ describe('showTargetSelector 循环携带视图状态（§3.7 A）', () => {
 		// 前提：第一轮确实导航到了开关（否则后面的断言就没意义）
 		expect(navigated).toBe(true);
 		// 首轮起点是 smartDefault（有未提交变更 → uncommitted）
-		expect(firstInitial).toContain('审查所有未提交的代码变更');
+		expect(firstInitial).toContain('审查工作区的全部代码变更');
 
 		// 核心断言：回车进入三选子面板并选中「分支修复」→ 重开时选中行仍在同一项上，且已显示该模式
 		expect(modePanelOpened).toBe(true);

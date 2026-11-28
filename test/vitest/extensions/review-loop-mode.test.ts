@@ -31,6 +31,9 @@ const LOOP_PROFILE: ReviewProfile = {
 	label: '代码审查',
 	verb: '审查',
 	object: '代码变更',
+	snapshotObject: '代码',
+	description: '',
+	isDefault: true,
 	supportsLoopFixing: true,
 	prompts: new Map(),
 };

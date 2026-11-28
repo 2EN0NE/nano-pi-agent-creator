@@ -27,21 +27,20 @@ import {
 	dispatchInput,
 } from '../../../src/tui-testing/index.js';
 import {
+	buildSelectorItems,
+	loadProfiles,
 	createTargetSelectorComponent,
 	normalizeTargetSelectorView,
 	type TargetSelectorView,
 } from '../../../extensions/verification/review/index.js';
 
-/** 7 档目标（code-review 方案的顺序）。设置开关在 `buildSelectorItems()` 里追加，本文件不需要。 */
-const ITEMS = [
-	{ value: 'staged', label: '仅审查已暂存的代码变更', description: '(暂存区 vs 提交)' },
-	{ value: 'uncommitted', label: '审查所有未提交的代码变更', description: '' },
-	{ value: 'baseBranch', label: '对比基分支审查代码变更', description: '(本地)' },
-	{ value: 'commit', label: '审查某个提交的代码变更', description: '' },
-	{ value: 'sinceCommit', label: '审查某提交之后的代码变更', description: '(锚点提交 → 工作区)' },
-	{ value: 'pullRequest', label: '审查 PR 的代码变更', description: '(GitHub PR)' },
-	{ value: 'folder', label: '审查文件夹/文件的代码变更', description: '(快照模式，非差异对比)' },
-];
+/**
+ * 条目直接取自生产代码（`buildSelectorItems`），不再手抄一份镜像——
+ * 手抄会漂移，而这一屏的价值恰恰是「用户真正看到的那几行」。
+ * 7 档目标 + 2 个设置开关（自定义指令 / 循环修复）。
+ */
+const codeReview = loadProfiles().find((p) => p.id === 'code-review')!;
+const ITEMS = buildSelectorItems(codeReview, { loopFixingMode: 'off' });
 
 function mount(opts: { items?: typeof ITEMS; initial?: TargetSelectorView; width?: number } = {}): {
 	lines: () => string[];
@@ -101,8 +100,8 @@ describe('normalizeTargetSelectorView', () => {
 
 describe('createTargetSelectorComponent 视图状态', () => {
 	it('构造时落在 initial 上（渲染与 getView 一致）', () => {
-		const mounted = mount({ initial: { selected: 4 } });
-		expect(mounted.view()).toEqual({ selected: 4 });
+		const mounted = mount({ initial: { selected: 3 } });
+		expect(mounted.view()).toEqual({ selected: 3 });
 		// 渲染到的选中行是一致的可观测证据
 		expect(selectedRow(mounted.lines())).toContain('某提交之后');
 	});
@@ -138,7 +137,7 @@ describe('createTargetSelectorComponent 视图状态', () => {
 	});
 
 	it('回车确认返回所选项的值', () => {
-		const mounted = mount({ initial: { selected: 4 } });
+		const mounted = mount({ initial: { selected: 3 } });
 		dispatchInput(mounted.tui, '\r');
 		expect(mounted.picked).toEqual(['sinceCommit']);
 	});

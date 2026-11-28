@@ -1,25 +1,32 @@
 {
 	"profiles": [
 		{
+			"id": "adr-review",
+			"label": "ADR 评审",
+			"verb": "评审",
+			"object": "架构决策记录",
+			"snapshotObject": "架构决策记录",
+			"description": "(先评审设计：架构决策记录)",
+			"supportsLoopFixing": false
+		},
+		{
 			"id": "code-review",
 			"label": "代码审查",
 			"verb": "审查",
 			"object": "代码变更",
-			"guidelinesFile": "REVIEW_GUIDELINES.md"
+			"snapshotObject": "代码",
+			"description": "(变更质量与规范)",
+			"guidelinesFile": "REVIEW_GUIDELINES.md",
+			"default": true
 		},
 		{
 			"id": "test-analysis",
 			"label": "测试覆盖分析",
 			"verb": "分析",
 			"object": "测试覆盖",
+			"snapshotObject": "测试覆盖",
+			"description": "(测试是否覆盖本次变更)",
 			"guidelinesFile": "TEST_ANALYSIS_GUIDELINES.md"
-		},
-		{
-			"id": "adr-review",
-			"label": "ADR 评审",
-			"verb": "评审",
-			"object": "架构决策记录",
-			"supportsLoopFixing": false
 		}
 	]
 }

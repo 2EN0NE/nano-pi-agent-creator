@@ -85,18 +85,18 @@ function extractSelectPair(
 describe('review/index.ts 模式选择', () => {
 	const source = readSource();
 
-	it('找到了 Review Mode 选择调用', () => {
-		const pair = extractSelectPair(source, "'Review Mode:'");
+	it('找到了审查落点选择调用', () => {
+		const pair = extractSelectPair(source, "'审查落点'");
 		expect(pair).not.toBeNull();
 	});
 
-	it('Review Mode select 选项为 ["新分支", "当前会话"]', () => {
-		const pair = extractSelectPair(source, "'Review Mode:'");
+	it('审查落点 select 选项为 ["新分支", "当前会话"]', () => {
+		const pair = extractSelectPair(source, "'审查落点'");
 		expect(pair?.options).toEqual(['新分支', '当前会话']);
 	});
 
-	it('Review Mode comparisonValue 是 "新分支" (与 select 选项一致)', () => {
-		const pair = extractSelectPair(source, "'Review Mode:'");
+	it('审查落点 comparisonValue 是 "新分支" (与 select 选项一致)', () => {
+		const pair = extractSelectPair(source, "'审查落点'");
 		expect(pair?.comparisonValue).toBe('新分支');
 	});
 });

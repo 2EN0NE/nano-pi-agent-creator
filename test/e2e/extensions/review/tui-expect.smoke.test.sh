@@ -583,7 +583,7 @@ test_it "expect: 分支修复停在中途时 /end-review 能送回主分支" <<'
     drain_pty 200
     send "/end-review\r"
     expect {
-      -re "Finish Review" { }
+      -re "结束审查" { }
       timeout { }
     }
     sleep 1

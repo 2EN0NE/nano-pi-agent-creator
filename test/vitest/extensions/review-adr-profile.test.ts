@@ -22,6 +22,7 @@ import {
 	buildSelectorItems,
 	composeFullPrompt,
 	loadProfiles,
+	resolveInitialProfileIndex,
 	buildReviewPrompt,
 	type ReviewProfile,
 	type ReviewTarget,
@@ -81,6 +82,37 @@ describe('adr-review 方案加载契约', () => {
 		expect(adrReview!.label).toBe('ADR 评审');
 		expect(adrReview!.verb).toBe('评审');
 		expect(adrReview!.object).toBe('架构决策记录');
+	});
+
+	describe('注册表顺序与默认方案', () => {
+		it('列表顺序 = 推荐顺序：先评审设计', () => {
+			expect(profiles.map((p) => p.id)).toEqual([
+				'adr-review',
+				'code-review',
+				'test-analysis',
+			]);
+		});
+
+		it('默认方案与显示顺序解耦：显式声明的是 code-review', () => {
+			// 否则把 ADR 评审排到第一行，会连带把 `/review staged` 这类无 UI 入口的默认方案
+			// 静默变成 ADR 评审——菜单排序不该改变脚本化入口的语义。
+			expect(profiles.filter((p) => p.isDefault).map((p) => p.id)).toEqual(['code-review']);
+		});
+
+		it('每个方案都有选择器说明（空白说明行等于白占一列）', () => {
+			for (const p of profiles) expect(p.description.trim()).not.toBe('');
+		});
+
+		it('选择器光标：命中上次使用的方案，未知 / 未记录回落默认方案', () => {
+			// 兜底口径必须与 `getProfile()` 一致：过期的 profile id 不能落到第 0 项（ADR 评审），
+			// 否则 `/review` 回车与 `/review staged` 会对同一份过期状态给出两个不同方案。
+			expect(resolveInitialProfileIndex('adr-review')).toBe(0);
+			expect(resolveInitialProfileIndex('test-analysis')).toBe(2);
+			expect(profiles[resolveInitialProfileIndex(undefined)]!.id).toBe('code-review');
+			expect(profiles[resolveInitialProfileIndex('renamed-or-removed')]!.id).toBe(
+				'code-review',
+			);
+		});
 	});
 
 	it('声明不参与循环修复，且没有判定结束条件', () => {

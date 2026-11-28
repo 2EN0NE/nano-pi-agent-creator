@@ -9,11 +9,16 @@
  *
  * 现有方案：code-review（代码审查）/ test-analysis（测试覆盖分析）/ adr-review（ADR 评审）。
  *
- * `config.json` 是轻量 profile 注册表（id + label + verb + object，可选 guidelinesFile /
- * supportsLoopFixing）。资源文件用 `import.meta.url` 定位（随插件目录分发，pi-logger 同款模式）。
+ * `config.json` 是轻量 profile 注册表（id + label + verb + object，可选 snapshotObject /
+ * description / guidelinesFile / supportsLoopFixing / default）。资源文件用 `import.meta.url` 定位
+ * （随插件目录分发，pi-logger 同款模式）。
+ *
+ * 注册表顺序即选择器顺序（推荐顺序：先评审设计，再审查代码，最后看测试覆盖）；
+ * `default: true` 单独指定「直接带目标时用哪个方案」（`/review staged` 这类无 UI 入口），
+ * 与显示顺序解耦——否则调整菜单顺序会静默改变脚本化入口的默认方案。
  *
  * 命令：
- *   - `/review`       — 先选审查方案，再选目标（staged/uncommitted/branch/commit/sinceCommit/PR/folder）
+ *   - `/review`       — 先选审查方案，再选目标（staged/uncommitted/commit/sinceCommit/baseBranch/PR/folder）
  *   - `/review staged` / `/review branch main` / `/review since <sha>` / ... — 直接带目标（用最近一次方案）
  *   - `/end-review`   — 完成审查并返回原位置（summary/fix 提示词随当前方案走）
  *
@@ -100,6 +105,15 @@ interface ProfileConfig {
 	label: string;
 	verb: string;
 	object: string;
+	/**
+	 * 快照目标（`folder`）用的名词。
+	 *
+	 * `object` 是**差异**名词（如「代码变更」），拼进「审查文件夹/文件的…」会与「快照模式看全量、
+	 * 无 diff」自相矛盾，故快照档单独取词（缺省回落 `object`）。
+	 */
+	snapshotObject?: string;
+	/** 选择器里的一行说明（缺省 = 无说明） */
+	description?: string;
 	/** 项目级审查指南文件名；缺省 = 该方案不加载项目指南文件 */
 	guidelinesFile?: string;
 	/**
@@ -109,6 +123,8 @@ interface ProfileConfig {
 	 * 也就不需要判定结束条件（`verdict.json` 不读、不存在）。
 	 */
 	supportsLoopFixing?: boolean;
+	/** 直接带目标的入口（`/review staged` 等）缺省使用哪个方案；全表至多一个 */
+	default?: boolean;
 }
 
 export interface ReviewProfile {
@@ -116,6 +132,9 @@ export interface ReviewProfile {
 	label: string;
 	verb: string;
 	object: string;
+	snapshotObject: string;
+	description: string;
+	isDefault: boolean;
 	guidelinesFile?: string;
 	supportsLoopFixing: boolean;
 	prompts: Map<string, string>;
@@ -266,6 +285,9 @@ function loadProfile(config: ProfileConfig): ReviewProfile {
 		label: config.label,
 		verb: config.verb,
 		object: config.object,
+		snapshotObject: config.snapshotObject ?? config.object,
+		description: config.description ?? '',
+		isDefault: config.default === true,
 		guidelinesFile: config.guidelinesFile,
 		supportsLoopFixing,
 		prompts,
@@ -290,12 +312,30 @@ export function loadProfiles(): ReviewProfile[] {
 }
 
 const PROFILES = loadProfiles();
-const DEFAULT_PROFILE = PROFILES[0];
+const DEFAULT_PROFILE = PROFILES.find((p) => p.isDefault) ?? PROFILES[0];
 if (!DEFAULT_PROFILE) throw new Error('review: config.json 未声明任何 profile');
+const explicitDefaults = PROFILES.filter((p) => p.isDefault);
+if (explicitDefaults.length > 1) {
+	throw new Error(
+		`review: config.json 有多个 default profile (${explicitDefaults.map((p) => p.id).join(', ')})，至多允许一个`,
+	);
+}
 
 function getProfile(id: string | undefined): ReviewProfile {
 	if (!id) return DEFAULT_PROFILE;
 	return PROFILES.find((p) => p.id === id) ?? DEFAULT_PROFILE;
+}
+
+/**
+ * 方案选择器的初始光标：**上次用过的方案**；从未记录，或该 id 已不存在（改名 / 删档）时回落默认方案。
+ *
+ * 兜底必须与 `getProfile()` 同一口径：否则同一份过期状态在选择器里落到第 0 项、
+ * 在 `/review staged` 里落到默认方案，「未知 profile id」就有了两种解释。
+ * 抽成导出的纯函数是为了可被单测直接钉住（`showProfileSelector()` 在 `ctx.ui.custom` 内部）。
+ */
+export function resolveInitialProfileIndex(lastUsedId: string | undefined): number {
+	const found = PROFILES.findIndex((p) => p.id === lastUsedId);
+	return found >= 0 ? found : PROFILES.indexOf(DEFAULT_PROFILE);
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -1160,32 +1200,33 @@ export async function buildReviewPrompt(
 	}
 }
 
+/** 开审提示里的目标短语（中文：与选择器、通知、日志同一语种） */
 function getUserFacingHint(_profile: ReviewProfile, target: ReviewTarget): string {
 	switch (target.type) {
 		case 'staged':
-			return 'staged changes';
+			return '已暂存区';
 		case 'uncommitted':
-			return 'current changes';
+			return '工作区全部变更';
 		case 'baseBranch':
-			return `changes against '${target.branch}'`;
+			return `对比基分支 '${target.branch}'`;
 		case 'commit': {
 			const shortSha = target.sha.slice(0, 7);
-			return target.title ? `commit ${shortSha}: ${target.title}` : `commit ${shortSha}`;
+			return target.title ? `提交 ${shortSha}：${target.title}` : `提交 ${shortSha}`;
 		}
 		case 'sinceCommit': {
 			const shortSha = target.sha.slice(0, 7);
 			return target.title
-				? `changes since ${shortSha}: ${target.title}`
-				: `changes since ${shortSha}`;
+				? `${shortSha} 之后的变更：${target.title}`
+				: `${shortSha} 之后的变更`;
 		}
 		case 'pullRequest': {
 			const shortTitle =
 				target.title.length > 30 ? target.title.slice(0, 27) + '...' : target.title;
-			return `PR #${target.prNumber}: ${shortTitle}`;
+			return `PR #${target.prNumber}：${shortTitle}`;
 		}
 		case 'folder': {
 			const joined = target.paths.join(', ');
-			return joined.length > 40 ? `folders: ${joined.slice(0, 37)}...` : `folders: ${joined}`;
+			return joined.length > 40 ? `路径 ${joined.slice(0, 37)}...` : `路径 ${joined}`;
 		}
 	}
 }
@@ -1255,29 +1296,38 @@ async function waitForLoopTurnToStart(
 // 选择器
 // ═══════════════════════════════════════════════════════════════════════════
 
-const TARGET_VALUES = [
-	'staged',
-	'uncommitted',
-	'baseBranch',
-	'commit',
-	'sinceCommit',
-	'pullRequest',
-	'folder',
-] as const;
 const SELECT_LOOP_FIXING_VALUE = 'selectLoopFixing' as const;
 const TOGGLE_CUSTOM_INSTRUCTIONS_VALUE = 'toggleCustomInstructions' as const;
+/** 目标档位（**不带顺序语义**：展示顺序只由 `targetPresetItems()` 决定） */
 type TargetPresetValue =
-	| (typeof TARGET_VALUES)[number]
+	| 'staged'
+	| 'uncommitted'
+	| 'commit'
+	| 'sinceCommit'
+	| 'baseBranch'
+	| 'pullRequest'
+	| 'folder'
 	| typeof SELECT_LOOP_FIXING_VALUE
 	| typeof TOGGLE_CUSTOM_INSTRUCTIONS_VALUE;
 
+/**
+ * 目标档位 = 四组，组内与组间都按「审查范围递增」排：
+ *
+ *   工作区（已暂存 ⊂ 全部）→ 历史锚点（单条提交 ⊂ 锚点之后）→ 分支对比（基分支 ≈ PR）→ 快照（无 diff）。
+ *
+ * `commit` / `sinceCommit` 必须紧邻且在此顺序（`review-since-commit.test.ts` 钉住这条），
+ * 因为两者是同一个 git 概念族的两个粒度，被别的档位插开就变成「先看大范围再看小范围」。
+ */
 function targetPresetItems(profile: ReviewProfile): SelectItem[] {
-	const { verb, object } = profile;
+	const { verb, object, snapshotObject } = profile;
 	const items: SelectItem[] = [
-		{ value: 'staged', label: `仅${verb}已暂存的${object}`, description: '(暂存区 vs 提交)' },
-		{ value: 'uncommitted', label: `${verb}所有未提交的${object}`, description: '' },
-		{ value: 'baseBranch', label: `对比基分支${verb}${object}`, description: '(本地)' },
-		{ value: 'commit', label: `${verb}某个提交的${object}`, description: '' },
+		{ value: 'staged', label: `仅${verb}已暂存的${object}`, description: '(暂存区 vs HEAD)' },
+		{
+			value: 'uncommitted',
+			label: `${verb}工作区的全部${object}`,
+			description: '(已暂存 + 未暂存 + 未跟踪)',
+		},
+		{ value: 'commit', label: `${verb}某个提交的${object}`, description: '(单条提交)' },
 	];
 	// 「某提交之后」的价值在循环收敛（审 → 修 → 再审）；不提供循环修复的方案不列它，
 	// 否则会拿面向文稿的准则去审代码（ADR-0121 D6）。
@@ -1289,14 +1339,20 @@ function targetPresetItems(profile: ReviewProfile): SelectItem[] {
 		});
 	}
 	items.push({
+		value: 'baseBranch',
+		label: `对比基分支${verb}${object}`,
+		description: '(本地分支：合并基 → 工作区)',
+	});
+	items.push({
 		value: 'pullRequest',
 		label: `${verb} PR 的${object}`,
-		description: '(GitHub PR)',
+		// 实现是 `gh pr checkout`：会切分支且要求工作区干净，和「只读看远端 diff」不是一回事。
+		description: '(会检出 PR 分支，需工作区干净)',
 	});
 	items.push({
 		value: 'folder',
-		label: `${verb}文件夹/文件的${object}`,
-		description: '(快照模式，非差异对比)',
+		label: `${verb}文件夹/文件的${snapshotObject}`,
+		description: '(快照模式，直接读文件，不看差异)',
 	});
 	return items;
 }
@@ -1314,13 +1370,15 @@ export function buildSelectorItems(
 	const items = targetPresetItems(profile);
 	items.push({
 		value: TOGGLE_CUSTOM_INSTRUCTIONS_VALUE,
-		label: settings.customInstructions ? '移除自定义审查指令' : '添加自定义审查指令',
+		// 「设置 · 」前缀是唯一可用的层级信号：SelectList 不支持不可选的分隔行，
+		// 不加前缀时开关与目标档位长得一模一样。
+		label: `设置 · ${settings.customInstructions ? '移除自定义审查指令' : '添加自定义审查指令'}`,
 		description: settings.customInstructions ? '(当前已设置)' : '(适用于所有审查模式)',
 	});
 	if (profile.supportsLoopFixing) {
 		items.push({
 			value: SELECT_LOOP_FIXING_VALUE,
-			label: `循环修复：${LOOP_FIXING_MODE_LABELS[settings.loopFixingMode]}`,
+			label: `设置 · 循环修复：${LOOP_FIXING_MODE_LABELS[settings.loopFixingMode]}`,
 			description: LOOP_FIXING_MODE_HINTS[settings.loopFixingMode],
 		});
 	}
@@ -1331,8 +1389,11 @@ async function showProfileSelector(ctx: ExtensionContext): Promise<ReviewProfile
 	const items: SelectItem[] = PROFILES.map((p) => ({
 		value: p.id,
 		label: p.label,
-		description: '',
+		description: p.description,
 	}));
+	// 列表顺序表达「推荐顺序」（先评审设计）；光标停在**上次用过的方案**，回车就是上次那个。
+	// 两者是两件事：不改顺序会让代码审查永远占第一行，不加光标位置则每次都要重新挪一格。
+	const initialIndex = resolveInitialProfileIndex(lastProfileId);
 
 	const result = await ctx.ui.custom<string | null>((tui, theme, _kb, done) => {
 		const container = new Container();
@@ -1345,6 +1406,7 @@ async function showProfileSelector(ctx: ExtensionContext): Promise<ReviewProfile
 			scrollInfo: (text) => theme.fg('dim', text),
 			noMatch: (text) => theme.fg('warning', text),
 		});
+		selectList.setSelectedIndex(initialIndex);
 
 		selectList.onSelect = (item) => done(item.value);
 		selectList.onCancel = () => done(null);
@@ -1513,7 +1575,7 @@ export async function showTargetSelector(
 			// 二态开关表达不了「主线修复 / 分支修复」这两种都开启但落点不同的模式。
 			const picked = await selectPanel(
 				ctx,
-				'循环修复:',
+				'循环修复',
 				LOOP_FIXING_MODES.map((mode) => LOOP_FIXING_MODE_LABELS[mode]),
 			);
 			const next = LOOP_FIXING_MODES.find((mode) => LOOP_FIXING_MODE_LABELS[mode] === picked);
@@ -1557,7 +1619,11 @@ export async function showTargetSelector(
 			}
 			case 'commit': {
 				if (loopRequested) {
-					ctx.ui.notify('循环模式不适用于提交审查', 'error');
+					// 报错必须给出恢复路径：循环模式仍然开着，用户不说清楚就只能靠试错去找设置项。
+					ctx.ui.notify(
+						'循环模式不适用于单条提交：请先把「设置 · 循环修复」关掉，或改选「某提交之后」',
+						'error',
+					);
 					break;
 				}
 				const target = await showCommitSelector(pi, ctx);
@@ -1631,7 +1697,7 @@ async function showBranchSelector(
 	const result = await ctx.ui.custom<string | null>((tui, theme, keybindings, done) => {
 		const container = new Container();
 		container.addChild(
-			new TitleBar('Base Branch', (str) => theme.fg('accent', theme.bold(str))),
+			new TitleBar('选择基分支', (str) => theme.fg('accent', theme.bold(str))),
 		);
 
 		const searchInput = new Input();
@@ -2132,7 +2198,10 @@ async function showFolderInput(
 	_pi: ExtensionAPI,
 	ctx: ExtensionContext,
 ): Promise<ReviewTarget | null> {
-	const result = await ctx.ui.editor('输入要审查的文件夹/文件（空格分隔或每行一个）：', '.');
+	const result = await ctx.ui.editor(
+		'输入要审查的文件夹/文件路径（快照审查：直接读文件，不看差异；空格或换行分隔）：',
+		'.',
+	);
 	if (!result?.trim()) return null;
 	const paths = parseReviewPaths(result);
 	if (paths.length === 0) return null;
@@ -2146,7 +2215,7 @@ async function showPrInput(pi: ExtensionAPI, ctx: ExtensionContext): Promise<Rev
 	}
 
 	const prRef = await ctx.ui.editor(
-		'输入 PR 编号或 URL（如 123 或 https://github.com/owner/repo/pull/123）：',
+		'输入 PR 编号或 URL（会检出该 PR 分支，要求工作区干净；如 123 或 https://github.com/owner/repo/pull/123）：',
 		'',
 	);
 	if (!prRef?.trim()) return null;
@@ -2311,7 +2380,7 @@ export default function reviewExtension(pi: ExtensionAPI) {
 			fullPrompt += `\n\nThis project has additional instructions for code reviews:\n\n${projectGuidelines}`;
 		}
 
-		const modeHint = useFreshSession ? ' (fresh session)' : '';
+		const modeHint = useFreshSession ? '（新分支）' : '';
 		ctx.ui.notify(`开始${profile.verb}：${hint}${modeHint}`, 'info');
 		log.info(
 			'Review prompt sent: profile=%s, hint=%s, prompt_len=%d, guidelines=%s',
@@ -2967,7 +3036,7 @@ export default function reviewExtension(pi: ExtensionAPI) {
 
 		endReviewInProgress = true;
 		try {
-			const choice = await selectPanel(ctx, 'Finish Review:', [
+			const choice = await selectPanel(ctx, '结束审查', [
 				'仅返回',
 				'返回并修复发现项',
 				'返回并总结',
@@ -3098,7 +3167,10 @@ export default function reviewExtension(pi: ExtensionAPI) {
 					: 'off';
 
 				if (loopMode !== 'off' && !isLoopCompatibleTarget(target)) {
-					ctx.ui.notify('循环模式不适用于提交审查', 'error');
+					ctx.ui.notify(
+						'循环模式不适用于单条提交：请先把「设置 · 循环修复」关掉，或改选「某提交之后」',
+						'error',
+					);
 					if (fromSelector) {
 						target = null;
 						continue;
@@ -3116,7 +3188,7 @@ export default function reviewExtension(pi: ExtensionAPI) {
 
 				let useFreshSession = messageCount === 0;
 				if (messageCount > 0) {
-					const choice = await selectPanel(ctx, 'Review Mode:', ['新分支', '当前会话']);
+					const choice = await selectPanel(ctx, '审查落点', ['新分支', '当前会话']);
 					if (choice === undefined) {
 						if (fromSelector) {
 							target = null;

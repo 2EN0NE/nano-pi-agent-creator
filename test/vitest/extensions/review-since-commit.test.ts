@@ -160,4 +160,17 @@ describe('目标列表的可见性', () => {
 			expect(list).toContain(value);
 		}
 	});
+
+	it('目标档位按审查范围递增分组：工作区 → 历史锚点 → 分支对比 → 快照', () => {
+		// 分组而非按单个档位微调：同一 git 概念族的档位相邻，用户才能沿「越来越宽」扫下来。
+		expect(values(codeReview).slice(0, 7)).toEqual([
+			'staged',
+			'uncommitted',
+			'commit',
+			'sinceCommit',
+			'baseBranch',
+			'pullRequest',
+			'folder',
+		]);
+	});
 });
