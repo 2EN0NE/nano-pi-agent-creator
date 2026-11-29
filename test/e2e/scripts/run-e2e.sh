@@ -18,6 +18,12 @@
 
 set -euo pipefail
 
+# ── 外部网络不进入 e2e 的确定性 ──
+# pi 启动后会联网查 npm 上的最新版，并在 TUI 里插一块 `New version X is available`
+# 面板。它改变帧序列与输入时序，实测让 unattended 的 expect 用例偶发红
+# （失败那轮该横幅出现 2 次，重跑 2 次全绿）。e2e 只该 mock 外部依赖，不依赖发布状态。
+export PI_SKIP_VERSION_CHECK=1
+
 # ── git ident 环境变量 ──
 # /tmp 沙箱仓库的 commit，以及 pi 进程内（HOME 被隔离）的 rebase/merge，
 # 都需要明确的 user 身份。runner 无全局 user，且 pi 的 HOME 隔离使

@@ -54,9 +54,8 @@ test_it "expect: user and assistant each carry a [HH:MM:SS] line above their tex
   txt="$TUI_TEST_HOME/visible.txt"
   visible_text_clean "$TUI_OUTPUT_FILE" > "$txt"
   # 反假绿 + 加载证据：两侧消息本体真的渲染出来，且 pi 启动清单里确实有这个扩展。
-  # 清单条目形态随基座版本变化：pi 1.4 显示 `message-time.ts`，1.6 起只显示不带后缀的
-  # 扩展名（`message-time, mock-llm`）。extract_visible_text 已裁掉行首缩进，故按行首匹配。
-  grep -qE '^message-time(\.ts)?(,|$)' "$txt" || { echo "FAIL: extension not listed in startup [Extensions]"; exit 1; }
+  # 清单条目形态随基座版本变化（1.4/1.5 带 `.ts`，1.6 起不带），匹配细节收在共享 helper 里。
+  tui_assert_extension_loaded "message-time" "$txt" || exit 1
   grep -qF "user-msg-alpha" "$txt" || { echo "FAIL: user message not rendered"; exit 1; }
   grep -qF "Mock LLM is ready." "$txt" || { echo "FAIL: assistant reply not rendered"; exit 1; }
 

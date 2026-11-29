@@ -13,13 +13,6 @@
 
 test_describe "ci-watch extension (expect TUI mode)"
 
-# CI 中 ci-watch 的 dist 不提交（gitignore），tui_copy_extensions 依赖
-# dist/index.js 存在才复制目录扩展——缺失时先构建
-if [[ ! -d "$ROOT_DIR/extensions/verification/ci-watch/dist" ]]; then
-  echo "Building ci-watch dist (missing in source)..."
-  (cd "$ROOT_DIR/extensions/verification/ci-watch" && npx tsc) || exit 1
-fi
-
 test_it "expect: /ci-watch panel opens with 监控分支 as first item" <<'TEST'
   tui_expect_test "ci-watch,pi-logger" '
     # 打开面板

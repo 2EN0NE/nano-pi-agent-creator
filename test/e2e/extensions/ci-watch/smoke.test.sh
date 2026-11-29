@@ -23,15 +23,9 @@ setup_sandbox() {
     "$test_home/.pi/extensions" \
     "$test_home/.pi/logs"
 
-  # ci-watch：目录扩展（pi 靠 package.json 的 pi.extensions 发现入口）。
-  # 入口自 ADR 分发单元改造后为 ./src/index.ts（不再是 dist/index.js），因此复制 src
-  # 而不是 dist——只复制 dist 会让沙箱里的 package.json 指向不存在的入口，
-  # 扩展静默不加载（实测 smoke 用例全红且日志缺失，且不报错）。
-  mkdir -p "$test_home/.pi/extensions/ci-watch"
-  cp "$ROOT_DIR/extensions/verification/ci-watch/package.json" \
-    "$test_home/.pi/extensions/ci-watch/package.json"
-  cp -r "$ROOT_DIR/extensions/verification/ci-watch/src" \
-    "$test_home/.pi/extensions/ci-watch/src"
+  # ci-watch 由 package.json 声明源码入口，与 TUI 沙箱共用源码包复制逻辑。
+  tui_copy_source_package "$ROOT_DIR/extensions/verification/ci-watch" \
+    "$test_home/.pi/extensions/ci-watch" || exit 1
 
   # pi-logger：日志基础设施
   cp -r "$ROOT_DIR/extensions/meta/pi-logger" \

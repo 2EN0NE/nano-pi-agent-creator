@@ -110,6 +110,13 @@ tui_output_count() {
 
 # ── 共享沙箱搭建助手（tui_run_pi_test / tui_expect_test 复用）──
 
+# 源码入口包只复制源码和包资产，不带入本地构建产物或安装依赖。
+tui_copy_source_package() (
+	set -o pipefail
+	mkdir -p "$2" &&
+		tar -C "$1" --exclude=node_modules --exclude=dist -cf - . | tar -C "$2" -xf -
+)
+
 # 复制依赖扩展到指定目录（pi 自动发现的位置）。
 # 参数：$1 = ext_dir（目标目录）  $2 = 逗号分隔扩展列表
 # 查找逻辑：extensions/ 目录/单文件 → test/e2e/helpers/ 测试辅助扩展 → 递归搜索 extensions/ 子目录
@@ -150,6 +157,13 @@ tui_copy_extensions() {
 				fi
 				continue
 			fi
+			# 包入口可能由 manifest 指向 src/index.ts，而非根目录或 dist。
+			local manifest
+			for manifest in "$ROOT_DIR/extensions/"*/"$dn/package.json"; do
+				[[ -f "$manifest" && -f "${manifest%/package.json}/src/index.ts" ]] || continue
+				tui_copy_source_package "${manifest%/package.json}" "$ext_dir/$dn" || return
+				continue 2
+			done
 			local found=""
 			while IFS= read -r -d '' match; do
 				found="$match"
@@ -420,6 +434,29 @@ tui_assert_contains() {
 	fi
 	echo "PASS: Found '$keyword' in TUI output"
 	return 0
+}
+
+# 用法：tui_assert_extension_loaded <extension_name> <visible_text_file>
+# 启动时 [Extensions] 下一条可见行是紧凑列表；1.4/1.5 带 .ts，1.6 起不带。
+tui_assert_extension_loaded() {
+	local name="$1" file="$2"
+	if EXTENSION_NAME="$name" awk '
+		{ sub(/^[[:space:]]+/, ""); sub(/[[:space:]]+$/, "") }
+		$0 == "[Extensions]" { list = 1; next }
+		list && NF {
+			list = 0
+			count = split($0, entries, /[[:space:]]*,[[:space:]]*/)
+			for (i = 1; i <= count; i++) {
+				if (entries[i] == ENVIRON["EXTENSION_NAME"] || entries[i] == ENVIRON["EXTENSION_NAME"] ".ts") matched = 1
+			}
+		}
+		END { exit !matched }
+	' <"$file"; then
+		echo "PASS: extension '$name' listed in startup [Extensions]"
+		return 0
+	fi
+	echo "FAIL: extension '$name' not listed in startup [Extensions]"
+	return 1
 }
 
 # 用法：tui_assert_not_contains <keyword> [error_message]

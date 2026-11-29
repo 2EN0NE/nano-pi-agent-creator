@@ -39,37 +39,37 @@ if [ -z "$CHANGED_FILES" ]; then
 fi
 
 # ── 类型检查 + 合规门禁（当有 .ts/.tsx 变更时）──
+# ⚠ husky 9 用 `sh -e` 执行本脚本（见 .husky/_/h）：任何**独立命令**返回非零都会当场
+# 终止整个 hook，根本走不到下一条 `if [ $? -ne 0 ]`。所以失败判定必须写成 `if ! cmd`
+# 这种条件上下文，否则「友好提示 + exit 1」是死代码（实测：门禁失败只留一行 husky 报错）。
 if echo "$CHANGED_FILES" | grep -q '\.tsx\?$'; then
 	echo "🔍 pre-push: typecheck..."
-  npm run typecheck
-  if [ $? -ne 0 ]; then
+  if ! npm run typecheck; then
     echo "❌ TypeScript errors found. Fix before pushing."
     exit 1
   fi
 
 	echo "🔍 pre-push: TUI 合规门禁..."
-  npm run lint:tui
-  if [ $? -ne 0 ]; then
+  if ! npm run lint:tui; then
     echo "❌ TUI 合规违规（双宽 emoji / 硬编码颜色 / 方角边框等）。Fix before pushing."
     exit 1
   fi
 
 	echo "🔍 pre-push: config 锚点门禁（阻塞，对齐 CI config-compliance job）..."
-  npm run lint:config:anchor
-  if [ $? -ne 0 ]; then
+  if ! npm run lint:config:anchor; then
     echo "❌ 仓库级配置消费者未声明解析锚点。见 extensions/meta/pi-config/README.md「项目级配置的解析锚点」。"
     exit 1
   fi
 
 	echo "🔍 pre-push: config 合规门禁（WARN，不阻塞）..."
-  npm run lint:config
+  # 告警模式的脚本本身不该返回非零；真返回了也不能因 set -e 把整轮推送打断。
+  npm run lint:config || true
   echo "⚠️  config 合规违规已列出（当前为 WARN，不阻塞推送）。请尽快将基础组件与独立插件解耦。"
 fi
 
 # ── 单元测试（对齐 CI unit-tests job）──
 echo "🔍 pre-push: vitest..."
-npm test
-if [ $? -ne 0 ]; then
+if ! npm test; then
   echo "❌ Unit tests failed. Fix before pushing."
   exit 1
 fi
@@ -170,28 +170,34 @@ echo "🔍 pre-push: e2e tests for changed modules..."
 echo "   Extensions:${EXTS:- (none)}"
 echo "   Skills:${SKILLS:- (none)}"
 
-# 逐模块运行测试（阻塞推送：任一模块失败或 review-required 则 exit 1）
+# 跑完所有模块再汇总：`cmd || ec=$?` 防止 husky 的 sh -e 在首个失败处退出。
+# 只有 runner 退出码 0 才算通过；它已把模块超时汇总为失败，REVIEW 则仅作提示。
 ALL_PASS=true
+FAILED_MODULES=""
 
 for ext in $EXTS; do
   echo "   → Testing extension: $ext"
-  CI=true bash test/e2e/scripts/run-e2e.sh --ext "$ext" >/dev/null 2>&1
-  if [ $? -eq 0 ] || [ $? -eq 124 ]; then
+  ec=0
+  CI=true bash test/e2e/scripts/run-e2e.sh --ext "$ext" >/dev/null 2>&1 || ec=$?
+  if [ "$ec" -eq 0 ]; then
     echo "      ✅ $ext passed"
   else
-    echo "      ⚠️  $ext has review-required or failed cases"
+    echo "      ⚠️  $ext failed (exit=$ec)"
     ALL_PASS=false
+    FAILED_MODULES="$FAILED_MODULES ext:$ext"
   fi
 done
 
 for skill in $SKILLS; do
   echo "   → Testing skill: $skill"
-  CI=true bash test/e2e/scripts/run-e2e.sh --skill "$skill" >/dev/null 2>&1
-  if [ $? -eq 0 ] || [ $? -eq 124 ]; then
+  ec=0
+  CI=true bash test/e2e/scripts/run-e2e.sh --skill "$skill" >/dev/null 2>&1 || ec=$?
+  if [ "$ec" -eq 0 ]; then
     echo "      ✅ $skill passed"
   else
-    echo "      ⚠️  $skill has review-required or failed cases"
+    echo "      ⚠️  $skill failed (exit=$ec)"
     ALL_PASS=false
+    FAILED_MODULES="$FAILED_MODULES skill:$skill"
   fi
 done
 
@@ -200,18 +206,20 @@ done
 # 沙箱/expect 助手失效这类全局性回归；剩余模块由 CI 分片矩阵覆盖。
 if [ -n "$RUNNER_CHANGED" ]; then
   echo "   → e2e 基础设施变更：金丝雀分片（shard 0/8）"
-  CI=true bash test/e2e/scripts/run-e2e.sh --shard 0/8 >/dev/null 2>&1
-  if [ $? -eq 0 ] || [ $? -eq 124 ]; then
+  ec=0
+  CI=true bash test/e2e/scripts/run-e2e.sh --shard 0/8 >/dev/null 2>&1 || ec=$?
+  if [ "$ec" -eq 0 ]; then
     echo "      ✅ canary shard passed"
   else
-    echo "      ⚠️  canary shard failed（run-e2e.sh / tui-functions.sh 可能已坏）"
+    echo "      ⚠️  canary shard failed（run-e2e.sh / tui-functions.sh 可能已坏，exit=$ec）"
     ALL_PASS=false
+    FAILED_MODULES="$FAILED_MODULES shard:0-8"
   fi
 fi
 
 if [ "$ALL_PASS" = false ]; then
-  echo "⚠️  Some e2e tests flagged review-required or had failures."
-  echo "   Check test/results/$(ls -1t test/results/ | head -1)/ for details."
+  echo "⚠️  以下模块未通过：${FAILED_MODULES# }"
+  echo "   在 test/results/ 下按模块查看各轮 summary.md；最后一轮不一定是失败模块。"
   exit 1
 fi
 
