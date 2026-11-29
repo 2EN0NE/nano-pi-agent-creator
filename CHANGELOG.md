@@ -14,6 +14,12 @@ All notable changes to nano-pi-agent-creator are documented here.
   `extensions/accuracy/uv/shims/`（`uv` 由单文件型变目录型）。此前离线安装后运行时路径解析到不存在的
   `~/.pi/intercepted-commands`，pip/python 拦截**静默失效**。
 
+### 基座与兼容（pi 1.7.0）
+
+- **基座提升 1.6.0 → 1.7.0**（ADR-0063 / ADR-0126 修订）：类型基座（家族四包 devDependency）与运行基座同批抬升，
+  两层恢复同版本。1.7.0 的 Breaking Changes 只有移除安装遥测（`/api/report-install`、`enableInstallTelemetry`、
+  `PI_TELEMETRY`），本仓零引用；`@earendil-works/pi-telemetry` 仍随 1.7.0 发布。
+
 ### 基座与兼容（pi 1.5.0）
 
 - **基座提升 1.4.0 → 1.5.0**（ADR-0075）：类型基座与运行基座同批抬升；工具参数校验改由 `@earendil-works/pi-schema`
@@ -37,6 +43,10 @@ All notable changes to nano-pi-agent-creator are documented here.
 
 ### 功能增强
 
+- **`resources-tree` 折叠行 Skills 列显示技能清单成本**（ADR-0124 D7 修订）：`Skills 12/45 ~1.2k⊂`，`⊂` 表示这笔
+  成本**已含在** `Context ~k` 内（加总时一律不计，避免同一笔钱被算两次），展开视图给一次标记释义。只报个数
+  （不给 `~k`）的情况：拿不到结构、没有 `skills` section、或该段被强制 prompt 整段替换。窄终端里数字被截断时标记
+  与数字一起不出场——不会只剩一个孤立的 `⊂` 把读者引向「已计入」的结论；展开行 `Context` 合计仍是全量（不做减法）。
 - **`/review` 循环修复改为三态模式（ADR-0136）**：设置项由「启用/禁用循环修复」换成
   `循环修复：不开 / 主线修复 / 分支修复`。三种模式的**审查**完全一致（都从会话第一条 user 消息之前分叉冷读），
   唯一差别是**修复落在哪条会话分支**：`主线修复` 让主分支当工作台账（每轮报告与修复对话都留痕，代价是修复过程的

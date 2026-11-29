@@ -103,7 +103,7 @@ per-part 标记**不进折叠行**：折叠行只保留 D7 那套语义标记（
 
 - `Prompt <section数>+<来源数> ~<k>`；无外部来源时省略 `+n`。`~k` **只计 `sections`（含 `addendum`）**，**不**含 `toolsAdded`、**不**含 sections 之外的文本（后者只计入 `+n` 的计数）。
 - `Tools <active>/<total> ~<k>`：工具声明成本归此列，来源是 transcript 上的 `toolsAdded`。
-- `Skills <xml>/<fs>`：只报个数，**不报 token**（技能正文已计入 `Prompt` 列的 `~k`，避免同一笔钱两列重复显示）。
+- `Skills <xml>/<fs> ~<k>⊂`：个数 + **技能清单文本**（`sections.skills`）的成本。这笔钱**已含在** `Prompt/Context ~k` 里，故尾随 `⊂` 标记「从属于 Context」，**不参与任何加总**。只报个数（不给 `~k`）的情况：拿不到结构，或 `sections` 里没有 `skills`（不猜 0）。量的是清单（name/description/path），不是技能正文——正文按需加载、不进 system prompt。
 - `~` = `chars/4` 估算，**仅用于跨轮对比**，不作为预算结算依据（±15% 量级误差）。
 - **恒等式**：`Prompt ~k` + `Tools ~k` = 静态区成本，且**在任何输入下都成立**（靠 `+n` 不参与加总保证）。这是 D1 与 D7 自洽的唯一检验点：一旦哪个实现把外部追加的 token 也加了进去，恒等式就会在有 later system `content` 的会话里破。
 
@@ -115,8 +115,9 @@ per-part 标记**不进折叠行**：折叠行只保留 D7 那套语义标记（
 | `F`  | 整段不可定位      | 强制 prompt 且无 `<section>` 包裹（D5 第二级），不做归因                             |
 | `—`  | 无结构、不检测    | `getCurrentSystemMessage` 返回 `undefined` 或 `sections` 为空（D4），**不显示 `~k`** |
 | `?`  | 来源未归因        | 只出现在展开视图的块来源上（D6），不影响 `~k` 的可信度                               |
+| `⊂`  | 从属于 `Context`  | 只出现在 `Skills ~k` 上：这笔成本已含在 `Context ~k` 内（2026-11 修订，见修订记录）  |
 
-判据：① `Skills` 列出现 token、`Prompt ~k` 漏 `skills` section、或 `Prompt ~k` 含 `toolsAdded` → 与口径不符；② 结构不可用时仍显示 `~k`、把不可检测写成 `?` 而不是 `—`、或在可信数值旁混用 `?` → 标记误用；③ `Prompt ~k` + `Tools ~k` ≠ 静态区（在带外部追加的会话里出现差值）→ 加总口径破，查是否把 `+n` 算进了 token。
+判据：① `Skills` 列出现 `~k` 却**不带 `⊂`**、或带了 `⊂` 却**把它从 `Context ~k` 里减掉** → 与口径不符；`Context ~k` 漏 `skills` section、或含 `toolsAdded` → 与口径不符；② 结构不可用时仍显示 `~k`、把不可检测写成 `?` 而不是 `—`、或在可信数值旁混用 `?` → 标记误用；`Skills ~k` 在结构不可用（或无 `skills` section）时出现 → 从属标记被当成了"总能算"；③ `Context ~k` + `Tools ~k` ≠ 静态区（在带外部追加的会话里出现差值）→ 加总口径破，查是否把 `+n` 算进了 token（`Skills ~k` 是从属视图，**加总时一律不计**）。
 
 ### D8 详情深度
 
@@ -179,3 +180,9 @@ widget 展开只到"行 + token + `project_context` 按 `contextFiles` 拆成的
 - 2026-11-22 Context 语义统一（同日，D1–D10 不变，只改命名与启动头）：① 面板列名 `Prompt` → `Context`，正文里的 `Prompt ~k` 一律读作 `Context ~k`，恒等式 `Context ~k + Tools ~k = 静态区成本` 不变；模块随之更名 `widget/prompt.ts` → `widget/context.ts`（导出 `contextHeaderLabel` / `renderContextColumn` / `buildContextLines`），e2e 断言同步为 `Context N ~k`。② 启动头原 `[Context]` 拆成 `[Context Files]`（AGENTS 链）与 `[System Prompt]`（`SYSTEM.md` / `APPEND_SYSTEM.md`），并把 header 的 context 发现从"两个硬编码路径的 `AGENTS.md`"换成 pi 自己的 `loadProjectContextFiles`——原实现漏掉祖先链（实测 `<worktree>/AGENTS.md` 20.2k 完全不可见）、`AGENTS.override.md`/`CLAUDE.md` 候选与 worktree 遮蔽去重；全局配置根改用 pi 的 `getAgentDir()`（尊重 `PI_CODING_AGENT_DIR`，写死 `~/.pi/agent` 会报出 pi 并不加载的那一份）；`[System Prompt]` 两份**互斥**而非叠加——按 `ctx.isProjectTrusted()` 判定哪一份生效，未生效的一方就地标 `(未生效：项目未 trusted)` / `(未生效：项目文件优先)`，不再只在两份都存在时给一句笼统提示；"存在但未生效"的候选以 `(被遮蔽 N)` 计数呈现、明细进日志。③ 术语分层写进 `GLOSSARY.md`：「启动发现」（header，磁盘一次性）与「运行期组成」（面板，每请求）自此是两个词。④ `tools` section 行加后缀`（清单）`以区分 `Tools` 列的工具声明成本；未归因追加补块数 `? 未归因 N 块`（不列候选来源名，D6 不变）。
 
 - 2026-11-22 文档收尾（D1–D10 与状态均不变，只修文面）：① 删除修订记录末尾一行编辑残留（上一条 bullet 结尾的半句重复 + 两个非法字节，渲染为乱码前缀「级与指针…」）；② 背景事实 1 里的会话命中计数（131 / 5）移入 [`docs/resources-tree-prompt-measurements.md`](../resources-tree-prompt-measurements.md)，正文只留"确有该条目 + 计数见观测文档"——与本 ADR 自己援引的"易变内容只引用，不复制"一致；③ 背景的事实底座补一句：本仓 `resources-tree` 的源码行号与 pi 行号同属会漂的坐标，只对应写下这段时的实现；④ 错字「塔到接近 0」→「塌到接近 0」。
+
+- 2026-11-28 **D7 修订：`Skills` 列显示从属成本**（D1–D6、D8–D10 不变；恒等式不变）。原口径「`Skills` 只报个数、不报 token」的动机是「避免同一笔钱两列重复显示」，但它有一个前提被忽略了：**折叠态是常态**，而成本只在展开的 `Context` 逐段视图里才看得见——于是「技能清单占多少」在绝大多数时间不可见。改法不是把 skills 从 `Context` 里拆出去（那会破坏 `Context ~k` + `Tools ~k` = 静态区这个自洽检验点），而是把它定为 **`Context` 的子集视图**：`Skills <xml>/<fs> ~<k>⊂`，尾随 `⊂` 标记「已含在 `Context ~k` 内，加总时一律不计」。附带约束三条：① 拿不到结构、或 `sections` 里没有 `skills` 时不显示 `~k`（不猜 0，与 `Context —`/`Tools` 的空成本同口径）；② 展开视图给一次 `⊂` 的释义行，折叠行的宽度预算（`(width-2)/3`，80 列时 26 格）放不下释义；③ 判据同步改成「出现 `~k` 却不带 `⊂`」「带了 `⊂` 却把它从 `Context ~k` 里减掉」两个反例。验证：vitest（折叠单元格 `Skills 5/3 ~1.2k⊂`、以下路径逐条固化：无结构 / 结构可用但无 `skills` section / `opaque` 且 `skills` 已被替换 / 窄宽度截断仍带标记 / 极窄宽度（`cw ≤ 2`）尾缀不出场 / 展开视图标题 + 释义行 / `Context` 合计仍为全量）+ e2e（预置一个技能后断言 `Skills <n>/<m> ~…⊂`，标记与数字**绑定**在同一个正则里）。
+
+- 2026-11-28 评审收口（D7 修订本身不变，补三条实现约束与一条测试纠正）：① **窄宽度不得丢标记**——折叠单元格统一走 `truncateToWidth` 从右截断，会把 `⊂` 吃掉却留着 `~k` 数字，正是本修订要防的误读；改法是把尾缀排除在截断预算外（`fitCell(label, keep)`），先按 `cw - |keep|` 截头部再拼回标记，`Skills 12/45 ~123k⊂` 在 50 列（单元格 16 格）下渲染成 `Skills 12/45 ~…⊂`。**窄到放不下「字符 + `…` + 标记」（`cw ≤ 2`，即终端 5–10 列）时尾缀不出场**：此时头部会被截成光秃瘪的 `…`，孤立的 `⊂` 既没有数字可属、还把 `S…` 这个单元格身份摸掉了；再窄（`cw ≤ 1`）保留它更会宽出 1 格——pi-tui 对超宽行是 `throw`（`tui-main-screen.js`「Rendered line … exceeds terminal width」），整个 TUI 会停下。vitest 因此在 5–10 列锁死「不超宽且无孤立标记」，11 列锁死「`S…⊂`（身份与标记同时在场）」。② **`opaque` 时不给成本**：`forced === 'opaque'` 且 `droppedSections` 含 `skills` ⇒ 该段不在本次请求里，此时 `Context` 报的是请求文本（`F*`）、展开视图标 `(已被替换)`，Skills 列再宣布「~k 已含在 Context」就是同一帧两个互斥结论。③ **e2e 断言纠正**：原「孤立 `⊂` + `demo-skill` 出现」两条都验不到 Skills 列——`demo-skill` 会被 pi 启动横幅的 `[Skills]` 分组命中（`header.ts` 的 `add('Skills', …)` 列的就是技能名），折叠态 widget 从不渲染技能名；而 `⊂` 在全仓渲染路径里只有本 widget 会发（另一个 `会话 ⊂ 项目 ⊂ 全部` 只存在于 permission-gate 的源码注释），单独出现也不构成验收——本修订的口径是「标记必须与数字同现」。故改为对 Skills 单元格做一条同时绑数字与标记的正则（`~` 有 `~153` / `~1.2k` 两形态，故 `k?`），删掉 `demo-skill` 断言。
+
+- 2026-11-28 评审收口二（上一条的「`cw ≤ 2` 边界」**收回**）：标记的出场条件不是「宽度够不够放 `字符 + … + 标记`」，而是**截断后 `~` 数字还在场**。实测 `Skills 12/45 ~123k⊂`（20 字符）在 35 / 41 / 47 列（单元格 11 / 13 / 15 格）分别渲染成 `Skills 12…⊂` / `Skills 12/4…⊂` / `Skills 12/45 …⊂`——**标记在场、数字完全不在场**，正是本条修订要消除的那类误读，而 40 列上下（tmux 分栏、半屏终端）是常态宽度，不是边角。故 `fitCell` 改为：按 `cw - |标记|` 截头部，仅当截断结果仍含 `~` 时才拼回标记，否则回落到「整标签截断」（此时标记不出场，数字残片 `~…` 仍在，读者不会把它读成「已计入」）；`cw ≤ 2` 只是这条规则的自然推论，不再是独立边界。vitest 改为全区间不变量：5–60 列逐列断言「标记出现 ⇒ 同格有 `~`」+ 50 / 47 / 35 三处定点形状。同批两处非代码修正：① `skillsHeaderLabel` 与释义行判据改为共用一次 `skillsSectionTokens` 取值（否则口径分叉会出现「有 `⊂` 没释义」）；② ADR-0126 背景、CHANGELOG `Unreleased` 与基座版本号同步到 1.7.0。

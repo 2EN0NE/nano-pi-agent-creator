@@ -3,7 +3,7 @@ import { visibleWidth, truncateToWidth, wrapTextWithAnsi } from '@earendil-works
 import { state } from '../state.js';
 import { makeUsageColor } from '../utils.js';
 import { buildToolLines } from './tools.js';
-import { buildSkillsLines } from './skills.js';
+import { buildSkillsLines, skillsHeaderLabel, SKILLS_SUBSET_MARK } from './skills.js';
 import { formatTokens } from '../composition.js';
 import { detailHint } from './detail.js';
 import { buildContextLines, contextHeaderLabel, contextSummary } from './context.js';
@@ -107,11 +107,35 @@ export function renderCollapsed(fullWidth: number, theme: Theme): string[] {
 		const vis = visibleWidth(s);
 		return vis > cw ? truncateToWidth(s, cw, '\u2026') : s + ' '.repeat(Math.max(0, cw - vis));
 	};
+	/**
+	 * 第一行的折叠单元格：先按列宽裁切/填充足宽的**纯文本**，再上色。
+	 * 纯文本才能判断尾缀有没有被吃掉：`truncateToWidth` 从右端截，会先吃掉 `⊂`
+	 * 却留着 `~k` 数字——那正是「标记必须跟数字同现」契约（ADR-0124 D7）要防的误读，
+	 * 故超宽时按「扣除尾缀后」的预算截头部。
+	 *
+	 * 尾缀的出场条件不是「宽度够」，而是**截断后数字还在场**：`Skills 12/45 ~123k⊂`
+	 * 在 47 列（单元格 15 格）会被截成 `Skills 12/45 …`——此时拼回 `⊂` 就只剩一个
+	 * 孤立的标记，既不属任何数字，又照样把读者引向「已计入 Context」的结论。所以头部
+	 * 里没有 `~` 时，标记与数字一起不出场。终端 5–10 列（`cw ≤ 2`）同理，再窄还会计数
+	 * 超宽——pi-tui 对超宽行直接 throw，整个 TUI 会停下。
+	 */
+	const fitCell = (label: string, keep = ''): string => {
+		const vis = visibleWidth(label);
+		if (vis <= cw) return label + ' '.repeat(Math.max(0, cw - vis));
+		const budget = cw - visibleWidth(keep);
+		if (keep !== '' && label.endsWith(keep) && budget >= 2) {
+			const head = label.slice(0, label.length - keep.length);
+			const clipped = truncateToWidth(head, budget, '\u2026');
+			if (clipped.includes('~')) return clipped + keep;
+		}
+		return truncateToWidth(label, cw, '\u2026');
+	};
+	const cell = (label: string, keep = '') => theme.fg('accent', fitCell(label, keep));
 
 	const toolTokens = composition?.toolTokens;
 	const toolCost =
 		toolTokens === null || toolTokens === undefined ? '' : ` ${formatTokens(toolTokens)}`;
-	const row1 = `${padTo(theme.fg('accent', `Tools ${toolActive}/${toolTotal}${toolCost}`))}${sep}${padTo(theme.fg('accent', `Skills ${skillCountStr}`))}${sep}${padTo(theme.fg('accent', contextHeaderLabel(composition)))}`;
+	const row1 = `${cell(`Tools ${toolActive}/${toolTotal}${toolCost}`)}${sep}${cell(skillsHeaderLabel(state.xmlSkillCount, state.fsSkillCount, composition), SKILLS_SUBSET_MARK)}${sep}${cell(contextHeaderLabel(composition))}`;
 
 	const toolsActive =
 		state.recentToolNames.length > 0

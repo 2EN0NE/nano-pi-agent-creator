@@ -22,6 +22,17 @@ test_it "expect: 真实请求后折叠行显示 prompt 结构与工具成本" <<
   local preset_home="$ROOT_DIR/tmp/e2e-resources-tree/preset-home-$$"
   mkdir -p "$preset_home/.pi/agent"
   printf '# resources-tree e2e context fixture\n' >"$preset_home/.pi/agent/AGENTS.md"
+  # 预置一个技能：`Skills ~k` 量的是 `sections.skills`（技能清单文本），没有技能时
+  # 该 section 不存在、成本按口径就该省略 —— 要验成本就必须先有技能。
+  mkdir -p "$preset_home/.pi/agent/skills/demo-skill"
+  cat >"$preset_home/.pi/agent/skills/demo-skill/SKILL.md" <<'SKILL'
+---
+name: demo-skill
+description: resources-tree e2e 技能清单成本夹具
+---
+
+# demo
+SKILL
 
   tui_expect_test "pi-logger,resources-tree" '
     send "hi\r"
@@ -42,6 +53,15 @@ test_it "expect: 真实请求后折叠行显示 prompt 结构与工具成本" <<
 
   # 3) 工具声明成本
   tui_assert_matches 'Tools [0-9]+/[0-9]+ ~' "Tools 单元格缺少声明成本" || exit 1
+
+  # 3b) 技能清单成本 + 从属标记（ADR-0124 D7：`Skills 12/45 ~1.2k⊂`）。
+  #     上面已预置 demo 技能，故 `skills` section 必然存在、成本必然显示。
+  #     标记必须**绑在数字上**断言：`demo-skill` 会被 pi 启动横幅的 `[Skills]` 分组命中
+  #     （折叠态 widget 从不渲染技能名），而本修订的验收口径就是「数字必带标记」，
+  #     所以正则该把两者一起绑。
+  #     `~k` 有两种形态（`~153` / `~1.2k`），故 `k?`。
+  tui_assert_matches 'Skills [1-9][0-9]*/[1-9][0-9]* ~[0-9.]+k?⊂' \
+    "Skills 单元格缺少技能清单成本或从属标记" || exit 1
 
   # 4) 占位态必须消失：断言语义是「**最终**渲染状态有结构」，不是「某个字节窗口里没有占位」。
   #    两步走，避免把单元格格式锁死在正则里：

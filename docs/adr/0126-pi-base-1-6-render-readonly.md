@@ -6,12 +6,16 @@
 - 术语：见 [`GLOSSARY.md`](../../GLOSSARY.md)「pi 版本基座」节（**基座**、**基座提升**、**基座消费者**）
 - 观测与逐条取证：`.scratch/pi-1.6-upgrade/`（`README.md` 破坏面清单、`decisions.md` D1–D9）
 - 补充（2026-11-25，路径迁移）：背景所引「先复制再改」示例现见 [TUI 设计规范](../ui/template-ui/AGENTS.md) §4.3。
+- 修订（2026-11-28，1.7.0 基座提升）：家族四包 devDependency 由 `1.6.0` 提到 `1.7.0`，D1 的版本号就地更新、判据改为「与当前基座一致」（不写死版本号）。1.7.0 的 Breaking Changes 只有移除安装遥测（`/api/report-install`、`enableInstallTelemetry`、`PI_TELEMETRY`），本仓零引用；`@earendil-works/pi-telemetry` **仍随 1.7.0 发布**，故 D8 类的契约实现（ADR-0113）不受影响。D2–D6 的契约与验收口径不变。
 
 ## 背景
 
-日常运行的 pi 是 **1.6.0**（`pi --version`、`~/.pi/agent/install/current-version`），而仓库测试基座（`package.json` devDependencies
-的家族四包）钉在 **1.5.0 / pi-telemetry 1.5.2**。按 ADR-0063 D1「类型基座与运行基座必须同版本」，这是不成立的：任何
-「只在 1.6 才有」的行为差异，`tsc` 与 e2e 变绿都说明不了任何事。
+决策当时（2026-11-24）日常运行的 pi 是 **1.6.0**（`pi --version`、`~/.pi/agent/install/current-version`），而仓库测试基座
+（`package.json` devDependencies 的家族四包）钉在 **1.5.0 / pi-telemetry 1.5.2**。按 ADR-0063 D1「类型基座与运行基座必须同版本」，
+这是不成立的：任何「只在 1.6 才有」的行为差异，`tsc` 与 e2e 变绿都说明不了任何事。
+
+> **现状（2026-11-28 起）**：两层都已对齐到 **1.7.0**（`pi --version` = 1.7.0，家族四包 devDependency = 1.7.0）。本节其余内容
+> 保留为决策当时的历史陈述，用来说明为什么必须同版本；要查当前版本以 `package.json` 与 `pi --version` 为准，不要引用本段数字。
 
 1.5.0 → 1.6.0 的上游 **Breaking Changes 只有一条**，但它打在**所有 TUI 组件**的公共契约上（`.scratch/pi-1.6-upgrade/README.md` 有原文摘录）：
 
@@ -40,10 +44,10 @@ render-mutation 检查。缺口在**快照助手与测试断言**这类"不在�
 
 ## 决策
 
-### D1 基座钉到 1.6.0，且提升是一次显式提交
+### D1 基座钉到目标版本（现 1.7.0），且提升是一次显式提交
 
-`@earendil-works/{pi-ai,pi-coding-agent,pi-tui,pi-telemetry}` 的 devDependency 精确钉到 `1.6.0`，`peerDependencies` 的 `*` 不动。
-判据：`node_modules` 里家族包版本与运行层 `pi --version` 一致；`npm run typecheck` 零错误；e2e 结果的 `pi_version` 为 1.6.0。
+`@earendil-works/{pi-ai,pi-coding-agent,pi-tui,pi-telemetry}` 的 devDependency 精确钉到目标版本（2026-11-28 修订：`1.6.0` → `1.7.0`），`peerDependencies` 的 `*` 不动。
+判据：`node_modules` 里家族包版本与运行层 `pi --version` 一致；`npm run typecheck` 零错误；e2e 结果的 `pi_version` **等于当前基座**（不写死版本号）。
 
 ### D2 `render()` 的只读性按「描述现状」处理，不做批量改写
 
@@ -105,7 +109,7 @@ render-mutation 检查。缺口在**快照助手与测试断言**这类"不在�
 - 代价 / 已知限制：并发执行（`E2E_POOL_SIZE=4`）下个别 TUI 模块会因资源争用假红（本轮实测：worktree 的
   merge 用例、plannotator-tui 的开面板用例，单独跑均全绿）。**判定口径：单跑复现才算红**，这与 `E2E_BUDGET_STRICT`
   的"独占机才严格计时"同源。
-- 验证方式：`npm run typecheck` + `npm test` + 全量 e2e（`summary.json` 的 `pi_version` 必须为 1.6.0）；
+- 验证方式：`npm run typecheck` + `npm test` + 全量 e2e（`summary.json` 的 `pi_version` 必须等于当前基座版本）；
   快照缓存污染用"同一实例连续两次快照逐字节相同"验证；光标标记用快照不含标记 + overlay 内容仍在验证。
 - 人判项：换一个执行者时，判断"某处是否违反 D2/D3"的依据是——该处是否**改写了别人的返回数组**（含 `super.render()`
   与嵌入组件输出）。只读它、只 spread 它、只 `map` 它，都合法。
