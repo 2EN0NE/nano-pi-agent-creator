@@ -27,7 +27,7 @@ import { randomUUID } from 'node:crypto';
 
 import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent';
 import { Type } from 'typebox';
-import { factDetails, makeFact } from '@zenone/pi-journal';
+import { factDetails, hasSpinGuardStop, makeFact } from '@zenone/pi-journal';
 import { createLogger } from '@zenone/pi-logger';
 import { isAttended } from '@zenone/pi-selector';
 import type { FactChannel } from '@zenone/pi-journal/types';
@@ -638,8 +638,10 @@ export default function goalExtension(pi: ExtensionAPI) {
 		};
 	});
 
-	pi.on('agent_start', async (_event, _ctx) => {
+	let runStartLeaf: string | null = null;
+	pi.on('agent_start', async (_event, ctx) => {
 		log.debug('event: agent_start');
+		runStartLeaf = ctx.sessionManager.getLeafId();
 		continuationQueued = false;
 		activeGoalIdAtAgentStart = goal?.status === 'active' ? goal.id : null;
 	});
@@ -668,6 +670,14 @@ export default function goalExtension(pi: ExtensionAPI) {
 		activeGoalIdAtAgentStart = null;
 
 		if (goal.status !== 'active') return;
+		if (hasSpinGuardStop(ctx.sessionManager, runStartLeaf)) {
+			setGoalStatus('paused');
+			persist('status');
+			log.info('因 spin-guard hold 暂停自动续跑');
+			showGoalMessage('目标因空转检测暂停；可用 /goal resume 恢复。');
+			updateStatus(ctx);
+			return;
+		}
 
 		const lastAssistant = lastAssistantMessage(event.messages);
 		if (lastAssistant?.stopReason === 'error') {

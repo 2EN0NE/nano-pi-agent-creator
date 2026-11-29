@@ -146,6 +146,7 @@ export function createConfigStore<T>(options: ConfigStoreOptions<T>): ConfigStor
 		validate,
 	} = options;
 
+	const { strict = false } = options;
 	let _sessionId: string | null = null;
 	let _cachedConfig: T | null = null;
 	let _activeSource: ConfigSource = 'default';
@@ -153,7 +154,7 @@ export function createConfigStore<T>(options: ConfigStoreOptions<T>): ConfigStor
 	// ── Internal helpers ──────────────────────────────────
 
 	function loadLayer(filePath: string): Partial<T> | null {
-		const raw = readJsonFile(filePath);
+		const raw = readJsonFile(filePath, { strict });
 		if (raw === null) return null;
 		return validate ? validate(raw) : (raw as Partial<T>);
 	}

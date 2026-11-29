@@ -63,6 +63,9 @@ export interface ConfigStoreOptions<T> {
 	 * Called after loading raw JSON from each layer. Return null to skip this layer.
 	 */
 	validate?: (raw: unknown) => Partial<T> | null;
+
+	/** Propagate unreadable or malformed layers instead of treating them as missing. */
+	strict?: boolean;
 }
 
 // ============================================================================

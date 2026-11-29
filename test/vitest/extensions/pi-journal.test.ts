@@ -9,6 +9,7 @@
  *   - isFactRecordingEnabled：PI_JOURNAL 开关只关事实写入
  */
 import { describe, it, expect, afterEach } from 'vitest';
+import { SessionManager } from '@earendil-works/pi-coding-agent';
 import {
 	classKey,
 	collectFacts,
@@ -16,6 +17,7 @@ import {
 	deriveClass,
 	filterInvisibleMarkers,
 	factDetails,
+	hasSpinGuardStop,
 	isJournalFact,
 	isFactRecordingEnabled,
 	isInvisibleMarkerMessage,
@@ -29,6 +31,27 @@ const MODE_KEY = '__pi_journal_mode__';
 afterEach(() => {
 	delete (globalThis as Record<string, unknown>)[MODE_KEY];
 	delete process.env.PI_JOURNAL;
+});
+
+it('only stops automatic continuation on a B/C hold after the current run boundary', () => {
+	const session = SessionManager.inMemory();
+	const appendHold = (shape: string) =>
+		session.appendCustomEntry(
+			FACT_ENTRY_TYPE,
+			makeFact({
+				kind: 'hold',
+				writer: 'spin-guard',
+				channel: 'tool',
+				detail: { shape },
+			}),
+		);
+	appendHold('B');
+	const start = session.getLeafId();
+	appendHold('D');
+	expect(hasSpinGuardStop(session, start)).toBe(false);
+	appendHold('C');
+	expect(hasSpinGuardStop(session, start)).toBe(true);
+	expect(hasSpinGuardStop(session, session.getLeafId())).toBe(false);
 });
 
 // ── 隐形 marker 中央过滤 ────────────────────────────────────────

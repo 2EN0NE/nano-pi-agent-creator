@@ -100,7 +100,7 @@ import {
 } from './src/tui-testing/index.js';
 ```
 
-**所有涉及 TUI 渲染的开发必须使用此框架验证。** 详见 [`AGENTS.md#tui-测试强制要求`](AGENTS.md#tui-测试强制要求) 和 [`docs/ui/template-ui/tui-headless-testing.md`](docs/ui/template-ui/tui-headless-testing.md)。
+**所有涉及 TUI 渲染的开发必须使用此框架验证。** 详见 [`AGENTS.md` 的 TUI 测试强制要求](AGENTS.md#tui-测试强制要求-强制) 和 [`docs/ui/template-ui/tui-headless-testing.md`](docs/ui/template-ui/tui-headless-testing.md)。
 
 ## 🔄 CI 与 Git Hooks
 
@@ -278,6 +278,52 @@ bash install.sh pi-offline-<版本>-x64.tar.gz
 
 Pi Coding Agent 的扩展在 [extensions](extensions) 目录中，按功能分类存放：
 
+#### 🏛️ 插件体系架构（先读这一节）
+
+整个体系只认三条硬约定（详细判据、运行期桥清单、新代码归属速查见
+[`docs/plugin-architecture.md`](docs/plugin-architecture.md)）：
+
+1. **只向下依赖**：功能插件 → `extensions/meta/` 共享库 → Pi 内核 API。
+   `meta/` 不得反向依赖功能分类，功能插件之间不得用相对路径互相 import。
+2. **跨插件交接走运行期桥**（`globalThis.__xxxApi`）：对端在场就交接，不在场就**降级**。
+   不因「没装那个插件」而让本插件报错，也不赌扩展加载顺序。
+3. **两个同步 profile 互斥**：`user-install` 装到 `~/.pi/agent/`（所有项目共用），
+   `project` 装到 `<repo>/.pi/`（仅本项目）。同一插件两侧都在，pi 启动时 flag/tool 重复注册会报错。
+
+```mermaid
+flowchart TB
+    PI["Pi runtime<br/>ExtensionAPI · 事件总线 · 会话树 · provider"]
+    subgraph FEAT["功能插件层 extensions/（按核心功能分类，一个插件只在一个分类）"]
+        direction LR
+        T["tui/<br/>交互界面"]
+        C["context/<br/>上下文组装"]
+        S["security/<br/>审计与安全"]
+        A["auto/<br/>自动化"]
+        AC["accuracy/<br/>更精准的工具"]
+        V["verification/<br/>验证与评估"]
+        O["observability/<br/>观察分析<br/>必须导出四件套"]
+        BR["插件间交接：globalThis 桥<br/>__labApi · __shortcutsApi · __skillsApi …<br/>弱依赖，对端缺失即降级"]
+    end
+    subgraph SHARED["共享库层 extensions/meta/"]
+        direction LR
+        L1["pi-config 配置 · pi-logger 日志<br/>pi-state 状态 · pi-tui-helpers TUI 基元"]
+        L2["pi-journal 事实流水 + 中央 marker 过滤<br/>pi-selector 无人值守判定 · pi-session-tree 树原语"]
+        L3["pi-lab 实验 · pi-shortcuts 快捷键中枢<br/>preset 策略源 · pi-analytics-export 导出"]
+    end
+    FEAT -->|"import @zenone/*"| SHARED
+    SHARED -->|"只用内核 API"| PI
+```
+
+```mermaid
+flowchart LR
+    SRC["本仓: extensions/ skills/ themes/ prompts/"]
+    SRC -->|"sync --profile user-install"| G["~/.pi/agent/<br/>所有项目共用"]
+    SRC -->|"sync --profile project"| P[".pi/<br/>仅本项目"]
+    G -.->|"互斥：同一插件不得两侧同在"| P
+```
+
+具体名单以 [`scripts/sync-profiles.yaml`](scripts/sync-profiles.yaml) 为准，不要以本文档为权威。
+
 #### 🖥️ [tui/](extensions/tui) — 交互界面
 
 | 扩展                                                        | 说明                                                               | 快捷键          |
@@ -328,6 +374,7 @@ Pi Coding Agent 的扩展在 [extensions](extensions) 目录中，按功能分�
 | [`continue.ts`](extensions/auto/continue/index.ts)                     | `/continue` 隐形续跑（模型零文本），忙时排队；落一条 `resume` 事件条目 | `c`    |
 | [`control/`](extensions/auto/control/)                                 | 会话控制辅助工具（列出可控会话、跨会话通信，需 --session-control）     |        |
 | [`pi-rate-limiter/`](extensions/auto/pi-rate-limiter/)                 | 速率限制，主动节流 + 自动恢复                                          |        |
+| [`spin-guard/`](extensions/auto/spin-guard/)                           | 检测工具空转并记录 `hold`；不回退、不自动续跑                          |        |
 
 #### 🎯 [accuracy/](extensions/accuracy) — 更精准强大信息获取与操作工具
 

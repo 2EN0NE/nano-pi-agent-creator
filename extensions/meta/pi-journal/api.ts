@@ -11,7 +11,7 @@
  *      不重记。harness 翻译只把「需要汇总计算」的东西固化成一条事实。
  */
 
-import type { ExtensionAPI } from '@earendil-works/pi-coding-agent';
+import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent';
 import {
 	FACT_DETAILS_KEY,
 	FACT_ENTRY_TYPE,
@@ -194,6 +194,29 @@ export function isJournalFact(value: unknown): value is JournalFact {
 		typeof f.channel === 'string' &&
 		typeof f.mode === 'string'
 	);
+}
+
+/** B/C 型 hold 停止自动续跑；只查本次 agent_start 之后写入的事实。 */
+export function hasSpinGuardStop(
+	session: ExtensionContext['sessionManager'],
+	startLeaf: string | null,
+): boolean {
+	for (let id = session.getLeafId(); id !== null && id !== startLeaf;) {
+		const entry = session.getEntry(id);
+		if (!entry) return false;
+		if (entry.type === 'custom' && entry.customType === FACT_ENTRY_TYPE) {
+			const fact: unknown = entry.data;
+			if (
+				isJournalFact(fact) &&
+				fact.writer === 'spin-guard' &&
+				fact.kind === 'hold' &&
+				(fact.detail?.shape === 'B' || fact.detail?.shape === 'C')
+			)
+				return true;
+		}
+		id = entry.parentId;
+	}
+	return false;
 }
 
 /**

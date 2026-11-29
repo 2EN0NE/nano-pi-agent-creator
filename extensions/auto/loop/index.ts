@@ -15,7 +15,7 @@ import {
 	type ExtensionContext,
 } from '@earendil-works/pi-coding-agent';
 import { Container, type SelectItem, SelectList, Text } from '@earendil-works/pi-tui';
-import { factDetails, makeFact } from '@zenone/pi-journal';
+import { factDetails, hasSpinGuardStop, makeFact } from '@zenone/pi-journal';
 import type { FactChannel } from '@zenone/pi-journal/types';
 import { createLogger } from '@zenone/pi-logger';
 import { isAttended } from '@zenone/pi-selector';
@@ -205,6 +205,7 @@ async function loadState(ctx: ExtensionContext): Promise<LoopStateData> {
 
 export default function loopExtension(pi: ExtensionAPI): void {
 	let loopState: LoopStateData = { active: false };
+	let runStartLeaf: string | null = null;
 
 	function persistState(state: LoopStateData): void {
 		pi.appendEntry(LOOP_STATE_ENTRY, state);
@@ -439,9 +440,19 @@ export default function loopExtension(pi: ExtensionAPI): void {
 		},
 	});
 
+	pi.on('agent_start', (_event, ctx) => {
+		runStartLeaf = ctx.sessionManager.getLeafId();
+	});
+
 	pi.on('agent_end', async (event, ctx) => {
 		log.debug('event: agent_end');
 		if (!loopState.active) return;
+		if (hasSpinGuardStop(ctx.sessionManager, runStartLeaf)) {
+			clearLoopState(ctx);
+			log.info('因 spin-guard hold 停止自动续跑');
+			ctx.ui.notify('循环因空转检测停止', 'warning');
+			return;
+		}
 
 		if (isAttended(ctx) && wasLastAssistantAborted(event.messages)) {
 			const confirm = await ctx.ui.confirm(

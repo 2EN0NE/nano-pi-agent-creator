@@ -117,14 +117,17 @@ export function deepMerge<T>(base: T, override: DeepPartial<T>): T {
  * Safely read and parse a JSON file.
  *
  * Returns null if the file doesn't exist (ENOENT), isn't valid JSON,
- * or isn't a plain object. Logs a warning on parse failure (non-ENOENT).
+ * or isn't a plain object. In strict mode only ENOENT is treated as missing.
  */
-export function readJsonFile(path: string): Record<string, unknown> | null {
+export function readJsonFile(
+	path: string,
+	{ strict = false }: { strict?: boolean } = {},
+): Record<string, unknown> | null {
 	try {
-		if (!existsSync(path)) return null;
 		const raw = readFileSync(path, 'utf-8');
 		const parsed = JSON.parse(raw);
 		if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+			if (strict) throw new TypeError(`Expected a JSON object: ${path}`);
 			log.warn('file is not a plain object, skipping: %s', path);
 			return null;
 		}
@@ -132,6 +135,12 @@ export function readJsonFile(path: string): Record<string, unknown> | null {
 	} catch (err: unknown) {
 		const nodeErr = err as NodeJS.ErrnoException;
 		if (nodeErr.code === 'ENOENT') return null;
+		if (strict) {
+			// SyntaxError.message can include raw configuration values.
+			if (err instanceof SyntaxError)
+				throw new SyntaxError(`Invalid JSON: ${path}`, { cause: err });
+			throw err;
+		}
 		log.warn('failed to parse file: %s — %s', path, (err as Error).message ?? String(err));
 		return null;
 	}
