@@ -21,6 +21,26 @@ import {
 } from '../../../extensions/security/permission-gate/decision-history';
 import { resetAuditStore } from '../../../extensions/security/permission-gate/audit-log';
 
+/**
+ * 审计分片日期：**必须相对今天生成**。
+ *
+ * `readRecentDecisions()` 的默认窗口是「今天 − 30 天」（文件名 >= cutoffDay），
+ * `readDeclinedShapes()` 是 365 天。写死具体日期会随时间过期：2026-12-02 起
+ * `2026-11-01` 的分片落在 30 天窗口外，本文件 9 个用例集体变红（与业务代码无关）。
+ */
+const shardDay = (daysAgo: number): string => {
+	const d = new Date();
+	d.setDate(d.getDate() - daysAgo);
+	return d.toISOString().slice(0, 10);
+};
+
+/** 窗口内分片：留在 1 天前，给任何窗口上限都留足余量。 */
+const RECENT_DAY = shardDay(1);
+/** 窗口外分片：远超 365 天上限。 */
+const OUTSIDE_DAY = shardDay(400);
+/** 同一分片内的时间戳：与分片日期对齐，避免 ts 与文件名错位影响排序断言。 */
+const tsOn = (day: string, time: string): string => `${day}T${time}.000Z`;
+
 describe('toShape / shapeKey：形状归一', () => {
 	const cwd = '/repo';
 
@@ -173,7 +193,7 @@ describe('readRecentDecisions：从审计里取历史决定', () => {
 
 	const row = (over: Record<string, unknown>) => ({
 		id: `id-${Math.random()}`,
-		ts: '2026-11-01T10:00:00.000Z',
+		ts: tsOn(RECENT_DAY, '10:00:00'),
 		tool: 'bash',
 		command: 'rm -rf build',
 		tier: 'critical',
@@ -186,7 +206,7 @@ describe('readRecentDecisions：从审计里取历史决定', () => {
 	});
 
 	it('ask → approved，deny(user) → declined；其它 decision 忽略', () => {
-		writeAudit('2026-11-01', [
+		writeAudit(RECENT_DAY, [
 			row({ command: 'rm -rf build', decision: 'ask' }),
 			row({ command: 'rm -rf dist', decision: 'deny', denyCause: 'user' }),
 			row({ command: 'rm -rf out', decision: 'allow' }),
@@ -201,7 +221,7 @@ describe('readRecentDecisions：从审计里取历史决定', () => {
 		// 倒计时到期写的是 decision:'ask' + reasons 含 countdown（ADR-0098 D4），
 		// 但按 enter 的是定时器不是人 —— 把它当「用户批准」喂回模型，
 		// 会让模型以为人同意过这条形状（ADR-0097 D5 的同一类污染）。
-		writeAudit('2026-11-01', [
+		writeAudit(RECENT_DAY, [
 			// 形状必须可区分（父目录不同），否则会被形状去重、用例变成假绿
 			row({ command: 'rm -rf bench/a', decision: 'ask', reasons: ['pattern', 'countdown'] }),
 			row({ command: 'rm -rf out/b', decision: 'ask', reasons: ['pattern'] }),
@@ -213,7 +233,7 @@ describe('readRecentDecisions：从审计里取历史决定', () => {
 	});
 
 	it('只取指定 projectKey 的条目', () => {
-		writeAudit('2026-11-01', [
+		writeAudit(RECENT_DAY, [
 			row({ command: 'rm -rf build', decision: 'ask' }),
 			row({
 				command: 'rm -rf other',
@@ -228,15 +248,15 @@ describe('readRecentDecisions：从审计里取历史决定', () => {
 	});
 
 	it('按时间倒序、按形状去重、受 limit 限制', () => {
-		writeAudit('2026-10-30', [row({ command: 'rm -rf a/1', decision: 'ask' })]);
-		writeAudit('2026-11-01', [
-			row({ command: 'rm -rf b/1', decision: 'ask', ts: '2026-11-01T10:00:00.000Z' }),
-			row({ command: 'rm -rf b/2', decision: 'ask', ts: '2026-11-01T11:00:00.000Z' }),
+		writeAudit(shardDay(3), [row({ command: 'rm -rf a/1', decision: 'ask' })]);
+		writeAudit(RECENT_DAY, [
+			row({ command: 'rm -rf b/1', decision: 'ask', ts: tsOn(RECENT_DAY, '10:00:00') }),
+			row({ command: 'rm -rf b/2', decision: 'ask', ts: tsOn(RECENT_DAY, '11:00:00') }),
 			row({
 				command: 'rm -rf c/1',
 				decision: 'deny',
 				denyCause: 'user',
-				ts: '2026-11-01T12:00:00.000Z',
+				ts: tsOn(RECENT_DAY, '12:00:00'),
 			}),
 		]);
 		const got = readRecentDecisions({ projectKey, cwd, limit: 2 });
@@ -246,7 +266,7 @@ describe('readRecentDecisions：从审计里取历史决定', () => {
 	});
 
 	it('旧行缺 projectKey 时跳过（不猜归属）', () => {
-		writeAudit('2026-11-01', [row({ command: 'rm -rf build', projectKey: undefined })]);
+		writeAudit(RECENT_DAY, [row({ command: 'rm -rf build', projectKey: undefined })]);
 		expect(readRecentDecisions({ projectKey, cwd })).toHaveLength(0);
 	});
 
@@ -255,7 +275,7 @@ describe('readRecentDecisions：从审计里取历史决定', () => {
 		// buildHistoryPayload 之后同样变空（即使更早还有可用的静态批准）。
 		// 两种情况都必须「先过滤再 limit」才能读到那条可用批准。
 		const rows: Array<Record<string, unknown>> = [
-			row({ command: 'rm -rf build', decision: 'ask', ts: '2026-11-01T00:00:00.000Z' }),
+			row({ command: 'rm -rf build', decision: 'ask', ts: tsOn(RECENT_DAY, '00:00:00') }),
 		];
 		for (let i = 0; i < 6; i++) {
 			rows.push(
@@ -263,7 +283,7 @@ describe('readRecentDecisions：从审计里取历史决定', () => {
 					command: `rm -rf declined-${i}/x`,
 					decision: 'deny',
 					denyCause: 'user',
-					ts: `2026-11-01T00:0${i + 1}:00.000Z`,
+					ts: tsOn(RECENT_DAY, `00:0${i + 1}:00`),
 				}),
 			);
 		}
@@ -272,11 +292,11 @@ describe('readRecentDecisions：从审计里取历史决定', () => {
 				row({
 					command: `cd "$REPO" && rm -rf var-${i}/x`,
 					decision: 'ask',
-					ts: `2026-11-01T00:1${i}:00.000Z`,
+					ts: tsOn(RECENT_DAY, `00:1${i}:00`),
 				}),
 			);
 		}
-		writeAudit('2026-11-01', rows);
+		writeAudit(RECENT_DAY, rows);
 
 		const unfiltered = readRecentDecisions({ projectKey, cwd, limit: 10 });
 		expect(unfiltered).toHaveLength(10);
@@ -294,7 +314,7 @@ describe('readRecentDecisions：从审计里取历史决定', () => {
 	it('形状用该行记录时的 cwd 归一（projectKey 跨 worktree/子包共享）', () => {
 		// projectKey（git remote 哈希）跨目录共享，但相对父目录逐目录不同：
 		// 用当前 cwd 归一会让别的目录记下的历史行否决集对不上、送模型的 targets 也错。
-		writeAudit('2026-11-01', [
+		writeAudit(RECENT_DAY, [
 			row({
 				command: 'rm -rf /repo/packages/foo/dist',
 				projectPath: '/repo/packages/foo',
@@ -311,11 +331,11 @@ describe('readRecentDecisions：从审计里取历史决定', () => {
 	});
 
 	it('days 只读窗口内的分片', () => {
-		const old = '2020-01-01';
+		const old = OUTSIDE_DAY;
 		writeAudit(old, [
 			row({ command: 'rm -rf ancient/1', decision: 'deny', denyCause: 'user' }),
 		]);
-		writeAudit('2026-11-01', [row({ command: 'rm -rf recent/1', decision: 'ask' })]);
+		writeAudit(RECENT_DAY, [row({ command: 'rm -rf recent/1', decision: 'ask' })]);
 		const got = readRecentDecisions({ projectKey, cwd, days: 30 });
 		expect(got.map((e) => e.shape.verb)).toEqual(['rm']);
 		expect(got.every((e) => e.decision === 'approved')).toBe(true);
@@ -325,7 +345,7 @@ describe('readRecentDecisions：从审计里取历史决定', () => {
 		const dir = join(home, '.pi', 'agent', 'extensions-data', 'permission-gate', 'audit');
 		mkdirSync(dir, { recursive: true });
 		writeFileSync(
-			join(dir, '2026-11-01.jsonl'),
+			join(dir, `${RECENT_DAY}.jsonl`),
 			'{not json\n' + JSON.stringify(row({ command: 'rm -rf build' })) + '\n',
 		);
 		expect(readRecentDecisions({ projectKey, cwd })).toHaveLength(1);
@@ -334,7 +354,12 @@ describe('readRecentDecisions：从审计里取历史决定', () => {
 
 describe('declinedKeys / buildHistoryPayload', () => {
 	const cwd = '/repo';
-	const mk = (declined: boolean, command: string, ts = '2026-11-01T00:00:00.000Z', at = cwd) => {
+	const mk = (
+		declined: boolean,
+		command: string,
+		ts = tsOn(RECENT_DAY, '00:00:00'),
+		at = cwd,
+	) => {
 		const shape = toShape(command, at);
 		return {
 			decision: (declined ? 'declined' : 'approved') as 'declined' | 'approved',
@@ -571,7 +596,7 @@ describe('readDeclinedShapes：否决不受载荷窗口限制（ADR-0098 D2）',
 
 	const row = (over: Record<string, unknown>) => ({
 		id: `id-${Math.random()}`,
-		ts: '2026-11-01T10:00:00.000Z',
+		ts: tsOn(RECENT_DAY, '10:00:00'),
 		tool: 'bash',
 		command: 'rm -rf build',
 		tier: 'critical',
@@ -590,7 +615,7 @@ describe('readDeclinedShapes：否决不受载荷窗口限制（ADR-0098 D2）',
 				command: 'rm -rf bench/old',
 				decision: 'deny',
 				denyCause: 'user',
-				ts: '2026-11-01T00:00:00.000Z',
+				ts: tsOn(RECENT_DAY, '00:00:00'),
 			}),
 		];
 		for (let i = 0; i < 12; i++) {
@@ -598,11 +623,11 @@ describe('readDeclinedShapes：否决不受载荷窗口限制（ADR-0098 D2）',
 				row({
 					command: `rm -rf out${i}/x`,
 					decision: 'ask',
-					ts: `2026-11-01T00:${String(i + 1).padStart(2, '0')}:00.000Z`,
+					ts: tsOn(RECENT_DAY, `00:${String(i + 1).padStart(2, '0')}:00`),
 				}),
 			);
 		}
-		writeAudit('2026-11-01', rows);
+		writeAudit(RECENT_DAY, rows);
 
 		const payload = readRecentDecisions({ projectKey, cwd, limit: 10 });
 		expect(payload.some((e) => e.decision === 'declined')).toBe(false);
@@ -612,7 +637,7 @@ describe('readDeclinedShapes：否决不受载荷窗口限制（ADR-0098 D2）',
 	});
 
 	it('无人值守的拒绝不算用户拒绝；跨 projectKey 不算', () => {
-		writeAudit('2026-11-01', [
+		writeAudit(RECENT_DAY, [
 			// 三条必须落在**不同父目录**：否则形状相同，第三条会把前两条的键一起点亮
 			row({ command: 'rm -rf unattended-a/x', decision: 'deny', denyCause: 'unattended' }),
 			row({
@@ -631,7 +656,7 @@ describe('readDeclinedShapes：否决不受载荷窗口限制（ADR-0098 D2）',
 
 	it('模型自动拒绝不算用户拒绝（不派生否决、不进历史）', () => {
 		// ADR-0100 D5：auto/countdown 的拒绝不写入否决规则。同根因还包括历史 tab 的成因标签。
-		writeAudit('2026-11-01', [
+		writeAudit(RECENT_DAY, [
 			row({
 				command: 'rm -rf model-a/x',
 				decision: 'deny',
@@ -659,7 +684,7 @@ describe('readDeclinedShapes：否决不受载荷窗口限制（ADR-0098 D2）',
 	});
 
 	it('旧审计行没有 denyCause 时仍按用户拒绝处理（不改变历史口径）', () => {
-		writeAudit('2026-11-01', [row({ command: 'rm -rf legacy-e/x', decision: 'deny' })]);
+		writeAudit(RECENT_DAY, [row({ command: 'rm -rf legacy-e/x', decision: 'deny' })]);
 		const vetoed = readDeclinedShapes({ projectKey, cwd });
 		expect(vetoed.has(shapeKey(toShape('rm -rf legacy-e/y', cwd)))).toBe(true);
 	});
