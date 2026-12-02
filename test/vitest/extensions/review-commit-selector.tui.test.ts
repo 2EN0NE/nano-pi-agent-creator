@@ -10,7 +10,7 @@
  */
 
 import { describe, it, expect } from 'vitest';
-import { KeybindingsManager, TUI_KEYBINDINGS } from '@earendil-works/pi-tui';
+import { KeybindingsManager, TUI_KEYBINDINGS, visibleWidth } from '@earendil-works/pi-tui';
 import {
 	MockTerminal,
 	TuiMainScreen,
@@ -26,14 +26,21 @@ import {
 	commitSelectorHint,
 	commitSelectorKeyHint,
 	createCommitSelectorComponent,
+	formatCommitLabel,
+	getRecentCommits,
 	type CommitItem,
 	type CommitSelectorMode,
 } from '../../../extensions/verification/review/index.js';
 
+/** 前 7 位互不相同：行首 sha 前缀可用来标识具体某一行。 */
 const COMMITS: CommitItem[] = Array.from({ length: 30 }, (_, i) => ({
-	sha: (i + 1).toString(16).padStart(40, '0'),
+	sha: (i + 1).toString(16).padStart(7, '0').padEnd(40, 'f'),
 	title: `feat: 第 ${i + 1} 条提交`,
+	time: `11-${String((i % 28) + 1).padStart(2, '0')} 0${i % 10}:${String(i % 60).padStart(2, '0')}`,
 }));
+
+/** 行尾时间列：`MM-DD HH:mm` 锚在行末（右对齐）。 */
+const TRAILING_TIME = /[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}$/;
 
 function mount(
 	mode: CommitSelectorMode,
@@ -128,6 +135,151 @@ describe('createCommitSelectorComponent 渲染', () => {
 	it('提交只有一条时行数仍恒定（列表区被补空行）', () => {
 		const { lines } = mount('single', { commits: COMMITS.slice(0, 1) });
 		expect(lines().length).toBe(COMMIT_SELECTOR_ROWS);
+	});
+});
+
+describe('提交行的时间列', () => {
+	const commitRows = (width: number, commits: CommitItem[] = COMMITS): string[] =>
+		mount('single', { width, commits })
+			.lines()
+			.map((line) => stripAnsi(line))
+			.filter((line) => /^[→ ]{2}[0-9a-f]{7} /.test(line));
+
+	it.each([80, 120])('%i 宽：每条可见提交都带 MM-DD HH:mm，且时间贴行尾', (width) => {
+		const rows = commitRows(width);
+		expect(rows.length).toBe(10); // 列表区固定 10 行
+		for (const row of rows) {
+			expect(row).toMatch(TRAILING_TIME);
+			// 贴右边界（row = 选中前缀 2 + SelectList 给的 maxWidth），右对齐才成立
+			expect(visibleWidth(row)).toBe(width - 2);
+		}
+	});
+
+	it('窄终端下压缩的是备注，时间仍在行尾（不被挤掉）', () => {
+		const long: CommitItem[] = [
+			{
+				sha: COMMITS[0]!.sha,
+				// 168 列：宽 200 装得下（可用 176 列），宽 50 必然截断
+				title: `feat: ${'很长很长的提交备注'.repeat(9)}`,
+				time: '11-23 14:05',
+			},
+		];
+		const [narrow] = commitRows(50, long);
+		expect(narrow).toBeDefined();
+		expect(narrow).toContain('…'); // 备注被截断
+		expect(narrow!.endsWith('11-23 14:05')).toBe(true); // 时间完整且在行尾
+
+		const [wide] = commitRows(200, long);
+		expect(wide).not.toContain('…'); // 宽度充裕时不压缩备注
+	});
+
+	it('时间列不参与筛选：纯数字查询不会因时间命中所有提交', () => {
+		// sha / 标题全是字母：只有时间串里合数字，所以「命中」等于「时间进了 haystack」。
+		const letters: CommitItem[] = [
+			{ sha: 'a'.repeat(40), title: 'feat: 无数字标题', time: '11-23 14:05' },
+			{ sha: 'b'.repeat(40), title: 'fix: 也没有数字', time: '12-01 09:59' },
+		];
+		const mounted = mount('single', { commits: letters });
+		// 先确认时间列真的渲染了（下面断言的空态不能是「时间根本没画」造成）
+		expect(stripAnsi(mounted.lines().join('\n'))).toContain('11-23 14:05');
+		for (const ch of '1') dispatchInput(mounted.tui, ch);
+		expect(stripAnsi(mounted.lines().join('\n'))).toContain('没有匹配的提交');
+	});
+});
+
+describe('formatCommitLabel', () => {
+	const commit: CommitItem = {
+		sha: 'abcdef1234',
+		title: 'fix: 一条很长的备注信息',
+		time: '07-04 09:05',
+	};
+
+	it.each([20, 24, 30, 40, 80])('宽度 %i 下不超宽，且时间始终保留', (width) => {
+		const line = formatCommitLabel(commit, width);
+		expect(visibleWidth(line)).toBeLessThanOrEqual(width);
+		expect(line).toContain('07-04 09:05');
+	});
+
+	it('宽度充裕时备注完整，时间对齐到最后一列', () => {
+		const line = formatCommitLabel(commit, 60);
+		expect(line).toContain(commit.title);
+		expect(visibleWidth(line)).toBe(60);
+		expect(line).toMatch(TRAILING_TIME);
+	});
+
+	it('非当年时间带年份时仍贴行尾且不超宽（宽度按实际列数算）', () => {
+		const line = formatCommitLabel(
+			{ sha: commit.sha, title: commit.title, time: '2024-11-23 14:05' },
+			60,
+		);
+		expect(visibleWidth(line)).toBe(60);
+		expect(line.endsWith('2024-11-23 14:05')).toBe(true);
+	});
+
+	it('没有时间时退化为单段文案（不抛错、不出现时间列）', () => {
+		const line = formatCommitLabel({ sha: commit.sha, title: commit.title }, 40);
+		expect(line).toContain('abcdef1');
+		expect(line).not.toMatch(TRAILING_TIME);
+	});
+});
+
+/**
+ * `git log` 解析：时间列的数据来源。
+ *
+ * 上面所有用例的时间都是手写的，这条链路一旦坏（`%aI` 没了、`--pretty` 被改回 `--oneline`、
+ * `%x1f` 拆分错位），表现不是报错而是**时间列静默变空**——只能在这里钉住。
+ */
+describe('getRecentCommits 解析（%x1f 三字段）', () => {
+	const SEP = '\x1f';
+	const THIS_YEAR = new Date().getFullYear();
+
+	const stub = (stdout: string, code = 0, calls: string[][] = []) =>
+		({
+			exec: async (_command: string, args: string[]) => {
+				calls.push(args);
+				return { stdout, stderr: '', code };
+			},
+		}) as never;
+
+	it('按 %x1f 拆分 sha / 时间 / 备注，且备注里的空格原样保留', async () => {
+		const rows = await getRecentCommits(
+			stub(
+				[
+					`a1b2c3d${SEP}${THIS_YEAR}-03-04T05:06:00+00:00${SEP}feat: 带 多个 空格的 备注`,
+					`e4f5a6b${SEP}${THIS_YEAR}-03-05T06:07:00+00:00${SEP}fix: 第二条`,
+				].join('\n'),
+			),
+		);
+		expect(rows).toHaveLength(2);
+		expect(rows![0]!.sha).toBe('a1b2c3d');
+		expect(rows![0]!.title).toBe('feat: 带 多个 空格的 备注');
+		expect(rows![1]!.title).toBe('fix: 第二条');
+		// 当年不补年份（具体时分取决于本机时区，只钉形状）
+		expect(rows![0]!.time).toMatch(/^\d{2}-\d{2} \d{2}:\d{2}$/);
+	});
+
+	it('非当年补年份（跨年不能渲染成同一行）', async () => {
+		const rows = await getRecentCommits(
+			stub(`a1b2c3d${SEP}2001-03-04T05:06:00+00:00${SEP}feat: 很早的提交`),
+		);
+		expect(rows![0]!.time).toMatch(/^2001-\d{2}-\d{2} \d{2}:\d{2}$/);
+	});
+
+	it('请求参数带时间字段，分页时带 --skip', async () => {
+		const calls: string[][] = [];
+		await getRecentCommits(stub('', 0, calls), 20, 40);
+		const args = calls[0]!.join(' ');
+		expect(args).toContain('--pretty=format:%H%x1f%aI%x1f%s');
+		expect(args).toContain('-n 20');
+		expect(args).toContain('--skip=40');
+	});
+
+	it('git 非零退出返回 null（读取失败 ≠ 到底）', async () => {
+		expect(await getRecentCommits(stub('', 1))).toBeNull();
+	});
+
+	it('空输出返回空数组（成功但无提交）', async () => {
+		expect(await getRecentCommits(stub(''))).toEqual([]);
 	});
 });
 

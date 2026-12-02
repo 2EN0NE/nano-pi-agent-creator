@@ -1000,17 +1000,44 @@ async function getLocalBranches(pi: ExtensionAPI): Promise<string[]> {
 }
 
 /**
+ * `%aI`（严格 ISO 8601）→ `MM-DD HH:mm`（本地时区）。
+ *
+ * 非当年补年份（`YYYY-MM-DD HH:mm`）：列表上限 1000 条（ADR-0121 D5），跨年是常态，
+ * 只留 `MM-DD` 会让 2024/2025 的同一天同一分钟渲染成完全同一行，正好毁掉「选锚点」的判据。
+ *
+ * 解析失败返回空串（由 `formatCommitLabel()` 退化成不带时间的单段文案），
+ * 但必须 `log.warn` 留痕：否则线上表现只是「有的行没时间」，无从归因。
+ */
+function formatCommitTime(iso: string): string {
+	const t = new Date(iso);
+	if (Number.isNaN(t.getTime())) {
+		log.warn('提交时间解析失败（git 的 aI 字段不是 ISO 8601？）: %s', iso);
+		return '';
+	}
+	const pad = (n: number) => String(n).padStart(2, '0');
+	const monthDay = `${pad(t.getMonth() + 1)}-${pad(t.getDate())} ${pad(t.getHours())}:${pad(t.getMinutes())}`;
+	return t.getFullYear() === new Date().getFullYear()
+		? monthDay
+		: `${t.getFullYear()}-${monthDay}`;
+}
+
+/** `git log` 记录分隔符（`--pretty` 里写成 0x1f 字符）：备注可含空格，字段边界不能靠空白字符猜。 */
+const COMMIT_FIELD_SEP = '\x1f';
+
+/**
  * 读最近的提交。
  *
  * 返回 `null` 表示**读取失败**（`git log` 非零退出），与「成功但没有提交」（`[]`）区分开：
  * 调用方若把两者混为「到底了」，一次 git 失败就会变成确定性的假结论且永久禁掉重试。
  */
-async function getRecentCommits(
+export async function getRecentCommits(
 	pi: ExtensionAPI,
 	limit: number = 10,
 	skip: number = 0,
-): Promise<Array<{ sha: string; title: string }> | null> {
-	const args = ['log', '--oneline', '-n', `${limit}`];
+): Promise<Array<{ sha: string; title: string; time: string }> | null> {
+	// 用 `--pretty` 而非 `--oneline`：后者只有 `%H` + `%s`，拿不到 `%aI`（时间）；
+	// 而 `%x1f` 让三个字段的边界与备注内容无关。
+	const args = ['log', '--pretty=format:%H%x1f%aI%x1f%s', '-n', `${limit}`];
 	if (skip > 0) args.push(`--skip=${skip}`);
 	const { stdout, stderr, code } = await pi.exec('git', args);
 	if (code !== 0) {
@@ -1018,12 +1045,12 @@ async function getRecentCommits(
 		return null;
 	}
 	return stdout
-		.trim()
 		.split('\n')
-		.filter((line) => line.trim())
+		.map((line) => line.trim())
+		.filter((line) => line)
 		.map((line) => {
-			const [sha, ...rest] = line.trim().split(' ');
-			return { sha, title: rest.join(' ') };
+			const [sha = '', iso = '', ...rest] = line.split(COMMIT_FIELD_SEP);
+			return { sha, title: rest.join(COMMIT_FIELD_SEP), time: formatCommitTime(iso) };
 		});
 }
 
@@ -1778,7 +1805,40 @@ async function showBranchSelector(
 	return { type: 'baseBranch', branch: result };
 }
 
-export type CommitItem = { sha: string; title: string };
+export type CommitItem = {
+	sha: string;
+	title: string;
+	/** `MM-DD HH:mm`（本地时区，非当年带 `YYYY-`）。缺失时行内不显示时间（测试夹具、异常日期）。 */
+	time?: string;
+};
+
+/** 提交选择器列表项：额外携带提交本体，供 `truncatePrimary` 重排版用。 */
+type CommitSelectItem = SelectItem & { commit: CommitItem };
+
+/**
+ * 提交行排版：`<sha7> <备注>` 在左、时间 **贴行尾右对齐**，宽度不够只压缩备注。
+ *
+ * 时间必须留在行尾：备注一长就被挤掉的话，「这是哪条提交」的判断依据就没了，
+ * 所以优先级是「时间 > 备注」，压缩对象只能是备注。
+ *
+ * `maxWidth` 是 `SelectList` 给出的可用列数（已扣掉选中前缀与安全边距）。
+ */
+export function formatCommitLabel(commit: CommitItem, maxWidth: number): string {
+	const head = `${commit.sha.slice(0, 7)} `;
+	const time = commit.time ?? '';
+	if (!time) return truncateToWidth(`${head}${commit.title}`, maxWidth, '…');
+	// 用实际宽度而非固定 11 列：`time` 是导出类型上的自由字段，非当年还带年份。
+	// 按常量算 gap 会超出 `maxWidth`，随后被 `SelectList` 从**尾部**截掉——正是时间被吃掉的形态。
+	const timeWidth = visibleWidth(time);
+	const titleWidth = maxWidth - visibleWidth(head) - timeWidth - 1;
+	// 极窄：宁可丢掉备注也不让时间被截断（优先级：时间 > 备注）。
+	if (titleWidth < 1) return truncateToWidth(`${head}${time}`, maxWidth, '…');
+	const title = truncateToWidth(commit.title, titleWidth, '…');
+	const gap = ' '.repeat(
+		Math.max(1, maxWidth - visibleWidth(head) - visibleWidth(title) - timeWidth),
+	);
+	return `${head}${title}${gap}${time}`;
+}
 
 /** 提交选择器的入口模式：选一条提交（`commit`）/ 选一个锚点提交（`sinceCommit`）。 */
 export type CommitSelectorMode = 'single' | 'since';
@@ -1907,11 +1967,15 @@ export function createCommitSelectorComponent(opts: {
 	let loadFailed = false;
 	let loading = false;
 
-	const toItems = (commits: CommitItem[]): SelectItem[] =>
+	const toItems = (commits: CommitItem[]): CommitSelectItem[] =>
 		commits.map((commit) => ({
 			value: commit.sha,
+			// label 只用于筛选与 SelectList 的列宽估算；时间**不进** label——
+			// `fuzzyFilter` 是逐字符子序列匹配，把 `11-23 14:05` 拼进来会让纯数字查询
+			// 命中几乎所有行（`123` 在时间串里按序存在）。时间只由 truncatePrimary 渲染。
 			label: `${commit.sha.slice(0, 7)} ${commit.title}`,
 			description: '',
+			commit,
 		}));
 
 	let items = toItems(allCommits);
@@ -1975,16 +2039,26 @@ export function createCommitSelectorComponent(opts: {
 			selectList = null;
 			return;
 		}
-		selectList = new SelectList(filteredItems, Math.min(filteredItems.length, 10), {
-			selectedPrefix: (text) => theme.fg('accent', text),
-			selectedText: (text) => theme.fg('accent', text),
-			description: (text) => theme.fg('muted', text),
-			scrollInfo: (text) => theme.fg('dim', text),
-			noMatch: (text) => theme.fg('warning', text),
-		});
+		selectList = new SelectList(
+			filteredItems,
+			Math.min(filteredItems.length, 10),
+			{
+				selectedPrefix: (text) => theme.fg('accent', text),
+				selectedText: (text) => theme.fg('accent', text),
+				description: (text) => theme.fg('muted', text),
+				scrollInfo: (text) => theme.fg('dim', text),
+				noMatch: (text) => theme.fg('warning', text),
+			},
+			{
+				// 行内排版自己接管：`SelectList` 的默认截断是「从头截到尾」，
+				// 会把贴行尾的时间一起吃掉；这里只压缩备注、时间右对齐。
+				truncatePrimary: (ctx) =>
+					formatCommitLabel((ctx.item as CommitSelectItem).commit, ctx.maxWidth),
+			},
+		);
 		selectList.setSelectedIndex(selectedIndex);
 		selectList.onSelectionChange = (item) => {
-			const index = filteredItems.indexOf(item as SelectItem);
+			const index = filteredItems.indexOf(item as CommitSelectItem);
 			if (index >= 0) selectedIndex = index;
 		};
 		selectList.onSelect = (item) => {
