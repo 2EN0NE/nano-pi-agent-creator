@@ -64,7 +64,7 @@ test_it "expect: menu lists the seven review targets" <<'TEST'
   plannotator_visible_text "$TUI_OUTPUT_FILE" >"$txt"
 
   for label in \
-    "未提交的变更" "某个提交的变更" "全部文件" "文件夹" \
+    "评审变更差异（未提交改动）" "未提交的文件（可选查看差异）" "某个提交的文件" "全部文件" "文件夹" \
     "agent 最近回复" "agent 最新回复" "本 pane 最近终端输出"; do
     grep -qF "$label" "$txt" || {
       echo "FAIL: 菜单缺少「${label}」"

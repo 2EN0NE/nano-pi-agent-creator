@@ -25,7 +25,7 @@ test_it "expect: /time 显示今日活跃并把按键落成 raw 分片" <<'TEST'
     sleep 2
     drain_pty 60
     send "/time\r"
-    wait_for {pi-time-journal}
+    wait_for {单位：分钟}
     sleep 1
     drain_pty 60
     send "v"
@@ -143,7 +143,7 @@ JSON
     sleep 1
     drain_pty 30
     send "/time\r"
-    wait_for {pi-time-journal}
+    wait_for {单位：分钟}
     sleep 1
     drain_pty 40
     send "v"

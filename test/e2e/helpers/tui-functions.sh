@@ -117,6 +117,27 @@ tui_copy_source_package() (
 		tar -C "$1" --exclude=node_modules --exclude=dist -cf - . | tar -C "$2" -xf -
 )
 
+# 目录型扩展的内部模块可能被单文件入口以相对路径引用（如 `preset/skills.ts` → `./command-help.js`）。
+# 只拷入口会让沙箱在加载期报 `Cannot find module './command-help.js'`（ADR-0137 的自包含目录里
+# 内部模块并不自包含）；而把兄弟模块放在扩展目录**顶层**又会被 pi 当成独立扩展加载
+# （`Extension does not export a valid factory function`）。故有同目录依赖时拷为目录型扩展。
+tui_copy_entry_with_siblings() {
+	local src="$1" dest_dir="$2" name="$3"
+	local refs
+	refs=$(sed -n "s/.*from '\.\/\([^']*\)\.js'.*/\1/p" "$src" | sort -u)
+	if [[ -z "$refs" ]]; then
+		cp "$src" "$dest_dir/$name.ts"
+		return 0
+	fi
+	mkdir -p "$dest_dir/$name"
+	cp "$src" "$dest_dir/$name/index.ts"
+	local ref
+	for ref in $refs; do
+		[[ -f "${src%/*}/$ref.ts" ]] && cp "${src%/*}/$ref.ts" "$dest_dir/$name/$ref.ts"
+	done
+	return 0
+}
+
 # 复制依赖扩展到指定目录（pi 自动发现的位置）。
 # 参数：$1 = ext_dir（目标目录）  $2 = 逗号分隔扩展列表
 # 查找逻辑：extensions/ 目录/单文件 → test/e2e/helpers/ 测试辅助扩展 → 递归搜索 extensions/ 子目录
@@ -153,7 +174,7 @@ tui_copy_extensions() {
 				if [[ -d "$shallow" ]]; then
 					cp -r "$shallow" "$ext_dir/$dn"
 				else
-					cp "$shallow" "$ext_dir/$dn.ts"
+					tui_copy_entry_with_siblings "$shallow" "$ext_dir" "$dn"
 				fi
 				continue
 			fi
@@ -178,7 +199,7 @@ tui_copy_extensions() {
 				if [[ -d "$found" ]]; then
 					cp -r "$found" "$ext_dir/$dn"
 				else
-					cp "$found" "$ext_dir/$dn.ts"
+					tui_copy_entry_with_siblings "$found" "$ext_dir" "$dn"
 				fi
 			else
 				echo "WARNING: dependency '$dn' not found in extensions/ (including subdirectories) or test/e2e/helpers/"

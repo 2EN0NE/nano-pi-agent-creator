@@ -52,7 +52,9 @@ test_it "expect: /permission-gate 打开 6 tab + 面板内 ? 帮助回填（同�
     # 会在收尾杀进程前拿不到这一帧（实测假红）。
     wait_for {会话级}
     # 面板内帮助（ADR-0139 D6）：`?` 只在非文字输入态接管键位。
-    wait_for {\? 帮助}
+    # 就绪条件用策略层 footer 自己的键位（`Esc 关闭`），不再等 `? 帮助` 提示：
+    # 该提示由 withPluginHelp 只在放得下的 footer 上拼，策略层 footer 不保证出现。
+    wait_for {Esc 关闭}
     send "?"
     wait_for {打开权限门面板}
     send "\r"
