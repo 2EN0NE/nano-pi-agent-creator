@@ -7,6 +7,7 @@
 - 观测与逐条取证：`.scratch/pi-1.6-upgrade/`（`README.md` 破坏面清单、`decisions.md` D1–D9）
 - 补充（2026-11-25，路径迁移）：背景所引「先复制再改」示例现见 [TUI 设计规范](../ui/template-ui/AGENTS.md) §4.3。
 - 修订（2026-11-28，1.7.0 基座提升）：家族四包 devDependency 由 `1.6.0` 提到 `1.7.0`，D1 的版本号就地更新、判据改为「与当前基座一致」（不写死版本号）。1.7.0 的 Breaking Changes 只有移除安装遥测（`/api/report-install`、`enableInstallTelemetry`、`PI_TELEMETRY`），本仓零引用；`@earendil-works/pi-telemetry` **仍随 1.7.0 发布**，故 D8 类的契约实现（ADR-0113）不受影响。D2–D6 的契约与验收口径不变。
+- 修订（2026-12-05，1.8.0 基座提升）：家族四包 devDependency 由 `1.7.0` 提到 `1.8.0`（`node_modules` 此前仍停在 `1.6.0`，`npm ls` 报 invalid，已随本次 `npm install` 对齐）。1.8.0 的 Breaking Changes 三条**逐条核查后零命中**：① `getShellConfig()` 对 Git Bash 改走 `commandTransport: "env"`（`SHELL_COMMAND_ENV_VAR`）——本仓无 `getShellConfig` 引用，且只在 Windows 生效；② `SessionManager.open(path)` 不传 `sessionDir` 时新会话落到 cwd 默认目录——本仓唯一创建会话的 `worktree` 走 `SessionManager.forkFrom(src, cwd, sessionDir)` 显式传目录，其余 `SessionManager.open` 仅读 `getCwd()`；③ OpenRouter 图片 API `openrouter-images` → `openrouter-chat-images`——仓内零引用。新增能力 `pi.appendUsage()`（`UsageRecord`）为可选：`session-analytics` 已按会话条目的 `usage` 类型通用归桶（读 `kind`），补记账无需改导出层。`pi-agent-core` 的 `.d.ts` 1.7→1.8 无变化，`pi-ai` 主入口 `index.d.ts` 无变化。
 
 ## 背景
 

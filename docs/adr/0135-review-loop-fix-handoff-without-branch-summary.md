@@ -5,6 +5,17 @@
 - 关系：延伸 ADR-0106（同为循环修复的机制修正，那份改「审什么」，这份改「怎么交接」）
 - ⚠️ **部分被修订**（2026-12-04，ADR-0146 D1、D6）：「后果·已知限制」中「循环结束时仍走 pi 分支总结、同样的 `length` 风险仍在」的挂账已消除——收尾改为 `summarize: false` 返回主线，并写一条会话内确定性报告；D1 的 fix 交接路径不变。
 - ⚠️ **部分被修订**（2026-12-04，ADR-0147 D3）：D5 的「面板里的手动路径保留 `summarize: true`」**主路径不变**，但「返回并总结」/「返回并修复发现项」在总结失败时自动降级为 `summarize: false` 返回并通知，理由是模型不可用时也得有一条回主线的路。
+- 补充（2026-12-05，pi 1.8.0 的分支总结修订与本条的关系）：1.8.0 起 `/tree` 导航到 **user / `custom_message`** 目标时，
+  `resolveTreeNavigationTarget()` 先把 leaf 移到该消息的**父节点**（正文回填编辑器），于是
+  `collectEntriesForBranchSummary()` 得到的 `commonAncestorId` 是「选中消息的父」、`entriesToSummarize`
+  **包含被选中的那条消息**（1.7 及之前把 target 本身当共同祖先，这条消息被漏在总结之外）。
+  **结论不变、无需改代码**：本插件的两条「返回并总结」路径的导航目标都不是「被放弃路径上的 user 消息」——
+  `/end-review` 的 origin 是发起时的 leaf（fresh-session 路径还把 origin 变成审查分支的**旁支兄弟**：
+  `executeReview` 先 `navigateTree(firstUserMessage)`，pi 把 leaf 放到它的父节点、插件随后清空编辑器再发提示词），
+  `doc-review` 同理（`navigateTo()` 的注释已记录这个副作用）。因此 D5 保留、下方「已知限制」的 `length` 挂账不撤销。
+  若将来把总结目标改成「回到用户上一句提问」这类**祖先 user 消息**，那条消息才会进总结；
+  届时判据是总结请求的 payload 里出现该消息原文（取证：pi 1.8.0 `dist/core/agent-session.js` 的
+  `resolveTreeNavigationTarget` 与 `collectEntriesForBranchSummary` 调用点）。
 
 ## 背景
 

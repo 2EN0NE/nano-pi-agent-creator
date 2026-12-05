@@ -2,7 +2,7 @@
 
 All notable changes to nano-pi-agent-creator are documented here.
 
-## Unreleased
+## v0.4.0 (2026-12-05)
 
 ### 破坏性变更与语义调整
 
@@ -17,6 +17,23 @@ All notable changes to nano-pi-agent-creator are documented here.
   「`agent_end` 时自动 fetch+rebase」，已被 `/worktree rebase` / `rebase-ff`（ADR-0018）与 `git pull --rebase` 覆盖，
   且它**不确认就改写历史**；历史日志 39 份 339 行全是 `enabled=false`。墓碑入 `scripts/sync-profiles.yaml` 的
   `retiredAssets.extensions`，已同步过该插件的目标机由 sync 清理残留。
+- **分发单元统一为「目录 + manifest」，整仓交付面拆成按需取件（ADR-0137）**：每个插件是自包含单元（`index.ts`、
+  `package.json`、私有资源），66 份插件 README 收敛到 8 节模板并由双向校验守住；新增物化器与分发体检，
+  `npm run package` / 离线导出同步新布局。取件侧加固：本地包约定入口纳入**双加载预检**，剪枝拒绝内容漂移，
+  迁移保护项目对旧资产的引用，缺 manifest 的扩展入口在门禁与导出阶段直接失败（不再等到运行时才发现）。
+
+### 基座与兼容（pi 1.8.0）
+
+- **基座提升 1.7.0 → 1.8.0**（ADR-0063 / ADR-0126 修订）：家族四包 devDependency 与 `package-lock.json` 同批抬升，
+  顺带消除此前三层错位——声明与 lock 是 1.7.0，`node_modules` 实际停在 1.6.0（`npm ls` 报 invalid），于是
+  `tsc` 与 vitest 的 TUI 用例（`resolvePiBin()` 按 D7 仓库内 lock 优先）测的是 1.6.0，而 e2e 走全局 pi 是 1.8.0。
+- **1.8.0 的 Breaking Changes 三条核查后零命中**：① `getShellConfig()` 对 Git Bash 改走 `commandTransport: "env"`
+  （`SHELL_COMMAND_ENV_VAR`）——本仓无 `getShellConfig` 引用，且仅 Windows 生效；② `SessionManager.open(path)`
+  不传 `sessionDir` 时新会话落到 cwd 默认目录——本仓唯一创建会话的 `worktree` 走 `forkFrom(src, cwd, sessionDir)`
+  显式传目录，其余 `open` 仅读 `getCwd()`；③ OpenRouter 图片 API `openrouter-images` 更名
+  `openrouter-chat-images`——仓内零引用。
+- **新增可选能力 `pi.appendUsage()`**：把不进入 LLM 上下文的用量（如子会话、缓存保温）计入 footer 成本与会话统计。
+  `session-analytics` 已按会话条目的 `usage` 类型通用归桶（读 `kind`），无需改导出层；本仓补记账属后续可选工作。
 
 ### 基座与兼容（pi 1.7.0）
 
@@ -45,6 +62,13 @@ All notable changes to nano-pi-agent-creator are documented here.
 - **形态变化**：`session-analytics` 由单文件变为目录插件（新增 `package.json` 与 `export/` 子模块）。
   已同步过的目标机由 sync 工具的形态冲突清理（`findExtensionFormConflicts`）删除旧的同名单文件。
 
+### 新增：空转检测（spin-guard）
+
+- **弱模型空转检测：三计数器 + 停而不回退（ADR-0138）**：新增 `spin-guard` 插件，按触发源分型拦「没有新信息
+  增量却持续消耗」的循环（纯文本复述 / 工具失败循环 / 工具空转 / 假完成循环）。三个计数器命中即停，并把判定结果
+  落成会话事实（ADR-0107）；自动续跑（`loop`、`goal`）在 `agent_end` 读到 hold 即停止并提示「循环因空转检测停止」，
+  而不是继续烧上下文。只停不回退：不改写已有会话分支，也不动 preset 的工具集（ADR-0050 / ADR-0065）。
+
 ### 功能增强
 
 - **`resources-tree` 折叠行 Skills 列显示技能清单成本**（ADR-0124 D7 修订）：`Skills 12/45 ~1.2k⊂`，`⊂` 表示这笔
@@ -60,6 +84,18 @@ All notable changes to nano-pi-agent-creator are documented here.
 - **`smart-context` 新增 `toolResults` 配置**（默认 `with-recovery`）：工具结果折叠现在一律登记原文并附
   `recover_context("<id>")`，`bash` / `grep` 的输出可随时取回；设为 `none` 可让工具结果保持逐字原文
   （消息级压缩不受影响）。不提供「折叠但不可恢复」档。当前生效值在 `/smart-context` 状态行可见。
+- **TUI 统一设计语言与 A/B 类面板迁移（ADR-0139 起）**：五层（原则 / Token / 组件 / 模式 / 文案）与七个共享组件
+  落地，同类动作在终端、命令与编号文本里共用同一套关键操作：A 类 21 个插件与 B 类 `loop` / `selector` 面板完成迁移，
+  `preset` 面板补只读策略来源行，`review` 面板提供 `?` 帮助与 accent 在前的 footer。改动只在渲染与键位层，
+  数据与配置语义不变。
+- **`/review` 循环收尾改为会话内报告，失败落点按类型分叉（ADR-0146 / ADR-0147）**：收尾不再调分支总结，改回主线并写
+  一条不参与模型上下文的 `review-loop-report`（默认一行，`ctrl+o` 展开每轮计数 / 依据 / 剩余条目），收敛 / 未收敛 /
+  失败 / 中止四种结局全覆盖。阻塞口径默认收窄为 **P0/P1**（P2 不再阻塞，可经策略层 `loopFixing.blockingLevels` 调整，
+  空集与未知档位回落默认）；轮次上限 `loopFixing.maxPasses` 走 pi-config 双层（项目级 > 用户级 > 默认 10），
+  两项都有命令入口与选择器内设置二级页，共用同一条校验 / 写入路径。失败落点：基础设施故障（`error` / `length` /
+  启动超时）自动回主线并清状态，中止与未收敛留旁支；`/end-review` 标注「仅返回」不需要模型，总结失败自动降级。
+  状态栏显示轮次 / 阶段 / 上轮阻塞。
+- **`plannotator-tui` 差异评审走上游原生 review（ADR-0148）**：自建 git 层只服务候选集，差异视图交给上游原生能力。
 
 ### 修复
 

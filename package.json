@@ -1,6 +1,6 @@
 {
 	"name": "nano-pi-agent-creator",
-	"version": "0.3.0",
+	"version": "0.4.0",
 	"description": "zenone's pi coding agent commands, skills, extensions, and themes",
 	"piBundle": {
 		"namespace": "nano-pi-agent-creator"
@@ -47,10 +47,10 @@
 	},
 	"devDependencies": {
 		"@anthropic-ai/sandbox-runtime": "^0.0.26",
-		"@earendil-works/pi-ai": "1.7.0",
-		"@earendil-works/pi-coding-agent": "1.7.0",
-		"@earendil-works/pi-telemetry": "1.7.0",
-		"@earendil-works/pi-tui": "1.7.0",
+		"@earendil-works/pi-ai": "1.8.0",
+		"@earendil-works/pi-coding-agent": "1.8.0",
+		"@earendil-works/pi-telemetry": "1.8.0",
+		"@earendil-works/pi-tui": "1.8.0",
 		"@eslint/js": "^10.0.1",
 		"@types/js-yaml": "^4.0.9",
 		"@zenone/pi-analytics-export": "file:extensions/meta/pi-analytics-export",

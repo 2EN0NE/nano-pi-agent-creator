@@ -201,13 +201,14 @@ describe('ui-decision', () => {
 						assertSnapshot('[ ]');
 						ui.handleInput(' ');
 						assertSnapshot('保存失败');
-						assertSnapshot('建议 · 总控禁用或不可读取');
+						// 条目按 label localeCompare 排序，「裁决」(cai) 在「建议」(jian) 前 → 被切换的是裁决。
+						assertSnapshot('裁决 · 总控禁用或不可读取');
 						ui.dispose();
 					},
 				},
 			});
-			expect(query('test:first')).toBeNull();
-			expect(query('test:second')).toEqual(expect.stringMatching(/:unconfigured$/));
+			expect(query('test:first')).toEqual(expect.stringMatching(/:unconfigured$/));
+			expect(query('test:second')).toBeNull();
 		},
 	);
 });
