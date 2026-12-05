@@ -178,6 +178,10 @@ describe('ui-decision', () => {
 			};
 			const tui = new TuiMainScreen(new MockTerminal(width, height));
 			const handler = registerCommand.mock.calls[0][1].handler;
+			// 条目按 label.localeCompare 排序，而中文顺序随 locale 变（拼音下「裁决」在前，C locale 下
+			// 按码点则「建议」在前）。所以「第一条是谁」不能写死，改成从渲染出来的首行反推。
+			let switchedId = '';
+			let switchedLabel = '';
 			await handler('', {
 				mode: 'tui',
 				ui: {
@@ -197,18 +201,26 @@ describe('ui-decision', () => {
 							assertSnapshot('建议 · 模型接管');
 							assertSnapshot('裁决 · 本地关闭');
 						});
+						// 焦点行（`> `）就是 Space 会切换的那一条。
+						const focusRow = renderToSnapshot(tui)
+							.map(stripAnsi)
+							.find((line) => line.includes('>'));
+						switchedLabel = focusRow?.includes('建议') ? '建议' : '裁决';
+						switchedId = switchedLabel === '建议' ? 'test:first' : 'test:second';
 						ui.handleInput(' ');
 						assertSnapshot('[ ]');
 						ui.handleInput(' ');
 						assertSnapshot('保存失败');
-						// 条目按 label localeCompare 排序，「裁决」(cai) 在「建议」(jian) 前 → 被切换的是裁决。
-						assertSnapshot('裁决 · 总控禁用或不可读取');
+						// 保存失败不改开关：被切换的那条仍处禁用态。
+						assertSnapshot(`${switchedLabel} · 总控禁用或不可读取`);
 						ui.dispose();
 					},
 				},
 			});
-			expect(query('test:first')).toEqual(expect.stringMatching(/:unconfigured$/));
-			expect(query('test:second')).toBeNull();
+			expect(query(switchedId)).toBeNull();
+			expect(query(switchedId === 'test:first' ? 'test:second' : 'test:first')).toEqual(
+				expect.stringMatching(/:unconfigured$/),
+			);
 		},
 	);
 });
