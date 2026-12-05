@@ -16,3 +16,5 @@
 export * from './helpers.js';
 export * from './select-panel.js';
 export * from './path-input.js';
+export * from './plugin-help.js';
+export * from './model-takeover.js';

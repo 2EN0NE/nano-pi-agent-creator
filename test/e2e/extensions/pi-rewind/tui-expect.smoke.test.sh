@@ -81,7 +81,7 @@ test_it "expect: /rewind 真实回退文件到旧 checkpoint 状态" <<'TEST'
     send "/rewind\r"
     set timeout 60
     expect {
-      -re {Rewind Checkpoints} { }
+      -re {回退检查点} { }
       timeout { stage "TIMEOUT-rewind-overlay"; send_error "no rewind overlay\n"; exit 124 }
     }
     stage "rewind-overlay"
@@ -183,10 +183,10 @@ test_it "expect: /rewind 真实回退文件到旧 checkpoint 状态" <<'TEST'
   fi
 
   # ⑤ /rewind 覆盖层确实渲染（PTY 命中英文标题；中文模式列表逐帧还原不可靠，留给人工复核）
-  if tui_output_contains "$TUI_OUTPUT_FILE" "Rewind Checkpoints"; then
+  if tui_output_contains "$TUI_OUTPUT_FILE" "回退检查点"; then
     echo "PASS: /rewind overlay rendered"
   else
-    echo "FAIL: 'Rewind Checkpoints' not captured in PTY output"
+    echo "FAIL: '回退检查点' not captured in PTY output"
     rc=1
   fi
 

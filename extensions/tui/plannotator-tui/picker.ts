@@ -19,7 +19,8 @@ import {
 	Text,
 	type SelectItem,
 } from '@earendil-works/pi-tui';
-import { TitleBar } from '@zenone/pi-tui-helpers';
+import { f1HelpAvailable, TitleBar, withPluginHelp } from '@zenone/pi-tui-helpers';
+import { plannotatorCommands } from './commands.js';
 import type { FileCandidate } from './git.js';
 
 /** 一级列表滚动上限，对齐仓库其他选择面板（ADR-0084 / TUI 规范）。 */
@@ -48,7 +49,11 @@ export async function pickCandidate(
 
 	return ctx.ui.custom<FileCandidate | null>((tui, theme, keybindings, done) => {
 		const container = new Container();
-		container.addChild(new TitleBar(title, (text) => theme.fg('accent', theme.bold(text))));
+		container.addChild(
+			new TitleBar(`plannotator-tui · ${title} `, (text) =>
+				theme.fg('accent', theme.bold(text)),
+			),
+		);
 
 		const search = new Input();
 		container.addChild(search);
@@ -56,7 +61,16 @@ export async function pickCandidate(
 
 		const listContainer = new Container();
 		container.addChild(listContainer);
-		container.addChild(new Text(theme.fg('dim', '输入过滤 · enter 打开 · esc 取消'), 1, 0));
+		// 动作标记 accent + 显式文字；搜索常驻所以导航键放在后面
+		container.addChild(
+			new Text(
+				'  ' +
+					theme.fg('accent', 'Enter 打开') +
+					theme.fg('dim', ' · 直接输入过滤 · Esc 取消'),
+				1,
+				0,
+			),
+		);
 		container.addChild(new DynamicBorder((text) => theme.fg('accent', text)));
 
 		let filtered: SelectItem[] = items;
@@ -66,7 +80,7 @@ export async function pickCandidate(
 			listContainer.clear();
 			if (filtered.length === 0) {
 				list = null;
-				listContainer.addChild(new Text(theme.fg('warning', '  No matching files'), 0, 0));
+				listContainer.addChild(new Text(theme.fg('warning', '  没有匹配的文件'), 0, 0));
 				return;
 			}
 			const selection = new SelectList(filtered, Math.min(filtered.length, MAX_VISIBLE), {
@@ -90,7 +104,7 @@ export async function pickCandidate(
 
 		paint();
 
-		return {
+		const panel = {
 			render(width: number) {
 				return container.render(width);
 			},
@@ -117,5 +131,17 @@ export async function pickCandidate(
 				tui.requestRender();
 			},
 		};
+		return withPluginHelp(panel, {
+			commands: plannotatorCommands,
+			title: 'plannotator-tui',
+			input: true,
+			inputHelpAvailable: f1HelpAvailable(keybindings),
+			rows: () => tui.terminal.rows,
+			refresh: () => tui.requestRender(),
+			accent: (text) => theme.fg('accent', text),
+			hintStyle: (text) => theme.fg('dim', text),
+			ui: ctx.ui,
+			close: () => done(null),
+		});
 	});
 }

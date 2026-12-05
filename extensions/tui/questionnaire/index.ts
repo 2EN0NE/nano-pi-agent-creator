@@ -760,7 +760,7 @@ async function handleMultiQuestion(
 			};
 
 			// Top border（标题嵌入，ADR-0084）
-			add(theme.fg('accent', topBorder('── questionnaire ', width)));
+			add(renderPanelTitle(width, theme));
 
 			// Tab bar
 			{
@@ -803,7 +803,7 @@ async function handleMultiQuestion(
 					add(` ${editorLine}`);
 				}
 				add('');
-				add(theme.fg('dim', ' Enter 提交修改 · Esc 取消自定义输入'));
+				add(theme.fg('accent', ' Enter 提交') + theme.fg('dim', ' · Esc 取消 · 自由输入'));
 			} else if (supplementMode && q) {
 				// ── Supplement mode (Tab) ──
 				add(theme.fg('text', ` ${q.prompt}`));
@@ -878,27 +878,28 @@ async function handleMultiQuestion(
 			// Bottom help bar
 			add('');
 			if (customInputMode) {
-				add(theme.fg('dim', ' Enter 提交 · Esc 取消 · 自由输入'));
+				add(theme.fg('accent', ' Enter 提交') + theme.fg('dim', ' · Esc 取消 · 自由输入'));
 			} else if (supplementMode) {
-				add(theme.fg('dim', ' Enter 添加补充 · Esc 取消补充 · 自由输入'));
+				add(
+					theme.fg('accent', ' Enter 添加补充') +
+						theme.fg('dim', ' · Esc 取消 · 自由输入'),
+				);
 			} else if (currentTab === questions.length) {
 				// Already handled above; add a short reminder
 				if (allAnswered()) {
 					add(
 						theme.fg(
 							'dim',
-							' ← → navigate questions · Shift+Tab go back · Enter submit · Esc cancel',
+							' ←→ 切换问题 · Shift+Tab 回上一题 · Enter 提交 · Esc 取消',
 						),
 					);
 				} else {
-					add(
-						theme.fg('dim', ' ← → navigate questions · Shift+Tab go back · Esc cancel'),
-					);
+					add(theme.fg('dim', ' ←→ 切换问题 · Shift+Tab 回上一题 · Esc 取消'));
 				}
 			} else {
 				const hint = multi
-					? ' ↑ ↓ 移动 · 空格 多选 · ← → 切换问题 · Tab 补充 · Ctrl+Shift+O 展开 · Enter 确认 · Esc 取消'
-					: ' ↑ ↓ select · ← → switch question · Tab supplement · Ctrl+Shift+O expand · Enter confirm · Esc cancel';
+					? ' ↑↓ 移动 · 空格 多选 · ←→ 切换问题 · Tab 补充 · Ctrl+Shift+O 展开 · Enter 确认 · Esc 取消'
+					: ' ↑↓ 移动 · ←→ 切换问题 · Tab 补充 · Ctrl+Shift+O 展开 · Enter 确认 · Esc 取消';
 				add(theme.fg('dim', hint));
 			}
 			add(theme.fg('accent', '─'.repeat(width)));
@@ -938,7 +939,15 @@ async function handleMultiQuestion(
 	};
 }
 
-// ── Render options helper ──
+// ── Render helpers ──
+
+/** 面板顶框（`── questionnaire ` + 横线填满）；导出供 headless 断言**真实渲染**，不要断言 helper 本身。 */
+export function renderPanelTitle(
+	width: number,
+	theme: { fg: (color: 'accent', text: string) => string },
+): string {
+	return theme.fg('accent', topBorder('── questionnaire ', width));
+}
 
 /** 导出供 headless snapshot 测试使用（不依赖 pi 生命周期的纯渲染函数）。 */
 export function renderOptions(

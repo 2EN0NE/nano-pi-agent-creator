@@ -15,9 +15,9 @@ import type {
 	SlashCommandInfo,
 	SlashCommandSource,
 } from '@earendil-works/pi-coding-agent';
-import { getSettingsListTheme, DynamicBorder } from '@earendil-works/pi-coding-agent';
-import { Container, type SettingItem, SettingsList, Text } from '@earendil-works/pi-tui';
-import { TitleBar } from '@zenone/pi-tui-helpers';
+import { type SettingItem } from '@earendil-works/pi-tui';
+import { f1HelpAvailable, withPluginHelp } from '@zenone/pi-tui-helpers';
+import { commandsCommands, presetListPanel, renderCommandsHelpText } from './command-help.js';
 import { createLogger } from '@zenone/pi-logger';
 
 const log = createLogger('commands');
@@ -50,15 +50,21 @@ export default function commandsExtension(pi: ExtensionAPI) {
 				filtered.length,
 			);
 
+			if (ctx.mode !== 'tui') {
+				// 非 TUI 没有面板（`custom` 在 RPC 下是空实现）：直接给与面板 `?` 同源的文本帮助
+				ctx.ui.notify(renderCommandsHelpText(), 'info');
+				return;
+			}
+
 			if (filtered.length === 0) {
 				ctx.ui.notify(
-					sourceFilter ? `No ${sourceFilter} commands found` : 'No commands found',
+					sourceFilter ? `没有来源为 ${sourceFilter} 的命令` : '没有可用命令',
 					'info',
 				);
 				return;
 			}
 
-			await ctx.ui.custom((tui, theme, _kb, done) => {
+			await ctx.ui.custom((tui, theme, keybindings, done) => {
 				const items: SettingItem[] = filtered.map((cmd: SlashCommandInfo) => ({
 					id: cmd.name,
 					label: `/${cmd.name}`,
@@ -68,20 +74,14 @@ export default function commandsExtension(pi: ExtensionAPI) {
 					values: [''],
 				}));
 
-				const container = new Container();
-				container.addChild(
-					new TitleBar('可用命令', (s) => theme.fg('accent', theme.bold(s))),
-				);
-				container.addChild(
-					new Text(theme.fg('dim', '  (输入即搜索 · Enter 查看来源 · Esc 关闭)'), 1, 0),
-				);
-				container.addChild(new Text('', 1, 0));
-
-				const settingsList = new SettingsList(
+				const panel = presetListPanel({
+					title: 'preset · 命令',
+					theme,
 					items,
-					Math.min(items.length + 2, 15),
-					getSettingsListTheme(),
-					(id) => {
+					enableSearch: true,
+					footer: { action: 'Enter 查看来源', rest: '直接输入过滤 · Esc 关闭' },
+					refresh: () => tui.requestRender(),
+					onChange: (id) => {
 						const cmd = commands.find((c) => c.name === id);
 						done(undefined);
 						if (cmd?.sourceInfo.path) {
@@ -94,25 +94,22 @@ export default function commandsExtension(pi: ExtensionAPI) {
 							})();
 						}
 					},
-					() => done(undefined),
-					{ enableSearch: true },
-				);
+					onCancel: () => done(undefined),
+				});
 
-				container.addChild(settingsList);
-				container.addChild(new DynamicBorder((s) => theme.fg('accent', s)));
-
-				return {
-					render(width: number) {
-						return container.render(width);
-					},
-					invalidate() {
-						container.invalidate();
-					},
-					handleInput(data: string) {
-						settingsList.handleInput?.(data);
-						tui.requestRender();
-					},
-				};
+				// 列表开了 `enableSearch`（输入即搜索）：`?` 是过滤文字，帮助走 `F1`（ADR-0144 D3）
+				return withPluginHelp(panel, {
+					commands: commandsCommands,
+					title: 'preset · 命令',
+					input: true,
+					inputHelpAvailable: f1HelpAvailable(keybindings),
+					rows: () => tui.terminal.rows,
+					refresh: () => tui.requestRender(),
+					accent: (text: string) => theme.fg('accent', text),
+					hintStyle: (text: string) => theme.fg('dim', text),
+					ui: ctx.ui,
+					close: () => done(undefined),
+				});
 			});
 		},
 	});

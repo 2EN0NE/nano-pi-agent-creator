@@ -133,7 +133,7 @@ JSON
     echo "FAIL: unexpected exit code $TUI_EXIT_CODE"
     F=$((F + 1))
   fi
-  tui_assert_contains "预设详情" "详情页标题应显示" || F=$((F + 1))
+  tui_assert_contains "preset · 详情" "详情页标题应显示" || F=$((F + 1))
   tui_assert_contains "Thinking" "详情应展示字段标签" || F=$((F + 1))
   tui_assert_contains "你是规划专家" "详情应展示 instructions" || F=$((F + 1))
 
@@ -242,10 +242,10 @@ JSON
   ' 30 110 "" "$preset_home"
 
   local F=0
-  tui_assert_contains "Enabled tools: 1/" "激活后 /tools 视图应等于白名单（1/N）" || F=$((F + 1))
+  tui_assert_contains "已启用工具：1/" "激活后 /tools 视图应等于白名单（1/N）" || F=$((F + 1))
   tui_assert_contains "预设锁定" "/tools 应显示 [预设锁定]" || F=$((F + 1))
   # 封闭集：非白名单工具的详情应标注来源（下移一项展示 bash 的描述）
-  tui_assert_contains "被预设限制（封闭集），不可启用" "受限工具应标注预设来源" || F=$((F + 1))
+  tui_assert_contains "状态：不可用（预设封闭集）" "受限工具应标注预设来源" || F=$((F + 1))
 
   rm -rf "$preset_home"
   tui_cleanup
@@ -284,7 +284,7 @@ JSON
 
   local F=0
   tui_assert_contains "修改不被允许" "写操作应被拒绝并告警" || F=$((F + 1))
-  tui_assert_contains "Enabled tools: 1/" "拒绝后活动集不应变化（仍为白名单 1/N）" || F=$((F + 1))
+  tui_assert_contains "已启用工具：1/" "拒绝后活动集不应变化（仍为白名单 1/N）" || F=$((F + 1))
 
   rm -rf "$preset_home"
   tui_cleanup
@@ -328,7 +328,7 @@ JSON
   tui_assert_not_contains "预设锁定" "清除后 /tools 不应再显示锁定" || F=$((F + 1))
   # 基础层原本启用的 bash 应恢复启用（白名单态下为禁用），证明 overlay 已撤回
   tui_assert_contains "• bash" "清除后基础层工具应恢复启用" || F=$((F + 1))
-  tui_assert_not_contains "Enabled tools: 1/" "清除后活动集不应仍为白名单 1/N" || F=$((F + 1))
+  tui_assert_not_contains "已启用工具：1/" "清除后活动集不应仍为白名单 1/N" || F=$((F + 1))
 
   rm -rf "$preset_home"
   tui_cleanup
@@ -414,7 +414,7 @@ JSON
 
   local F=0
   tui_assert_contains "mock_search" "动态注册工具应出现在 /tools 列表" || F=$((F + 1))
-  tui_assert_contains "被预设限制（封闭集），不可启用" "动态工具应被 overlay 遮罩" || F=$((F + 1))
+  tui_assert_contains "状态：不可用（预设封闭集）" "动态工具应被 overlay 遮罩" || F=$((F + 1))
 
   rm -rf "$preset_home"
   tui_cleanup

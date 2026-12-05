@@ -4,6 +4,7 @@
 - 日期：2026-11-13
 - 关系：延伸 ADR-0074（跨扩展共享代码一律是本地包）、ADR-0092（observability 首批迁移与 `<scope>-analytics` 命名）；相关 ADR-0068（B 类交互判据）、ADR-0076（能力视图缺少 token/cost 归因）
 - ⚠️ **部分被修订**（2026-11-15，[ADR-0113](0113-time-journal-data-model-and-scope.md)）：`D7` 的「落用户级、跨 cwd 统一」改为**默认用户级、项目级导出可显式锚 `repoRoot`**；四件套产物契约与其余各条不变。
+- ⚠️ **部分被修订**（2026-11-28，[ADR-0139](0139-pi-extension-design-language.md) D3）：导出动作迁移后，D2 不再限于面板入口，带参子命令与面板共用导出路径；首批 `session-analytics` 样板只验收浏览，导出入口不变。显式触发、默认零副作用、全量快照和四件套不变。正文拒绝双入口和无 UI 不可达的描述适用于迁移前。
 - 涉及路径：`extensions/observability/`（`session-analytics` 为第一个实现者）
 
 ## 背景

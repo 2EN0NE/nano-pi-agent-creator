@@ -217,7 +217,7 @@ describe('CheckpointSelectorComponent（/checkpoint 选择器）headless', () =>
 			const joined = stripAnsi(lines.join('\n'));
 			expectLinesWithinWidth(lines, width);
 			// header 左侧标题在布局中可能被截断，断言 scope 指示与列表内容
-			expect(joined).toContain('Current Folder');
+			expect(joined).toContain('当前目录');
 		}
 		// 会话数据已加载进列表
 		const joined = stripAnsi(comp.render(80).join('\n'));
@@ -252,8 +252,8 @@ describe('CheckpointSelectorComponent（/checkpoint 选择器）headless', () =>
 		comp.handleInput('del');
 		await flush();
 		const joined = stripAnsi(comp.render(80).join('\n'));
-		expect(joined).toContain('Cannot delete the currently active checkpoint storage');
-		expect(joined).not.toContain('Delete checkpoint storage?');
+		expect(joined).toContain('不能删除当前会话正在使用的检查点存储');
+		expect(joined).not.toContain('删除检查点存储？');
 	});
 
 	it('scope 切换 tab → all 加载 → 返回 current 不崩溃', async () => {
@@ -304,7 +304,7 @@ describe('CheckpointSelectorComponent 删除旅程', () => {
 		comp.handleInput('del');
 		await flush();
 		const confirming = stripAnsi(comp.render(80).join('\n'));
-		expect(confirming).toContain('Delete checkpoint storage?');
+		expect(confirming).toContain('删除检查点存储？');
 
 		comp.handleInput('enter');
 		await flush();
@@ -314,7 +314,7 @@ describe('CheckpointSelectorComponent 删除旅程', () => {
 		const after = comp.render(80);
 		expectLinesWithinWidth(after, 80);
 		const joined = stripAnsi(after.join('\n'));
-		expect(joined).toContain('Checkpoint storage deleted');
+		expect(joined).toContain('检查点存储已删除');
 	});
 
 	it('cancel（esc）退出确认态，不调用 deleteStorage', async () => {
@@ -323,13 +323,13 @@ describe('CheckpointSelectorComponent 删除旅程', () => {
 		comp.handleInput('down');
 		comp.handleInput('del');
 		await flush();
-		expect(stripAnsi(comp.render(80).join('\n'))).toContain('Delete checkpoint storage?');
+		expect(stripAnsi(comp.render(80).join('\n'))).toContain('删除检查点存储？');
 
 		comp.handleInput('esc');
 		await flush();
 		expect(deleteStorage).not.toHaveBeenCalled();
 		const joined = stripAnsi(comp.render(80).join('\n'));
-		expect(joined).not.toContain('Delete checkpoint storage?');
+		expect(joined).not.toContain('删除检查点存储？');
 	});
 
 	it('deleteStorage 返回失败 → error 提示且列表保留该项', async () => {

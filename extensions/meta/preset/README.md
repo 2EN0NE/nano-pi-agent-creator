@@ -133,6 +133,13 @@ preset 激活期间，**只有它声明过的维度**才锁死（ADR-0049 头部
 - `/preset` — 打开选择面板
 - `/preset implement` — 直接切换到 implement 预设
 - `alt+. p` — 打开面板快捷键（降级键 Ctrl+Shift+P）
+- `?` — 面板内帮助（列出当前子工具的命令）；`Enter` 只回填命令、不执行。
+  `/skills` 列表**没有搜索框**，帮助走 `?`；`/tools`、`/commands` 的列表开了
+  `enableSearch`（输入即搜索），`?` 是过滤文字，帮助改走 `F1`（F1 被占用时 footer
+  显示静态替代路径）；`/preset` 的编辑态（新建名字 / 编辑字段）让出 `?`（ADR-0144 D3）
+- `/tools`、`/skills` 两个列表项**用 `Enter` 或 `Space` 都会切换**（`SettingsList` 内置行为，
+  迁移档「固定动作 8」的已知例外，footer 已按实际写 `Enter/Space 启用/停用`）；
+  `/commands` 的 `Enter` 是「查看来源」，`/preset` 列表的 `Enter` 是「进详情」（`Space` 才选用）
 
 CLI flag 始终覆盖 preset 值。
 

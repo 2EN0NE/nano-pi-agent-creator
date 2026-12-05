@@ -273,8 +273,7 @@ function localPackageExtensionEntries(ref) {
 		return files.filter((file) => {
 			const rel = relativeEntry(file);
 			return (
-				(patterns !== undefined ||
-					!overrides.length ||
+				(!overrides.length ||
 					entryEnabled({ entry: { extensions: overrides } }, rel, file)) &&
 				entryEnabled(ref, rel, file)
 			);
@@ -306,6 +305,7 @@ export function legacyExtensions(
 	sourceNames = [],
 	referenceUnits = [],
 	explicit = [],
+	includeAuto = true,
 ) {
 	const dir = join(target, 'extensions');
 	const fingerprints = new Set(
@@ -327,7 +327,7 @@ export function legacyExtensions(
 			return stat(candidate, true)?.isFile() && (known || matchesEntry(candidate));
 		});
 	};
-	const auto = stat(dir, true)?.isDirectory() ? readdirSync(dir) : [];
+	const auto = includeAuto && stat(dir, true)?.isDirectory() ? readdirSync(dir) : [];
 	const matches = auto.filter((name) => {
 		if (ids?.includes(name.replace(/\.[jt]s$/, ''))) return true;
 		if (name.startsWith('.') || name === 'node_modules') return false;
@@ -351,7 +351,7 @@ export function legacyExtensions(
 		...explicit.flatMap((ref) => {
 			const path = typeof ref === 'string' ? ref : ref.path;
 			const info = stat(path, true);
-			if (info?.isFile()) return matchesEntry(path) ? [path] : [];
+			if (info?.isFile()) return matchesPath(path) ? [path] : [];
 			if (!info?.isDirectory()) return [];
 			if (typeof ref === 'string')
 				return hasEntry(path) ? [path] : explicitExtensionEntries(path).filter(matchesPath);
@@ -364,21 +364,43 @@ export function legacyExtensions(
 	];
 }
 
-export function legacySkills(target, ids, explicit = []) {
+export function legacySkills(
+	target,
+	ids,
+	explicit = [],
+	includeAuto = true,
+	enabled = () => true,
+	mode = 'pi',
+) {
 	if (!ids.length) return [];
 	const matches = [];
 	const parents = new Set();
 	const inspect = (path, fallback) => {
+		if (!enabled(path)) return;
 		const name = skillMetadata(path, 'name');
 		if (ids.includes(fallback) || (typeof name === 'string' && ids.includes(name)))
 			matches.push(relative(target, path));
 	};
-	const walk = (dir, atRoot = false) => {
+	const makeIgnore = createRequire(import.meta.resolve('@earendil-works/pi-coding-agent'))(
+		'ignore',
+	);
+	const walk = (dir, root = dir, ignore = makeIgnore()) => {
 		if (!stat(dir, true)?.isDirectory()) return;
+		const prefix = dir === root ? '' : `${toPosix(relative(root, dir))}/`;
+		for (const name of ['.gitignore', '.ignore', '.fdignore']) {
+			const file = join(dir, name);
+			if (!stat(file, true)?.isFile()) continue;
+			for (const rule of readFileSync(file, 'utf8').split(/\r?\n/)) {
+				if (!rule.trim() || rule.trimStart().startsWith('#')) continue;
+				const negative = rule.startsWith('!');
+				const pattern = (negative ? rule.slice(1) : rule).replace(/^\//, '');
+				if (pattern) ignore.add(`${negative ? '!' : ''}${prefix}${pattern}`);
+			}
+		}
 		const real = realpathSync(dir);
 		if (parents.has(real)) throw new Error(`旧技能目录存在循环链接：${dir}`);
 		const declared = join(dir, 'SKILL.md');
-		if (stat(declared, true)?.isFile()) {
+		if (stat(declared, true)?.isFile() && !ignore.ignores(`${prefix}SKILL.md`)) {
 			inspect(declared, basename(dir));
 			return;
 		}
@@ -387,16 +409,22 @@ export function legacySkills(target, ids, explicit = []) {
 			if (name.startsWith('.') || name === 'node_modules') continue;
 			const path = join(dir, name);
 			const info = stat(path, true);
-			if (info?.isDirectory()) walk(path);
-			else if (atRoot && info?.isFile() && name.endsWith('.md'))
+			if (info?.isDirectory() && !ignore.ignores(`${prefix}${name}/`))
+				walk(path, root, ignore);
+			else if (
+				(mode === 'agents' ? dir !== root : dir === root) &&
+				info?.isFile() &&
+				name.endsWith('.md') &&
+				!ignore.ignores(name)
+			)
 				inspect(path, name.slice(0, -3));
 		}
 		parents.delete(real);
 	};
-	walk(join(target, 'skills'), true);
+	if (includeAuto) walk(join(target, 'skills'));
 	for (const path of explicit) {
 		const info = stat(path, true);
-		if (info?.isDirectory()) walk(path, true);
+		if (info?.isDirectory()) walk(path);
 		else if (info?.isFile() && path.endsWith('.md')) {
 			const fallback =
 				basename(path) === 'SKILL.md' ? basename(dirname(path)) : basename(path, '.md');
@@ -439,19 +467,84 @@ function localReferences(settings, target, keys) {
 	});
 }
 
+function localPackageSkills(ref, ids) {
+	const { path, entry } = ref;
+	const pi = readJson(join(path, 'package.json'), true)?.pi;
+	const declared = pi?.skills;
+	if (
+		declared !== undefined &&
+		(!Array.isArray(declared) || declared.some((item) => typeof item !== 'string'))
+	)
+		throw new Error(`${path}/package.json: pi.skills 必须是字符串数组`);
+	const filtered = typeof entry === 'object';
+	const useConvention =
+		!declared?.length &&
+		((filtered && (entry.skills !== undefined || entry.autoload === false)) ||
+			(declared === undefined &&
+				(filtered ||
+					!['extensions', 'themes', 'prompts'].some((key) => pi?.[key] !== undefined))));
+	const isOverride = (item) => /^[+!-]/.test(item);
+	const locations = useConvention
+		? [join(path, 'skills')]
+		: (declared ?? [])
+				.filter((item) => !isOverride(item))
+				.flatMap((item) =>
+					/[*?]/.test(item)
+						? globSync(item, { cwd: path })
+								.filter((match) =>
+									match
+										.split(sep)
+										.every((part) => part === '..' || !part.startsWith('.')),
+								)
+								.map((match) => resolve(path, match))
+						: [resolve(path, item)],
+				);
+	const overrides = (declared ?? []).filter(isOverride);
+	return legacySkills(path, ids, locations, false, (file) => {
+		const rel = relative(path, file);
+		return (
+			(!overrides.length ||
+				entryEnabled({ path, entry: { skills: overrides } }, rel, file, 'skills')) &&
+			entryEnabled(ref, rel, file, 'skills') === true
+		);
+	}).map((file) => resolve(path, file));
+}
+
+function agentsSkillDirs(target) {
+	const dirs = new Set([join(process.env.HOME || homedir(), '.agents', 'skills')]);
+	const project = distributionScopes(target).find((scope) => basename(scope) === CONFIG_DIR_NAME);
+	if (project) {
+		for (let dir = dirname(project); ; dir = dirname(dir)) {
+			dirs.add(join(dir, '.agents', 'skills'));
+			if (stat(join(dir, '.git')) || dir === dirname(dir)) break;
+		}
+	}
+	return [...dirs];
+}
+
 export function distributedLegacySkills(target, ids, root) {
 	if (!ids.length) return [];
 	const own = root && canonicalPath(resolve(root)) + sep;
+	const agentsSkills = agentsSkillDirs(target).flatMap((dir) =>
+		legacySkills(dir, ids, [dir], false, undefined, 'agents').map((file) => resolve(dir, file)),
+	);
 	return [
-		...new Set(
-			distributionScopes(target).flatMap((scope) => {
+		...new Set([
+			...agentsSkills,
+			...distributionScopes(target).flatMap((scope) => {
 				const settings = readJson(join(scope, 'settings.json'), true) ?? {};
 				const explicit = localReferences(settings, scope, ['skills']).filter(
 					(path) => !own || !canonicalPath(path).startsWith(own),
 				);
-				return legacySkills(scope, ids, explicit).map((path) => resolve(scope, path));
+				const packaged = localPackages(settings, scope).flatMap((ref) => {
+					if (own && canonicalPath(ref.path).startsWith(own)) return [];
+					return localPackageSkills(ref, ids);
+				});
+				return [...legacySkills(scope, ids, explicit), ...packaged].map((path) =>
+					resolve(scope, path),
+				);
 			}),
-		),
+		]),
 	];
 }
 
@@ -464,7 +557,7 @@ export function distributionScopes(target) {
 }
 
 export const distributionScopeNote = (target) =>
-	`双加载预检范围：${distributionScopes(target).join('、')}；其他项目及非本地包未核对`;
+	`双加载预检范围：${[...distributionScopes(target), ...agentsSkillDirs(target)].join('、')}；其他项目及非本地包未核对`;
 
 function localPackages(settings, target) {
 	const entries = settings.packages === undefined ? [] : settings.packages;
@@ -475,6 +568,55 @@ function localPackages(settings, target) {
 		const value = source.trim();
 		if (nonLocalSource.test(value)) return [];
 		return [{ path: resolve(target, normalizePiPath(value)), entry, source }];
+	});
+}
+
+export function flatPackageConflicts(target, names, skillIds, repoRoot) {
+	const selected = discoverExtensionUnits(repoRoot).filter(({ id }) => names.includes(id));
+	const skills = [
+		...new Set([
+			...skillIds,
+			...selected.flatMap(({ dir }) => listEmbeddedSkills(dir).map((path) => basename(path))),
+		]),
+	];
+	const extensions = [];
+	const skillConflicts = [];
+	for (const scope of distributionScopes(target)) {
+		const settings = readJson(join(scope, 'settings.json'), true) ?? {};
+		const packages = localPackages(settings, scope);
+		if (selected.length)
+			extensions.push(
+				...legacyExtensions(
+					scope,
+					names,
+					selected.flatMap(extensionPackageNames),
+					selected,
+					packages,
+					false,
+				),
+			);
+		if (skills.length)
+			skillConflicts.push(...packages.flatMap((ref) => localPackageSkills(ref, skills)));
+	}
+	return { extensions, skills: skillConflicts };
+}
+
+function referencesPath(reference, path) {
+	return (
+		reference === path ||
+		reference.startsWith(path + sep) ||
+		(stat(reference, true)?.isDirectory() && path.startsWith(reference + sep))
+	);
+}
+
+export function explicitAssetReferences(target, paths) {
+	const assets = paths.map((path) => canonicalPath(resolve(path)));
+	return distributionScopes(target).flatMap((scope) => {
+		const file = join(scope, 'settings.json');
+		const settings = readJson(file, true) ?? {};
+		return localReferences(settings, scope, ['packages', 'extensions', 'skills'])
+			.filter((entry) => assets.some((asset) => referencesPath(canonicalPath(entry), asset)))
+			.map((entry) => `${file}: ${entry}`);
 	});
 }
 
@@ -514,21 +656,28 @@ export function legacyDisableRules(settings, target, paths) {
 }
 
 // Pi applies package-local includes/excludes, then exact forced overrides.
-function entryEnabled(declaration, entry, livePath) {
+function entryEnabled(declaration, entry, livePath, resource = 'extensions') {
 	if (typeof declaration.entry === 'string') return true;
-	const { extensions: patterns, autoload } = declaration.entry;
+	const { [resource]: patterns, autoload } = declaration.entry;
 	if (
 		patterns !== undefined &&
 		(!Array.isArray(patterns) || patterns.some((p) => typeof p !== 'string'))
 	)
-		throw new Error(`settings.json: ${declaration.id}.extensions 必须是字符串数组`);
+		throw new Error(
+			`settings.json: ${declaration.id ?? declaration.path}.${resource} 必须是字符串数组`,
+		);
+	const exactPaths = [entry, livePath];
+	if (resource === 'skills' && basename(entry) === 'SKILL.md')
+		exactPaths.push(dirname(entry), dirname(livePath));
 	const exact = (pattern) =>
-		[entry, livePath].some(
+		exactPaths.some(
 			(value) => toPosix(value) === toPosix(normalizePiPath(pattern.replace(/^\.[/\\]/, ''))),
 		);
 	const glob = (pattern) => {
 		const normalized = toPosix(normalizePiPath(pattern));
-		return [entry, basename(entry), livePath].some((value) => matchesPiGlob(value, normalized));
+		return [...exactPaths, ...exactPaths.map((path) => basename(path))].some((value) =>
+			matchesPiGlob(value, normalized),
+		);
 	};
 	if (autoload === false) {
 		const match = patterns?.findLast((p) =>
@@ -575,19 +724,32 @@ function explicitExtensionStatus(settings, scope, livePath, liveDir, stagedDir, 
 export function availableExtensions(items, directoryOf, settings, target, namespace) {
 	// Pi resolves project packages ahead of same-path user packages, without following aliases
 	// for package identity. A project autoload=false declaration only overrides matched entries.
-	const project = resolve(CONFIG_DIR_NAME);
-	const projectDeclarations = new Map();
-	let projectSettings;
+	const agent = resolve(getAgentDir());
+	const targetIsAgent = canonicalPath(resolve(target)) === canonicalPath(agent);
+	const scopes = distributionScopes(target);
+	const project = targetIsAgent ? resolve(CONFIG_DIR_NAME) : resolve(target);
+	const paired = settings && scopes.length > 1;
+	const projectSettings = targetIsAgent
+		? paired && (readJson(join(project, 'settings.json'), true) ?? {})
+		: settings;
+	const userSettings = targetIsAgent
+		? settings
+		: paired && (readJson(join(agent, 'settings.json'), true) ?? {});
+	const projectDeclarations = projectSettings ? localPackages(projectSettings, project) : [];
+	const userDeclarations = userSettings ? localPackages(userSettings, agent) : [];
 	const pathKey = (path) => (process.platform === 'win32' ? path.toLowerCase() : path);
-	if (
-		settings &&
-		canonicalPath(resolve(target)) === canonicalPath(resolve(getAgentDir())) &&
-		canonicalPath(resolve(target)) !== canonicalPath(project)
-	) {
-		projectSettings = readJson(join(project, 'settings.json'), true) ?? {};
-		for (const declaration of localPackages(projectSettings, project))
-			projectDeclarations.set(pathKey(declaration.path), declaration);
-	}
+	const projectByPath = new Map(projectDeclarations.map((ref) => [pathKey(ref.path), ref]));
+	const effectivePackages = paired
+		? [
+				...projectDeclarations,
+				...userDeclarations.filter((ref) => {
+					const override = projectByPath.get(pathKey(ref.path));
+					return !override || override.entry.autoload === false;
+				}),
+			]
+		: settings
+			? localPackages(settings, target)
+			: [];
 	const declarations =
 		settings &&
 		new Map(installedPackages(settings, target, namespace).map((item) => [item.id, item]));
@@ -607,33 +769,39 @@ export function availableExtensions(items, directoryOf, settings, target, namesp
 				if (!declarations) return true;
 				const declaration = declarations.get(item.id);
 				if (!declaration) return false;
-				const livePath = join(declaration.path, entry);
-				const override = projectDeclarations.get(pathKey(declaration.path));
-				const enabled =
-					override && entryEnabled({ ...override, id: item.id }, entry, livePath);
-				const packageStatus = enabled ?? entryEnabled(declaration, entry, livePath);
-				if (packageStatus !== undefined) return packageStatus;
-				// Pi records package resources first, then explicit user entries, then project entries.
-				return (
-					explicitExtensionStatus(
-						settings,
-						target,
-						livePath,
-						declaration.path,
-						dir,
-						entry,
-					) ??
-					(projectSettings &&
-						explicitExtensionStatus(
-							projectSettings,
-							project,
-							livePath,
-							declaration.path,
+				const realDir = pathKey(canonicalPath(declaration.path));
+				const packageEntries = new Map();
+				for (const ref of effectivePackages) {
+					if (pathKey(canonicalPath(ref.path)) !== realDir) continue;
+					const path = join(ref.path, entry);
+					const enabled = entryEnabled(ref, entry, path);
+					if (enabled !== undefined && !packageEntries.has(path))
+						packageEntries.set(path, enabled);
+				}
+				// Pi records exact package paths first, then explicit project and user paths;
+				// an explicit alias survives until the final canonical-path deduplication.
+				for (const [scope, scoped] of paired
+					? [
+							[project, projectSettings],
+							[agent, userSettings],
+						]
+					: [[target, settings]]) {
+					for (const ref of [declaration, ...effectivePackages]) {
+						if (pathKey(canonicalPath(ref.path)) !== realDir) continue;
+						const path = join(ref.path, entry);
+						if (packageEntries.has(path)) continue;
+						const enabled = explicitExtensionStatus(
+							scoped,
+							scope,
+							path,
+							ref.path,
 							dir,
 							entry,
-						)) ??
-					false
-				);
+						);
+						if (enabled !== undefined) return enabled;
+					}
+				}
+				return packageEntries.values().next().value ?? false;
 			})
 			.map((item) => item.sourceName),
 	);
@@ -1246,13 +1414,21 @@ function materializeTarget({
 					const own = scope === canonicalPath(resolve(target));
 					const path = own ? settingsFile : join(scope, 'settings.json');
 					const scoped = own ? settings : (readJson(path, true) ?? {});
-					const keys = own
-						? ['extensions', 'skills']
-						: ['packages', 'extensions', 'skills'];
-					return localReferences(scoped, scope, keys).map((entry) => ({
+					const managed = own ? installedPackages(scoped, scope, namespace) : [];
+					const removable = new Map(managed.map(({ source, id }) => [source, id]));
+					return [
+						...localReferences(scoped, scope, ['extensions', 'skills']).map(
+							(entry) => ({ entry, removedWith: undefined }),
+						),
+						...localPackages(scoped, scope).map(({ source, path: entry }) => ({
+							entry,
+							removedWith: removable.get(source),
+						})),
+					].map(({ entry, removedWith }) => ({
 						path,
 						entry,
 						real: canonicalPath(entry),
+						removedWith,
 					}));
 				})
 			: [];
@@ -1263,10 +1439,7 @@ function materializeTarget({
 		const dir = join(targetRoot, id);
 		const real = canonicalPath(resolve(dir));
 		const refs = references.filter(
-			({ real: path }) =>
-				path === real ||
-				path.startsWith(real + sep) ||
-				(stat(path, true)?.isDirectory() && real.startsWith(path + sep)),
+			({ real: path, removedWith }) => removedWith !== id && referencesPath(path, real),
 		);
 		if (refs.length) {
 			pruneWarnings.push(
@@ -1288,14 +1461,30 @@ function materializeTarget({
 	const removedIds = new Set(removed);
 	const kept = (prior?.items ?? []).filter(({ id }) => !picked.has(id) && !removedIds.has(id));
 	// No name-based adoption/deletion of an untracked target directory.
-	const priorIds = new Set(prior?.items.map((item) => item.id));
+	const priorById = new Map(prior?.items.map((item) => [item.id, item]));
 	for (const id of picked) {
-		if (stat(join(targetRoot, id)) && !priorIds.has(id))
-			throw new Error(`拒绝覆盖不在 catalog 中的目录：${id}`);
+		const dir = join(targetRoot, id);
+		if (!stat(dir)) continue;
+		const previous = priorById.get(id);
+		if (!previous) throw new Error(`拒绝覆盖不在 catalog 中的目录：${id}`);
+		if (dirSha256(dir).sha256 !== previous.sha256)
+			throw new Error(`拒绝覆盖内容漂移的包（drift）：${dir}；请先备份并恢复已安装版本`);
 	}
 	if (settings) {
+		const unknownDirectories = stat(targetRoot)?.isDirectory()
+			? readdirSync(targetRoot, { withFileTypes: true }).filter(
+					(entry) => entry.isDirectory() && !priorById.has(entry.name),
+				)
+			: [];
+		if (unknownDirectories.length)
+			throw new Error(
+				`盘上有目录但 catalog 无条目：${unknownDirectories
+					.map(({ name }) => name)
+					.sort()
+					.join(', ')}；请先移出残留目录`,
+			);
 		const unknown = installedPackages(settings, target, namespace).filter(
-			({ id }) => !priorIds.has(id) && !picked.has(id),
+			({ id }) => !priorById.has(id) && !picked.has(id),
 		);
 		if (unknown.length)
 			throw new Error(

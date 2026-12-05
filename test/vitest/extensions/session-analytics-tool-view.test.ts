@@ -434,6 +434,29 @@ describe('session-analytics — tool 视图：翻页与排序', () => {
 	const PAGE_DOWN = '\x1b[6~';
 	const PAGE_UP = '\x1b[5~';
 
+	it.each([
+		[80, 24, 'rows 1-8 of 13'],
+		[48, 12, 'rows 1-1 of 13'],
+	] as const)('%i×%i 内嵌保留退出、口径与分页位置', async (width, height, firstPage) => {
+		const sessions = await manyTools();
+		const data = aggregateSessions(sessions, NOW, scanStatsOf(sessions));
+		const tui = new TuiAltScreen(new MockTerminal(width, height));
+		const component = new BreakdownComponent(data, tui, () => {});
+		for (let i = 0; i < 4; i++) component.handleInput('j');
+		tui.addChild(component);
+		tui.setFocus(component);
+		const lines = renderToSnapshot(tui, width, height);
+		const text = lines.map(stripAnsi).join('\n');
+		expect(text).toContain('Esc 返回');
+		expect(text).toContain('Tab 口径');
+		expect(text).toContain(firstPage);
+		for (const line of lines) expect(visibleWidth(line)).toBeLessThanOrEqual(width);
+		dispatchInput(tui, PAGE_DOWN);
+		expect(renderToSnapshot(tui, width, height).map(stripAnsi).join('\n')).not.toContain(
+			firstPage,
+		);
+	});
+
 	it('默认多到少：用得最多的排在最前', async () => {
 		const component = openToolView(await manyTools(), 'calls');
 		expect(tableDataRows(component.render(120), 'tool')[0]).toBe('bash');
@@ -594,6 +617,24 @@ describe('session-analytics — tool 视图：翻页与排序', () => {
 					expect(scrollView.scrollTop).toBeLessThan(before);
 				});
 			}
+
+			it.each([false, true])(
+				'fullscreen：无需翻页的 tool 表交还 PgUp（空表=%s）',
+				async (empty) => {
+					const session = await withSession(
+						daysAgo(1),
+						[assistantWith(...(empty ? [] : [toolCall('one', 'read')]))],
+						async (file) => parseSessionFile(file),
+					);
+					for (const metric of ['calls', 'sess'] as const) {
+						const component = openToolView([session!], metric);
+						const { tui, scrollView } = mountWithTranscript(component);
+						const before = scrollView.scrollTop;
+						dispatchInput(tui, PAGE_UP);
+						expect(scrollView.scrollTop).toBeLessThan(before);
+					}
+				},
+			);
 
 			it('fullscreen：tool 视图捕获视口键，transcript 保持不动', async () => {
 				const component = openToolView(await manyTools(), 'calls');

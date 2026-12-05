@@ -9,7 +9,8 @@
  *   FAKE_CLASSIFIER_SAFE   返回的「安全」概率（默认 0.95）
  *   FAKE_CLASSIFIER_MARK   每次被调用时追加一行到该文件（断言「有没有调用模型」）
  */
-import { appendFileSync } from 'node:fs';
+import { appendFileSync, existsSync } from 'node:fs';
+import { setTimeout } from 'node:timers/promises';
 import type { ExtensionAPI } from '@earendil-works/pi-coding-agent';
 import type {
 	ClassifierApi,
@@ -33,6 +34,8 @@ export default function (pi: ExtensionAPI) {
 		if (process.env.FAKE_CLASSIFIER_MARK) {
 			appendFileSync(process.env.FAKE_CLASSIFIER_MARK, `${safe}\n`);
 		}
+		const release = process.env.FAKE_CLASSIFIER_RELEASE;
+		for (let i = 0; release && i < 120 && !existsSync(release); i++) await setTimeout(20);
 		const base = { api: API, provider: PROVIDER, model: MODEL_ID, timestamp: Date.now() };
 		return {
 			...base,

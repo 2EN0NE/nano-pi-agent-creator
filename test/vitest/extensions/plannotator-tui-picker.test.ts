@@ -27,6 +27,8 @@ const KEY_DATA: Record<string, string> = {
 };
 const keybindings = {
 	matches: (data: string, id: string): boolean => KEY_DATA[id] === data,
+	// 面板会向键位表问 `f1` 是否被占用（`f1HelpAvailable`）；空表 = 无冲突
+	getResolvedBindings: () => ({}),
 };
 
 const candidates: FileCandidate[] = [
@@ -94,7 +96,7 @@ describe('pickCandidate', () => {
 			assertWithinWidth(test.lines(width), width);
 		}
 		const text = test.text();
-		expect(text).toContain('── 全部文件');
+		expect(text).toContain('plannotator-tui · 全部文件');
 		expect(text).toContain('extensions/tui/files/types.ts');
 		expect(text).toContain('docs/');
 	});
@@ -128,7 +130,7 @@ describe('pickCandidate', () => {
 	it('无命中给出可读提示且不崩溃', async () => {
 		const test = await open();
 		for (const char of 'zzzz') dispatchInput(test.tui as never, char);
-		expect(test.text()).toContain('No matching files');
+		expect(test.text()).toContain('没有匹配的文件');
 		assertWithinWidth(test.lines(), 80);
 	});
 });

@@ -1,5 +1,7 @@
 # 调研：coding agent 的 git worktree 支持能力与 pi-worktree 覆盖度差距
 
+> 本文是 2026-11 的调查快照，用于当时的选型对比；其中提到的 `git-merge-and-resolve` 扩展已于 2026-12 退役（见 CHANGELOG 与 `scripts/sync-profiles.yaml` 的墓碑），现况以 ADR-0018 与 `extensions/meta/worktree/` 的 README 为准。
+
 > 调研日期：2026-08-17
 > 调研目标：评估主流 coding agent（Claude Code / Codex / Gemini CLI）的 worktree 支持能力，对照本项目 `extensions/meta/worktree`（pi-worktree v2）与 `@quintinshaw/pi-dynamic-workflows` 的隔离能力，产出"bash 零门槛 worktree 开发闭环"的差距清单。
 > 结论性质：一级来源为主（官方文档/官方仓库/官方 issue），社区文章辅助。
@@ -81,18 +83,18 @@ Claude Code v2.1.49+ 提供 `--worktree`（`-w`）flag，v2.1.154+ 配合 dynami
 
 ### 2.2 与 pi-worktree 对比
 
-| 维度          | pi-dynamic-workflows                                                                                                                         | 我们的 pi-worktree                            |
-| ------------- | -------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------- |
-| 定位          | 一次性并行 agent 编辑隔离                                                                                                                    | 持久开发环境管理                              |
-| worktree 位置 | 仓库内 `.pi/worktrees/`                                                                                                                      | 仓库外 `<repo>-worktrees/`                    |
-| 分支命名      | `pi/wf/<slug>`（确定性）                                                                                                                     | `wt/<星座-恒星>`（可读）                      |
-| 创建基点      | HEAD                                                                                                                                         | origin/main（有远端时）                       |
-| 生命周期      | 用完即删（finally 兜底）                                                                                                                     | 用户管理（create/delete/clean）               |
-| 结果合并      | **无**，暴露路径                                                                                                                             | **有**：merge/squash/rebase-ff                |
-| 会话隔离      | 子 agent 天然独立 session                                                                                                                    | ctx.switchSession() 切 cwd+会话               |
-| 上游同步      | 无                                                                                                                                           | 部分（rebase-ff；git-merge-and-resolve 互补） |
-| TUI           | workflow 面板（进度）                                                                                                                        | worktree 管理面板 + 子菜单                    |
-| 风险          | 仓库内路径：未 ignore `.pi/` 的仓库会污染 git status（本项目已 ignore `.pi/`，实验确认无污染）；workflow 硬中断（kill -9）残留 worktree/分支 | 仓库外路径无污染问题                          |
+| 维度          | pi-dynamic-workflows                                                                                                                         | 我们的 pi-worktree              |
+| ------------- | -------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------- |
+| 定位          | 一次性并行 agent 编辑隔离                                                                                                                    | 持久开发环境管理                |
+| worktree 位置 | 仓库内 `.pi/worktrees/`                                                                                                                      | 仓库外 `<repo>-worktrees/`      |
+| 分支命名      | `pi/wf/<slug>`（确定性）                                                                                                                     | `wt/<星座-恒星>`（可读）        |
+| 创建基点      | HEAD                                                                                                                                         | origin/main（有远端时）         |
+| 生命周期      | 用完即删（finally 兜底）                                                                                                                     | 用户管理（create/delete/clean） |
+| 结果合并      | **无**，暴露路径                                                                                                                             | **有**：merge/squash/rebase-ff  |
+| 会话隔离      | 子 agent 天然独立 session                                                                                                                    | ctx.switchSession() 切 cwd+会话 |
+| 上游同步      | 无                                                                                                                                           | 部分（`rebase-ff` 隐含）        |
+| TUI           | workflow 面板（进度）                                                                                                                        | worktree 管理面板 + 子菜单      |
+| 风险          | 仓库内路径：未 ignore `.pi/` 的仓库会污染 git status（本项目已 ignore `.pi/`，实验确认无污染）；workflow 硬中断（kill -9）残留 worktree/分支 | 仓库外路径无污染问题            |
 
 **结论**：二者互补。pi-dynamic-workflows 解决"并行 agent 同时编辑同一仓库的免冲突"，pi-worktree 解决"人/agent 的工作区生命周期管理"。但前者的隔离**没有收尾合并**——研究/审查完的分支要用户手动处理，恰好是 pi-worktree merge/delete 命令的目标场景。README 亦承认设计参考 Anthropic dynamic workflows（README.md 末段）。
 
@@ -111,7 +113,7 @@ Claude Code v2.1.49+ 提供 `--worktree`（`-w`）flag，v2.1.154+ 配合 dynami
 | 7   | `merge --continue/--abort`（冲突处理）         | `continue` / `abort` / `status` / 冲突面板              | ✅                                                     |
 | 8   | 已合并批量清理                                 | `clean [--dry-run]`                                     | ✅                                                     |
 | 9   | **`git worktree prune`（元数据清理）**         | —                                                       | ❌ 缺口                                                |
-| 10  | **worktree 分支同步上游（fetch+rebase/pull）** | —（rebase-ff 隐含；git-merge-and-resolve 每轮自动）     | ❌ 无独立命令                                          |
+| 10  | **worktree 分支同步上游（fetch+rebase/pull）** | —（`rebase-ff` 隐含）                                   | ❌ 无独立命令                                          |
 | 11  | **push 到远端**                                | —（post-merge guide 仅提示）                            | ❌ 缺口                                                |
 | 12  | `git worktree lock/unlock`（防误删）           | —                                                       | ❌ 低优先级                                            |
 | 13  | `git worktree move`                            | —                                                       | ❌ 很低                                                |
@@ -130,7 +132,7 @@ Claude Code v2.1.49+ 提供 `--worktree`（`-w`）flag，v2.1.154+ 配合 dynami
 
 **P0（先修 bug，闭环的洞）：**
 
-1. 修复 `rebase` 必现失败（P0-1）——改为在 worktree 目录内执行 rebase（参考 git-merge-and-resolve 的合法模式），或直接引导用户用 rebase-ff
+1. 修复 `rebase` 必现失败（P0-1）——改为在 worktree 目录内执行 rebase（ADR-0018 定下的「变基必须在持有该分支的 worktree 内」模式），或直接引导用户用 rebase-ff
 2. 修复删除当前 worktree 时 main 会话历史丢失（P1-2）——`handleDelete` 复用 `findExistingSession` 恢复真实会话而非 `createSession` 覆盖
 
 **P1（行业标准能力）：** 3. 新增 `sync` 子命令：worktree 分支同步上游（fetch origin + rebase/pull worktree 内），对齐 Claude Code/Gemini 的日常同步场景 4. 新增 `push` 集成：merge/rebase-ff 成功后询问是否 `git push origin <target>`（当前仅 guide 提示）5. 修复 TUI 面板 ahead 语义反向（P1-1）与 `hasClonedSession` 参数错位（P1-3）

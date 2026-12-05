@@ -133,14 +133,19 @@ Given logger "review.file-scanner":
 ## Using the `/log` Command
 
 ```
-/log config                     Show current configuration
-/log config reload              Reload config files
-/log config level pi-logger        Show level for a logger
-/log config level pi-logger <lvl>  Set level for a logger
-/log tail [n]                   Show last n log entries (default: 20)
-/log path                       Show current log file path
-/log set-output file|console|both  Change output mode
+/log level                      交互式改级别（可保存到项目/全局/仅本次）
+/log config                     查看当前配置
+/log config reload              重新加载配置
+/log config level pi-logger     查看某日志器级别
+/log config level pi-logger <lvl>  设置某日志器级别
+/log tail [n]                   最近 n 条日志（默认 20）
+/log path                       当前日志文件路径
+/log set-output file|console|both  切换输出目标
 ```
+
+三个向导步骤（选日志器 / 选级别 / 选保存位置）共用同一外壳：纯横线顶框 `── pi-logger `，
+`↑↓` 选择、`Enter` 选定、`Esc` 取消（选保存位置时 `Esc` 等同「仅本次会话」）。
+面板内 `?` 打开帮助（与 `/log help` 文本同源）：`Enter` 只把命令回填到主输入，不执行。
 
 ### CLI flags
 
@@ -273,10 +278,11 @@ log.error('错误');
 
 ## 接口
 
-| 类型 | 名称          | 说明              |
-| ---- | ------------- | ----------------- |
-| 命令 | `/log`        | 查看/切换日志级别 |
-| flag | `--log-level` | 启动时指定级别    |
+| 类型 | 名称          | 说明                                         |
+| ---- | ------------- | -------------------------------------------- |
+| 命令 | `/log`        | 查看/切换日志级别                            |
+| 帮助 | `?`           | 向导面板内列出 `/log` 子命令；`Enter` 只回填 |
+| flag | `--log-level` | 启动时指定级别                               |
 
 ## 配置
 

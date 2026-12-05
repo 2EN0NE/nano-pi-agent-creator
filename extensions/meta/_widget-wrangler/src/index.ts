@@ -5,40 +5,14 @@ import type {
 	ExtensionWidgetOptions,
 	WidgetPlacement,
 } from '@earendil-works/pi-coding-agent';
-import { getSettingsListTheme } from '@earendil-works/pi-coding-agent';
-import {
-	Container,
-	type SettingItem,
-	SettingsList,
-	stripTerminalSequences,
-	Text,
-	truncateToWidth,
-	visibleWidth,
-	type Component,
-} from '@earendil-works/pi-tui';
+import { stripTerminalSequences } from '@earendil-works/pi-tui';
+import { makePanelTheme, statusWord, withPluginHelp } from '@zenone/pi-tui-helpers';
 import { createLogger } from '@zenone/pi-logger';
 import { resolveConfigPaths, readJsonFile, writeJsonAtomic } from '@zenone/pi-config';
+import { WranglerPanel, type WranglerRow } from './panel.js';
+import { renderWrangleHelpText, wrangleCommands } from './commands.js';
 
 const log = createLogger('widget-wrangler');
-
-// 标题边框（ADR-0084）：把标题嵌入顶边框（`── 标题 ──...`），
-// 替代「独立标题 Text」的旧范式（本扩展有独立 tsconfig，内联而非 import @zenone/pi-tui-helpers）。
-function titleBar(title: string, color: (s: string) => string): Component {
-	return {
-		render(width: number) {
-			const inner = `── ${title.trim()} `;
-			return [
-				color(
-					truncateToWidth(
-						inner + '─'.repeat(Math.max(0, width - visibleWidth(inner))),
-						width,
-					),
-				),
-			];
-		},
-		invalidate() {},
-	};
-}
 
 /**
  * 规范化状态栏文本前缀：确保以半角竖线 `|` 开头（tui-design-principles §2.1 格式约定）。
@@ -99,6 +73,15 @@ interface StatusRecord {
 
 interface WranglerState {
 	disabled: string[];
+}
+
+/**
+ * 行内状态词。「不可用」= 该 widget / 状态栏暂时没有内容，但它**仍可被 Space 切换**，
+ * 所以必须同时说清当前是显示还是隐藏——否则按空格后行内文字不变，看不出改没改到。
+ */
+export function rowStatus(shown: boolean, hasContent: boolean): string {
+	if (hasContent) return statusWord(shown);
+	return shown ? '不可用（已显示）' : '不可用（已隐藏）';
 }
 
 export default function widgetWranglerExtension(pi: ExtensionAPI) {
@@ -249,40 +232,40 @@ export default function widgetWranglerExtension(pi: ExtensionAPI) {
 	}
 
 	function placementLabel(placement: WidgetPlacement | undefined): string {
-		return placement === 'belowEditor' ? 'below' : 'above';
+		return placement === 'belowEditor' ? '下方' : '上方';
 	}
 
-	function buildItems(): SettingItem[] {
-		const widgetItems: SettingItem[] = Array.from(registry.keys())
+	/**
+	 * 面板行：名字 / 类别 / 状态词（状态词口径由 `@zenone/pi-tui-helpers` 的 `statusWord` 统一）。
+	 */
+	function buildRows(): WranglerRow[] {
+		const widgetRows: WranglerRow[] = Array.from(registry.keys())
 			.sort((a, b) => a.localeCompare(b))
 			.map((key) => {
 				const record = registry.get(key);
-				const enabled = isEnabled(key);
 				return {
-					id: key,
-					label: key,
-					description: `widget · ${placementLabel(record?.options?.placement)} editor${record?.content === undefined ? ' · idle' : ''}`,
-					currentValue: enabled ? 'shown' : 'hidden',
-					values: ['shown', 'hidden'],
+					key,
+					name: key,
+					category: `小组件 · ${placementLabel(record?.options?.placement)}`,
+					// 内容缺失（content === undefined）= 不可用，但开关态仍要可读
+					value: rowStatus(isEnabled(key), record?.content !== undefined),
 				};
 			});
 
-		const statusItems: SettingItem[] = Array.from(statusRegistry.keys())
+		const statusRows: WranglerRow[] = Array.from(statusRegistry.keys())
 			.sort((a, b) => a.localeCompare(b))
 			.map((key) => {
 				const toggleKey = statusToggleKey(key);
 				const record = statusRegistry.get(key);
-				const enabled = isEnabled(toggleKey);
 				return {
-					id: toggleKey,
-					label: `${key} (status)`,
-					description: `footer status${record?.text === undefined ? ' · idle' : ` · "${record?.text}"`}`,
-					currentValue: enabled ? 'shown' : 'hidden',
-					values: ['shown', 'hidden'],
+					key: toggleKey,
+					name: key,
+					category: '状态栏',
+					value: rowStatus(isEnabled(toggleKey), record?.text !== undefined),
 				};
 			});
 
-		return [...widgetItems, ...statusItems];
+		return [...widgetRows, ...statusRows];
 	}
 
 	function setHidden(key: string, hidden: boolean, ui?: ExtensionUIContext) {
@@ -293,6 +276,7 @@ export default function widgetWranglerExtension(pi: ExtensionAPI) {
 		} else {
 			applyWidget(key);
 		}
+		log.info('toggle %s=%s', key, hidden ? 'hidden' : 'shown');
 		if (!persist()) {
 			ui?.notify(`保存小组件管理配置失败: ${configPath()}`, 'error');
 		}
@@ -300,42 +284,30 @@ export default function widgetWranglerExtension(pi: ExtensionAPI) {
 
 	async function openPanel(ctx: ExtensionContext) {
 		if ((ctx as any).mode !== 'tui') {
-			ctx.ui.notify('小组件管理需要 TUI 模式', 'error');
-			return;
-		}
-
-		const items = buildItems();
-		if (items.length === 0) {
-			ctx.ui.notify('还没有发现任何小组件 — 围栏是空的', 'info');
+			ctx.ui.notify('小组件管理需要 TUI 模式（文本帮助：/wrangle 见 README）', 'error');
+			log.info('/wrangle help (no TUI):\n%s', renderWrangleHelpText());
 			return;
 		}
 
 		await ctx.ui.custom<void>((tui, theme, _kb, done) => {
-			const container = new Container();
-			container.addChild(titleBar('小组件管理', (s) => theme.fg('accent', theme.bold(s))));
-			container.addChild(new Text(theme.fg('muted', '空格/回车切换 · Esc 关闭'), 1, 0));
-
-			const settingsList = new SettingsList(
-				items,
-				Math.min(items.length + 2, 15),
-				getSettingsListTheme(),
-				(id, newValue) => {
-					setHidden(id, newValue === 'hidden', ctx.ui);
-					tui.requestRender();
-				},
+			const panel = new WranglerPanel(
+				tui,
+				makePanelTheme(theme),
+				buildRows,
+				(key) => setHidden(key, !disabled.has(key), ctx.ui),
 				() => done(undefined),
-				{ enableSearch: true },
 			);
-			container.addChild(settingsList);
-
-			return {
-				render: (width: number) => container.render(width),
-				invalidate: () => container.invalidate(),
-				handleInput: (data: string) => {
-					settingsList.handleInput?.(data);
-					tui.requestRender();
-				},
-			};
+			return withPluginHelp(panel, {
+				commands: wrangleCommands,
+				title: 'widget-wrangler',
+				rows: () => tui.terminal.rows,
+				refresh: () => tui.requestRender(),
+				accent: (s) => theme.fg('accent', s),
+				hintStyle: (s) => theme.fg('dim', s),
+				canOpenWhen: () => panel.helpAvailable(),
+				ui: ctx.ui,
+				close: () => done(undefined),
+			});
 		});
 	}
 

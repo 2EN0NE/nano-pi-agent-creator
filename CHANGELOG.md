@@ -13,6 +13,10 @@ All notable changes to nano-pi-agent-creator are documented here.
 - **uv 的 shim 内聚到扩展目录（ADR-0074 D3）**：仓库根 `intercepted-commands/` 迁为
   `extensions/accuracy/uv/shims/`（`uv` 由单文件型变目录型）。此前离线安装后运行时路径解析到不存在的
   `~/.pi/intercepted-commands`，pip/python 拦截**静默失效**。
+- **`git-merge-and-resolve` 扩展退役**：`/git-merge-and-resolve` 命令与扩展目录、单测、e2e 一并删除。独有能力只有
+  「`agent_end` 时自动 fetch+rebase」，已被 `/worktree rebase` / `rebase-ff`（ADR-0018）与 `git pull --rebase` 覆盖，
+  且它**不确认就改写历史**；历史日志 39 份 339 行全是 `enabled=false`。墓碑入 `scripts/sync-profiles.yaml` 的
+  `retiredAssets.extensions`，已同步过该插件的目标机由 sync 清理残留。
 
 ### 基座与兼容（pi 1.7.0）
 

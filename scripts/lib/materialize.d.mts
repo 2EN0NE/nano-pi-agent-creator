@@ -53,6 +53,18 @@ export declare function readCatalog(
 export declare function extensionInstallId(id: string): string;
 export declare function distributionScopeNote(target: string): string;
 export declare function distributionScopes(target: string): string[];
+export declare function flatPackageConflicts(
+	target: string,
+	names: string[],
+	skillIds: string[],
+	repoRoot: string,
+): { extensions: string[]; skills: string[] };
+export declare function explicitAssetReferences(target: string, paths: string[]): string[];
+export declare function legacyDisableRules(
+	settings: Record<string, unknown> | undefined,
+	target: string,
+	paths: string[],
+): string[];
 export declare function legacyExtensions(
 	target: string,
 	ids?: string[],

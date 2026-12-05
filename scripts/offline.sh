@@ -335,8 +335,9 @@ run_slow "复制运行时" copy_tree "$PI_RUNTIME_DIR" "$PAYLOAD/runtime" \
 # ── 4. 仓库源码（安装源） ───────────────────────────────────────────
 phase "复制仓库源码（extensions / skills / themes / prompts）"
 mkdir -p "$PAYLOAD/source"
+# 首批样板验收前，不随离线载荷分发（SPEC-0003 C5）。
 run_slow "复制 extensions" copy_tree "$REPO_ROOT/extensions" "$PAYLOAD/source/extensions" \
-	"node_modules" "*.tsbuildinfo" "test" "*.log"
+	"node_modules" "*.tsbuildinfo" "test" "*.log" "meta/ui-decision"
 if [ -d "$REPO_ROOT/skills" ]; then
 	copy_tree "$REPO_ROOT/skills" "$PAYLOAD/source/skills" "node_modules" "*.log"
 fi

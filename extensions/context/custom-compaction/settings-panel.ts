@@ -53,8 +53,11 @@ import {
 	type ProfileFieldView,
 } from './settings-ui.js';
 import { getAllAdapters } from './mechanisms/index.js';
-import { selectPanel } from '@zenone/pi-tui-helpers';
+import { selectPanel, withPluginHelp } from '@zenone/pi-tui-helpers';
+import { compactionCommands } from './commands.js';
 import { createLogger } from '@zenone/pi-logger';
+import { isAttended } from '@zenone/pi-selector';
+import { deleteMethodCommand, type MethodScope } from './delete-method-menu.js';
 
 const log = createLogger('custom-compaction:panel');
 
@@ -881,6 +884,15 @@ function allPolicyRows(cfg: PolicyConfig) {
 	return cfg.policy.modelGroups?.flatMap((group) => group.rows) ?? cfg.policy.rows;
 }
 
+function methodReferences(cfg: PolicyConfig, methodId: string) {
+	return {
+		rows: allPolicyRows(cfg).filter(
+			(r) => r.use === methodId || r.alternatives?.includes(methodId),
+		).length,
+		fallback: !cfg.policy.modelGroups && cfg.policy.fallback === methodId,
+	};
+}
+
 async function showNativePrompt(ctx: ExtensionCommandContext, model?: string) {
 	const templates = getNativeTemplates();
 	if (!templates) {
@@ -917,8 +929,9 @@ export function buildPolicyPanelData(
 	skillNames?: ReadonlySet<string>,
 	/** 编辑目标层：设置页展示的**值**必须来自这一层（Space/Enter 改的就是它） */
 	editScope?: 'user' | 'project',
+	browseEffectiveMethods = false,
 ): PolicyPanelData {
-	// 策略语义（行序、候选、方法库、预览）一律来自生效层；只有设置页的可编辑值跟随编辑目标层。
+	// 决策表与预览显示生效层；方法库和设置显示实际编辑的配置层。
 	const cfg = loadPolicy(loadConfig);
 	const edit = settingsSource(editScope);
 	// 预览里的"最后一条决策"必须是**本会话的最新一条**：
@@ -927,6 +940,11 @@ export function buildPolicyPanelData(
 	const last = recentDecisionRecords(20, {}, getSessionId()).at(-1);
 	const masked = computeUnreachableRows(cfg.policy);
 	const gates = edit.policy.gates;
+	const target = editScope
+		? loadPolicyForWrite(editScope, createDefaultPolicyConfig())
+		: undefined;
+	const methodsReadOnly = browseEffectiveMethods && editScope !== activePolicyScope();
+	const methodPolicy = !methodsReadOnly && target?.ok ? target.config : cfg;
 	return {
 		preview: last ? formatPreview(last) : '（本次会话尚未进入评估）',
 		rows: cfg.policy.rows.map((row, i) => ({
@@ -934,12 +952,14 @@ export function buildPolicyPanelData(
 			text: describeRow(row),
 			masked: masked.has(i),
 			use: row.use,
+			methodLabel: cfg.methods[row.use]?.label,
 			when: row.when as PolicyRowView['when'],
 			// 引用未入候选/不存在的方法 = 这条规则永远不会真的压缩，必须在界面上标出来
 			missing: row.use !== 'wait' && !cfg.policy.candidates.includes(row.use),
 		})),
 		fallback: cfg.policy.fallback,
-		methods: Object.values(cfg.methods)
+		methodsReadOnly,
+		methods: Object.values(methodPolicy.methods)
 			.sort(
 				(a, b) =>
 					['llm', 'external', 'passthrough'].indexOf(a.executor.kind) -
@@ -973,13 +993,18 @@ export function buildPolicyPanelData(
 								: '跟随会话模型',
 				loss: m.profile.loss,
 				cost: m.profile.cost,
-				candidate: cfg.policy.candidates.includes(m.id),
+				candidate: methodPolicy.policy.candidates.includes(m.id),
 				desc: describeMethod(m),
-				usedBy: allPolicyRows(cfg).filter(
-					(r) => r.use === m.id || r.alternatives?.includes(m.id),
-				).length,
+				usedBy: (() => {
+					const refs = methodReferences(methodPolicy, m.id);
+					return refs.rows + Number(refs.fallback);
+				})(),
 				unavailable: !isMethodAvailable(m),
 				kind: m.executor.kind,
+				deleteScope:
+					target?.ok && !methodsReadOnly && !BUILTIN_METHOD_IDS.includes(m.id)
+						? editScope
+						: undefined,
 			})),
 		settings: [
 			{ key: 'enabled', label: '自动压缩', value: gates.enabled ? '开' : '关' },
@@ -1058,8 +1083,22 @@ async function editRowThreshold(ctx: ExtensionCommandContext, index: number): Pr
  * 没有它用户就只能手改 JSON。空输入回车 = 保留当前值（pi 的 `ui.input` 不渲染 placeholder，
  * 当前值只能放进标题）。
  */
-async function editPolicyMethod(ctx: ExtensionCommandContext, methodId: string): Promise<void> {
-	const loaded = editablePolicy(ctx);
+export async function editPolicyMethod(
+	ctx: ExtensionCommandContext,
+	methodId: string,
+): Promise<void> {
+	const scope = panelWriteScope.get(ctx) ?? activePolicyScope();
+	while (await editPolicyMethodOnce(ctx, methodId, scope)) {
+		// Returning from the deletion flow always reloads the same configuration layer.
+	}
+}
+
+async function editPolicyMethodOnce(
+	ctx: ExtensionCommandContext,
+	methodId: string,
+	scope: MethodScope,
+): Promise<true | undefined> {
+	const loaded = editablePolicy(ctx, scope);
 	if (!loaded) return;
 	const cfg = loaded.config;
 	const method = cfg.methods[methodId];
@@ -1090,7 +1129,21 @@ async function editPolicyMethod(ctx: ExtensionCommandContext, methodId: string):
 					'压完之后：注入可见文本',
 					'压完之后：续跑说什么',
 				];
-	const field = await ctx.ui.select(`编辑方法 ${methodId}`, fields);
+	const deleteLabel = '删除方法（查看影响并确认）';
+	const canDelete = !BUILTIN_METHOD_IDS.includes(methodId);
+	const heading = `编辑方法 ${methodId} · ${loaded.scope === 'project' ? '项目级' : '用户级'}`;
+	const field = await ctx.ui.select(heading, canDelete ? [...fields, deleteLabel] : fields);
+	if (field === deleteLabel) return (await deleteMethod(ctx, methodId, scope)) ? undefined : true;
+	const saveEdit = (next: PolicyConfig) => {
+		const current = editablePolicy(ctx, scope);
+		if (!current) return false;
+		if (JSON.stringify(current.config) !== JSON.stringify(cfg)) {
+			ctx.ui.notify('等待编辑时配置已变化，未保存，请重试', 'warning');
+			log.info('edit-method stale scope=%s method=%s', scope, methodId);
+			return false;
+		}
+		return savePolicyWithNotify(ctx, next, '保存失败', scope);
+	};
 	if (field === undefined) return;
 	if (field === '查看当前 Prompt') {
 		const executor = method.executor;
@@ -1138,7 +1191,7 @@ async function editPolicyMethod(ctx: ExtensionCommandContext, methodId: string):
 		if (field.includes('自动续跑')) {
 			am.autoContinue = !am.autoContinue;
 			t.aftermath = am;
-			if (savePolicyWithNotify(ctx, next2)) {
+			if (saveEdit(next2)) {
 				ctx.ui.notify(
 					`自动续跑：${am.autoContinue ? '开（压完继续跑一轮）' : '关'}`,
 					'info',
@@ -1149,7 +1202,7 @@ async function editPolicyMethod(ctx: ExtensionCommandContext, methodId: string):
 		if (field.includes('注入可见文本')) {
 			am.injectContinueText = !am.injectContinueText;
 			t.aftermath = am;
-			if (savePolicyWithNotify(ctx, next2)) {
+			if (saveEdit(next2)) {
 				ctx.ui.notify(
 					`续跑方式：${am.injectContinueText ? '注入一条可见消息' : '隐形 marker（模型看不到文字）'}`,
 					'info',
@@ -1162,7 +1215,7 @@ async function editPolicyMethod(ctx: ExtensionCommandContext, methodId: string):
 		if (raw === undefined || raw.trim() === '') return;
 		am.message = raw.trim();
 		t.aftermath = am;
-		savePolicyWithNotify(ctx, next2);
+		saveEdit(next2);
 		return;
 	} else if (field.startsWith('prompt')) {
 		if (target.executor.kind !== 'llm') {
@@ -1178,7 +1231,7 @@ async function editPolicyMethod(ctx: ExtensionCommandContext, methodId: string):
 		target.executor.prompt = raw === '-' ? '' : raw;
 		if (raw === '-') target.executor.promptSource = 'pi';
 	}
-	if (!savePolicyWithNotify(ctx, next)) return;
+	if (!saveEdit(next)) return;
 	ctx.ui.notify(`已更新方法 ${methodId}`, 'info');
 }
 
@@ -1338,11 +1391,12 @@ export async function openPolicyPanel(
 	}
 	let view = defaultPanelView();
 	if (initialTab) view.tab = initialTab;
-	if (focusMethodId) view = { ...view, tab: 'methods', focusMethodId };
+	if (focusMethodId)
+		view = { ...view, tab: 'methods', focusMethodId, browseEffectiveMethods: true };
 	while (true) {
 		const cfg = loadPolicy(loadConfig);
 		const writeScope = panelWriteScope.get(ctx) ?? activePolicyScope();
-		const data = buildPolicyPanelData(skillNames, writeScope);
+		const data = buildPolicyPanelData(skillNames, writeScope, view.browseEffectiveMethods);
 		data.grouped = Boolean(cfg.policy.modelGroups);
 		const layer = data.settings.find((item) => item.key === 'layer');
 		if (layer) {
@@ -1369,8 +1423,26 @@ export async function openPolicyPanel(
 		}
 		let comp: PolicyPanelComponent | undefined;
 		const action = await ctx.ui.custom<PolicyAction>((_tui, theme, _kb, done) => {
-			comp = new PolicyPanelComponent(data, done, theme, view);
-			return comp;
+			comp = new PolicyPanelComponent(data, done, theme, view, () => _tui.terminal.rows);
+			return withPluginHelp(comp, {
+				commands: compactionCommands,
+				title: 'custom-compaction',
+				bind: (command) => {
+					const current = comp?.getView();
+					if (command !== compactionCommands[1] || current?.tab !== 'methods')
+						return command;
+					const method = data.methods[current.selected.methods];
+					const bound =
+						method?.deleteScope && deleteMethodCommand(method.deleteScope, method.id);
+					return bound ? { ...command, usage: bound, draft: bound } : command;
+				},
+				rows: () => _tui.terminal.rows,
+				refresh: () => _tui.requestRender(),
+				accent: (s) => theme.fg('accent', s),
+				hintStyle: (s) => theme.fg('dim', s),
+				ui: ctx.ui,
+				close: () => done({ type: 'close' }),
+			});
 		});
 		if (comp) view = comp.getView();
 		if (!action || action.type === 'close') {
@@ -1517,8 +1589,8 @@ export async function openPolicyPanel(
 			await createMethod(ctx);
 			continue;
 		}
-		if (action.type === 'delete-method') {
-			await deleteMethod(ctx, action.methodId);
+		if (action.type === 'show-delete-command') {
+			await ctx.ui.editor('查看删除命令（不会执行）', action.command);
 			continue;
 		}
 		if (action.type === 'history') {
@@ -1533,7 +1605,25 @@ export async function openPolicyPanel(
 			// 双向定位（ADR-0112 D4）：决策表 m → 方法库；方法库 u → 决策表首条引用
 			const nextCfg = loadPolicy(loadConfig);
 			const target = action.methodId;
-			const methodIdx = Object.keys(nextCfg.methods).indexOf(target);
+			if (view.tab !== 'methods') {
+				if (Object.hasOwn(nextCfg.methods, target)) {
+					view = {
+						...view,
+						tab: 'methods',
+						stack: [],
+						focusMethodId: target,
+						browseEffectiveMethods: true,
+					};
+				} else {
+					ctx.ui.notify(`方法 "${target}" 不在生效方法库里`, 'warning');
+				}
+				continue;
+			}
+			// 不把编辑层的同名方法误当成生效层的方法。
+			if (!view.browseEffectiveMethods && writeScope !== activePolicyScope()) {
+				ctx.ui.notify('决策表显示生效层；请从规则定位或切到生效层后查看引用', 'warning');
+				continue;
+			}
 			if (view.tab === 'methods' && nextCfg.policy.modelGroups) {
 				// `u` 的另一半：选中一条引用就**跳回规则页并聚焦它**（ADR-0134 D2）。
 				// 只报文字等于把双向定位降级成只读清单。
@@ -1566,27 +1656,17 @@ export async function openPolicyPanel(
 				}
 				continue;
 			}
-			if (view.tab === 'methods' && methodIdx >= 0) {
+			const index = nextCfg.policy.rows.findIndex(
+				(r) => r.use === target || r.alternatives?.includes(target),
+			);
+			if (index < 0) ctx.ui.notify(`没有规则引用 ${target}`, 'info');
+			else
 				view = {
 					...view,
 					tab: 'table',
-					selected: {
-						...view.selected,
-						table: Math.max(
-							0,
-							nextCfg.policy.rows.findIndex((r) => r.use === target),
-						),
-					},
+					browseEffectiveMethods: false,
+					selected: { ...view.selected, table: index },
 				};
-			} else if (methodIdx >= 0) {
-				view = {
-					...view,
-					tab: 'methods',
-					selected: { ...view.selected, methods: methodIdx },
-				};
-			} else {
-				ctx.ui.notify(`方法 "${target}" 不在方法库里：可能已被删除`, 'warning');
-			}
 			continue;
 		}
 	}
@@ -1611,9 +1691,9 @@ export function savePolicyWithNotify(
 	ctx: ExtensionCommandContext,
 	next: PolicyConfig,
 	failNote = '保存失败',
+	// 默认写回面板选中的编辑目标层；带参操作提供自己的明确作用域。
+	scope = panelWriteScope.get(ctx) ?? activePolicyScope(),
 ): boolean {
-	// 写回**面板选中的编辑目标层**：只写生效层会让「策略层」这行的提示变成谎话。
-	const scope = panelWriteScope.get(ctx) ?? activePolicyScope();
 	if (!savePolicy(next, scope)) {
 		ctx.ui.notify(failNote, 'error');
 		return false;
@@ -1638,8 +1718,8 @@ export function savePolicyWithNotify(
  */
 export function editablePolicy(
 	ctx: ExtensionCommandContext,
+	scope = panelWriteScope.get(ctx) ?? activePolicyScope(),
 ): { config: PolicyConfig; scope: 'user' | 'project'; file: string } | undefined {
-	const scope = panelWriteScope.get(ctx) ?? activePolicyScope();
 	const loaded = loadPolicyForWrite(scope, createDefaultPolicyConfig());
 	if (!loaded.ok) {
 		ctx.ui.notify(
@@ -2000,37 +2080,64 @@ async function createMethod(ctx: ExtensionCommandContext): Promise<void> {
 }
 
 /** 删除方法：内置不可删；被规则引用先确认 */
-async function deleteMethod(ctx: ExtensionCommandContext, methodId: string): Promise<void> {
-	const loaded = editablePolicy(ctx);
+export async function deleteMethod(
+	ctx: ExtensionCommandContext,
+	methodId: string,
+	scope?: MethodScope,
+): Promise<boolean | undefined> {
+	const loaded = editablePolicy(ctx, scope);
 	if (!loaded) return;
 	const cfg = loaded.config;
-	const method = cfg.methods[methodId];
-	if (!method) return;
+	const method = Object.hasOwn(cfg.methods, methodId) ? cfg.methods[methodId] : undefined;
+	if (!method) {
+		ctx.ui.notify(`目标配置层没有方法：${methodId}`, 'warning');
+		return;
+	}
 	if (BUILTIN_METHOD_IDS.includes(methodId)) {
 		ctx.ui.notify(`${method.label} 是内置方法，不可删除`, 'warning');
 		return;
 	}
-	const refs = allPolicyRows(cfg).filter(
-		(r) => r.use === methodId || r.alternatives?.includes(methodId),
-	).length;
-	if (refs > 0) {
-		const ok = await ctx.ui.confirm(
-			'删除被引用的方法',
-			`有 ${refs} 条规则在用它，删除后这些规则会变成"方法库未启用"，仍要删除？`,
+	const refs = methodReferences(cfg, methodId);
+	if (refs.rows > 0 || refs.fallback) {
+		if (!isAttended(ctx)) {
+			log.info('delete-method needs-human scope=%s method=%s', loaded.scope, methodId);
+			ctx.ui.notify('当前无法确认，未删除方法', 'warning');
+			return;
+		}
+		const choice = await ctx.ui.select(
+			`删除被引用的方法\n将从 ${loaded.file} 删除 ${method.label}（${methodId}）；${refs.rows} 条规则的引用将失效${refs.fallback ? '，并清除该方法的兜底引用' : ''}。仍要删除？`,
+			['取消', '确认删除'],
 		);
-		if (!ok) return;
+		if (choice !== '确认删除') {
+			log.info('delete-method cancelled scope=%s method=%s', loaded.scope, methodId);
+			return;
+		}
+		const current = editablePolicy(ctx, loaded.scope);
+		if (!current || JSON.stringify(current.config) !== JSON.stringify(cfg)) {
+			ctx.ui.notify('等待确认时配置已变化，未删除方法，请重试', 'warning');
+			log.info('delete-method stale scope=%s method=%s', loaded.scope, methodId);
+			return;
+		}
 	}
 	const next = normalizePolicy(structuredClone(cfg));
 	delete next.methods[methodId];
+	if (refs.fallback) next.policy.fallback = 'wait';
 	next.policy.candidates = next.policy.candidates.filter((id) => id !== methodId);
 	if (next.policy.candidates.length === 0 && Object.keys(next.methods).length > 0) {
 		next.policy.candidates = [Object.keys(next.methods)[0]];
 	}
-	savePolicyWithNotify(ctx, next);
+	const saved = savePolicyWithNotify(ctx, next, '删除方法失败', loaded.scope);
+	log.info(
+		'delete-method %s scope=%s method=%s',
+		saved ? 'saved' : 'failed',
+		loaded.scope,
+		methodId,
+	);
+	return saved;
 }
 
 /** 内置方法：迁移产物，不可删除（删了会破坏默认压缩路径） */
-const BUILTIN_METHOD_IDS = ['default', 'passthrough', 'smart-compact'];
+export const BUILTIN_METHOD_IDS = ['default', 'passthrough', 'smart-compact'];
 
 /**
  * `l` 历史页（ADR-0112 D8）：最近决策 / 回检技能预填 / 决策文件路径。

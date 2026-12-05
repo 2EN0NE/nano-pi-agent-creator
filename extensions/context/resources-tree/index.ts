@@ -12,6 +12,7 @@ import {
 } from './widget/core.js';
 import { openSettings } from './widget/settings.js';
 import { createLogger } from '@zenone/pi-logger';
+import { renderResourceTreeHelpText } from './commands.js';
 
 const log = createLogger('resources-tree');
 
@@ -370,6 +371,11 @@ export default function (pi: ExtensionAPI): void {
 	pi.registerCommand('resource-tree', {
 		description: '打开资源树设置面板',
 		handler: async (_args, ctx) => {
+			// 非交互终端没有面板：把与面板 `?` 同源的文本帮助落日志（ADR-0139 D6）
+			if (!ctx.hasUI) {
+				log.info('/resource-tree help (no TUI):\n%s', renderResourceTreeHelpText());
+				return;
+			}
 			openSettings(ctx);
 		},
 	});

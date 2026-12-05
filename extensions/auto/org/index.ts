@@ -9,6 +9,13 @@ import { fileURLToPath } from 'node:url';
 import type { ClassifierApi, ClassifierModel } from '@earendil-works/pi-ai';
 import { factDetails, makeFact } from '@zenone/pi-journal';
 import { createLogger } from '@zenone/pi-logger';
+import {
+	animateModelTakeover,
+	modelTakeoverLabel,
+	watchModelTakeover,
+	withPluginHelp,
+	type ModelTakeover,
+} from '@zenone/pi-tui-helpers';
 import type {
 	ExtensionAPI,
 	ExtensionCommandContext,
@@ -18,7 +25,10 @@ import type {
 import {
 	decideAdvice,
 	gateSkipReason,
+	finalizeAdvice,
 	resolveAdvisorSettings,
+	takeoverStatus,
+	type AdvisorOutcome,
 	smokeAdvisor,
 	type AdvisorMemberView,
 	type AdvisorOrgView,
@@ -27,6 +37,7 @@ import {
 	type ResolvedAdvisorSettings,
 } from './advisor.js';
 import { appendAuditEntry } from './advisor-audit.js';
+import { orgCommands, renderOrgHelpText } from './commands.js';
 import type { AgentManifest, AgentRole, OrgFile, OrgMember, Task } from './types.js';
 import { dirExists, ensureDir, nowIso, readJson, writeJsonAtomic } from './util.js';
 import { loadManifest } from './manifest.js';
@@ -150,6 +161,68 @@ interface MeState {
 }
 
 export default function (pi: ExtensionAPI) {
+	const routeCapability = 'org:member-route';
+	pi.events?.on('ui-decision:discover', (reply) => {
+		(
+			reply as (item: {
+				plugin: string;
+				id: string;
+				label: string;
+				description: string;
+				takeover: (ctx: ExtensionContext) => Promise<ModelTakeover>;
+			}) => void
+		)({
+			plugin: 'org',
+			id: routeCapability,
+			label: '成员路由建议',
+			description: '禁用后仍可手动派活',
+			takeover: routeTakeover,
+		});
+	});
+	const routeToken = () => {
+		let token: string | null = 'no-controller';
+		pi.events?.emit('ui-decision:query', {
+			id: routeCapability,
+			begin: () => {
+				token = null;
+			},
+			reply: (value: string | null) => {
+				token = value;
+			},
+		});
+		return token as string | null;
+	};
+	const routeAllowed = () => routeToken() !== null;
+	/**
+	 * 能力位上报的「是否真的接管」：ADR-0140 D4 要求按**生效档位**判定，不能只看配置档位。
+	 * 派活链路（`DISPATCH_CHAIN_TOOLS`，见 `advisor.ts`）被工具白名单/预设遮掉时，顾问按 ADR-0132 D7
+	 * 整体降级为只记录，此时配置写着 `remind` 也**不算接管**，标签必须显示降级原因。
+	 * 判定本身是纯函数（{@link takeoverStatus}），这里只负责把本机事实采出来。
+	 */
+	async function routeTakeover(ctx: ExtensionContext): Promise<ModelTakeover> {
+		const settings = resolveAdvisorSettings(orgConfigStore.get());
+		// 前两条与 `takeoverStatus` 的头两级一致：命中就不必读 org 文件、也不必碰判定模型
+		if (!onDutyActive || settings.memberRoute === 'off') return '本地关闭';
+		if (settings.memberRoute === 'observe') return '仅记录';
+		const me = await resolveSelf();
+		const isChief = me.orgs.some(({ member }) => member.role === 'chief');
+		// 非负责人：顾问不在本机跑（判序与 `takeoverStatus` 一致）。必须在碰 registry 之前返回——
+		// 本方法被 `watchModelTakeover` 每 500ms 轮询一次，非负责人白读 classifier 目录/凭证没有意义。
+		if (!isChief) return '本地关闭';
+		const modelConfigured = Boolean(settings.provider && settings.id);
+		// 只查可用性，不调用模型（`pick()` 不产生分类请求）
+		const picked = modelConfigured
+			? await advisorPort(ctx.modelRegistry, settings).pick()
+			: undefined;
+		return takeoverStatus({
+			onDuty: onDutyActive,
+			memberRoute: settings.memberRoute,
+			missingTools: checkOrgToolAvailability('ui-decision'),
+			isChief,
+			modelConfigured,
+			modelAvailable: picked !== undefined && !('error' in picked),
+		});
+	}
 	const respond = async (text: string): Promise<void> => {
 		// 入口可能是别的 agent 的消息、也可能是人敲命令的回执——源头不可判定，
 		// 因此 channel 记 injected（派生为 unknown），不猜。
@@ -403,7 +476,18 @@ export default function (pi: ExtensionAPI) {
 				// 未选模型 = 调用顺序错（pick 必先）；仍按 fail-open 返回而不是抛，
 				// 让「判定模型坏了不能拖垮对话」这条口径只有一个出口（顾问统一处理 error）。
 				if (!model) return { stopReason: 'error', errorMessage: '未选判定模型' };
-				const res = await registry.classify(model, payload, opts);
+				const { canRequest, ...options } = opts;
+				const res = await registry.classify(model, payload, {
+					...options,
+					...(canRequest && {
+						// Pi runs this after async auth preparation, before invoking the provider.
+						transformHeaders: (headers) => {
+							if (!canRequest())
+								throw new Error('ui-decision state changed before send');
+							return headers;
+						},
+					}),
+				});
 				// 显式搬运而不是整体断言：顾问只消费这四项，字段名与语义一一对应（不引新假设）
 				const answers: ClassifierResponse['answers'] = {};
 				for (const [key, value] of Object.entries(res.answers ?? {})) {
@@ -438,13 +522,13 @@ export default function (pi: ExtensionAPI) {
 		unavailableTools: readonly string[],
 		ctx: ExtensionContext,
 		steer = false,
-	): Promise<string[]> {
+	): Promise<AdvisorOutcome | undefined> {
 		// 档位/阈值/模型是本机偏好（插件配置，跨全部所属 org 生效；ADR-0132 D3）
 		const settings = resolveAdvisorSettings(orgConfigStore.get());
-		if (settings.tagClassify === 'off' && settings.memberRoute === 'off') return [];
+		if (settings.tagClassify === 'off' && settings.memberRoute === 'off') return;
 		// 只把「我是负责人」的 org 放进判定：其他 org 的消息不由本模块判定，记下来只会制造噪音
 		const chiefs = me.orgs.filter(({ member }) => member.role === 'chief');
-		if (chiefs.length === 0) return [];
+		if (chiefs.length === 0) return;
 
 		// D4 门槛（唯一来源 `gateSkipReason`）：被挡下的消息只写真值部分（时间 / org / 门槛结论），
 		// 不写题面与置信度——「三个月前那次为什么没提醒」正需要这条记录。
@@ -460,7 +544,7 @@ export default function (pi: ExtensionAPI) {
 					action: 'gate-skip',
 				});
 			}
-			return [];
+			return;
 		}
 
 		const views: AdvisorOrgView[] = [];
@@ -487,7 +571,7 @@ export default function (pi: ExtensionAPI) {
 				autoWake: org.settings?.autoWake === true,
 			});
 		}
-		const outcome = await decideAdvice({
+		return decideAdvice({
 			text,
 			onDuty: onDutyActive,
 			isChief: true,
@@ -496,11 +580,9 @@ export default function (pi: ExtensionAPI) {
 			unavailableTools,
 			orgs: views,
 			settings,
+			memberRouteToken: routeToken,
 			port: advisorPort(ctx.modelRegistry, settings),
 		});
-		const ts = nowIso();
-		for (const entry of outcome.entries) appendAuditEntry({ ts, ...entry });
-		return outcome.reminders;
 	}
 
 	// ── 在岗简报（ADR-0042 → 重构于 ADR-0131）────────────────────────────────
@@ -1172,11 +1254,9 @@ export default function (pi: ExtensionAPI) {
 			// 同一份缺失清单喂给各家 org 的简报：能力是**本进程**的属性，与 org 归属无关
 			const unavailableTools = checkOrgToolAvailability('input');
 			// ── 派活顾问（ADR-0132）：在岗负责人专有；只产出一条提醒，不改任何状态 ──
-			const reminders: string[] = [];
+			let advice: AdvisorOutcome | undefined;
 			try {
-				reminders.push(
-					...(await runDispatchAdvisor(me, event.text, unavailableTools, ctx, isSteer)),
-				);
+				advice = await runDispatchAdvisor(me, event.text, unavailableTools, ctx, isSteer);
 			} catch (e) {
 				// 顾问坏了不能拖垮对话：本轮不提醒，但必须留痕
 				log.warn('派活顾问执行失败（本轮不提醒）', {
@@ -1195,7 +1275,12 @@ export default function (pi: ExtensionAPI) {
 					}),
 				);
 			}
-			const tail = [...blocks, ...reminders].join('\n\n');
+			if (advice) {
+				advice = finalizeAdvice(advice, routeToken);
+				const ts = nowIso();
+				for (const entry of advice.entries) appendAuditEntry({ ts, ...entry });
+			}
+			const tail = [...blocks, ...(advice?.reminders ?? [])].join('\n\n');
 			if (!tail) return { action: 'continue' as const };
 			return {
 				action: 'transform' as const,
@@ -1354,26 +1439,7 @@ export default function (pi: ExtensionAPI) {
 	}
 
 	// ── 命令实现 ─────────────────────────────────────────────────────────────
-	const HELP = `## /org（agent 组织）
-- \`/org\`（无参数）→ 打开任务看板 TUI（人类操作台；非交互终端则显示本帮助）
-- \`/org on\` / \`/org off\` 上岗 / 离岗（在岗自决；先决条件：先 \`/control on\` 建好控制 socket）
-- \`/org wake <成员名> [org名]\` 叫醒一个睡眠成员（同「自动唤醒」门禁；看板当面按 w 不受门禁）
-- \`/org abort <成员名> [org名]\` 中断其**当前轮**（≈按 ESC；进程/会话/记忆保留；看板按 x 同款）
-- \`/org urgent <成员名> <内容|任务号> [--hard]\` 把紧急事项**插给**在岗成员（默认插话不中断；--hard 先中断）
-- \`/org retry <任务编号> [成员名]\` 把任务**重新投递**给尚未交付的参与者（附上次说明；已关闭任务需新开并引用）
-- \`/org orgs\` 列出本机全部组织及我所属
-- \`/org create <org名>\` 创建组织（登记本目录为负责人）
-- \`/org join <org名> [--inherit|--fresh|--exit]\` 加入（历史同名回归需三选一）
-- \`/org leave <org名> [--confirm]\` 退出（盘点未结子任务后确认）
-- \`/org delete <org名>\` 删除组织（先归档，人类操作）
-- \`/org rename <旧名> <新名>\` 公司改名（目录/任务账本/投影同步迁移；建议成员睡眠）
-- 组织视角：\`/org status|fleet [org]\`、\`/org tasks [org]\`、\`/org my-tasks [org]\`
-- 对账/时间提醒：\`/org reconcile [org]\`（补投影 + 标完成未交付提醒 + 超期弱提示）
-- 处理人侧：\`/org accept <任务号> <子任务号>\`（握手同意）、\`/org reject <任务号> <子任务号> <原因>\`
-- 处理人侧：\`/org claim <任务号> <子任务号>\`、\`/org report <任务号> <子任务号> <摘要> [--file 路径[:行]]\`
-- 派发人侧：\`/org approve <任务号> [说明]\`（验收通过）、\`/org return <任务号> <原因>\`
-- 派发人侧：\`/org cancel <任务号>\`、\`/org reassign <任务号> <子任务号> <agent> [--replace]\`
-- 处理人同意取消：\`/org consent-cancel <任务号>\``;
+	const HELP = renderOrgHelpText();
 
 	async function handleOrgCommand(
 		sub: string,
@@ -1399,7 +1465,12 @@ export default function (pi: ExtensionAPI) {
 								bold: (text: string) => string;
 								bg?: (color: unknown, text: string) => string;
 							};
-							return new OrgBoard(
+							const redraw = () => {
+								board.invalidate();
+								tui.requestRender();
+							};
+							const animation = animateModelTakeover(redraw);
+							const board = new OrgBoard(
 								meName0,
 								tui,
 								boardTheme,
@@ -1427,6 +1498,18 @@ export default function (pi: ExtensionAPI) {
 									},
 									// 派活顾问的判定模型清单（ADR-0132 D3）：看板不持有 modelRegistry，由这里注入。
 									// provider 取自**插件配置**（本机偏好，跨全部所属 org 一致），故不需要 org 参数。
+									advisorRouteAllowed: routeAllowed,
+									advisorRouteBadge: () => {
+										const value = routeAllowed()
+											? monitor.get()
+											: '总控禁用或不可读取';
+										shown = value === '模型接管';
+										return modelTakeoverLabel(
+											value,
+											performance.now(),
+											theme.getColorMode?.(),
+										);
+									},
 									advisorModels: {
 										list: async () => {
 											const c = liveCtx;
@@ -1455,7 +1538,14 @@ export default function (pi: ExtensionAPI) {
 									// 开 remind 之前的真实冲烟（ADR-0132 D3）：真打一次 classify，失败则保持 observe。
 									// 判定编排与「有没有真调用」的判据都在 `advisor.smokeAdvisor()`（可单测）；
 									// 这里只负责拿到 modelRegistry 并注入端口。
-									advisorSmoke: async () => {
+									advisorSmoke: async (which) => {
+										const token =
+											which === 'memberRoute' ? routeToken() : undefined;
+										if (token === null)
+											return {
+												ok: false,
+												reason: '由 /ui-decision 禁用或状态不可读取；恢复允许后手动重试',
+											};
 										const c = liveCtx;
 										if (!c) return { ok: false, reason: '会话尚未就绪' };
 										const settings = resolveAdvisorSettings(
@@ -1464,11 +1554,66 @@ export default function (pi: ExtensionAPI) {
 										return smokeAdvisor(
 											advisorPort(c.modelRegistry, settings),
 											settings,
+											undefined,
+											() => token === undefined || routeToken() === token,
 										);
 									},
 								},
 								ownOrgs,
 							);
+							// 监视器可重建：`dispose()` 是终止性的（alive=false），打开一次
+							// 面板内帮助后就再也读不到新状态 → 标签永久冻结。故只在关闭时
+							// dispose，回到面板时重建。
+							// 读不到状态 ≠ 模型不可用：错误交给 logger 留痕，标签显示「状态不可读取」
+							const logTakeoverError = (error: unknown) =>
+								log.warn('成员路由接管状态读取失败', {
+									err: error instanceof Error ? error.message : String(error),
+								});
+							let monitor = watchModelTakeover(
+								() => routeTakeover(ctx),
+								redraw,
+								logTakeoverError,
+							);
+							let shown = false;
+							const shell = {
+								render(width: number) {
+									shown = false;
+									board.invalidate();
+									const lines = board.render(width);
+									animation.set(shown && !!theme.getColorMode?.());
+									return lines;
+								},
+								invalidate: () => board.invalidate(),
+								handleInput: (key: string) => board.handleInput(key),
+								dispose() {
+									monitor.dispose();
+									animation.stop();
+									board.dispose();
+								},
+							};
+							return withPluginHelp(shell, {
+								commands: orgCommands,
+								title: 'org',
+								canOpenWhen: () => board.helpAvailable(),
+								hintStyle: (text) => theme.fg('muted', text),
+								rows: () => tui.terminal.rows,
+								refresh: () => tui.requestRender(),
+								accent: (text) => theme.fg('accent', text),
+								ui: ctx.ui,
+								close: () => done(null),
+								visibility: (visible) => {
+									if (visible) {
+										monitor = watchModelTakeover(
+											() => routeTakeover(ctx),
+											redraw,
+											logTakeoverError,
+										);
+										return;
+									}
+									monitor.dispose();
+									animation.stop();
+								},
+							});
 						});
 					} catch (e) {
 						log.warn('/org 面板关闭或异常', {

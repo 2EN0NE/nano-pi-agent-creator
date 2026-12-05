@@ -15,15 +15,9 @@
  */
 
 import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent';
-import { getSettingsListTheme, DynamicBorder } from '@earendil-works/pi-coding-agent';
-import {
-	Container,
-	type SettingItem,
-	SettingsList,
-	Text,
-	truncateToWidth,
-} from '@earendil-works/pi-tui';
-import { TitleBar } from '@zenone/pi-tui-helpers';
+import { type SettingItem, truncateToWidth } from '@earendil-works/pi-tui';
+import { withPluginHelp } from '@zenone/pi-tui-helpers';
+import { presetListPanel, renderSkillsHelpText, skillsCommands } from './command-help.js';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { factDetails, makeFact } from '@zenone/pi-journal';
@@ -310,7 +304,8 @@ export default function skillsExtension(pi: ExtensionAPI) {
 		description: '启用/禁用技能',
 		handler: async (_args, ctx) => {
 			if (ctx.mode !== 'tui') {
-				ctx.ui.notify('/skills requires TUI mode', 'error');
+				// 非 TUI 没有面板：原因 + 与面板 `?` 同源的文本帮助合成一条（ADR-0144 D5）
+				ctx.ui.notify(`/skills 需要 TUI 模式\n\n${renderSkillsHelpText()}`, 'error');
 				return;
 			}
 
@@ -321,7 +316,7 @@ export default function skillsExtension(pi: ExtensionAPI) {
 			}));
 
 			if (skills.length === 0) {
-				ctx.ui.notify('No skills loaded', 'warning');
+				ctx.ui.notify('没有已加载的技能', 'warning');
 				return;
 			}
 
@@ -384,20 +379,33 @@ export default function skillsExtension(pi: ExtensionAPI) {
 					values: [''],
 				}));
 
-				const container = new Container();
-				container.addChild(
-					new TitleBar('技能配置', (s) => theme.fg('accent', theme.bold(s))),
-				);
-				container.addChild(
-					new Text(theme.fg('dim', '  (Enter/Space 开关  ·  Esc/q 关闭)'), 1, 0),
-				);
-				container.addChild(new Text('', 1, 0));
+				/**
+				 * 面板的唯一收尾路径：`Esc`（SettingsList 的 onCancel）与 `?`→Enter 回填关闭
+				 * （`withPluginHelp` 的 close）都走这里。绕过它会漏掉本轮技能变动的会话事实
+				 * （`sendSummary`），与 AGENTS「Agent 能力要可审计」不符。
+				 */
+				const finishPanel = (): void => {
+					warningText = '';
+					const changed = allSkills.filter(
+						(s) => beforeSnapshot.has(s.name) !== enabledSkills.has(s.name),
+					);
+					sendSummary(changed);
+					done(undefined);
+				};
 
-				const settingsList = new SettingsList(
+				const panel = presetListPanel({
+					title: 'preset · 技能',
+					theme,
 					items,
-					Math.min(items.length + 2, 15),
-					getSettingsListTheme(),
-					(id, _newValue) => {
+					// 同 `/tools`：SettingsList 的 Enter 也切换，footer 不能只写 Space。
+					footer: { action: 'Enter/Space 启用/停用', rest: '↑↓ 选择 · Esc 关闭' },
+					refresh: () => tui.requestRender(),
+					// 关闭技能后可能与相关 tool 联动：提示渲染在 footer 之上（不压底框）
+					note: (width) =>
+						warningText
+							? theme.fg('warning', truncateToWidth(`  ${warningText}`, width))
+							: undefined,
+					onChange: (id, _newValue) => {
 						// 锁定守卫（ADR-0035）：传入变更后的启用集，按维度判断是否偏离 preset 设定
 						const guard = (
 							globalThis as {
@@ -449,42 +457,20 @@ export default function skillsExtension(pi: ExtensionAPI) {
 						persistState();
 						tui.requestRender();
 					},
-					() => {
-						warningText = '';
-						const changed = allSkills.filter(
-							(s) => beforeSnapshot.has(s.name) !== enabledSkills.has(s.name),
-						);
-						sendSummary(changed);
-						done(undefined);
-					},
-				);
+					onCancel: () => finishPanel(),
+				});
 
-				container.addChild(settingsList);
-				container.addChild(new DynamicBorder((s) => theme.fg('accent', s)));
-
-				const component = {
-					render(width: number) {
-						// 必须拷贝：container.render() 在内容未变时返回**同一个**缓存数组，
-						// 直接 push 会让缓存一帧帧变长（lint:tui 的 render-mutation 规则会拦）。
-						const lines = [...container.render(width)];
-						if (warningText) {
-							lines.push('');
-							lines.push(
-								theme.fg('warning', truncateToWidth(`  ${warningText}`, width)),
-							);
-						}
-						return lines;
-					},
-					invalidate() {
-						container.invalidate();
-					},
-					handleInput(data: string) {
-						settingsList.handleInput?.(data);
-						tui.requestRender();
-					},
-				};
-
-				return component;
+				// 本面板没有搜索框：`?` 不是文字，帮助就用 `?`（ADR-0144 D3）
+				return withPluginHelp(panel, {
+					commands: skillsCommands,
+					title: 'preset · 技能',
+					rows: () => tui.terminal.rows,
+					refresh: () => tui.requestRender(),
+					accent: (text: string) => theme.fg('accent', text),
+					hintStyle: (text: string) => theme.fg('dim', text),
+					ui: ctx.ui,
+					close: () => finishPanel(),
+				});
 			});
 		},
 	});
@@ -505,7 +491,7 @@ export default function skillsExtension(pi: ExtensionAPI) {
 
 		const known = allSkills.some((s) => s.name === skillName);
 		if (known && !isSkillEnabled(skillName)) {
-			ctx.ui.notify(`Skill "${skillName}" is disabled per /skills settings.`, 'warning');
+			ctx.ui.notify(`技能 "${skillName}" 已按 /skills 设置停用。`, 'warning');
 			return { action: 'handled' };
 		}
 	});

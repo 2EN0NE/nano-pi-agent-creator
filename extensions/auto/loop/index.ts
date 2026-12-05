@@ -8,18 +8,14 @@
 
 import { Type } from 'typebox';
 import { complete, type Api, type Model, type UserMessage } from '@earendil-works/pi-ai/compat';
-import {
-	compact,
-	DynamicBorder,
-	type ExtensionAPI,
-	type ExtensionContext,
-} from '@earendil-works/pi-coding-agent';
-import { Container, type SelectItem, SelectList, Text } from '@earendil-works/pi-tui';
+import { compact, type ExtensionAPI, type ExtensionContext } from '@earendil-works/pi-coding-agent';
+import { type SelectItem } from '@earendil-works/pi-tui';
 import { factDetails, hasSpinGuardStop, makeFact } from '@zenone/pi-journal';
 import type { FactChannel } from '@zenone/pi-journal/types';
 import { createLogger } from '@zenone/pi-logger';
 import { isAttended } from '@zenone/pi-selector';
-import { TitleBar } from '@zenone/pi-tui-helpers';
+import { renderLoopHelpText } from './commands.js';
+import { createLoopPresetPanel, withLoopPanelHelp } from './panel.js';
 
 const log = createLogger('loop');
 
@@ -73,16 +69,16 @@ function buildPrompt(mode: LoopMode, condition?: string): string {
 	}
 }
 
-function summarizeCondition(mode: LoopMode, condition?: string): string {
+export function summarizeCondition(mode: LoopMode, condition?: string): string {
 	switch (mode) {
 		case 'tests':
-			return 'tests pass';
+			return '测试全部通过';
 		case 'custom': {
-			const summary = condition?.trim() || 'custom condition';
+			const summary = condition?.trim() || '自定义条件';
 			return summary.length > 48 ? `${summary.slice(0, 45)}...` : summary;
 		}
 		case 'self':
-			return 'done';
+			return '任务已完成';
 	}
 }
 
@@ -279,38 +275,19 @@ export default function loopExtension(pi: ExtensionAPI): void {
 		}));
 
 		const selection = await ctx.ui.custom<string | null>((tui, theme, _kb, done) => {
-			const container = new Container();
-			container.addChild(
-				new TitleBar('选择循环预设', (str) => theme.fg('accent', theme.bold(str))),
-			);
-
-			const selectList = new SelectList(items, Math.min(items.length, 10), {
-				selectedPrefix: (text) => theme.fg('accent', text),
-				selectedText: (text) => theme.fg('accent', text),
-				description: (text) => theme.fg('muted', text),
-				scrollInfo: (text) => theme.fg('dim', text),
-				noMatch: (text) => theme.fg('warning', text),
+			const panel = createLoopPresetPanel({
+				items,
+				theme,
+				onSelect: (value) => done(value),
+				onCancel: () => done(null),
+				requestRender: () => tui.requestRender(),
 			});
-
-			selectList.onSelect = (item) => done(item.value);
-			selectList.onCancel = () => done(null);
-
-			container.addChild(selectList);
-			container.addChild(new Text(theme.fg('dim', '按 Enter 确认或 Esc 取消')));
-			container.addChild(new DynamicBorder((str) => theme.fg('accent', str)));
-
-			return {
-				render(width: number) {
-					return container.render(width);
-				},
-				invalidate() {
-					container.invalidate();
-				},
-				handleInput(data: string) {
-					selectList.handleInput(data);
-					tui.requestRender();
-				},
-			};
+			return withLoopPanelHelp(panel, {
+				tui,
+				theme,
+				ui: ctx.ui,
+				onCancel: () => done(null),
+			});
 		});
 
 		if (!selection) return null;
@@ -321,7 +298,7 @@ export default function loopExtension(pi: ExtensionAPI): void {
 			case 'self':
 				return { active: true, mode: 'self', prompt: buildPrompt('self') };
 			case 'custom': {
-				const condition = await ctx.ui.editor('Enter loop breakout condition:', '');
+				const condition = await ctx.ui.editor('输入跳出条件（满足后自动结束循环）：', '');
 				if (!condition?.trim()) return null;
 				return {
 					active: true,
@@ -390,10 +367,8 @@ export default function loopExtension(pi: ExtensionAPI): void {
 			let nextState = parseArgs(args);
 			if (!nextState) {
 				if (!ctx.hasUI) {
-					ctx.ui.notify(
-						'用法：/loop tests | /loop custom <条件> | /loop self',
-						'warning',
-					);
+					// 非交互没有面板：回落到与面板同源的文本帮助（ADR-0139 D6）
+					ctx.ui.notify(renderLoopHelpText(), 'info');
 					return;
 				}
 				nextState = await showLoopSelector(ctx);
@@ -456,8 +431,8 @@ export default function loopExtension(pi: ExtensionAPI): void {
 
 		if (isAttended(ctx) && wasLastAssistantAborted(event.messages)) {
 			const confirm = await ctx.ui.confirm(
-				'Break active loop?',
-				'Operation aborted. Break out of the loop?',
+				'中断当前循环？',
+				'上一次操作被中止了。要跳出循环吗？',
 			);
 			if (confirm) {
 				breakLoop(ctx);
@@ -495,7 +470,7 @@ export default function loopExtension(pi: ExtensionAPI): void {
 		} catch (error) {
 			if (ctx.hasUI) {
 				const message = error instanceof Error ? error.message : String(error);
-				ctx.ui.notify(`Loop compaction failed: ${message}`, 'warning');
+				ctx.ui.notify(`循环压缩失败：${message}`, 'warning');
 			}
 			return;
 		}

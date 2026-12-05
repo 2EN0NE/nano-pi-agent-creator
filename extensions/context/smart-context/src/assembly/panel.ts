@@ -8,6 +8,7 @@
  */
 
 import { Key, matchesKey, truncateToWidth } from '@earendil-works/pi-tui';
+import { statusWord } from '@zenone/pi-tui-helpers';
 import type { AssemblyRecord } from './runtime.js';
 
 /** 固定总高：标题 + 当前 + 分隔 + 列表 5 + 固定条目 4 + 页脚 3（不足补空行） */
@@ -248,8 +249,9 @@ export class AssemblyPanel {
 	}
 
 	private currentLine(): string {
-		const enabled = this.input.config.enabled ? 'on' : 'off';
-		const pin = this.input.config.pin ? `pin=${this.input.config.pin}` : 'auto';
+		// 状态词统一为「已启用 / 已停用」（ADR-0139 D1），不再用 on/off
+		const enabled = this.input.config.enabled ? '已启用' : '已停用';
+		const pin = this.input.config.pin ? `pin=${this.input.config.pin}` : '自动';
 		return `  ${enabled}  决策器 ${this.input.config.deciders.join(' → ')}  ${pin}`;
 	}
 
@@ -378,14 +380,22 @@ export class AssemblyPanel {
 					: 'Space 切换开关状态';
 		add(this.dim(`  ${meaning}`));
 		add(this.dim(`  ${context}`));
-		add(
-			this.dim(
-				'  ↑↓ 移动   Enter 进入   Space 开关   p pin   o 包文件   r 重新判定   Esc 返回',
-			),
-		);
+		// 命令等价的关键操作必须在 footer 里 accent + 明确文字（ADR-0139 D2/D6）。
+		// `o 包文件` 不在本行重复：上一行 context 已写清「o 报出包文件路径」；键位行留出宽度，
+		// `?` 帮助提示才能注入本行（放不下时提示让位、而不是截掉 `Esc 返回`，见 withPluginHelp）。
+		const marks = [
+			this.fg('accent', 'Space 装配开关'),
+			this.fg('accent', 'p 钉住/解除'),
+			this.dim('r 重新判定'),
+		].join(this.dim('   '));
+		add(`  ${this.dim('↑↓ 移动   Enter 进入   ')}${marks}${this.dim('   Esc 返回')}`);
 	}
 }
 
+/**
+ * 开关状态词：与全仓口径一致（`已启用 / 已停用`，见迁移档「固定动作 3」）。
+ * 不要再写 `开 / 关`——同一屏的 `currentLine` 用的是 `已启用 / 已停用`。
+ */
 function onOff(v: boolean): string {
-	return v ? '开' : '关';
+	return statusWord(v);
 }

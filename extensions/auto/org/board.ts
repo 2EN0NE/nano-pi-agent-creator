@@ -179,11 +179,15 @@ export interface BoardHooks {
 	 * provider 取自插件配置（本机偏好，全部 org 一致），故不带 org 参数。
 	 */
 	advisorModels?: { list: () => Promise<{ provider: string; id: string }[]> };
+	advisorRouteAllowed?: () => boolean;
+	advisorRouteBadge?: () => string;
 	/**
 	 * 开启 `remind` 前的真实冲烟（ADR-0132 D3）：失败则保持 `observe` 并明示原因，
 	 * 否则就是一个"开了但永远 401"的假开关。返回 `{ ok }` 由 org 侧用真判定模型打一次最小调用。
 	 */
-	advisorSmoke?: () => Promise<{ ok: boolean; reason?: string }>;
+	advisorSmoke?: (
+		which: 'tagClassify' | 'memberRoute',
+	) => Promise<{ ok: boolean; reason?: string }>;
 }
 
 /** 派活顾问设置页的层级（ADR-0132 D3 的看板落点） */
@@ -768,9 +772,13 @@ export class OrgBoard implements Component {
 	}
 
 	/** 关闭看板：先停巡检再归还控制权（不留定时器） */
-	private close(): void {
+	dispose(): void {
 		this.closed = true;
 		this.stopPresencePolling();
+	}
+
+	private close(): void {
+		this.dispose();
 		this.done(null);
 	}
 
@@ -850,6 +858,13 @@ export class OrgBoard implements Component {
 		};
 
 		const lines: string[] = [];
+		const finish = (hint: string): string[] => {
+			// 三个提前返回态（加载中/加载失败/无组织）也要有 footer 与底横线：
+			// 面板内帮助（`? 帮助`）按 footer 行定位提示，缺 footer 会写进顶边框。
+			this.withFooter(lines, hint, width);
+			this.cached(width, lines);
+			return lines;
+		};
 		// 第 0 行：标题嵌入顶边框（ADR-0084/0039）——`org:<公司名>`，
 		// 仅 Tab 切换公司（显式上下文切换）时该行变更；同公司内恒定（防滚动重影）
 		const curOrg = this.orgNames[this.orgIdx];
@@ -862,20 +877,17 @@ export class OrgBoard implements Component {
 		);
 		if (this.loading) {
 			lines.push(L('加载中…', th.dim));
-			this.cached(width, lines);
-			return lines;
+			return finish('Esc 关闭');
 		}
 		if (this.loadError) {
 			lines.push(L(`加载失败：${this.loadError}`, th.error));
-			this.cached(width, lines);
-			return lines;
+			return finish('Esc 关闭');
 		}
 		if (this.orgNames.length === 0) {
 			lines.push(
 				L('本机还没有任何组织。在负责人目录执行 /org create <组织名> 创建。', th.dim),
 			);
-			this.cached(width, lines);
-			return lines;
+			return finish('Esc 关闭');
 		}
 
 		// 公司 tab 行：仅当本机加入 >1 个 org 才显示（Tab / Shift+Tab 循环切换，高亮当前）
@@ -968,8 +980,10 @@ export class OrgBoard implements Component {
 			out.push(L(`  无 ${TASK_TAB_NAMES[this.taskTab]} 任务`, th.dim));
 			return this.withFooter(
 				out,
-				`无任务。/ 搜索 · r 刷新 · 1-4 切状态 · ←→ 视角 · Esc 关闭${this.dutyHint()}${this.tabHint()}`,
+				`无任务。/ 搜索`,
 				width,
+				this.dutyMark(),
+				` · r 刷新 · 1-4 切状态 · ←→ 视角 · Esc 关闭${this.tabHint()}`,
 			);
 		}
 		if (this.selIdx >= ranked.length) this.selIdx = ranked.length - 1;
@@ -989,8 +1003,10 @@ export class OrgBoard implements Component {
 		}
 		return this.withFooter(
 			out,
-			`↑↓/j/k 选择 · Enter 详情 · 1-4 状态 · / 搜索 · r 刷新 · ←→ 视角 · Esc 返回/关${this.dutyHint()}${this.tabHint()}`,
+			`↑↓/j/k 选择 · Enter 详情 · 1-4 状态 · / 搜索`,
 			width,
+			this.dutyMark(),
+			` · r 刷新 · ←→ 视角 · Esc 返回/关${this.tabHint()}`,
 		);
 	}
 
@@ -1235,25 +1251,34 @@ export class OrgBoard implements Component {
 		if (this.reassignMode) {
 			return this.renderReassignCandidates(width, t);
 		}
+		// 命令等价操作（验收/打回/取消/改派/重试 对应 /org approve|return|cancel|reassign|retry）
+		// 单独用 accent 标出（ADR-0139 D5/D6），导航类键仍走 muted footer。
 		const acts: string[] = [];
+		const marks: string[] = [];
 		if (t.status === 'closed') {
 			acts.push('(铁终态，不可重开)');
 		} else {
 			const hasDelivered = t.subTasks.some((su) =>
 				su.assignees.some((a) => a.status === 'delivered'),
 			);
-			acts.push(`a 验收${this.meName === t.dispatcher ? '' : '(人类强制)'}`);
-			if (hasDelivered) acts.push('r 打回');
-			acts.push('x 取消');
+			marks.push(`a 验收${this.meName === t.dispatcher ? '' : '(人类强制)'}`);
+			if (hasDelivered) marks.push('r 打回');
+			marks.push('x 取消');
 			if (this.detailFocus >= 0) {
-				acts.push('g 改派');
+				marks.push('g 改派');
 				const foc = this.detailFocusRows()[this.detailFocus];
-				if (foc && foc.status !== 'delivered') acts.push('t 重试');
+				if (foc && foc.status !== 'delivered') marks.push('t 重试');
 			}
 		}
 		acts.push('↑↓ 选参与者');
-		acts.push('Esc 返回');
-		return this.withFooter(out, acts.join(' · '), width);
+		// `Esc 返回` 与其他视角一致压在最后（tail），不夹在导航提示与动作标记之间
+		return this.withFooter(
+			out,
+			acts.join(' · '),
+			width,
+			marks.length ? ' · ' + this.th.accent(marks.join(' · ')) : '',
+			' · Esc 返回',
+		);
 	}
 
 	/** 改派候选屏（G2 第二级）：org 成员列表（排除焦点参与者所在子任务里已有的人） */
@@ -1456,8 +1481,9 @@ export class OrgBoard implements Component {
 				for (const line of this.activityRowsFor(who)) out.push(L(line, th.dim));
 				return this.withFooter(
 					out,
-					`Esc 返回成员列表 · ←→ 视角${this.launchArgsHint()}${this.dutyHint()}${this.tabHint()}`,
+					`Esc 返回成员列表 · ←→ 视角${this.launchArgsHint()}${this.tabHint()}`,
 					width,
+					this.dutyMark(),
 				);
 			}
 			if (this.selIdx >= total) this.selIdx = total - 1;
@@ -1501,8 +1527,10 @@ export class OrgBoard implements Component {
 			for (const line of this.activityRowsFor(who)) out.push(L(line, th.dim));
 			return this.withFooter(
 				out,
-				`↑↓ 选择 · Enter 任务详情${this.lifecycleHint(this.peopleSel)} · r 刷新 · Esc 返回成员列表 · ←→ 视角${this.launchArgsHint()}${this.dutyHint()}${this.tabHint()}`,
+				`↑↓ 选择 · Enter 任务详情`,
 				width,
+				this.lifecycleMark(this.peopleSel) + this.dutyMark(),
+				` · r 刷新 · Esc 返回成员列表 · ←→ 视角${this.launchArgsHint()}${this.tabHint()}`,
 			);
 		}
 
@@ -1511,7 +1539,7 @@ export class OrgBoard implements Component {
 		const descCol = width >= 100 ? 20 : width >= 80 ? 10 : 0;
 		if (members.length === 0) {
 			out.push(L('    暂无成员', th.dim));
-			return this.withFooter(out, `Esc 关闭${this.dutyHint()}${this.tabHint()}`, width);
+			return this.withFooter(out, `Esc 关闭${this.tabHint()}`, width, this.dutyMark());
 		}
 		if (this.selIdx >= members.length) this.selIdx = members.length - 1;
 		// 每个成员占两行（主行 + 最近动态摘要），可见成员数相应减半——否则会撑破总高上限（铁律 1）
@@ -1556,8 +1584,10 @@ export class OrgBoard implements Component {
 		}
 		return this.withFooter(
 			out,
-			`↑↓ 选择 · Enter 看名下任务 · d 踢退 · m 设负责人${this.lifecycleHint(this.focusedMember())} · r 刷新 · ←→ 视角 · Esc 关闭${this.launchArgsHint()}${this.dutyHint()}${this.tabHint()}`,
+			`↑↓ 选择 · Enter 看名下任务 · d 踢退 · m 设负责人`,
 			width,
+			this.lifecycleMark(this.focusedMember()) + this.dutyMark(),
+			` · r 刷新 · ←→ 视角 · Esc 关闭${this.launchArgsHint()}${this.tabHint()}`,
 		);
 	}
 
@@ -1616,8 +1646,9 @@ export class OrgBoard implements Component {
 			if (this.createErr) out.push(L(this.createErr, th.error));
 			return this.withFooter(
 				out,
-				`输入公司名 · 退格删 · Esc 取消 · Enter ${isCreate ? '创建' : '改名'}${this.dutyHint()}${this.tabHint()}`,
+				`输入公司名 · 退格删 · Esc 取消 · Enter ${isCreate ? '创建' : '改名'}${this.tabHint()}`,
 				width,
+				this.dutyMark(),
 			);
 		}
 
@@ -1678,8 +1709,9 @@ export class OrgBoard implements Component {
 		}
 		return this.withFooter(
 			out,
-			`↑↓ 选择 · Enter 进入 · Space 开关 · r 刷新 · ←→ 视角 · Esc 关闭${this.dutyHint()}${this.tabHint()}`,
+			`↑↓ 选择 · Enter 进入 · Space 开关 · r 刷新 · ←→ 视角 · Esc 关闭${this.tabHint()}`,
 			width,
+			this.dutyMark(),
 		);
 	}
 
@@ -1948,7 +1980,13 @@ export class OrgBoard implements Component {
 		return this.withFooter(out, 'y / Enter 确认 · Esc 取消', width);
 	}
 
-	private withFooter(out: string[], hint: string, width: number): string[] {
+	private withFooter(
+		out: string[],
+		hint: string,
+		width: number,
+		marks = '',
+		tail = '',
+	): string[] {
 		const th = this.th;
 		const cap = this.maxTotal();
 		if (out.length + 3 > cap) {
@@ -1963,7 +2001,12 @@ export class OrgBoard implements Component {
 				),
 			);
 		}
-		out.push(truncateToWidth(th.muted(hint), Math.max(8, width)));
+		out.push(
+			truncateToWidth(
+				th.muted(hint) + marks + (tail ? th.muted(tail) : ''),
+				Math.max(8, width),
+			),
+		);
 		// 底横线（④）
 		out.push(truncateToWidth(th.accent('─'.repeat(Math.max(0, width))), Math.max(8, width)));
 		return out;
@@ -2009,11 +2052,14 @@ export class OrgBoard implements Component {
 	}
 
 	/** footer 的唤醒/睡眠提示：按态只显示可用者（ADR-0040 D12③） */
-	private lifecycleHint(member: string | null): string {
+	/** 唤醒(`/org wake`)/中断(`/org abort`) 的命令等价标记：accent + 显式文字 */
+	private lifecycleMark(member: string | null): string {
 		if (!member) return '';
 		const state = this.presence.get(member)?.state;
 		if (!state) return '';
-		return state === 'sleeping' ? ' · w 唤醒' : ' · s 睡眠 · x 中断';
+		return state === 'sleeping'
+			? this.th.accent(' · w 唤醒')
+			: this.th.muted(' · s 睡眠') + this.th.accent(' · x 中断');
 	}
 
 	/** 设置页行定义：渲染与按键共用同一来源（避免两处索引错位） */
@@ -2151,10 +2197,12 @@ export class OrgBoard implements Component {
 		label: string;
 		sub: string;
 		kind: 'toggle' | 'enter';
+		disabled?: boolean;
 		toggle?: () => void;
 		enter?: () => void;
 	}[] {
 		const settings = this.advisorSettings();
+		const routeAllowed = this.hooks.advisorRouteAllowed?.() ?? true;
 		const holders = (this.currentOrg()?.org.members ?? []).filter(
 			(m) => (m.tags ?? []).length > 0,
 		).length;
@@ -2166,10 +2214,18 @@ export class OrgBoard implements Component {
 				toggle: () => void this.cycleAdvisorMode('tagClassify'),
 			},
 			{
-				label: `成员路由：${reminderModeLabel(settings.memberRoute)}`,
-				sub: '标签落「无」时按成员介绍兜底（Space 切档）',
+				label: `成员路由：${routeAllowed ? reminderModeLabel(settings.memberRoute) : '不可用'}`,
+				sub: routeAllowed
+					? [
+							this.hooks.advisorRouteBadge?.(),
+							'标签落「无」时按成员介绍兜底（Space 切档）',
+						]
+							.filter(Boolean)
+							.join(' · ')
+					: '',
 				kind: 'toggle',
-				toggle: () => void this.cycleAdvisorMode('memberRoute'),
+				disabled: !routeAllowed,
+				toggle: routeAllowed ? () => void this.cycleAdvisorMode('memberRoute') : undefined,
 			},
 			{
 				label: `标签词表：${this.advisorTags().length} 个标签`,
@@ -2211,6 +2267,10 @@ export class OrgBoard implements Component {
 		if (this.selIdx >= rows.length) this.selIdx = rows.length - 1;
 		const out: string[] = [];
 		out.push(L('  派活顾问（本组织）', th.bold));
+		if (rows.some((row) => row.disabled)) {
+			out.push(L('  成员路由不可用；可手动派活', th.warning));
+			out.push(L('  检查 /ui-decision，恢复允许后手动重试', th.warning));
+		}
 		out.push(
 			L('  对每条人类消息判「这属于谁的地盘」，命中就给一条提醒——只提醒，不拦截', th.dim),
 		);
@@ -2218,7 +2278,7 @@ export class OrgBoard implements Component {
 			out.push(
 				L(
 					`${i === this.selIdx ? '>' : ' '} ${rows[i].label}  ${th.dim(rows[i].sub)}`,
-					i === this.selIdx ? th.selectedBg : undefined,
+					rows[i].disabled ? th.dim : i === this.selIdx ? th.selectedBg : undefined,
 				),
 			);
 		}
@@ -2581,9 +2641,14 @@ export class OrgBoard implements Component {
 
 	private async cycleAdvisorMode(which: 'tagClassify' | 'memberRoute'): Promise<void> {
 		const next = nextReminderMode(this.advisorSettings()[which]);
+		if (which === 'memberRoute' && this.hooks.advisorRouteAllowed?.() === false) {
+			this.notice = '成员路由由 /ui-decision 禁用或状态不可读取；恢复允许后手动重试';
+			this.refresh();
+			return;
+		}
 		// 从 observe/off 切到 remind 必须先真打一次：否则就是一个"开了但永远 401"的假开关
 		if (next === 'remind') {
-			const smoke = await this.hooks.advisorSmoke?.();
+			const smoke = await this.hooks.advisorSmoke?.(which);
 			// hook 缺失视同失败：ADR-0132 D3 把冲烟定为**硬前提**，静默放行等于把硬前提变成可选
 			if (!smoke) {
 				this.applyAdvisorConfig({ [which]: 'observe' });
@@ -2802,11 +2867,15 @@ export class OrgBoard implements Component {
 	}
 
 	/** 底部图例片段：仅可切换时显示 */
-	private dutyHint(): string {
+	/**
+	 * 上岗/离岗的 footer 标记：与 `/org on|off` 同义，故用 accent + 显式文字
+	 * （ADR-0139 D5/D6：命令等价的关键操作不能只靠普通配色）。
+	 */
+	private dutyMark(): string {
 		if (!this.hooks.duty) return '';
 		const s = this.dutyState();
 		if (s === 'unavailable') return '';
-		return s === 'on' ? ' · o 离岗' : ' · o 上岗';
+		return this.th.accent(` · o ${s === 'on' ? '离岗' : '上岗'}`);
 	}
 
 	/** 上岗 / 离岗（设置行与 `o` 键共用）；不可上岗时据实给出出路，不静默 */
@@ -2917,6 +2986,17 @@ export class OrgBoard implements Component {
 	}
 
 	// ── 键盘 ─────────────────────────────────────────────────────────────────
+
+	/** `?` 帮助只在没有文字输入/应答态时接管键位（ADR-0139 D6） */
+	helpAvailable(): boolean {
+		return (
+			!this.inputMode &&
+			!this.filterActive &&
+			!this.confirm &&
+			!this.reassignMode &&
+			!this.tagEdit
+		);
+	}
 
 	handleInput(data: string): void {
 		// 提示为瞬态：下一次按键先清除（并作废在途异步结果），本轮产生的提示不受影响

@@ -41,10 +41,10 @@ import type {
 	ExtensionCommandContext,
 	Theme,
 } from '@earendil-works/pi-coding-agent';
-import { getSettingsListTheme, DynamicBorder } from '@earendil-works/pi-coding-agent';
-import { Container, type SettingItem, SettingsList, Text } from '@earendil-works/pi-tui';
+import { Key, matchesKey, type SettingItem, SettingsList } from '@earendil-works/pi-tui';
 import { appendFact, makeFact } from '@zenone/pi-journal';
-import { TitleBar } from '@zenone/pi-tui-helpers';
+import { listThemeWithoutEnglishHint } from '@zenone/pi-tui-helpers';
+import { createRateLimitPanel } from './panel.js';
 import { AdaptiveLearner } from './adaptive-learner.js';
 import { GlobalRateLimiter } from './global-state.js';
 import { estimateTokensAccurate } from './token-counter.js';
@@ -515,29 +515,15 @@ export default function rateLimiterExtension(pi: ExtensionAPI) {
 						logger.debug('rate-limit: auto-closing panel after 2min timeout');
 						closePanel();
 					}, 120_000);
-					const container = new Container();
-
-					// Title + instructions（ADR-0084：顶边框嵌名，标题用插件英文名）
-					container.addChild(
-						new TitleBar('Rate Limiter', (s) => theme.fg('accent', theme.bold(s))),
-					);
-					container.addChild(
-						new Text(
-							theme.fg('dim', '  ↑↓ 移动 · Enter/Space 修改 · Esc/q 关闭'),
-							1,
-							0,
-						),
-					);
-					container.addChild(new Text('', 1, 0));
 
 					const LABELS: Record<string, string> = {
-						off: '关闭',
+						off: '已停用',
 						bayesian: '贝叶斯',
 						ucb: 'UCB',
 						both: '两者',
 					};
 					const MODE_MAP: Record<string, AdaptiveMode> = {
-						关闭: 'off',
+						已停用: 'off',
 						贝叶斯: 'bayesian',
 						UCB: 'ucb',
 						两者: 'both',
@@ -581,15 +567,15 @@ export default function rateLimiterExtension(pi: ExtensionAPI) {
 								label: '遇到 432 自动继续',
 								description:
 									'432 是输入 token 速率超限错误。开启后会在下一分钟自动重试。',
-								currentValue: config.autoResumeOn432 ? '开启' : '关闭',
-								values: ['开启', '关闭'],
+								currentValue: config.autoResumeOn432 ? '已启用' : '已停用',
+								values: ['已启用', '已停用'],
 							},
 							{
 								id: 'globalRateLimit',
 								label: '全局共享限流',
 								description: '多个 pi.dev 进程共享同一套限流计数。',
-								currentValue: config.globalRateLimit ? '开启' : '关闭',
-								values: ['开启', '关闭'],
+								currentValue: config.globalRateLimit ? '已启用' : '已停用',
+								values: ['已启用', '已停用'],
 							},
 							{
 								id: 'adaptiveRateLimit',
@@ -597,7 +583,7 @@ export default function rateLimiterExtension(pi: ExtensionAPI) {
 								description:
 									'关闭 — 仅使用固定阈值 | 贝叶斯 — 防御型下限调整 | UCB — 进取型上限探索 | 两者 — 协同工作（推荐）',
 								currentValue: LABELS[config.adaptiveRateLimit],
-								values: ['关闭', '贝叶斯', 'UCB', '两者'],
+								values: ['已停用', '贝叶斯', 'UCB', '两者'],
 							},
 							...config.modelProfiles.map((p, idx) => ({
 								id: `modelProfile-${idx}`,
@@ -630,7 +616,7 @@ export default function rateLimiterExtension(pi: ExtensionAPI) {
 					const onChangeHandler = (id: string, newValue: string) => {
 						logger.debug('rate-limit: onChange', { id, newValue });
 						if (id === 'autoResumeOn432') {
-							config.autoResumeOn432 = newValue === '开启';
+							config.autoResumeOn432 = newValue === '已启用';
 							persistState();
 							settingsList.updateValue(id, newValue);
 							tui.requestRender();
@@ -638,7 +624,7 @@ export default function rateLimiterExtension(pi: ExtensionAPI) {
 						}
 
 						if (id === 'globalRateLimit') {
-							config.globalRateLimit = newValue === '开启';
+							config.globalRateLimit = newValue === '已启用';
 							persistState();
 							settingsList.updateValue(id, newValue);
 							tui.requestRender();
@@ -703,7 +689,7 @@ export default function rateLimiterExtension(pi: ExtensionAPI) {
 													settingsList = new SettingsList(
 														buildItems(),
 														Math.min(7, 10),
-														getSettingsListTheme(),
+														listThemeWithoutEnglishHint(),
 														onChangeHandler,
 														onCancelHandler,
 													);
@@ -724,7 +710,7 @@ export default function rateLimiterExtension(pi: ExtensionAPI) {
 								settingsList = new SettingsList(
 									buildItems(),
 									Math.min(7, 10),
-									getSettingsListTheme(),
+									listThemeWithoutEnglishHint(),
 									onChangeHandler,
 									onCancelHandler,
 								);
@@ -776,7 +762,7 @@ export default function rateLimiterExtension(pi: ExtensionAPI) {
 														settingsList = new SettingsList(
 															buildItems(),
 															Math.min(7, 10),
-															getSettingsListTheme(),
+															listThemeWithoutEnglishHint(),
 															onChangeHandler,
 															onCancelHandler,
 														);
@@ -788,68 +774,95 @@ export default function rateLimiterExtension(pi: ExtensionAPI) {
 							}
 						}
 
-						// For numeric fields, prompt via input dialog
-						let title = '';
-						let placeholder = '';
-						switch (id) {
-							case 'maxRequestsPerMinute':
-								title = '每分钟最大请求数 (0=不限)';
-								placeholder = String(config.maxRequestsPerMinute);
-								break;
-							case 'maxTokensPerMinute':
-								title = '每分钟最大输入 Token (0=不限)';
-								placeholder = String(config.maxTokensPerMinute);
-								break;
-							case 'tokenEstimateRatio':
-								title = 'Token 估算分母';
-								placeholder = String(config.tokenEstimateRatio);
-								break;
-							case 'throttleThresholdPercent':
-								title = '限流触发阈值 %';
-								placeholder = String(config.throttleThresholdPercent);
-								break;
-						}
+						// 数值字段：明确上下界，越界不静默钳制（提示且不修改）
+						const numeric: Record<
+							string,
+							{
+								title: string;
+								min: number;
+								max: number;
+								/** 该字段是否接受小数（估算分母是「字符数 ÷ 该值」，3.5 合法） */
+								allowFraction?: boolean;
+								read: () => number;
+								apply: (n: number) => void;
+							}
+						> = {
+							maxRequestsPerMinute: {
+								title: '每分钟最大请求数 (0=不限)',
+								min: 0,
+								max: Number.MAX_SAFE_INTEGER,
+								read: () => config.maxRequestsPerMinute,
+								apply: (n) => {
+									config.maxRequestsPerMinute = n;
+								},
+							},
+							maxTokensPerMinute: {
+								title: '每分钟最大输入 Token (0=不限)',
+								min: 0,
+								max: Number.MAX_SAFE_INTEGER,
+								read: () => config.maxTokensPerMinute,
+								apply: (n) => {
+									config.maxTokensPerMinute = n;
+								},
+							},
+							tokenEstimateRatio: {
+								title: 'Token 估算分母 (1–64，可含小数)',
+								min: 1,
+								// 上界是安全阀：分母越大 → token 估算越小（低估会放行超额请求），
+								// 默认值是 4，超过 64 相当于「1 token 换 65+ 字符」，没有现实依据。
+								max: 64,
+								allowFraction: true,
+								read: () => config.tokenEstimateRatio,
+								apply: (n) => {
+									config.tokenEstimateRatio = n;
+								},
+							},
+							throttleThresholdPercent: {
+								title: '限流触发阈值 % (1–100)',
+								min: 1,
+								max: 100,
+								read: () => config.throttleThresholdPercent,
+								apply: (n) => {
+									config.throttleThresholdPercent = n;
+								},
+							},
+						};
+						const spec = numeric[id];
+						// 未知 id 不弹框（否则会给用户一个空标题对话框，再把输入默默丢掉）
+						if (!spec) return;
+						// 上界只约束**新输入**：`utils.loadConfig` 不钳制这些字段，旧配置里可能已有
+						// 超出上界的值（如估算分母 100）。面板必须能原样确认在用的值，否则用户会被
+						// 卡在「改不动也退不回」；新输入仍按文档口径（1–64 / 1–100）拒绝。
+						const current = spec.read();
+						const upper = Math.max(spec.max, current);
 
-						ctx.ui.input(title, placeholder).then((val) => {
+						ctx.ui.input(spec.title, String(current)).then((val) => {
 							if (val === undefined) return;
 							const num = Number(val);
-							if (Number.isNaN(num)) {
-								ctx.ui.notify('请输入有效数字', 'error');
+							const bound =
+								spec.max === Number.MAX_SAFE_INTEGER
+									? `${spec.min} 以上`
+									: `${spec.min}–${spec.max}`;
+							// 整数字段拒绝小数；允许小数的字段（估算分母）只要求有限值
+							const integerOnly = spec.allowFraction !== true;
+							if (!Number.isFinite(num) || (integerOnly && !Number.isInteger(num))) {
+								ctx.ui.notify(
+									`${spec.title} 须为${integerOnly ? '整数' : '数字'}（${bound}），未修改`,
+									'error',
+								);
 								return;
 							}
-							switch (id) {
-								case 'maxRequestsPerMinute':
-									config.maxRequestsPerMinute = Math.max(0, num);
-									break;
-								case 'maxTokensPerMinute':
-									config.maxTokensPerMinute = Math.max(0, num);
-									break;
-								case 'tokenEstimateRatio':
-									config.tokenEstimateRatio = Math.max(1, num);
-									break;
-								case 'throttleThresholdPercent':
-									config.throttleThresholdPercent = Math.max(
-										1,
-										Math.min(100, num),
-									);
-									break;
+							if (num < spec.min || num > upper) {
+								ctx.ui.notify(
+									`${spec.title} 超出范围（${bound}），未修改`,
+									'error',
+								);
+								return;
 							}
+							spec.apply(num);
 							persistState();
 							let updatedValue = '';
-							switch (id) {
-								case 'maxRequestsPerMinute':
-									updatedValue = String(config.maxRequestsPerMinute);
-									break;
-								case 'maxTokensPerMinute':
-									updatedValue = String(config.maxTokensPerMinute);
-									break;
-								case 'tokenEstimateRatio':
-									updatedValue = String(config.tokenEstimateRatio);
-									break;
-								case 'throttleThresholdPercent':
-									updatedValue = String(config.throttleThresholdPercent);
-									break;
-							}
+							updatedValue = String(spec.read());
 							settingsList.updateValue(id, updatedValue);
 							tui.requestRender();
 						});
@@ -858,7 +871,7 @@ export default function rateLimiterExtension(pi: ExtensionAPI) {
 						settingsList = new SettingsList(
 							buildItems(),
 							Math.min(7, 10),
-							getSettingsListTheme(),
+							listThemeWithoutEnglishHint(),
 							onChangeHandler,
 							onCancelHandler,
 						);
@@ -867,31 +880,31 @@ export default function rateLimiterExtension(pi: ExtensionAPI) {
 						throw err;
 					}
 
-					container.addChild(settingsList);
-					container.addChild(new DynamicBorder((s) => theme.fg('accent', s)));
-
-					return {
-						render(w: number) {
-							return container.render(w);
+					return createRateLimitPanel({
+						tui,
+						// SAFETY: pi 的 Theme 结构上满足面板需要的两个方法（fg/bold），
+						// 这里的窄化只放宽 color 参数类型，运行时仍是同一个 Theme 实例。
+						theme: theme as unknown as {
+							fg: (color: any, text: string) => string;
+							bold: (text: string) => string;
 						},
-						invalidate() {
-							container.invalidate();
-						},
-						handleInput(data: string) {
-							// Explicitly detect cancel/escape as fallback if SettingsList doesn't receive it
-							if (data === '' || data === '' || data === 'q') {
+						// 取值器而非实例：onChangeHandler 会重建 SettingsList（添加/删除/编辑模型配置），
+						// 按值传会让面板此后一直渲染旧列表。
+						list: () => settingsList,
+						onClose: closePanel,
+						ui: ctx.ui,
+						// 取消兜底：SettingsList 没接住 Esc 时面板自己关
+						beforeInput: (data) => {
+							if (matchesKey(data, Key.escape) || data === 'q') {
 								logger.debug('rate-limit: handleInput detected cancel key', {
 									data: JSON.stringify(data),
 								});
 								closePanel();
-								return;
+								return true;
 							}
-							settingsList.handleInput?.(data);
-							if (!panelClosed) {
-								tui.requestRender();
-							}
+							return false;
 						},
-					};
+					});
 				});
 			} catch (err) {
 				logger.error('rate-limit: failed to open settings panel', err);

@@ -28,7 +28,8 @@ import type {
 	BuildSystemPromptOptions,
 } from '@earendil-works/pi-coding-agent';
 import { parseKey, truncateToWidth } from '@earendil-works/pi-tui';
-import { bottomBorder, topBorder } from '@zenone/pi-tui-helpers';
+import { bottomBorder, topBorder, withPluginHelp } from '@zenone/pi-tui-helpers';
+import { currentPresetSource, promptCommands, renderPromptHelpText } from './command-help.js';
 import { createLogger } from '@zenone/pi-logger';
 
 const log = createLogger('prompt-editor');
@@ -399,7 +400,11 @@ interface PanelState {
 }
 
 export async function showPromptPanel(ctx: ExtensionContext, options: BuildSystemPromptOptions) {
-	if (!ctx.hasUI) return;
+	if (!ctx.hasUI) {
+		// 非交互没有面板：给与面板 `?` 同源的文本帮助（ADR-0144 D5）
+		ctx.ui.notify(renderPromptHelpText(), 'info');
+		return;
+	}
 
 	const components = discoverComponents(options, ctx.cwd);
 	log.debug('Opening prompt panel', { componentCount: components.length });
@@ -434,9 +439,28 @@ export async function showPromptPanel(ctx: ExtensionContext, options: BuildSyste
 					footer: 'FTR',
 				};
 
+				/**
+				 * 键位行（= 面板 footer）的行号：`withPluginHelp` 按它注入 `? 帮助` 提示。
+				 * 预览态与列表态都必须真的有一行键位——否则提示会落到 `── 预览` 分节边框上。
+				 */
+				let footerIndex = 0;
+				/** 键位行内容：预览态的落点不同（`p` 是关闭预览），不能照抄列表态。 */
+				const keysLine = (previewing: boolean): string =>
+					accent(' ↑↓ 移动') +
+					dim(' · ') +
+					accent('Space 启用/停用') +
+					dim(
+						previewing
+							? ' · e 编辑 · p 关闭预览 · Esc 关闭'
+							: ' · e 编辑 · p 预览 · Esc 关闭',
+					);
+
 				function getComponentLines(width: number): string[] {
 					const lines: string[] = [];
-					lines.push(theme.bold(topBorder('── Prompt Assembly ', width)));
+					lines.push(theme.bold(topBorder('── preset · instructions ', width)));
+					// 只读策略来源行（ADR-0144 D2）：与 `/tools` `/skills` 同源同口径，恒占一行。
+					// 用「策略来源」而非「来源」：下方详情区已有逐组件的 `来源：<文件>`。
+					lines.push(dim('  策略来源：' + currentPresetSource()));
 					lines.push('');
 
 					const totalItems = state.components.length;
@@ -489,7 +513,7 @@ export async function showPromptPanel(ctx: ExtensionContext, options: BuildSyste
 					if (state.cursorIndex >= 0 && state.cursorIndex < totalItems) {
 						const sel = state.components[state.cursorIndex]!;
 						lines.push(dim(topBorder('── 详情 ', width)));
-						lines.push(dim('  来源: ' + shortPath(sel.source)));
+						lines.push(dim('  来源：' + shortPath(sel.source)));
 						const preview = sel.content.slice(0, 100).replace(/\n/g, ' \\n ');
 						lines.push(dim('  ' + preview + (sel.content.length > 100 ? '…' : '')));
 						lines.push('');
@@ -505,9 +529,13 @@ export async function showPromptPanel(ctx: ExtensionContext, options: BuildSyste
 						lines.push(
 							dim('  共 ' + totalItems + ' 个组件，启用 ' + enabledCount + ' 个'),
 						);
+						lines.push(dim(bottomBorder(width)));
+						footerIndex = lines.length;
+						lines.push(keysLine(true));
 					} else {
 						lines.push(dim(bottomBorder(width)));
-						lines.push(dim(' ↑↓ 移动  Space 开关  e 编辑  p 预览  q 退出'));
+						footerIndex = lines.length;
+						lines.push(keysLine(false));
 						const enabledCount = state.components.filter((c) => {
 							const k = overrideKey(c.type, c.source);
 							const ov = overrides.components.get(k);
@@ -679,7 +707,19 @@ export async function showPromptPanel(ctx: ExtensionContext, options: BuildSyste
 					},
 				};
 
-				return component;
+				return withPluginHelp(component, {
+					commands: promptCommands,
+					title: 'preset · instructions',
+					rows: () => tui.terminal.rows,
+					refresh: () => tui.requestRender(),
+					accent: (text: string) => theme.fg('accent', text),
+					hintStyle: (text: string) => theme.fg('dim', text),
+					ui: ctx.ui,
+					close: () => done(undefined),
+					// 预览态与列表态的 footer 落点不同，且列表态 footer 之后还有计数行：
+					// 默认的 `lines.length - 2` 会算到分节边框上，这里用渲染时记下的真实行号。
+					footer: () => footerIndex,
+				});
 			},
 		);
 

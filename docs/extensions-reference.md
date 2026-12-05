@@ -142,14 +142,6 @@ CLI 桥接（用于 shell 脚本/后台任务）：
 - `send-session-wait` — 启动发送等待模式：turn_end（等待 AI 回复）或 message_processed（仅确认送达）
 - `send-session-include-sender-info` — 在启动发送消息中包含 <sender_info>（高级选项，默认关闭）
 
-### git-merge-and-resolve
-
-路径: `extensions/auto/git-merge-and-resolve/index.ts`
-
-**命令**
-
-- `/git-merge-and-resolve` — 打开 Git Merge and Resolve 控制面板
-
 ### loop
 
 路径: `extensions/auto/loop/index.ts`
@@ -217,7 +209,7 @@ CLI 桥接（用于 shell 脚本/后台任务）：
 
 **命令**
 
-- `/custom-compaction-setting` — 打开自定义压缩设置面板
+- `/custom-compaction-setting` — 打开压缩设置；delete-method / delete-menu --scope user|project --id <方法>；resolve-option <展示> <编号>
 - `/custom-compact` — 手动触发压缩。用法：/custom-compact [方法名]。 不带方法名时，通过选择器挑选（Tab 可补充说明）。
 
 ### goal
@@ -405,6 +397,14 @@ CLI 桥接（用于 shell 脚本/后台任务）：
 **命令**
 
 - `/tools` — 启用/禁用工具
+
+### ui-decision
+
+路径: `extensions/meta/ui-decision/index.ts`
+
+**命令**
+
+- `/ui-decision` — 管理各插件的决策模型能力开关
 
 ### unattended
 

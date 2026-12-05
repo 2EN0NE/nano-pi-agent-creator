@@ -16,6 +16,7 @@
 // 还会在 A 的日志里写出与 A 无关的 `no-match`。
 
 import type { JsonObject } from '@earendil-works/pi-ai';
+import type { ModelTakeover } from '@zenone/pi-tui-helpers';
 import { PRESENCE_WORDS, type PresenceState } from './presence.js';
 import type { LevelRecord } from './advisor-audit.js';
 import type { AgentRole, ExpertiseTag, ReminderMode } from './types.js';
@@ -131,7 +132,7 @@ export interface ClassifierPort {
 				{ type: 'choice'; instructions: string; criteria: Record<string, string> }
 			>;
 		},
-		opts: { signal?: AbortSignal },
+		opts: { signal?: AbortSignal; canRequest?: () => boolean },
 	): Promise<ClassifierResponse>;
 }
 
@@ -147,6 +148,7 @@ export interface AdvisorInput {
 	/** 本进程全部所属 org（并集即候选池；空数组 = 不判） */
 	orgs: readonly AdvisorOrgView[];
 	settings: ResolvedAdvisorSettings;
+	memberRouteToken?: () => string | null;
 	port: ClassifierPort;
 	/** 单次调用上限（毫秒，缺省 3s） */
 	levelBudgetMs?: number;
@@ -159,6 +161,28 @@ export interface AdvisorOutcome {
 	entries: AdvisorEntryDraft[];
 	/** 提醒文案（命中几个 org 就有几条；`observe` / `degraded` / `fail-open` 下恒空） */
 	reminders: string[];
+	/** Present when the outcome depends on a completed member-route request. */
+	memberRouteGeneration?: string;
+}
+
+export function finalizeAdvice(
+	outcome: AdvisorOutcome,
+	memberRouteToken: () => string | null,
+): AdvisorOutcome {
+	if (
+		outcome.memberRouteGeneration === undefined ||
+		outcome.memberRouteGeneration === memberRouteToken()
+	)
+		return outcome;
+	return {
+		entries: outcome.entries.map((entry) => ({
+			...entry,
+			candidates: [],
+			action: 'off',
+			reason: 'member-route-ui-decision-result-invalidated',
+		})),
+		reminders: [],
+	};
 }
 
 /** D4：两级共享的总预算，单次调用上限 3s，兜底那级只能用剩余（通常约 1s） */
@@ -178,6 +202,35 @@ export const DISPATCH_CHAIN_TOOLS: readonly string[] = [
 /** D7：只缺 `org_wake` 时提醒照常出，但必须如实说清「派过去也不会动」 */
 const WAKE_UNAVAILABLE_NOTE =
 	'（本次无法自动唤醒：睡眠成员只会进收件箱，需人工开自动唤醒或等它自己上线）';
+
+/**
+ * 能力位（`/ui-decision`）要显示的接管状态 —— 纯判定，便于把每条原因都测到。
+ *
+ * ADR-0140 D4：按**生效档位**判定，不直接采用配置档位；状态未知/禁用/模型不可用/仅记录
+ * 都要用文字区分原因。SPEC-0003 C7 要求「派活链路不完整降级为 observe 时不得显示接管」，
+ * 所以 `missingTools` 里出现 {@link DISPATCH_CHAIN_TOOLS} 任一件即视为降级（ADR-0132 D7）。
+ *
+ * 顺序有意如此：用户自己的选择（关/只记录）与「顾问根本不在本机跑」（非负责人）**先于**
+ * 环境降级——它们不是"本该接管却被挡住"，说成降级会让人去查工具白名单。
+ */
+export function takeoverStatus(input: {
+	onDuty: boolean;
+	memberRoute: ReminderMode;
+	missingTools: readonly string[];
+	isChief: boolean;
+	/** 本机是否选了判定模型（未选是本机配置缺口，不是「模型不可用」） */
+	modelConfigured: boolean;
+	/** 已选模型是否真的可用（凭证/目录都在） */
+	modelAvailable: boolean;
+}): ModelTakeover {
+	if (!input.onDuty || input.memberRoute === 'off') return '本地关闭';
+	if (input.memberRoute === 'observe') return '仅记录';
+	if (!input.isChief) return '本地关闭';
+	if (DISPATCH_CHAIN_TOOLS.some((tool) => input.missingTools.includes(tool)))
+		return '降级：派活链路缺工具';
+	if (!input.modelConfigured) return '未选择判定模型';
+	return input.modelAvailable ? '模型接管' : '模型不可用';
+}
 
 /** 门槛：返回 null = 该判；否则返回跳过原因（写进审计，便于回答"为什么没有记录/提醒"） */
 export function gateSkipReason(input: {
@@ -266,6 +319,7 @@ async function runLevel(
 	criteria: Record<string, string>,
 	state: JsonObject,
 	budgetMs: number,
+	canRequest?: () => boolean,
 ): Promise<{ picked?: string; p?: number; record: LevelRecord }> {
 	const started = Date.now();
 	const controller = new AbortController();
@@ -277,15 +331,14 @@ async function runLevel(
 		}, budgetMs);
 	});
 	try {
-		const running = port.classify(
-			model,
-			{ state, questions: { scope: { type: 'choice', instructions, criteria } } },
-			{ signal: controller.signal },
-		);
-		// 端口若**抛错**（而不是落 `stopReason: error`）也必须 fail-open：先备好 handler 再 race，
-		// 否则 reject 会一路冒出 decideAdvice，连带丢掉本轮的审计记录（D4/D8 都要求留痕）。
+		// 分类端口的同步异常与异步拒绝都在这里转换成明确的失败记录。
 		let raced: ClassifierResponse | 'timeout';
 		try {
+			const running = port.classify(
+				model,
+				{ state, questions: { scope: { type: 'choice', instructions, criteria } } },
+				{ signal: controller.signal, ...(canRequest && { canRequest }) },
+			);
 			raced = await Promise.race([running, deadline]);
 		} catch (e) {
 			return {
@@ -451,8 +504,13 @@ export async function decideAdvice(input: AdvisorInput): Promise<AdvisorOutcome>
 	const withWakeNote = (text: string): string => (wakeMissing ? `${text}\n${wakeMissing}` : text);
 
 	const { settings } = input;
-	if (settings.tagClassify === 'off' && settings.memberRoute === 'off') {
-		return terminalOutcome(input, 'off', { reason: 'both-levels-off' });
+	if (settings.tagClassify === 'off') {
+		if (settings.memberRoute === 'off') {
+			return terminalOutcome(input, 'off', { reason: 'both-levels-off' });
+		}
+		if (input.memberRouteToken?.() === null) {
+			return terminalOutcome(input, 'off', { reason: 'member-route-disabled-or-unreadable' });
+		}
 	}
 
 	const picked = await input.port.pick();
@@ -558,7 +616,15 @@ export async function decideAdvice(input: AdvisorInput): Promise<AdvisorOutcome>
 	}
 
 	// ── ② 成员路由兜底（并集）──────────────────────────────────────────
+	let memberRouteGeneration: string | undefined;
 	if (settings.memberRoute !== 'off') {
+		const token = input.memberRouteToken?.();
+		if (token === null) {
+			return terminalOutcome(input, 'off', {
+				levels,
+				reason: 'member-route-disabled-or-unreadable',
+			});
+		}
 		const criteria = memberCriteria(input.orgs);
 		if (Object.keys(criteria).length > 1) {
 			prompt.members = Object.keys(criteria);
@@ -579,8 +645,15 @@ export async function decideAdvice(input: AdvisorInput): Promise<AdvisorOutcome>
 				criteria,
 				state,
 				Math.min(maxLevel, left),
+				input.memberRouteToken && (() => input.memberRouteToken?.() === token),
 			);
 			levels.route = r.record;
+			if (input.memberRouteToken?.() !== token) {
+				return terminalOutcome(input, 'off', {
+					levels,
+					reason: 'member-route-ui-decision-result-invalidated',
+				});
+			}
 			if (r.record.error) {
 				return terminalOutcome(input, 'fail-open', {
 					levels,
@@ -590,6 +663,7 @@ export async function decideAdvice(input: AdvisorInput): Promise<AdvisorOutcome>
 					latencyMs: Date.now() - started,
 				});
 			}
+			memberRouteGeneration = token;
 			if (r.picked && r.picked !== 'none') {
 				const found = resolveMemberKey(r.picked, input.orgs);
 				if (found) {
@@ -617,6 +691,7 @@ export async function decideAdvice(input: AdvisorInput): Promise<AdvisorOutcome>
 					};
 					return {
 						entries: [entry],
+						memberRouteGeneration,
 						reminders:
 							action === 'remind'
 								? [
@@ -647,9 +722,11 @@ export async function decideAdvice(input: AdvisorInput): Promise<AdvisorOutcome>
 		reason: hasVocabulary ? undefined : 'empty-vocabulary',
 		latencyMs: Date.now() - started,
 	});
-	return anyRemind
-		? { ...outcome, reminders: [withWakeNote(buildNoMatchNote(hasVocabulary))] }
-		: outcome;
+	return {
+		...outcome,
+		memberRouteGeneration,
+		reminders: anyRemind ? [withWakeNote(buildNoMatchNote(hasVocabulary))] : [],
+	};
 }
 
 /**
@@ -667,6 +744,7 @@ export async function smokeAdvisor(
 	port: ClassifierPort,
 	settings: ResolvedAdvisorSettings,
 	totalBudgetMs = DEFAULT_TOTAL_BUDGET_MS,
+	isCurrent = () => true,
 ): Promise<{ ok: boolean; reason?: string }> {
 	const outcome = await decideAdvice({
 		text: '冒烟：判断这条请求该不该派人（不产生任何副作用）',
@@ -691,9 +769,16 @@ export async function smokeAdvisor(
 			},
 		],
 		settings: { ...settings, tagClassify: 'remind', memberRoute: 'off' },
-		port,
+		port: {
+			...port,
+			classify: (model, payload, options) => {
+				if (!isCurrent()) throw new Error('ui-decision state changed');
+				return port.classify(model, payload, { ...options, canRequest: isCurrent });
+			},
+		},
 		totalBudgetMs,
 	});
+	if (!isCurrent()) return { ok: false, reason: '总控状态已变化；恢复允许后手动重试' };
 	const entry = outcome.entries[0];
 	if (entry?.action === 'fail-open') return { ok: false, reason: entry.reason ?? '判定失败' };
 	// 没有 `levels.tag` = 一次都没发起调用（例如判定模型未配置）：这不是「通过」

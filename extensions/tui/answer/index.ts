@@ -40,7 +40,15 @@ import {
 	visibleWidth,
 	wrapTextWithAnsi,
 } from '@earendil-works/pi-tui';
-import { bottomBorder, makeThemeColors, topBorder } from '@zenone/pi-tui-helpers';
+import {
+	bottomBorder,
+	f1HelpAvailable,
+	makeThemeColors,
+	topBorder,
+	withPluginHelp,
+	type HelpKeybindings,
+} from '@zenone/pi-tui-helpers';
+import { answerCommands, renderAnswerHelpText } from './commands.js';
 
 // Structured output format for question extraction
 interface ExtractedQuestion {
@@ -197,6 +205,40 @@ function parseExtractionResult(text: string): ExtractionResult | null {
 /**
  * Interactive Q&A component for answering extracted questions
  */
+
+/**
+ * 给 QnA 面板挂帮助（导出供 headless 测试复用同一套接线）。
+ * 编辑器常驻：`?` 是要输入的字符，帮助走 `F1`（ADR-0139 D6）。
+ */
+export function withAnswerHelp(
+	qna: QnAComponent,
+	opts: {
+		tui: { terminal: { rows: number }; requestRender: () => void };
+		theme: Theme;
+		ui: ExtensionContext['ui'];
+		done: (value: string | null) => void;
+		/** 面板拿到的会话键位；缺省回落到进程全局表（测试可省） */
+		keybindings?: HelpKeybindings;
+	},
+): Component {
+	return withPluginHelp(qna, {
+		commands: answerCommands,
+		title: 'answer',
+		input: true,
+		inputHelpAvailable: f1HelpAvailable(opts.keybindings),
+		rows: () => opts.tui.terminal.rows,
+		refresh: () => opts.tui.requestRender(),
+		accent: (text: string) => opts.theme.fg('accent', text),
+		hintStyle: (text: string) => opts.theme.fg('dim', text),
+		ui: opts.ui,
+		close: () => opts.done(null),
+		// 回填命令会关面板：已填的答案随面板一起丢，必须先问一句（与主输入草稿的确认同口径）
+		beforeFill: async () =>
+			!qna.hasUnsavedProgress() ||
+			opts.ui.confirm('放弃已填的答案？', '帮助回填会关闭面板，已填写的内容将丢弃。'),
+	});
+}
+
 export class QnAComponent implements Component {
 	private questions: ExtractedQuestion[];
 	private answers: string[];
@@ -216,7 +258,6 @@ export class QnAComponent implements Component {
 	private cyan!: (s: string) => string;
 	private green!: (s: string) => string;
 	private yellow!: (s: string) => string;
-	private red!: (s: string) => string;
 	private gray!: (s: string) => string;
 
 	constructor(
@@ -254,13 +295,18 @@ export class QnAComponent implements Component {
 		};
 	}
 
-	private allQuestionsAnswered(): boolean {
-		this.saveCurrentAnswer();
-		return this.answers.every((a) => (a?.trim() || '').length > 0);
-	}
-
 	private saveCurrentAnswer(): void {
 		this.answers[this.currentIndex] = this.editor.getText();
+	}
+
+	/**
+	 * 面板里有没有**未提交**的内容（当前编辑器或任一已保存答案）。
+	 * 供帮助层判断「回填命令会关面板」时是否需要先确认（`withAnswerHelp` 的 `beforeFill`）。
+	 */
+	hasUnsavedProgress(): boolean {
+		return (
+			this.editor.getText().trim().length > 0 || this.answers.some((a) => a.trim().length > 0)
+		);
 	}
 
 	private navigateTo(index: number): void {
@@ -467,7 +513,7 @@ export class QnAComponent implements Component {
 			lines.push(padToWidth(boxLine(truncateToWidth(confirmMsg, contentWidth))));
 		} else {
 			lines.push(padToWidth(this.dim(' ' + bottomBorder(boxWidth - 2) + ' ')));
-			const controls = `${this.dim('Tab/Enter')} 下一个 · ${this.dim('Shift+Tab')} 上一个 · ${this.dim('Shift+Enter')} 换行 · ${this.dim('Esc')} 取消`;
+			const controls = `${this.cyan('Enter 下一个')} ${this.dim('· Tab 切换 · Shift+Tab 上一个 · Shift+Enter 换行 · Esc 取消')}`;
 			lines.push(padToWidth(boxLine(truncateToWidth(controls, contentWidth))));
 		}
 		lines.push(padToWidth(this.dim(bottomBorder(boxWidth))));
@@ -485,7 +531,9 @@ export default function (pi: ExtensionAPI) {
 		log.debug('answerHandler triggered', { hasUI: ctx.hasUI, hasModel: !!ctx.model });
 
 		if (!ctx.hasUI) {
-			ctx.ui.notify('answer 需要交互模式', 'error');
+			// 非交互没有面板：先给原因，再接与面板 `F1` 同源的文本帮助（ADR-0139 D6）。
+			// 两条 notify 会互相覆盖，合成一条才能保证帮助真的送达。
+			ctx.ui.notify(`answer 需要交互模式。\n\n${renderAnswerHelpText()}`, 'error');
 			return;
 		}
 
@@ -621,9 +669,12 @@ export default function (pi: ExtensionAPI) {
 		}
 
 		// Show the Q&A component
-		const answersResult = await ctx.ui.custom<string | null>((tui, theme, _kb, done) => {
-			return new QnAComponent(extractionResult.questions, tui, theme, done);
-		});
+		const answersResult = await ctx.ui.custom<string | null>(
+			(tui, theme, keybindings, done) => {
+				const qna = new QnAComponent(extractionResult.questions, tui, theme, done);
+				return withAnswerHelp(qna, { tui, theme, ui: ctx.ui, done, keybindings });
+			},
+		);
 
 		if (answersResult === null) {
 			ctx.ui.notify('已取消', 'info');

@@ -468,6 +468,8 @@ for (let i = 0; i < padCount; i++) {
 | **② 键位走 `matchesKey`** | `matchesKey(data, Key.escape)`，禁止 `data === '\x1b'`                              | Ghostty（Kitty protocol）发 `\x1b[27u`，硬编码判不到 → Esc 完全失效 |
 | **③ 主视图优先**          | `ctx.ui.custom(factory)` 不传 `overlay`（= 主视图，同 `pi-session-tree.openPanel`） | 浮窗叠在对话上，与本仓库「下半部分主视图」范式不一致                |
 
+**③ 的迁移范围**：按 [ADR-0139](../../adr/0139-pi-extension-design-language.md) D2／D5，首批仅 `/btw` 的侧聊输入视图改用贴底整宽覆盖层；内嵌样板仍用主视图。其他插件和视图继续按本节评审，后续采用 D2 的同一批变更须在这里标注适用范围。此挂载调整不撤销高度、键位或其他旧门禁。
+
 ```typescript
 // ① 固定高度：常量 + 断言行数一致（vitest）
 export const PANEL_ROWS = 14;

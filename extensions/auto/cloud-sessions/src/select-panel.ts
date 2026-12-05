@@ -69,10 +69,6 @@ export async function selectPanel(
 
 		const container = new Container();
 		container.addChild(titleBar(title, (s) => theme.fg('accent', theme.bold(s))));
-		container.addChild(
-			new Text(theme.fg('dim', '↑↓ navigate · enter select · esc cancel'), 1, 0),
-		);
-
 		const list = new SelectList(items, Math.min(items.length, MAX_VISIBLE), {
 			selectedPrefix: (t) => theme.fg('accent', t),
 			selectedText: (t) => theme.fg('accent', t),
@@ -86,6 +82,18 @@ export async function selectPanel(
 			container.addChild(new Text(theme.fg('muted', opts.description), 1, 0));
 		}
 		container.addChild(list);
+		// footer：主动作 accent + 中文键位，单行自截断（`Text` 会折行，窄终端下行数随宽度变化）
+		container.addChild({
+			render: (width: number) => [
+				truncateToWidth(
+					'  ' +
+						theme.fg('accent', 'Enter 选择') +
+						theme.fg('dim', ' · ↑↓ 导航 · Esc 取消'),
+					width,
+				),
+			],
+			invalidate: () => {},
+		} as Component);
 		container.addChild(new DynamicBorder((s) => theme.fg('accent', s)));
 
 		if (opts?.signal) {

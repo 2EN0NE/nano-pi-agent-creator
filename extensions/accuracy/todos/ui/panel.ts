@@ -2,9 +2,10 @@ import {
 	type Theme,
 	type ExtensionContext,
 	copyToClipboard,
+	getMarkdownTheme,
 	rawKeyHint,
 } from '@earendil-works/pi-coding-agent';
-import { Input, parseKey, truncateToWidth, type Component } from '@earendil-works/pi-tui';
+import { Input, Markdown, parseKey, truncateToWidth, type Component } from '@earendil-works/pi-tui';
 import { topBorder, bottomBorder } from '@zenone/pi-tui-helpers';
 import { TabBar } from './tab-bar.js';
 import { SettingsPanel } from './settings.js';
@@ -39,7 +40,9 @@ export interface PanelHandlers {
 	onDataChanged?: () => void;
 }
 
-type PanelMode = 'list' | 'action-menu' | 'delete-confirm' | 'settings';
+type PanelMode = 'list' | 'action-menu' | 'delete-confirm' | 'settings' | 'detail';
+
+const DETAIL_VIEW = 12;
 
 const ALL_TABS: Array<{ id: TabId; label: string }> = [
 	{ id: 'session', label: '会话' },
@@ -55,6 +58,11 @@ export class TodoPanel implements Component {
 	private mode: PanelMode = 'list';
 	private settingsPanel: SettingsPanel | null = null;
 	private actionMenu: TodoActionMenuComponent | null = null;
+	/** 详情改为面板内二级页（ADR-0139 D2：不再另开 overlay） */
+	private detailRecord: TodoRecord | null = null;
+	private detailScroll = 0;
+	/** 搜索是显式状态：进入后 `?` 是文字，退出后 `?` 才开帮助（ADR-0139 D6） */
+	private searchMode = false;
 	private deleteConfirm: TodoDeleteConfirmComponent | null = null;
 	private projectTodos: TodoFrontMatter[] = [];
 	private searchInput: Input;
@@ -210,7 +218,7 @@ export class TodoPanel implements Component {
 			return;
 		}
 		if (action === 'view') {
-			void this.showDetailOverlay(record);
+			this.openDetail(record);
 			return;
 		}
 		if (action === 'copyPath') {
@@ -302,28 +310,12 @@ export class TodoPanel implements Component {
 		}
 	}
 
-	private async showDetailOverlay(record: TodoRecord): Promise<void> {
-		const { TodoDetailOverlayComponent } = await import('./actions.js');
-		await this.ctx.ui.custom<void>((_innerTui, innerTheme, innerKb, done) => {
-			const overlay = new TodoDetailOverlayComponent(innerTheme, innerKb, record, {
-				onAction: (act) => {
-					if (act === 'back') done();
-					else {
-						done();
-						void this.handleActionMenuSelect(record, 'work');
-					}
-				},
-			});
-			return overlay;
-		});
-		this.actionMenu = new TodoActionMenuComponent(this.theme, record, {
-			onSelect: (action) => void this.handleActionMenuSelect(record, action),
-			onCancel: () => {
-				this.mode = 'list';
-				this.actionMenu = null;
-				this.tui.requestRender();
-			},
-		});
+	/** 打开面板内详情页（Esc 回列表，Enter 处理，↑↓/←→ 滚动）。 */
+	private openDetail(record: TodoRecord): void {
+		this.detailRecord = record;
+		this.detailScroll = 0;
+		this.mode = 'detail';
+		this.tui.requestRender();
 	}
 
 	private async refreshData(): Promise<void> {
@@ -352,6 +344,8 @@ export class TodoPanel implements Component {
 			this.actionMenu?.handleInput(keyData);
 		} else if (this.mode === 'delete-confirm') {
 			this.deleteConfirm?.handleInput(keyData);
+		} else if (this.mode === 'detail') {
+			this.handleDetailInput(keyData);
 		} else if (this.mode === 'settings') {
 			// Esc / Left / Right: exit settings and switch to the corresponding tab
 			// parseKey 统一归一（\x1b[C/\x1bOC/ArrowRight 等各终端序列 → right/left），
@@ -373,10 +367,77 @@ export class TodoPanel implements Component {
 		}
 	}
 
+	/** 帮助入口让位：搜索输入中 `?` 是文字（ADR-0139 D6）。 */
+	helpAvailable(): boolean {
+		return !this.searchMode && (this.mode === 'list' || this.mode === 'detail');
+	}
+
+	private moveSelection(delta: number): void {
+		const count = this.filteredTodos.length;
+		if (count === 0) return;
+		this.selectedIndex = (this.selectedIndex + delta + count) % count;
+		this.tui.requestRender();
+	}
+
+	/** 详情页键位：Esc 回列表、Enter 处理待办、↑↓ 滚动、←→ 翻页（ADR-0139 §3.6/§3.7）。 */
+	private handleDetailInput(keyData: string): void {
+		const key = parseKey(keyData) ?? keyData;
+		if (key === 'escape') {
+			this.detailRecord = null;
+			this.mode = 'list';
+			this.tui.requestRender();
+			return;
+		}
+		if (!this.detailRecord) return;
+		if (key === 'enter') {
+			this.handlers.onWorkOnTodo(this.detailRecord.id, this.detailRecord.title || '(无标题)');
+			return;
+		}
+		if (key === 'up') this.detailScroll = Math.max(0, this.detailScroll - 1);
+		else if (key === 'down') this.detailScroll += 1;
+		else if (key === 'left') this.detailScroll = Math.max(0, this.detailScroll - DETAIL_VIEW);
+		else if (key === 'right') this.detailScroll += DETAIL_VIEW;
+		else return;
+		this.tui.requestRender();
+	}
+
 	private handleListInput(keyData: string): void {
 		// parseKey 统一归一（\x1b[C/\x1bOC/ArrowRight 等各终端序列 → right/left），
 		// 修复应用模式（DECCKM）终端发 \x1bOC/\x1bOD 时左右键无反应的问题（同 prompt-editor）。
 		const key = parseKey(keyData) ?? keyData;
+
+		// 搜索是显式状态：进入后所有文字（含 `?`）都归搜索框，Esc 退出搜索但保留关键词
+		if (this.searchMode) {
+			if (key === 'escape') {
+				this.searchMode = false;
+				this.tui.requestRender();
+				return;
+			}
+			if (key === 'up' || key === 'down') {
+				this.moveSelection(key === 'up' ? -1 : 1);
+				return;
+			}
+			if (key === 'enter') {
+				const selected = this.filteredTodos[this.selectedIndex];
+				if (selected) void this.openActionMenu(selected);
+				return;
+			}
+			this.searchInput.handleInput(keyData);
+			const typed = this.searchInput.getValue();
+			if (typed !== this.searchQuery) {
+				this.searchQuery = typed;
+				this.selectedIndex = 0;
+				this.applyFilter();
+			}
+			this.tui.requestRender();
+			return;
+		}
+		if (key === '/') {
+			this.searchMode = true;
+			this.searchInput.setValue(this.searchQuery);
+			this.tui.requestRender();
+			return;
+		}
 		if (key === 'right') {
 			this.tabBar.cycleNext();
 			return;
@@ -397,16 +458,8 @@ export class TodoPanel implements Component {
 			if (key === 'escape') this.handlers.onClose();
 			return;
 		}
-		if (key === 'up') {
-			this.selectedIndex =
-				this.selectedIndex === 0 ? this.filteredTodos.length - 1 : this.selectedIndex - 1;
-			this.tui.requestRender();
-			return;
-		}
-		if (key === 'down') {
-			this.selectedIndex =
-				this.selectedIndex === this.filteredTodos.length - 1 ? 0 : this.selectedIndex + 1;
-			this.tui.requestRender();
+		if (key === 'up' || key === 'down') {
+			this.moveSelection(key === 'up' ? -1 : 1);
 			return;
 		}
 		if (key === 'enter') {
@@ -418,14 +471,6 @@ export class TodoPanel implements Component {
 			this.handlers.onClose();
 			return;
 		}
-		this.searchInput.handleInput(keyData);
-		const newQuery = this.searchInput.getValue();
-		if (newQuery !== this.searchQuery) {
-			this.searchQuery = newQuery;
-			this.selectedIndex = 0;
-			this.applyFilter();
-		}
-		this.tui.requestRender();
 	}
 
 	render(width: number): string[] {
@@ -446,6 +491,8 @@ export class TodoPanel implements Component {
 			if (this.actionMenu) lines.push(...this.actionMenu.render(width));
 		} else if (this.mode === 'delete-confirm') {
 			if (this.deleteConfirm) lines.push(...this.deleteConfirm.render(width));
+		} else if (this.mode === 'detail') {
+			lines.push(...this.renderDetail(width));
 		} else if (this.mode === 'settings') {
 			if (this.settingsPanel) lines.push(...this.settingsPanel.render(width));
 		}
@@ -463,6 +510,8 @@ export class TodoPanel implements Component {
 			case 'settings':
 				// settings 只是 todos 的一个 tab，标题与其他 tab 保持一致（插件名）
 				return '── Todos ';
+			case 'detail':
+				return '── Todo ';
 			case 'action-menu':
 				return this.actionMenu?.getTitle() ?? '── Todos ';
 			case 'delete-confirm':
@@ -470,6 +519,62 @@ export class TodoPanel implements Component {
 			default:
 				return '── Todos ';
 		}
+	}
+
+	/** 面板内详情页：标题 + 元信息 + 固定窗口正文 + footer（行数恒定）。 */
+	private renderDetail(width: number): string[] {
+		const rec = this.detailRecord;
+		if (!rec) {
+			return [
+				truncateToWidth(this.theme.fg('dim', '  该待办已不在列表中（Esc 返回）'), width),
+			];
+		}
+		const lines: string[] = [];
+		lines.push(
+			truncateToWidth(
+				this.theme.fg('accent', ` ${rec.title || `Todo ${formatTodoId(rec.id)}`} `).trim(),
+				width,
+			),
+		);
+		const resolved = isTodoDone(rec.status) || isTodoClosed(rec.status);
+		lines.push(
+			truncateToWidth(
+				this.theme.fg('accent', formatTodoId(rec.id)) +
+					this.theme.fg('muted', ' | ') +
+					this.theme.fg(resolved ? 'dim' : 'success', todoStatusLabel(rec.status)) +
+					this.theme.fg('muted', ' | ') +
+					this.theme.fg('muted', rec.tags.length ? rec.tags.join(', ') : '无标签'),
+				width,
+			),
+		);
+		lines.push('');
+
+		const body = rec.body?.trim() || '_暂无详情。_';
+		const rendered = new Markdown(body, 1, 0, getMarkdownTheme()).render(
+			Math.max(10, width - 2),
+		);
+		const total = rendered.length;
+		const maxScroll = Math.max(0, total - DETAIL_VIEW);
+		this.detailScroll = Math.max(0, Math.min(this.detailScroll, maxScroll));
+		const visible = rendered.slice(this.detailScroll, this.detailScroll + DETAIL_VIEW);
+		for (const line of visible) lines.push(truncateToWidth('  ' + line, width));
+		// 行数恒定：正文窗口固定 DETAIL_VIEW 行
+		for (let i = visible.length; i < DETAIL_VIEW; i += 1) lines.push('');
+
+		// 动作标记 accent + 显式文字；滚动位置放最后
+		const marks = [
+			this.theme.fg('accent', 'Enter 处理待办'),
+			this.theme.fg('dim', 'Esc 返回'),
+			this.theme.fg('dim', '↑↓ 滚动'),
+		].join(this.theme.fg('muted', ' · '));
+		let footer = `  ${marks}`;
+		if (total > DETAIL_VIEW) {
+			const from = Math.min(total, this.detailScroll + 1);
+			const to = Math.min(total, this.detailScroll + DETAIL_VIEW);
+			footer += this.theme.fg('dim', ` · ${from}-${to}/${total}`);
+		}
+		lines.push(truncateToWidth(footer, width));
+		return lines;
 	}
 
 	private renderList(width: number): string[] {
@@ -497,12 +602,20 @@ export class TodoPanel implements Component {
 		const searchLabel = this.theme.fg('muted', '搜索: ');
 		const searchValue = this.searchQuery
 			? this.searchQuery
-			: this.theme.fg('dim', '输入过滤...');
-		lines.push(truncateToWidth(`${searchLabel}${searchValue}`, width));
+			: this.theme.fg('dim', this.searchMode ? '' : '按 / 进入搜索');
+		const caret = this.searchMode ? this.theme.fg('accent', '▌') : '';
+		lines.push(truncateToWidth(`${searchLabel}${searchValue}${caret}`, width));
 		lines.push('');
 
 		if (this.filteredTodos.length === 0) {
+			// 空态也要保留 footer（动作与 `?` 帮助不能因为没数据而消失）
 			lines.push(this.theme.fg('dim', '  无待办'));
+			lines.push('');
+			lines.push(
+				truncateToWidth(this.theme.fg('accent', '─'.repeat(Math.max(0, width))), width),
+			);
+			lines.push('');
+			lines.push(this.renderListFooter(width));
 			return lines.map((l) => truncateToWidth(l, width));
 		}
 
@@ -552,17 +665,28 @@ export class TodoPanel implements Component {
 		// Accent divider separating list content from footer
 		lines.push(truncateToWidth(this.theme.fg('accent', '─'.repeat(Math.max(0, width))), width));
 		lines.push('');
-		lines.push(
-			truncateToWidth(
-				this.theme.fg(
-					'dim',
-					`左右: 切换标签  回车: 操作  ${rawKeyHint('alt+s', '排序字段')}  ${rawKeyHint('alt+d', '排序方向')}  Esc: 关闭`,
-				),
-				width,
-			),
-		);
+		lines.push(this.renderListFooter(width));
 
 		return lines;
+	}
+
+	private renderListFooter(width: number): string {
+		if (this.searchMode) {
+			return truncateToWidth(
+				`  ${this.theme.fg('accent', 'Enter 操作')}${this.theme.fg('dim', ' · ↑↓ 选择 · Esc 退出搜索')}`,
+				width,
+			);
+		}
+		// 动作标记 accent + 显式文字，排在导航键之前
+		const marks = [
+			this.theme.fg('accent', 'Enter 操作'),
+			this.theme.fg('accent', '/ 搜索'),
+			this.theme.fg('dim', `←→ 切标签`),
+			this.theme.fg('dim', rawKeyHint('alt+s', '排序字段')),
+			this.theme.fg('dim', rawKeyHint('alt+d', '排序方向')),
+			this.theme.fg('dim', 'Esc 关闭'),
+		].join(this.theme.fg('muted', ' · '));
+		return truncateToWidth(`  ${marks}`, width);
 	}
 
 	invalidate(): void {

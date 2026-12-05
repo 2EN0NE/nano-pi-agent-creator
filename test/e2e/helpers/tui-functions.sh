@@ -168,9 +168,12 @@ tui_copy_extensions() {
 			while IFS= read -r -d '' match; do
 				found="$match"
 				break
+			# 末条匹配 src/ 布局（如 cloud-sessions）：manifest 的 pi.extensions 指向 ./src/index.ts，
+			# 目录里没有顶层 index.ts，也没有 dist/index.js。
 			done < <(find "$ROOT_DIR/extensions" -maxdepth 3 -name "$dn.ts" -print0 \
 				-o -type d -name "$dn" -exec test -f '{}/index.ts' \; -print0 \
-				-o -type d -name "$dn" -exec test -f '{}/dist/index.js' \; -print0 2>/dev/null)
+				-o -type d -name "$dn" -exec test -f '{}/dist/index.js' \; -print0 \
+				-o -type d -name "$dn" -exec test -f '{}/src/index.ts' \; -print0 2>/dev/null)
 			if [[ -n "$found" ]]; then
 				if [[ -d "$found" ]]; then
 					cp -r "$found" "$ext_dir/$dn"

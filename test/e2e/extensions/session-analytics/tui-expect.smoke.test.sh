@@ -79,6 +79,8 @@ lines = [
         },
     },
 ]
+for i in range(11):
+    lines[3]["message"]["content"].append({"type": "toolCall", "id": f"extra-{i}", "name": f"zzz-fixture-tool-{i:02d}", "arguments": {}})
 with open(sys.argv[1], "w", encoding="utf-8") as fh:
     fh.write("\n".join(json.dumps(line) for line in lines) + "\n")
 PY
@@ -111,7 +113,15 @@ PY
     puts "STEP_BEGIN 05-tool j → tool 视图"
     send "j"
     wait_for {Top tools \(30d palette\):}
+    wait_for {rows 1-8 of 13}
     puts "STEP_OK 05-tool"
+    puts "STEP_BEGIN 05-page 能力表翻页"
+    send "\033\[6~"
+    wait_for {rows 6-13 of 13}
+    after 180
+    send "\033\[5~"
+    wait_for {rows 1-8 of 13}
+    puts "STEP_OK 05-page"
 
     puts "STEP_BEGIN 06-skill j → skill 视图"
     send "j"
@@ -127,6 +137,23 @@ PY
     send "s"
     wait_for {sort: calls asc}
     puts "STEP_OK 08-sort"
+    puts "STEP_BEGIN 09-return 退出后可重新提交主输入命令"
+    send "\033"
+    sleep 0.5
+    drain_pty 20
+    send "/session-analytics\r"
+    wait_for {Session breakdown}
+    puts "STEP_OK 09-return"
+    send "?"
+    wait_for {Enter 回填}
+    send "\r"
+    wait_for {/session-analytics}
+    send -- "-unsent"
+    wait_for {/session-analytics-unsent}
+    send "\025"
+    puts "STEP_OK help-prefill"
+    sleep 0.5
+    drain_pty 20
   ' 60 120 "" "$preset" "--no-session"
 
   if [[ "$TUI_EXIT_CODE" -ne 0 ]]; then
@@ -184,7 +211,7 @@ PY
   fi
   echo "PASS: skill 表头含 source 列"
 
-  # 摘要行必须用技能激活数（1 = marker 与目录校验读取的并集），而不是工具调用总数（2 = bash + read）
+  # 摘要行必须用技能激活数（marker 与目录校验读取的并集），而不是工具调用总数。
   if ! grep -qF "1 skill activations" <<<"$plain"; then
     echo "FAIL_MARKER step=07-calls reason=摘要行未用技能激活数"
     echo "FAIL: skill 视图摘要行应显示技能激活数"
@@ -208,7 +235,7 @@ PY
   echo "PASS: 技能激活 = marker ∪ 目录校验读取（commit 1/1/auto）"
 
   # 能力表表尾：说明当前窗口 / 排序口径与方向。预置数据只有 1 个技能，
-  # 因此不可能有翻页提示（PgUp/PgDn 的存在性由 vitest 的 13 条数据用例覆盖）。
+  # 因此技能视图没有翻页提示；工具视图的翻页在上面的 PTY 步骤验证。
   if ! grep -qE "rows 1-1 of 1 .*sort: calls asc" <<<"$plain"; then
     echo "FAIL_MARKER step=08-sort reason=表尾未反映升序"
     echo "FAIL: 按 s 后表尾应报 rows 1-1 of 1 · sort: calls asc"

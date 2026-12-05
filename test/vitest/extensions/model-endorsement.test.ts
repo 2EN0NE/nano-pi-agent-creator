@@ -4,12 +4,12 @@
  * 覆盖：模型解析三态、豁免类、判定永不 throw、阈值语义、题面构造。
  * 全部用注入的假 registry —— 不触网、不依赖本机凭证。
  */
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 import type { ClassifierApi, ClassifierModel } from '@earendil-works/pi-ai';
-import type { ModelRegistry } from '@earendil-works/pi-coding-agent';
+import { ModelRegistry, ModelRuntime } from '@earendil-works/pi-coding-agent';
 import {
 	DEFAULT_MODEL_ENDORSEMENT,
 	COUNTDOWN_MAX,
@@ -215,6 +215,48 @@ function stubClassify(probability: number) {
 }
 
 describe('judgeCommandWithModel', () => {
+	it('rechecks after Pi prepares credentials, before the provider sees a request', async () => {
+		const model = fakeModel('fake', 'classifier');
+		const provider = { classify: vi.fn(stubClassify(0.95)) };
+		let authStarted!: () => void;
+		const ready = new Promise<void>((resolve) => {
+			authStarted = resolve;
+		});
+		let finishAuth!: (value: { auth: { apiKey: string } }) => void;
+		const auth = new Promise<{ auth: { apiKey: string } }>((resolve) => {
+			finishAuth = resolve;
+		});
+		const runtime = Object.assign(Object.create(ModelRuntime.prototype) as ModelRuntime, {
+			models: { getProvider: () => provider },
+			getAuth: () => {
+				authStarted();
+				return auth;
+			},
+		});
+		let enabled = true;
+		const pending = judgeCommandWithModel({
+			registry: new ModelRegistry(runtime),
+			model,
+			threshold: 0.8,
+			input: { cwd: '/tmp', command: 'echo fixture', hits: [] },
+			canRequest: () => enabled,
+		});
+		await ready;
+		enabled = false;
+		finishAuth({ auth: { apiKey: 'fixture' } });
+		expect(await pending).toMatchObject({ probability: null, stopReason: 'error' });
+		expect(provider.classify).not.toHaveBeenCalled();
+		enabled = true;
+		const fresh = await judgeCommandWithModel({
+			registry: new ModelRegistry(runtime),
+			model,
+			threshold: 0.8,
+			input: { cwd: '/tmp', command: 'echo fixture', hits: [] },
+			canRequest: () => enabled,
+		});
+		expect(fresh.probability).toBe(0.95);
+		expect(provider.classify).toHaveBeenCalledTimes(1);
+	});
 	it('概率 ≥ 阈值 → passed，且记录概率/耗时/tokens', async () => {
 		const m = fakeModel('fake', 'fake-1');
 		const rec = await judgeCommandWithModel({

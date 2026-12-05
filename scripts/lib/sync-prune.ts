@@ -8,7 +8,7 @@
  * 有效集合 / 严格剪枝 / 保护名单。
  */
 
-import { existsSync, rmSync, readdirSync, copyFileSync } from 'node:fs';
+import { existsSync, rmSync, readdirSync, copyFileSync, statSync } from 'node:fs';
 import { join, dirname, basename } from 'node:path';
 import * as readline from 'node:readline';
 
@@ -96,12 +96,17 @@ export function findExtensionFormConflicts(
 		if (entry.name.startsWith('.')) continue;
 		const fullPath = join(targetExtensionsDir, entry.name);
 
-		if (entry.isFile() && entry.name.endsWith('.ts')) {
+		// Pi follows live links and discovers both JS and TS entry files.
+		const info = entry.isSymbolicLink() ? statSync(fullPath, { throwIfNoEntry: false }) : entry;
+		if (info?.isFile() && /\.[jt]s$/.test(entry.name)) {
 			const name = entry.name.slice(0, -3);
 			if (sourceForm.get(name) === true) {
 				out.push({ name, path: fullPath, sourceIsDir: true, targetIsDir: false });
 			}
-		} else if (entry.isDirectory() && existsSync(join(fullPath, 'index.ts'))) {
+		} else if (
+			info?.isDirectory() &&
+			['index.ts', 'index.js'].some((file) => existsSync(join(fullPath, file)))
+		) {
 			const name = entry.name;
 			if (sourceForm.get(name) === false) {
 				out.push({ name, path: fullPath, sourceIsDir: false, targetIsDir: true });

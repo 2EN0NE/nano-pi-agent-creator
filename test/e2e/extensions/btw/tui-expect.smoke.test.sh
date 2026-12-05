@@ -7,6 +7,73 @@
 
 test_describe "btw (expect TUI mode)"
 
+test_it "expect: 侧聊输入后恢复主输入草稿与焦点" <<'TEST'
+  local preset
+  preset=$(mktemp -d /tmp/btw-draft-home-XXXXXX)
+  trap 'rm -rf "$preset"' EXIT
+  local helper="$preset/.pi/agent/extensions/btw-draft-probe.ts"
+  mkdir -p "$(dirname "$helper")"
+  cp "$ROOT_DIR/test/e2e/extensions/btw/helpers/main-draft.ts" "$helper"
+
+  tui_expect_test "btw" '
+    puts "STEP_BEGIN 1 打开侧聊"
+    send "\033g"
+    wait_for {── btw}
+    # footer 由 dim（Esc 返回）+ accent（Enter 发送）两段拼成，中间夹 ANSI；
+    # pty 原文匹配不能跨色段，故分别断言两段。
+    wait_for {Esc 返回}
+    wait_for {Enter 发送}
+    puts "STEP_OK 1"
+    puts "STEP_BEGIN 2 侧聊收取输入"
+    send "side-draft-before-escape"
+    wait_for {side-draft-before-escape}
+    send "\r"
+    wait_for {Mock LLM is ready\.}
+    puts "STEP_OK 2"
+    puts "STEP_BEGIN 3 Esc 归还主焦点"
+    send "\033"
+    wait_for {保留侧边线程}
+    send "\r"
+    sleep 0.6
+    drain_pty 20
+    send -- "-still-focused"
+    wait_for {main-draft-before-btw-still-focused}
+    puts "STEP_OK 3"
+    send "\025"
+    sleep 0.3
+    drain_pty 20
+  ' 15 80 "" "$preset" "--no-session"
+
+  [[ "$TUI_EXIT_CODE" -eq 0 ]] || exit 1
+  tui_assert_contains 'STEP_OK 3' '侧聊草稿未覆盖主草稿，退出后主输入可继续编辑' || exit 1
+  tui_cleanup
+TEST
+
+test_it "expect: F1 帮助回填侧聊命令但不提交" <<'TEST'
+  tui_expect_test "btw" '
+    send "/btw\r"
+    wait_for {F1 帮助}
+    send "draft-question?"
+    wait_for {draft-question\?}
+    send "\033OP"
+    wait_for {Enter 回填}
+    send "\033"
+    wait_for {draft-question\?}
+    send "\033OP"
+    wait_for {Enter 回填}
+    send "\r"
+    wait_for {/btw }
+    send -- "visible-unsent"
+    wait_for {/btw visible-unsent}
+    send "\025"
+    sleep 0.3
+    puts "STEP_OK btw-help-draft"
+  ' 15 80 "" "" "--no-session"
+  [[ "$TUI_EXIT_CODE" -eq 0 ]] || exit 1
+  tui_assert_contains 'STEP_OK btw-help-draft' '命令回到可编辑的主输入' || exit 1
+  tui_cleanup
+TEST
+
 test_it "expect: loads extension in TUI mode without crash" <<'TEST'
   tui_expect_test "btw" '
     send "/btw\r"

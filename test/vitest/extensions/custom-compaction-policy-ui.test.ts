@@ -91,12 +91,20 @@ function fixture(over: Partial<PolicyPanelData> = {}): PolicyPanelData {
 function mount(
 	data: PolicyPanelData = fixture(),
 	initial?: PolicyPanelView,
+	theme = makeMockTheme(),
+	height = 24,
 ): {
 	comp: PolicyPanelComponent;
 	actions: PolicyAction[];
 } {
 	const actions: PolicyAction[] = [];
-	const comp = new PolicyPanelComponent(data, (a) => actions.push(a), makeMockTheme(), initial);
+	const comp = new PolicyPanelComponent(
+		data,
+		(a) => actions.push(a),
+		theme,
+		initial,
+		() => height,
+	);
 	return { comp, actions };
 }
 
@@ -105,6 +113,56 @@ function render(comp: PolicyPanelComponent, width = 80): string[] {
 }
 
 describe('PolicyPanelComponent', () => {
+	it.each([12, 21, 22, 23, 24])('列表与详情共用终端高度预算（%i 行）', (height) => {
+		const { comp } = mount(fixture(), undefined, makeMockTheme(), height);
+		const list = render(comp, 80);
+		comp.handleInput('\r');
+		const detail = render(comp, 80);
+		expect(detail).toHaveLength(list.length);
+		expect(detail.length).toBeLessThanOrEqual(height - 6);
+		expect(detail.join('\n')).toContain('Esc 返回');
+	});
+	it.each([
+		[48, 12],
+		[100, 24],
+	])('方法库 %i×%i：显示删除目标并能查看完整命令', (width, height) => {
+		const data = fixture();
+		Object.assign(data.methods[0], { id: 'llm-2', deleteScope: 'project', usedBy: 2 });
+		const theme = makeMockTheme();
+		const { comp, actions } = mount(
+			data,
+			{
+				tab: 'methods',
+				selected: { table: 0, methods: 0, settings: 0 },
+			},
+			{
+				...theme,
+				fg: (color: string, text: string) =>
+					color === 'accent' ? `\u001b[36m${text}\u001b[0m` : theme.fg(color, text),
+			},
+			height,
+		);
+		const lines = comp.render(width);
+		assertWithinWidth(lines, width);
+		expect(lines.length).toBeLessThanOrEqual(height - 4);
+		const target = lines.find((line) =>
+			stripAnsi(line).includes('命令 · 项目级 · llm-2 · 2 条引用'),
+		);
+		expect(target).toBeDefined();
+		expect(target).not.toBe(stripAnsi(target!));
+		expect(lines.some((line) => stripAnsi(line).includes('Enter 详情 · c 查看命令'))).toBe(
+			true,
+		);
+		comp.handleInput('c');
+		comp.handleInput('\r');
+		expect(actions).toEqual([
+			{
+				type: 'show-delete-command',
+				command: '/custom-compaction-setting delete-method --scope project --id llm-2',
+			},
+			{ type: 'edit-method', methodId: 'llm-2' },
+		]);
+	});
 	it('判定开关与同行说明分别聚焦，说明不触发切换', () => {
 		const { comp, actions } = mount(
 			fixture({

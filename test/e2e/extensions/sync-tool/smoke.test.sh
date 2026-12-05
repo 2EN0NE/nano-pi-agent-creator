@@ -342,7 +342,8 @@ YAML
   "$ROOT_DIR/node_modules/.bin/tsx" "$SYNC_SCRIPT" --config "$cfg" --profile form-test 2>&1
   [[ ! -e "$target/extensions/review.ts" ]] || { echo "review.ts residue survived form-conflict cleanup"; exit 1; }
   [[ -f "$target/extensions/review/index.ts" ]] || { echo "review/ dir not synced"; exit 1; }
-  echo "Verified: review.ts residue removed, review/ dir synced"
+  grep -qx 'old-single-file' "$target"/.flat-layout-backup-*/review.ts || exit 1
+  echo "Verified: review.ts residue backed up, review/ dir synced"
   rm -rf "$tmp_root"
 TEST
 
@@ -354,7 +355,8 @@ test_it "inline mode also removes form-conflict residue" <<'TEST'
   "$ROOT_DIR/node_modules/.bin/tsx" "$SYNC_SCRIPT" --ext review --target ./.pi/test 2>&1
   [[ ! -e "$ROOT_DIR/.pi/test/extensions/review.ts" ]] || { echo "review.ts residue survived inline form-conflict cleanup"; exit 1; }
   [[ -f "$ROOT_DIR/.pi/test/extensions/review/index.ts" ]] || { echo "review/ dir not synced (inline)"; exit 1; }
-  echo "Verified: inline form-conflict cleanup"
+  grep -qx 'old' "$ROOT_DIR/.pi/test"/.flat-layout-backup-*/review.ts || exit 1
+  echo "Verified: inline form-conflict backup"
   clean_test_dir
 TEST
 

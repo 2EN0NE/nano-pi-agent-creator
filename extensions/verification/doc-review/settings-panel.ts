@@ -8,7 +8,8 @@
 import type { ExtensionContext } from '@earendil-works/pi-coding-agent';
 import { DynamicBorder } from '@earendil-works/pi-coding-agent';
 import { Container, SelectList, Text, type SelectItem } from '@earendil-works/pi-tui';
-import { TitleBar } from '@zenone/pi-tui-helpers';
+import { TitleBar, withPluginHelp } from '@zenone/pi-tui-helpers';
+import { docReviewCommands } from './command-help.js';
 import { loadConfig, saveConfig } from './config.js';
 import { CHUNK_STRATEGIES, CONFIG_BOUNDS, type ChunkStrategy } from './types.js';
 
@@ -58,7 +59,7 @@ export async function openSettingsPanel(ctx: ExtensionContext): Promise<void> {
 		const choice = await ctx.ui.custom<string | null>((tui, theme, _kb, done) => {
 			const container = new Container();
 			container.addChild(
-				new TitleBar('doc-review 分块设置', (s) => theme.fg('accent', theme.bold(s))),
+				new TitleBar('doc-review · 分块设置', (s) => theme.fg('accent', theme.bold(s))),
 			);
 			const list = new SelectList(items, items.length, {
 				selectedPrefix: (t) => theme.fg('accent', t),
@@ -74,16 +75,32 @@ export async function openSettingsPanel(ctx: ExtensionContext): Promise<void> {
 			if (warnings.length > 0) {
 				container.addChild(new Text(theme.fg('warning', warnings[0]), 1, 0));
 			}
-			container.addChild(new Text(theme.fg('dim', '回车编辑 · esc 返回')));
+			container.addChild(
+				new Text(
+					theme.fg('accent', 'Enter 编辑') + theme.fg('dim', ' · ↑↓ 选择 · Esc 返回'),
+				),
+			);
 			container.addChild(new DynamicBorder((s) => theme.fg('accent', s)));
-			return {
-				render: (width: number) => container.render(width),
-				invalidate: () => container.invalidate(),
-				handleInput: (data: string) => {
-					list.handleInput(data);
-					tui.requestRender();
+			return withPluginHelp(
+				{
+					render: (width: number) => container.render(width),
+					invalidate: () => container.invalidate(),
+					handleInput: (data: string) => {
+						list.handleInput(data);
+						tui.requestRender();
+					},
 				},
-			};
+				{
+					commands: docReviewCommands,
+					title: 'doc-review',
+					rows: () => tui.terminal.rows,
+					refresh: () => tui.requestRender(),
+					accent: (text: string) => theme.fg('accent', text),
+					hintStyle: (text: string) => theme.fg('dim', text),
+					ui: ctx.ui,
+					close: () => done(null),
+				},
+			);
 		});
 
 		if (!choice || choice === 'close') return;

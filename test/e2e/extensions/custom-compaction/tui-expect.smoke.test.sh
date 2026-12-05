@@ -7,6 +7,191 @@
 
 test_describe "custom-compaction (expect TUI mode)"
 
+test_it "expect: 编号解析不写配置，删除仅在确认后写指定层" <<'TEST'
+  local rel=".pi/agent/extensions-data/custom-compaction/config.json"
+  local preset project
+  preset=$(mktemp -d /tmp/cc-delete-preset-XXXXXX)
+  project=$(mktemp -d /tmp/cc-delete-project-XXXXXX)
+  git -C "$project" init -q
+  trap 'rm -rf "$preset" "$project"' EXIT
+  mkdir -p "$preset/$(dirname "$rel")"
+  cat > "$preset/$rel" <<'JSON'
+{"v":1,"methods":{"llm-2":{"id":"llm-2","label":"快速摘要","executor":{"kind":"llm","model":"current"},"profile":{"loss":"summarize","cost":"cheap"},"aftermath":{"autoContinue":true}}},"policy":{"id":"policy","label":"删除测试","gates":{"enabled":false},"rows":[{"when":{"minPercent":77},"use":"llm-2"}],"fallback":"wait","candidates":["llm-2"],"advisor":{"enabled":false}}}
+JSON
+
+  tui_expect_test "pi-logger,custom-compaction" '
+    set user [file join $env(HOME) .pi agent extensions-data custom-compaction config.json]
+    set project [file join [pwd] .pi extensions-data custom-compaction config.json]
+    file mkdir [file dirname $project]
+    file copy $user $project
+    file copy $project $project.before
+    puts "STEP_BEGIN 1 编号解析"
+    send "/custom-compaction-setting delete-menu --scope project --id llm-2\r"
+    expect {
+      -re {展示：([a-f0-9-]{36})} { set display $expect_out(1,string) }
+      timeout { puts "FAIL_MARKER step=1 reason=missing-display"; exit 1 }
+    }
+    drain_pty 20
+    send "/custom-compaction-setting resolve-option $display 1\r"
+    wait_for {/custom-compaction-setting delete-method --scope project --id llm-2}
+    if {[catch {exec cmp $project.before $project}]} {
+      puts "FAIL_MARKER step=1 reason=resolution-wrote"; exit 1
+    }
+    puts "STEP_OK 1"
+    puts "STEP_BEGIN 2 面板发起并取消"
+    send "/custom-compaction-setting\r"
+    wait_for {m 跳到该方法}
+    send "m"
+    wait_for {项目级 · llm-2 · 1 条引用}
+    wait_for {c 查看命令}
+    send "?"
+    wait_for {Enter 回填}
+    send "\033"
+    wait_for {c 查看命令}
+    send "c"
+    wait_for {查看删除命令}
+    wait_for {/custom-compaction-setting delete-method --scope project --id llm-2}
+    send "\033"
+    wait_for {Enter 详情 · c 查看命令}
+    send "\r"
+    wait_for {编辑方法 llm-2 · 项目级}
+    wait_for {删除方法（查看影响并确认）}
+    send "jjjjjjj\r"
+    wait_for {删除被引用的方法}
+    send "\r"
+    wait_for {编辑方法 llm-2 · 项目级}
+    send "\033"
+    wait_for {Enter 详情 · c 查看命令}
+    send "q"
+    sleep 1
+    drain_pty 20
+    if {[catch {exec cmp $project.before $project}]} {
+      puts "FAIL_MARKER step=2 reason=cancel-wrote"; exit 1
+    }
+    puts "STEP_OK 2"
+    puts "STEP_BEGIN 3 确认"
+    send "/custom-compaction-setting delete-method --scope project --id llm-2\r"
+    wait_for {删除被引用的方法}
+    send "\033\[B"
+    send "\r"
+    wait_for {已保存到项目级配置}
+    puts "STEP_OK 3"
+  ' 12 100 "$project" "$preset" "--no-session"
+
+  [[ "$TUI_EXIT_CODE" -eq 0 || "$TUI_EXIT_CODE" -eq 124 ]] || exit 1
+  tui_assert_contains "STEP_OK 3" "确认流程完成" || exit 1
+  cmp "$preset/$rel" "$TUI_TEST_HOME/home/$rel" || { echo 'FAIL: user config changed'; exit 1; }
+  local project_config="$project/.pi/extensions-data/custom-compaction/config.json"
+  node -e 'const c = require(process.argv[1]); if (Object.hasOwn(c.methods, "llm-2")) process.exit(1)' \
+    "$project_config" || { echo 'FAIL: project method was not removed'; exit 1; }
+  local padded
+  padded=$(printf '%03d' "$CASE_INDEX")
+  cp "$project_config.before" "$CASE_DIR/${padded}-project-before.json"
+  cp "$project_config" "$CASE_DIR/${padded}-project-after.json"
+  for log_dir in "$project/.pi/logs" "$TUI_TEST_HOME/home/.pi/logs"; do
+    if [[ -d "$log_dir" ]]; then cp -R "$log_dir/." "$CASE_DIR/${padded}-logs/"; fi
+  done
+  grep -rqs 'delete-method cancelled scope=project method=llm-2' "$CASE_DIR/${padded}-logs" || { echo 'FAIL: missing cancellation audit'; exit 1; }
+  grep -rqs 'delete-method saved scope=project method=llm-2' "$CASE_DIR/${padded}-logs" || { echo 'FAIL: missing save audit'; exit 1; }
+  rm -rf "$preset"
+  tui_cleanup
+TEST
+
+test_it "expect: 自定义方法 ID 保留引号内的连续空格" <<'TEST'
+  local project config
+  project=$(mktemp -d /tmp/cc-custom-id-XXXXXX)
+  trap 'rm -rf "$project"' EXIT
+  config="$project/.pi/extensions-data/custom-compaction/config.json"
+  mkdir -p "$(dirname "$config")"
+  printf '%s\n' '{"v":1,"methods":{"llm.v2  test":{"id":"llm.v2  test","label":"快速摘要","executor":{"kind":"llm","model":"current"},"profile":{"loss":"summarize","cost":"cheap"},"aftermath":{"autoContinue":true}}},"policy":{"id":"policy","label":"删除测试","gates":{"enabled":false},"rows":[{"when":{"minPercent":77},"use":"llm.v2  test"}],"fallback":"wait","candidates":["llm.v2  test"],"advisor":{"enabled":false}}}' > "$config"
+  cp "$config" "$config.before"
+
+  tui_expect_test "pi-logger,custom-compaction" '
+    puts "STEP_BEGIN 1 展示及解析自定义方法"
+    send {/custom-compaction-setting delete-menu --scope project --id "llm.v2  test"}
+    send "\r"
+    expect {
+      -re {展示：([a-f0-9-]{36})} { set display $expect_out(1,string) }
+      timeout { puts "FAIL_MARKER step=1 reason=missing-display"; exit 1 }
+    }
+    send "/custom-compaction-setting resolve-option $display 1\r"
+    expect {
+      -re {(/custom-compaction-setting delete-method --scope project --id "llm\.v2  test")} { set command $expect_out(1,string) }
+      timeout { puts "FAIL_MARKER step=1 reason=missing-command"; exit 1 }
+    }
+    exec cmp [file join [pwd] .pi extensions-data custom-compaction config.json.before] [file join [pwd] .pi extensions-data custom-compaction config.json]
+    puts "STEP_OK 1"
+    puts "STEP_BEGIN 2 执行解析所得命令，确认目标后取消"
+    send "$command\r"
+    wait_for {删除被引用的方法}
+    wait_for {删除 快速摘要（llm\.v2}
+    wait_for {test）；1 条规则的引用将失效}
+    send "\033"
+    sleep 0.5
+    drain_pty 20
+    puts "STEP_OK 2"
+  ' 15 120 "$project" "" "--no-session"
+
+  [[ "$TUI_EXIT_CODE" -eq 0 ]] || exit 1
+  tui_assert_contains 'STEP_OK 2' '解析所得命令匹配原方法并进入确认' || exit 1
+  cmp "$config.before" "$config" || exit 1
+  tui_cleanup
+TEST
+
+test_it "expect: 切离会话并返回后旧删除编号失效" <<'TEST'
+  local fixture config helper
+  fixture=$(mktemp -d /tmp/cc-session-XXXXXX)
+  trap 'rm -rf "$fixture"' EXIT
+  config="$fixture/project/.pi/extensions-data/custom-compaction/config.json"
+  helper="$fixture/home/.pi/agent/extensions/switch-session.ts"
+  mkdir -p "$(dirname "$config")" "$(dirname "$helper")"
+  cp "$ROOT_DIR/test/e2e/extensions/custom-compaction/helpers/switch-session.ts" "$helper"
+  printf '%s\n' '{"v":1,"methods":{"llm-2":{"id":"llm-2","label":"快速摘要","executor":{"kind":"llm","model":"current"},"profile":{"loss":"summarize","cost":"cheap"},"aftermath":{"autoContinue":true}}},"policy":{"id":"policy","label":"删除测试","gates":{"enabled":false},"rows":[{"when":{"minPercent":77},"use":"llm-2"}],"fallback":"wait","candidates":["llm-2"],"advisor":{"enabled":false}}}' > "$config"
+  cp "$config" "$config.before"
+  local id
+  for id in alpha beta; do
+    {
+      printf '{"type":"session","version":3,"id":"%s","timestamp":"2026-01-01T00:00:00Z","cwd":"%s"}\n' "$id" "$(cd "$fixture/project" && pwd -P)"
+      printf '{"type":"message","id":"entry-1","parentId":null,"timestamp":"2026-01-01T00:00:00Z","message":{"role":"user","content":"CC_SESSION_%s","timestamp":1767225600000}}\n' "$id"
+    } > "$fixture/project/$id.jsonl"
+  done
+
+  # Deliberately use persisted fixtures: the assertion is about switching away and back.
+  tui_expect_test "custom-compaction" '
+    proc show_menu {} {
+      send "/custom-compaction-setting delete-menu --scope project --id llm-2\r"
+      expect {
+        -re {展示：([a-f0-9-]{36})} { return $expect_out(1,string) }
+        timeout { puts "FAIL_MARKER missing-display"; exit 1 }
+      }
+    }
+    send "/cc-test-session alpha\r"
+    wait_for {CC_SESSION_alpha}
+    set display [show_menu]
+    send "/custom-compaction-setting resolve-option $display 1\r"
+    wait_for {/custom-compaction-setting delete-method --scope project --id llm-2}
+    foreach id {beta alpha} {
+      send "/cc-test-session $id\r"
+      wait_for "CC_SESSION_$id"
+      send "/custom-compaction-setting resolve-option $display 1\r"
+      expect {
+        -re {delete-method --scope project --id llm-2} { puts "FAIL_MARKER stale-display-resolved"; exit 1 }
+        -re {编号无效、已过期或不属于本会话} { puts "STEP_OK $id stale-display-rejected" }
+        timeout { puts "FAIL_MARKER missing-stale-display-rejection"; exit 1 }
+      }
+    }
+    set fresh [show_menu]
+    send "/custom-compaction-setting resolve-option $fresh 1\r"
+    wait_for {/custom-compaction-setting delete-method --scope project --id llm-2}
+    puts "STEP_OK new-display-resolved"
+  ' 20 100 "$fixture/project" "$fixture/home"
+  [[ "$TUI_EXIT_CODE" -eq 0 ]] || exit 1
+  tui_assert_contains 'STEP_OK alpha stale-display-rejected' '返回原会话后旧编号仍失效' || exit 1
+  tui_assert_contains 'STEP_OK new-display-resolved' '新展示仍可解析' || exit 1
+  cmp "$config.before" "$config" || { echo 'FAIL: resolving an option wrote config'; exit 1; }
+  tui_cleanup
+TEST
+
 test_it "expect: loads extension in TUI mode without crash" <<'TEST'
   tui_expect_test "custom-compaction" '
     send "/custom-compaction-setting\r"

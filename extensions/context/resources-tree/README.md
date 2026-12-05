@@ -24,6 +24,9 @@
 | 快捷键 | leader `r`       | leader 下展开/收起资源树（回退见下一行） |
 | 快捷键 | `ctrl+shift+z`   | 无 `pi-shortcuts` 时的资源树回退键       |
 
+面板内的 `?` 打开插件帮助（列出 `/resource-tree`，`Enter` 只把命令回填到主输入、不执行）；
+面板键位（`↑↓` 选择 / `Space` 切换 / `Esc` 关闭）列在帮助的键位行里，不伪装成命令。
+
 ## 配置
 
 本插件不读 `extensions-data` 配置。

@@ -29,6 +29,8 @@ import {
 	visibleWidth,
 } from '@earendil-works/pi-tui';
 import type { ConfigStore } from '@zenone/pi-config';
+import { withPluginHelp } from '@zenone/pi-tui-helpers';
+import { shortcutsCommands } from '../commands.js';
 import {
 	groupByPlugin,
 	type ShortcutRegistry,
@@ -55,6 +57,8 @@ export function showEditor(
 		let selectedIndex = 0; // 快捷键 Tab 里 entries 的索引
 		let scope: SaveScope = 'user';
 		let message = '';
+		/** 结果三态：成功 / 冲突与保存失败 / 提示（不改变布局，只改颜色与文案） */
+		let messageKind: 'ok' | 'error' | 'info' = 'info';
 		let input: Input | null = null;
 		let expanded = false; // Ctrl+Shift+O 折叠/展开描述
 		let width = 80; // fallback，首次 render 被真实宽度覆盖
@@ -279,16 +283,28 @@ export function showEditor(
 
 			if (message) {
 				container.addChild(
-					new Text(theme.fg('warning', truncateToWidth(`  ${message}`, width)), 0, 0),
+					new Text(
+						theme.fg(
+							messageKind === 'ok'
+								? 'success'
+								: messageKind === 'error'
+									? 'error'
+									: 'warning',
+							truncateToWidth(`  ${message}`, width),
+						),
+						0,
+						0,
+					),
 				);
 				container.addChild(new Spacer(1));
 			}
 
-			const help =
+			const action = currentTab === 'global' ? 'Enter 编辑前缀键' : 'Enter 编辑子键';
+			const nav =
 				currentTab === 'global'
-					? '  Enter 编辑前缀键 · l 作用域 · Tab 切标签 · Esc 退出'
-					: '  ↑↓ 导航 · Enter 编辑 · l 作用域 · Tab 切标签 · Esc 退出';
-			container.addChild(new Text(dim(help), 0, 0));
+					? ' · l 作用域 · Tab 切标签 · Esc 退出'
+					: ' · ↑↓ 导航 · l 作用域 · Tab 切标签 · Esc 退出';
+			container.addChild(new Text('  ' + accent(action) + dim(nav), 0, 0));
 		}
 
 		// ── 编辑视图 ──
@@ -311,12 +327,23 @@ export function showEditor(
 
 			if (message) {
 				container.addChild(
-					new Text(theme.fg('warning', truncateToWidth(`  ${message}`, width)), 0, 0),
+					new Text(
+						theme.fg(
+							messageKind === 'ok'
+								? 'success'
+								: messageKind === 'error'
+									? 'error'
+									: 'warning',
+							truncateToWidth(`  ${message}`, width),
+						),
+						0,
+						0,
+					),
 				);
 				container.addChild(new Spacer(1));
 			}
 
-			container.addChild(new Text(dim('  Enter 确认 · Esc 取消'), 0, 0));
+			container.addChild(new Text('  ' + accent('Enter 确认') + dim(' · Esc 取消'), 0, 0));
 		}
 
 		function rebuild(): void {
@@ -343,11 +370,13 @@ export function showEditor(
 			const to = parseKeys(value);
 			if (to.length === 0) {
 				message = '键不能为空，重试';
+				messageKind = 'error';
 				return;
 			}
 			const rawEntry = registry.getRawEntries()[selectedIndex];
 			if (!rawEntry) {
 				message = '选中项已失效';
+				messageKind = 'error';
 				mode = 'list';
 				input = null;
 				rebuild();
@@ -359,10 +388,12 @@ export function showEditor(
 			const result = registry.setRemap(newRemap); // 校验冲突
 			if (!result.ok) {
 				message = `冲突：与 ${result.conflict?.name} ${result.conflict?.keys.join(' ')} 冲突`;
+				messageKind = 'error';
 				return; // 保持编辑模式，让用户重试
 			}
 			const ok = configStore.save({ ...cfg, remap: newRemap }, scope);
 			message = ok ? `已保存到 ${scope} 层` : '保存失败';
+			messageKind = ok ? 'ok' : 'error';
 			mode = 'list';
 			input = null;
 			expanded = false;
@@ -375,11 +406,13 @@ export function showEditor(
 			const key = value.trim();
 			if (!key) {
 				message = '前缀键不能为空，重试';
+				messageKind = 'error';
 				return;
 			}
 			const cfg = currentConfig();
 			const ok = configStore.save({ ...cfg, prefixKey: key }, scope);
 			message = ok ? `前缀键已保存到 ${scope} 层（重启生效）` : '保存失败';
+			messageKind = ok ? 'ok' : 'error';
 			mode = 'list';
 			input = null;
 			expanded = false;
@@ -495,7 +528,7 @@ export function showEditor(
 		// ── 最小高度：防列表/编辑切换时面板高度抖动 ──
 		const MIN_TOTAL_LINES = 12;
 
-		return {
+		const panel = {
 			// 返回类型放宽为 readonly：1.6 起 Container.render 返回缓存数组（调用方不得改动）
 			render(w: number): readonly string[] {
 				width = w;
@@ -505,10 +538,10 @@ export function showEditor(
 				}
 				const rendered = container.render(w);
 				if (rendered.length >= MIN_TOTAL_LINES) return rendered;
-				// 复制后追加透明空行，避免污染 Container 内部缓存
+				// 补白插在 footer 之上（倒数第二行必须始终是 footer，`?` 帮助按该位置注入）
 				const lines = [...rendered];
-				for (let i = lines.length; i < MIN_TOTAL_LINES; i++) {
-					lines.push('');
+				while (lines.length < MIN_TOTAL_LINES) {
+					lines.splice(Math.max(0, lines.length - 2), 0, '');
 				}
 				return lines;
 			},
@@ -517,5 +550,17 @@ export function showEditor(
 			},
 			handleInput,
 		};
+		return withPluginHelp(panel, {
+			commands: shortcutsCommands,
+			title: 'pi-shortcuts',
+			rows: () => tui.terminal.rows,
+			refresh: () => tui.requestRender(),
+			accent,
+			hintStyle: dim,
+			// 编辑态是自由输入：`?` 是文字，帮助让位
+			canOpenWhen: () => mode === 'list',
+			ui: ctx.ui,
+			close: () => done(undefined),
+		});
 	});
 }

@@ -28,21 +28,21 @@ const MAX_EDIT_BYTES = 40 * 1024 * 1024;
 
 export const getEditableContent = (target: FileEntry): EditCheckResult => {
 	if (!existsSync(target.resolvedPath)) {
-		return { allowed: false, reason: 'File not found' };
+		return { allowed: false, reason: '文件不存在' };
 	}
 
 	const stats = statSync(target.resolvedPath);
 	if (stats.isDirectory()) {
-		return { allowed: false, reason: 'Directories cannot be edited' };
+		return { allowed: false, reason: '目录不能编辑' };
 	}
 
 	if (stats.size >= MAX_EDIT_BYTES) {
-		return { allowed: false, reason: 'File is too large' };
+		return { allowed: false, reason: '文件过大' };
 	}
 
 	const buffer = readFileSync(target.resolvedPath);
 	if (buffer.includes(0)) {
-		return { allowed: false, reason: 'File contains null bytes' };
+		return { allowed: false, reason: '文件含空字节（二进制）' };
 	}
 
 	return { allowed: true, content: buffer.toString('utf8') };
@@ -57,14 +57,14 @@ export const openPath = async (
 ): Promise<void> => {
 	if (!existsSync(target.resolvedPath)) {
 		log.warn('openPath 失败：文件不存在', { 路径: target.displayPath });
-		ctx.ui.notify(`File not found: ${target.displayPath}`, 'error');
+		ctx.ui.notify(`文件不存在：${target.displayPath}`, 'error');
 		return;
 	}
 
 	const command = process.platform === 'darwin' ? 'open' : 'xdg-open';
 	const result = await pi.exec(command, [target.resolvedPath]);
 	if (result.code !== 0) {
-		const errorMessage = result.stderr?.trim() || `Failed to open ${target.displayPath}`;
+		const errorMessage = result.stderr?.trim() || `无法打开 ${target.displayPath}`;
 		log.error('openPath 执行失败', {
 			命令: command,
 			路径: target.displayPath,
@@ -160,7 +160,7 @@ export const revealPath = async (
 ): Promise<void> => {
 	if (!existsSync(target.resolvedPath)) {
 		log.warn('revealPath 失败：文件不存在', { 路径: target.displayPath });
-		ctx.ui.notify(`File not found: ${target.displayPath}`, 'error');
+		ctx.ui.notify(`文件不存在：${target.displayPath}`, 'error');
 		return;
 	}
 
@@ -206,7 +206,7 @@ export const quickLookPath = async (
 
 	if (!existsSync(target.resolvedPath)) {
 		log.warn('quickLookPath 失败：文件不存在', { 路径: target.displayPath });
-		ctx.ui.notify(`File not found: ${target.displayPath}`, 'error');
+		ctx.ui.notify(`文件不存在：${target.displayPath}`, 'error');
 		return;
 	}
 

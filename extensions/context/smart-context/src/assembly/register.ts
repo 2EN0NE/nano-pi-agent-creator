@@ -15,7 +15,7 @@ import { createAssembler, DECISION_ENTRY, type AssemblyRecord } from './runtime.
 import { createClassifierDecider } from './deciders/classifier.js';
 import { validateAdapter } from './deciders/adapter.js';
 import { failureNotice, shouldNotify, statusText } from './notify.js';
-import { AssemblyPanel } from './panel.js';
+import { AssemblyPanel, PANEL_ROWS } from './panel.js';
 import { ASSEMBLY_METRICS, buildTurnMetrics, isContinueOnly } from './metrics.js';
 import {
 	WARMUP_ENTRY,
@@ -25,6 +25,8 @@ import {
 	warmupKey,
 } from './warmup.js';
 import type { AssemblyOutcome, Decider, GuidancePayload } from './types.js';
+import { withPluginHelp } from '@zenone/pi-tui-helpers';
+import { renderSmartContextHelpText, smartContextCommands } from './commands.js';
 
 const log = createLogger('smart-context:assembly');
 
@@ -212,6 +214,11 @@ export function registerAssembly(pi: ExtensionAPI): void {
 			const [sub, ...rest] = raw.split(/\s+/);
 			const config = readAssemblyConfig(assembler.repoRoot || ctx.cwd);
 
+			if (sub === 'help') {
+				// 与面板 `?` 同源（ADR-0139 D6）
+				ctx.ui.notify(renderSmartContextHelpText(), 'info');
+				return;
+			}
 			if (sub === 'status') {
 				ctx.ui.notify(statusLine(ctx), 'info');
 				return;
@@ -362,7 +369,18 @@ export function registerAssembly(pi: ExtensionAPI): void {
 						},
 					});
 					panel.restoreView(lastView ?? undefined);
-					return panel;
+					return withPluginHelp(panel, {
+						commands: smartContextCommands,
+						title: 'smart-context',
+						rows: () => _tui.terminal.rows,
+						refresh: () => _tui.requestRender(),
+						accent: (text) => theme.fg('accent', text),
+						hintStyle: (text) => theme.fg('dim', text),
+						ui: ctx.ui,
+						close: () => done(),
+						// 面板固定 18 行（末尾可能有补白）：提示固定注入键位行
+						footer: () => PANEL_ROWS - 1,
+					});
 				},
 				// 主视图：不传 overlay（ADR-0129 D4）
 			);

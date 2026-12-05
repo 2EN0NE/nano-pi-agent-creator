@@ -8,6 +8,8 @@
 import type { ExtensionCommandContext } from '@earendil-works/pi-coding-agent';
 import { copyToClipboard, rawKeyHint } from '@earendil-works/pi-coding-agent';
 import { Container, Spacer, Text, truncateToWidth, parseKey } from '@earendil-works/pi-tui';
+import { footerLastLine, withPluginHelp } from '@zenone/pi-tui-helpers';
+import { sessionTreeCommands } from '../commands.js';
 import { isNoTextAssistant, type SessionTreeAPI, type TreeNode } from '../index.js';
 import {
 	type MatchableEntry,
@@ -80,6 +82,7 @@ export function createPanel(
 	done: () => void,
 	tree: SessionTreeAPI,
 	sessionId: string,
+	ctx?: ExtensionCommandContext,
 ) {
 	// Use a proper class extending Container so Pi TUI can manage focus
 	// 面板实际渲染宽度（由 Container.render(width) 传入，与 Text wrap 一致）。
@@ -872,7 +875,8 @@ export function createPanel(
 		if (revealToast) toasts.push(accent('目标被筛选隐藏，已切全部视图'));
 
 		const status = toasts.length > 0 ? '  ' + toasts.map((t) => dim('· ') + t).join(' ') : '';
-		const headerText = title + '  ' + dim(sessionId.slice(0, 8)) + status;
+		const boundary = dim('  只读结构视图；切分支用 /tree');
+		const headerText = title + '  ' + dim(sessionId.slice(0, 8)) + status + boundary;
 		// 第 0 行是全文件唯一未走 truncateToWidth 的行，且本次新增更长的 revealToast，窄终端可能超宽 → 统一兜底
 		container.addChild(new Text(truncateToWidth(headerText, panelWidth), 0, 0));
 	}
@@ -1460,11 +1464,26 @@ export function createPanel(
 	const leafIdx = currentLeafId ? initialFlat.findIndex((f) => f.node.id === currentLeafId) : -1;
 	cursorLine = leafIdx >= 0 ? leafIdx : 0;
 	rebuild();
-	return c;
+	// `?` 帮助：搜索/跳转/范围/标签编辑都是输入态，让给各自的键位（ADR-0139 D6）。
+	// 直接构造面板的测试可以不带 ctx（没有 ui 就无法回填命令）。
+	if (!ctx) return c;
+	return withPluginHelp(c, {
+		commands: sessionTreeCommands,
+		title: 'pi-session-tree',
+		rows: () => tui.terminal.rows,
+		refresh: () => tui.requestRender(),
+		accent: (text: string) => theme.fg('accent', text),
+		hintStyle: (text: string) => theme.fg('dim', text),
+		canOpenWhen: () => !activeSearch && !jumpActive && !rangeActive && !tagMode,
+		ui: ctx.ui,
+		close: () => done(),
+		// 面板没有底框：footer 就是最后一行
+		footer: footerLastLine,
+	});
 }
 
 export function openPanel(ctx: ExtensionCommandContext, tree: SessionTreeAPI, sessionId: string) {
 	return ctx.ui.custom<void>((tui, theme, kb, done) =>
-		createPanel(tui, theme, kb, done, tree, sessionId),
+		createPanel(tui, theme, kb, done, tree, sessionId, ctx),
 	);
 }

@@ -3,6 +3,7 @@
 - 状态：accepted（2026-08-17）
 - 相关组件：`docs/ui/template-ui/tui-interaction-patterns.md`、`src/`（后续脚手架）、全体 TUI 扩展
 - 补充（2026-11-25，路径迁移）：背景中的视觉规范现见 [TUI 设计规范](../ui/template-ui/AGENTS.md)；决策第 3 项的交互规范现见 [TUI 交互模式](../ui/template-ui/tui-interaction-patterns.md)。
+- ⚠️ **部分被修订**（2026-11-28，[ADR-0139](0139-pi-extension-design-language.md)）：决策 1 的自定义面板挂载按 ADR-0139 D5 逐插件切换；旧规范未列入迁移范围的视图仍按旧约定评审。决策 3 的旧门禁只有在迁移 SPEC 逐项列明已生效的替代检查时才停用。仍保留三轴分类和 master-detail 交互。
 
 ## 背景
 

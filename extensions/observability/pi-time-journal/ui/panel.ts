@@ -275,7 +275,10 @@ export class TimePanel implements Component {
 		lines.push(truncateToWidth(t.dim(` ${legend}`), w));
 		lines.push(
 			truncateToWidth(
-				t.muted(' 我/它 单位分钟 · [b] 回填 [m] 混合 · j/k · v 切视图 · e 导出 · q 退出'),
+				// 与项目视图同口径：命令等价动作 `e 导出`（= /time export）用 accent
+				t.muted(' 我/它 单位分钟 · [b] 回填 [m] 混合 · j/k · v 切视图 · ') +
+					t.accent('e 导出') +
+					t.muted(' · q 退出'),
 				w,
 			),
 		);
@@ -360,9 +363,12 @@ export class TimePanel implements Component {
 		}
 
 		lines.push(truncateToWidth(t.dim('─'.repeat(w)), w));
+		// 命令等价动作 `e 导出`（= /time export）用 accent + 显式文字，其余保持 muted
 		lines.push(
 			truncateToWidth(
-				t.muted(' 单位：分钟 · j/k 移动 · ←→ 切日 · t 窗口 · v 时间线 · e 导出 · q 退出'),
+				t.muted(' 单位：分钟 · j/k 移动 · ←→ 切日 · t 窗口 · v 时间线 · ') +
+					t.accent('e 导出') +
+					t.muted(' · q 退出'),
 				w,
 			),
 		);

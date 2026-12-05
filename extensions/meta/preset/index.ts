@@ -53,11 +53,11 @@ import {
 	type ExtensionContext,
 	DynamicBorder,
 	ExtensionInputComponent,
-	getSettingsListTheme,
 	type Theme,
 } from '@earendil-works/pi-coding-agent';
 import {
 	bottomBorder,
+	listThemeWithoutEnglishHint,
 	makeThemeColors,
 	TitleBar,
 	topBorder,
@@ -79,6 +79,16 @@ import {
 import { readJsonFile, resolveConfigPaths, writeJsonAtomic } from '@zenone/pi-config';
 import { createStateStore } from '@zenone/pi-state';
 import { showConfirm, showSelect } from '@zenone/pi-selector';
+import { withPluginHelp } from '@zenone/pi-tui-helpers';
+import {
+	setPresetSourceProvider,
+	currentPresetSource,
+	pickChainLayerPath,
+	presetCommands,
+	renderModeHelpText,
+	renderPresetHelpText,
+	type PresetSourceKind,
+} from './command-help.js';
 import { existsSync } from 'node:fs';
 // 子模块：工具/技能/命令/prompt 控制（作为 preset 的基础能力，统一注册命令）
 import toolsExtension from './tools.js';
@@ -96,7 +106,7 @@ const log = createLogger('preset');
 export type Preset = PresetPolicy;
 
 /** preset 的施加来源（写进 `preset-state` entry 的 `source`，见 ADR-0072 D4）。 */
-export type PresetSource = 'cwd-chain' | 'flag' | 'manual';
+export type PresetSource = PresetSourceKind;
 
 /**
  * 策略链的**身份**（写进 `preset-state` 的 `name`，也是会话恢复的查找键）。
@@ -368,6 +378,13 @@ export default function presetExtension(pi: ExtensionAPI) {
 	 */
 	let activeSource: PresetSource | undefined;
 	let originalState: OriginalState | undefined;
+	// 面板的只读来源行（ADR-0144 D2）：闭包读上面三处状态 + 链报告里**真正施加策略的最近一层**路径
+	// （`pickChainLayerPath` 跳过解析失败与零贡献的层——它们不是「为什么被锁」的答案）
+	setPresetSourceProvider(() => ({
+		kind: activeSource,
+		label: activeLabel ?? activePresetName,
+		chainPath: pickChainLayerPath(chainBannerState?.chain.layers),
+	}));
 	// 缓存最近的 ExtensionContext，供 tools.ts/skills.ts 修改启用集后触发偏离状态即时刷新
 	let latestCtx: ExtensionContext | undefined;
 	// 跨扩展即时刷新钩子：tools.ts/skills.ts 在 applyTools/applySkills 末尾调用，
@@ -566,7 +583,7 @@ export default function presetExtension(pi: ExtensionAPI) {
 				const success = await pi.setModel(model);
 				if (!success) {
 					ctx.ui.notify(
-						`Preset "${name}": No API key for ${preset.provider}/${preset.model}`,
+						`预设 "${name}"：缺少 ${preset.provider}/${preset.model} 的 API key`,
 						'warning',
 					);
 				}
@@ -724,13 +741,20 @@ export default function presetExtension(pi: ExtensionAPI) {
 				const container = new Container();
 				container.addChild(new TitleBar(title, (s) => theme.fg('accent', theme.bold(s))));
 				container.addChild(
-					new Text(theme.fg('dim', '  (Enter/Space 开关 · Esc 完成)'), 1, 0),
+					new Text(
+						// SettingsList 的 Enter 与 Space 都会切换：提示必须两个键都说，否则按 Enter 的人
+						// 会以为「没反应」（同 /tools、/skills 的 footer 口径）
+						theme.fg('accent', '  Enter/Space 启用/停用') +
+							theme.fg('dim', ' · ↑↓ 选择 · Esc 完成'),
+						1,
+						0,
+					),
 				);
 				container.addChild(new Text('', 1, 0));
 				const settingsList = new SettingsList(
 					items,
 					Math.min(items.length + 2, 15),
-					getSettingsListTheme(),
+					listThemeWithoutEnglishHint(),
 					(id) => {
 						if (selected.has(id)) selected.delete(id);
 						else selected.add(id);
@@ -960,7 +984,22 @@ export default function presetExtension(pi: ExtensionAPI) {
 
 			const result = await ctx.ui.custom<string | null | EditInstructionsRequest>(
 				(tui, theme, _kb, done) => {
-					return new PresetPanelComponent(items, tui, theme, done, initialIndex, actions);
+					const panel = new PresetPanelComponent(
+						items,
+						tui,
+						theme,
+						done,
+						initialIndex,
+						actions,
+					);
+					// `n` 新建名字、`e` 编辑时面板会切到输入态：`?` 在输入态让位由
+					// `canOpenWhen` 负责（ADR-0144 D3）
+					return withPresetPanelHelp(panel, {
+						tui,
+						theme,
+						ui: ctx.ui,
+						done,
+					});
 				},
 			);
 
@@ -1416,7 +1455,11 @@ export default function presetExtension(pi: ExtensionAPI) {
 	pi.registerCommand('mode', {
 		description: '临时切换 model+thinking 组合（会话级，不落盘 preset）',
 		handler: async (_args, ctx) => {
-			if (!ctx.hasUI) return;
+			if (!ctx.hasUI) {
+				// 非交互没有面板：给与面板 `?` 同源的文本帮助（ADR-0144 D5），别静默返回
+				ctx.ui.notify(renderModeHelpText(), 'info');
+				return;
+			}
 			const picked = await pickModel(ctx);
 			if (!picked) return;
 			const opts = THINKING_LEVELS.map((l) => ({ value: l, label: l }));
@@ -1430,7 +1473,10 @@ export default function presetExtension(pi: ExtensionAPI) {
 				if (success) {
 					pi.setThinkingLevel(thinking.value);
 				} else {
-					ctx.ui.notify(`No API key for ${picked.provider}/${picked.modelId}`, 'warning');
+					ctx.ui.notify(
+						`缺少 ${picked.provider}/${picked.modelId} 的 API key`,
+						'warning',
+					);
 				}
 			}
 			// 偏离刷新交给 model_select / thinking_level_select 事件（setModel/setThinkingLevel 会触发）。
@@ -1461,6 +1507,12 @@ export default function presetExtension(pi: ExtensionAPI) {
 			}
 
 			// Otherwise show selector
+			if (!ctx.hasUI) {
+				// 非交互没有面板：给与面板 `?` 同源的文本帮助（ADR-0144 D5）。
+				// 带参数的 `/preset <名>` 已在上面直接应用，不受这里影响。
+				ctx.ui.notify(renderPresetHelpText(), 'info');
+				return;
+			}
 			await showPresetSelector(ctx);
 		},
 	});
@@ -2163,6 +2215,32 @@ const EDIT_FIELDS: Array<{ key: PresetField; label: string }> = [
 ];
 
 /**
+ * 给预设面板挂 `?` 帮助（导出供 headless 测试复用同一套接线）。
+ * 输入态（新建名字 / 编辑字段）让出 `?`，见 ADR-0144 D3。
+ */
+export function withPresetPanelHelp(
+	panel: PresetPanelComponent,
+	opts: {
+		tui: TUI;
+		theme: Theme;
+		ui: ExtensionContext['ui'];
+		done: (value: string | null | EditInstructionsRequest) => void;
+	},
+): Component {
+	return withPluginHelp(panel, {
+		commands: presetCommands,
+		title: 'preset',
+		rows: () => opts.tui.terminal.rows,
+		refresh: () => opts.tui.requestRender(),
+		accent: (text: string) => opts.theme.fg('accent', text),
+		hintStyle: (text: string) => opts.theme.fg('dim', text),
+		ui: opts.ui,
+		close: () => opts.done(null),
+		canOpenWhen: () => !panel.isEditing(),
+	});
+}
+
+/**
  * preset 选择面板 — master-detail 两级导航（手绘组件，ADR-0093）。
  *
  * 一级列表：↑↓ 移动 · Enter/→ 进详情 · Space 选用/取消 · Esc 关闭。
@@ -2188,6 +2266,11 @@ export class PresetPanelComponent implements Component {
 
 	private cachedWidth?: number;
 	private cachedLines?: string[];
+
+	/** 面板是否处于文字输入态（新建名字 / 编辑字段）：此时 `?` 是文字，帮助让位。 */
+	isEditing(): boolean {
+		return this.mode === 'edit';
+	}
 
 	constructor(
 		items: PresetPanelItem[],
@@ -2440,7 +2523,7 @@ export class PresetPanelComponent implements Component {
 		lines.push(' ' + this.dim(bottomBorder(Math.max(0, width - 2))));
 		lines.push(
 			truncateToWidth(
-				PANEL_INDENT + this.dim('↑↓ 选字段 · Enter 编辑 · Esc 返回详情'),
+				PANEL_INDENT + this.cyan('Enter 编辑') + this.dim(' · ↑↓ 选字段 · Esc 返回详情'),
 				width,
 			),
 		);
@@ -2462,7 +2545,10 @@ export class PresetPanelComponent implements Component {
 	}
 	private renderList(width: number): string[] {
 		const lines: string[] = [];
-		lines.push(this.cyan(topBorder('── 选择预设 ', width)));
+		lines.push(this.cyan(topBorder('── preset · 选择预设 ', width)));
+		lines.push(
+			truncateToWidth(PANEL_INDENT + this.dim(`来源：${currentPresetSource()}`), width),
+		);
 
 		const contentWidth = Math.max(0, width - PANEL_INDENT.length);
 
@@ -2478,7 +2564,7 @@ export class PresetPanelComponent implements Component {
 			let scopeLabel = '';
 			if (it.scope === 'session') scopeLabel = `${this.yellow(SCOPE_LABEL.session)} `;
 			else if (it.scope) scopeLabel = `${SCOPE_LABEL[it.scope]} `;
-			const label = it.isActive ? `${it.name} (active)` : it.name;
+			const label = it.isActive ? `${it.name}（已应用）` : it.name;
 			const row = PANEL_INDENT + truncateToWidth(mark + scopeLabel + label, contentWidth);
 			lines.push(i === this.selectedIndex ? this.cyan(row) : this.dim(row));
 		}
@@ -2506,7 +2592,8 @@ export class PresetPanelComponent implements Component {
 		lines.push(
 			truncateToWidth(
 				PANEL_INDENT +
-					this.dim('↑↓ 移动 · Enter/→ 详情 · Space 选用 · n 新建 · d 删除 · Esc 关闭'),
+					this.cyan('Enter 详情') +
+					this.dim(' · Space 选用 · ↑↓ 移动 · n 新建 · d 删除 · Esc 关闭'),
 				width,
 			),
 		);
@@ -2518,7 +2605,7 @@ export class PresetPanelComponent implements Component {
 		const lines: string[] = [];
 		const item = this.items[this.selectedIndex];
 		if (!item) return lines;
-		lines.push(this.cyan(topBorder(`── 预设详情: ${item.name} `, width)));
+		lines.push(this.cyan(topBorder(`── preset · 详情: ${item.name} `, width)));
 
 		const contentWidth = Math.max(0, width - PANEL_INDENT.length);
 		const body = this.buildDetailBody(item, contentWidth);
@@ -2547,6 +2634,8 @@ export class PresetPanelComponent implements Component {
 		}
 
 		lines.push(' ' + this.dim(bottomBorder(Math.max(0, width - 2))));
+		// 详情页没有「选用」键位（选用是列表页的 Space，见 handleListInput）：footer 只列
+		// 这里真能按的键，command 等价动作的标记留给列表页（ADR-0139 D6 / SPEC-0003 C6）。
 		let footerKeys = '← 返回 · Esc 关闭';
 		if (item.scope === 'session') {
 			footerKeys = 'e 编辑 · s 存为项目级 · l 锁定 · ← 返回 · Esc 关闭';

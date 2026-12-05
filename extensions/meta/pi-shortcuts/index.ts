@@ -15,6 +15,7 @@ import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-a
 import { parseKey } from '@earendil-works/pi-tui';
 import { createLogger } from '@zenone/pi-logger';
 import { createShortcutsConfig } from './config.js';
+import { renderShortcutsHelpText } from './commands.js';
 import { ShortcutRegistry, type ShortcutEntry } from './core/registry.js';
 import { ShortcutDispatcher } from './core/dispatcher.js';
 import { showPalette } from './ui/palette.js';
@@ -99,10 +100,14 @@ export default function piShortcuts(pi: ExtensionAPI): void {
 					ctx.ui.notify('暂无扩展快捷键', 'info');
 					return;
 				}
-				const lines = entries.map(
-					(e) =>
-						`${config.prefixKey || '(前缀键已禁用)'} ${e.keys.join(' ')} — ${e.description}`,
-				);
+				const lines = [
+					...entries.map(
+						(e) =>
+							`${config.prefixKey || '(前缀键已禁用)'} ${e.keys.join(' ')} — ${e.description}`,
+					),
+					'',
+					renderShortcutsHelpText(),
+				];
 				ctx.ui.notify(lines.join('\n'), 'info');
 				return;
 			}

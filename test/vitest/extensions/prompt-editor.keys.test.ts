@@ -111,7 +111,7 @@ describe('prompt-editor — key handling (回归：上下键无反应)', () => {
 
 	it('初始渲染：光标在第 1 项，不超宽', () => {
 		const lines = harness.render(80);
-		expect(lines.join('\n')).toContain('Prompt Assembly');
+		expect(lines.join('\n')).toContain('preset · instructions');
 		expect(lines.join('\n')).toContain('1 > SYS');
 		assertWithinWidth(lines, 80);
 	});
@@ -179,5 +179,25 @@ describe('prompt-editor — key handling (回归：上下键无反应)', () => {
 		harness.handleInput('p');
 		const text = harness.render().join('\n');
 		expect(text).toContain('预览');
+	});
+
+	it('`? 帮助` 提示落在键位行（列表态与预览态都不许落到 `── 预览` 分节边框上）', () => {
+		// 列表态：footer 之后还有一行计数，默认 length-2 已在键位行
+		const listLines = harness.render(80);
+		const listHint = listLines.filter((l) => l.includes('? 帮助'));
+		expect(listHint, '列表态必须恰好一行带帮助提示').toHaveLength(1);
+		expect(listHint[0]).not.toContain('── 预览');
+		expect(listHint[0]).toContain('p 预览');
+		assertWithinWidth(listLines, 80);
+
+		// 预览态：曾把提示算到 `── 预览` 分节边框上；且该态原本没有键位行
+		harness.handleInput('p');
+		const previewLines = harness.render(80);
+		const previewHint = previewLines.filter((l) => l.includes('? 帮助'));
+		expect(previewHint, '预览态必须恰好一行带帮助提示').toHaveLength(1);
+		expect(previewHint[0]).not.toContain('── 预览');
+		expect(previewHint[0]).toContain('p 关闭预览'); // 真能按的键
+		expect(previewHint[0]).toContain('Esc 关闭');
+		assertWithinWidth(previewLines, 80);
 	});
 });

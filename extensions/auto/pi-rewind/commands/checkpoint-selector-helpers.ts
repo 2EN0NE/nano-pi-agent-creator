@@ -3,6 +3,10 @@ import type {
 	CheckpointSelectorSession,
 	CheckpointSortMode,
 } from './checkpoint-selector';
+import { normalizeTitle } from '../untitled-title';
+
+// 标题显示口径只有一处（`untitled-title.ts`）；保留同名再导出，调用方不必改 import。
+export { normalizeTitle };
 
 export interface SessionTreeNode {
 	readonly session: CheckpointSelectorSession;
@@ -32,11 +36,6 @@ export function normalizeComparablePath(inputPath: string | undefined): string |
 	if (!inputPath) return undefined;
 	const resolved = inputPath.replace(/\\/g, '/');
 	return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
-}
-
-export function normalizeTitle(input: string | undefined): string {
-	const collapsed = input?.replace(/\s+/g, ' ').trim() ?? '';
-	return collapsed.length > 0 ? collapsed : 'Untitled session';
 }
 
 function normalizeWhitespaceLower(text: string): string {
@@ -93,7 +92,7 @@ export function parseSearchQuery(query: string): ParsedSearchQuery {
 	if (trimmed.startsWith('re:')) {
 		const pattern = trimmed.slice(3).trim();
 		if (!pattern) {
-			return { mode: 'regex', tokens: [], regex: null, error: 'Empty regex' };
+			return { mode: 'regex', tokens: [], regex: null, error: '空正则' };
 		}
 		try {
 			return { mode: 'regex', tokens: [], regex: new RegExp(pattern, 'i') };

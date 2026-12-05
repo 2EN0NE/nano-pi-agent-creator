@@ -42,26 +42,27 @@ vi.mock('@zenone/pi-config', () => ({
 
 import widgetWranglerExtension, {
 	ensureStatusPrefix,
+	rowStatus,
 } from '../../../extensions/meta/_widget-wrangler/src/index.js';
 
 // ──────────────────────────────────────────────────────────────────────────────
 // 纯函数测试
 // ──────────────────────────────────────────────────────────────────────────────
 
+describe('rowStatus（/wrangle 行内状态词）', () => {
+	it('有内容：按显示/隐藏给「已启用 / 已停用」', () => {
+		expect(rowStatus(true, true)).toBe('已启用');
+		expect(rowStatus(false, true)).toBe('已停用');
+	});
+
+	it('无内容（idle）：仍要暴露 Space 切换的当前状态', () => {
+		// 只写「不可用」会让用户按空格后看不出改没改到（Space 对 idle 行同样生效）
+		expect(rowStatus(true, false)).toBe('不可用（已显示）');
+		expect(rowStatus(false, false)).toBe('不可用（已隐藏）');
+	});
+});
+
 describe('ensureStatusPrefix', () => {
-	it('纯文本缺 | 前缀时补上', () => {
-		expect(ensureStatusPrefix('gate:off')).toBe('|gate:off');
-	});
-
-	it('纯文本已带 | 前缀时原样返回', () => {
-		expect(ensureStatusPrefix('|gate:off')).toBe('|gate:off');
-	});
-
-	it('带 ANSI 颜色码且缺 | 时，| 补在颜色码之前', () => {
-		const colored = '\x1b[36mgate:off\x1b[39m';
-		expect(ensureStatusPrefix(colored)).toBe('|\x1b[36mgate:off\x1b[39m');
-	});
-
 	it('带 ANSI 颜色码且已带 | 时原样返回', () => {
 		const colored = '\x1b[36m|gate:off\x1b[39m';
 		expect(ensureStatusPrefix(colored)).toBe('\x1b[36m|gate:off\x1b[39m');

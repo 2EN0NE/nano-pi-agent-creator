@@ -10,6 +10,7 @@ import { appendFact, makeFact } from '@zenone/pi-journal';
 import { createLogger } from '@zenone/pi-logger';
 import { createConfigStore } from '@zenone/pi-config';
 import type { ConfigStore } from '@zenone/pi-config';
+import { withPluginHelp } from '@zenone/pi-tui-helpers';
 import {
 	Container,
 	SelectList,
@@ -35,6 +36,7 @@ import {
 	type PrCheck,
 	type RunInfo,
 } from './ci-logic';
+import { ciWatchCommands, renderCiWatchHelpText } from './commands.js';
 
 const log = createLogger('ci-watch');
 
@@ -328,7 +330,7 @@ export interface TuiState {
 	autoMaxWaitMs: number;
 }
 
-function makeCiWatchPanel(
+export function makeCiWatchPanel(
 	ctx: ExtensionCommandContext,
 	state: TuiState,
 	configStore: ConfigStore<{ pollConfig: PollConfig; autoMaxWaitMs?: number }> | null,
@@ -430,15 +432,22 @@ function makeCiWatchPanel(
 
 		container.addChild(selectList);
 		container.addChild(new Text(theme.fg('dim', statusText), 1, 0));
+		// 动作标记 accent + 显式文字，排在导航键之前（ADR-0139 D2/D6）
 		container.addChild(
-			new Text(theme.fg('dim', '上下导航  回车选择  esc关闭  ctrl+o 展开/折叠配置'), 1, 0),
+			new Text(
+				'  ' +
+					theme.fg('accent', 'Enter 选择') +
+					theme.fg('dim', ' · ↑↓ 导航 · Ctrl+O 展开/折叠配置 · Esc 关闭'),
+				1,
+				0,
+			),
 		);
 		container.addChild(new DynamicBorder((s: string) => theme.fg('accent', s)));
 
-		return {
-			render: (w) => container.render(w),
+		const panel = {
+			render: (w: number) => container.render(w),
 			invalidate: () => container.invalidate(),
-			handleInput: (data) => {
+			handleInput: (data: string) => {
 				if (matchesKey(data, Key.ctrlShift('o'))) {
 					state.pollConfigExpanded = !state.pollConfigExpanded;
 					done();
@@ -454,6 +463,16 @@ function makeCiWatchPanel(
 				container.invalidate();
 			},
 		};
+		return withPluginHelp(panel, {
+			commands: ciWatchCommands,
+			title: 'ci-watch',
+			rows: () => tui.terminal.rows,
+			refresh: () => tui.requestRender(),
+			accent: (text: string) => theme.fg('accent', text),
+			hintStyle: (text: string) => theme.fg('dim', text),
+			ui: ctx.ui,
+			close: () => done(),
+		});
 	});
 }
 
@@ -987,7 +1006,11 @@ export default function (pi: ExtensionAPI) {
 				return;
 			}
 
-			// 无参数 → TUI 面板
+			// 无参数：非交互终端没有面板，回落到与面板 `?` 同源的文本帮助
+			if (!ctx.hasUI) {
+				ctx.ui.notify(renderCiWatchHelpText(), 'info');
+				return;
+			}
 			makeCiWatchPanel(ctx, state, configStore, ghAvailable, pi);
 		},
 	});

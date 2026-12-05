@@ -24,11 +24,10 @@
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
-import { DynamicBorder } from '@earendil-works/pi-coding-agent';
-import { TitleBar } from '@zenone/pi-tui-helpers';
+import { bottomBorder, topBorder, withPluginHelp, type HelpCommand } from '@zenone/pi-tui-helpers';
 import type { ExtensionAPI, ExtensionCommandContext } from '@earendil-works/pi-coding-agent';
 import type { SelectItem } from '@earendil-works/pi-tui';
-import { Container, SelectList, Text } from '@earendil-works/pi-tui';
+import { SelectList, truncateToWidth } from '@earendil-works/pi-tui';
 import { initEventBus } from './api.js';
 import type { LogEvent, LogLevel } from './types.js';
 import { LOG_EVENT_CHANNEL, LOG_LEVELS } from './types.js';
@@ -46,6 +45,7 @@ import {
 } from './config.js';
 import { initFileAppender, writeFileLog, getLogDir } from './appenders/file-appender.js';
 import { writeConsoleLog } from './appenders/console-appender.js';
+import { logCommands, renderLogHelpText } from './commands.js';
 
 // ============================================================================
 // In-memory ring buffer for /log tail
@@ -174,51 +174,90 @@ async function interactiveSelectLogger(ctx: ExtensionCommandContext): Promise<st
 		})),
 	];
 
-	return await ctx.ui.custom<string | null>((tui, theme, _kb, done) => {
-		const container = new Container();
-		container.addChild(
-			new TitleBar('选择要配置的日志器', (s: string) => theme.fg('accent', theme.bold(s))),
-		);
-		const selectList = new SelectList(items, Math.min(items.length, 12), {
-			selectedPrefix: (t) => theme.fg('accent', t),
-			selectedText: (t) => theme.fg('accent', t),
-			description: (t) => theme.fg('muted', t),
-			scrollInfo: (t) => theme.fg('dim', t),
-			noMatch: (t) => theme.fg('warning', t),
-		});
-		selectList.onSelect = (item) => done(item.value);
-		selectList.onCancel = () => done(null);
-		container.addChild(selectList);
-		container.addChild(
-			new Text(theme.fg('dim', '↑↓ navigate • enter select • esc cancel'), 1, 0),
-		);
-		container.addChild(new DynamicBorder((s: string) => theme.fg('accent', s)));
-		return {
-			render: (w) => container.render(w),
-			invalidate: () => container.invalidate(),
-			handleInput: (data) => {
-				selectList.handleInput(data);
-				tui.requestRender();
-			},
-		};
+	return await openListPanel<string>(ctx, {
+		heading: '选择要配置的日志器',
+		items,
+		footer: '↑↓ 选择 · Enter 选定 · Esc 取消',
+		commands: logCommands,
 	});
 }
 
 function levelDescription(level: LogLevel): string {
 	switch (level) {
 		case 'trace':
-			return 'All events (most verbose)';
+			return '全部事件（最详细）';
 		case 'debug':
-			return 'Debug and above';
+			return 'debug 及以上';
 		case 'info':
-			return 'Info and above (default)';
+			return 'info 及以上（默认）';
 		case 'warn':
-			return 'Warnings and errors only';
+			return '仅警告与错误';
 		case 'error':
 			return '仅错误';
 		case 'off':
-			return '禁止所有日志';
+			return '关闭所有日志';
 	}
+}
+
+/**
+ * 三个向导步骤共用的面板：纯横线顶框（英文插件名）+ 中文说明 + 选择列表 + footer + 底框，
+ * 并统一挂 `?` 帮助（ADR-0139 D6）。`Enter` 选定、`Esc` 取消由调用方按返回值处理。
+ */
+export async function openListPanel<T extends string>(
+	ctx: ExtensionCommandContext,
+	opts: {
+		heading: string;
+		items: SelectItem[];
+		footer: string;
+		commands: readonly HelpCommand[];
+		maxVisible?: number;
+		cancelTo?: T | null;
+	},
+): Promise<T | null> {
+	return await ctx.ui.custom<T | null>((tui, theme, _kb, done) => {
+		const selectList = new SelectList(
+			opts.items,
+			Math.min(opts.items.length, opts.maxVisible ?? 12),
+			{
+				selectedPrefix: (t) => theme.fg('accent', t),
+				selectedText: (t) => theme.fg('accent', t),
+				description: (t) => theme.fg('muted', t),
+				scrollInfo: (t) => theme.fg('dim', t),
+				noMatch: (t) => theme.fg('warning', t),
+			},
+		);
+		selectList.onSelect = (item) => done(item.value as T);
+		selectList.onCancel = () => done((opts.cancelTo ?? null) as T | null);
+
+		const panel = {
+			render(width: number) {
+				// 行数恒定：顶框 + 说明 + 固定高度列表 + footer + 底框
+				const lines = [
+					theme.fg('accent', theme.bold(topBorder('── pi-logger ', width))),
+					` ${theme.fg('muted', opts.heading)}`,
+					...selectList.render(width),
+					` ${theme.fg('dim', opts.footer)}`,
+					theme.fg('accent', bottomBorder(width)),
+				];
+				return lines.map((line) => truncateToWidth(line, width));
+			},
+			invalidate: () => selectList.invalidate(),
+			handleInput: (data: string) => {
+				selectList.handleInput(data);
+				tui.requestRender();
+			},
+		};
+		return withPluginHelp(panel, {
+			commands: opts.commands,
+			title: 'pi-logger',
+			rows: () => tui.terminal.rows,
+			refresh: () => tui.requestRender(),
+			accent: (s) => theme.fg('accent', s),
+			hintStyle: (s) => theme.fg('dim', s),
+			ui: ctx.ui,
+			close: () => done(null),
+		});
+	});
 }
 
 /**
@@ -234,36 +273,12 @@ async function interactiveSelectLevel(
 		description: levelDescription(l),
 	}));
 
-	return await ctx.ui.custom<LogLevel | null>((tui, theme, _kb, done) => {
-		const container = new Container();
-		container.addChild(
-			new TitleBar(
-				`Set Log Level for "${loggerName === '__default__' ? 'default' : loggerName}"`,
-				(s: string) => theme.fg('accent', theme.bold(s)),
-			),
-		);
-		const selectList = new SelectList(items, Math.min(items.length, 10), {
-			selectedPrefix: (t) => theme.fg('accent', t),
-			selectedText: (t) => theme.fg('accent', t),
-			description: (t) => theme.fg('muted', t),
-			scrollInfo: (t) => theme.fg('dim', t),
-			noMatch: (t) => theme.fg('warning', t),
-		});
-		selectList.onSelect = (item) => done(item.value as LogLevel);
-		selectList.onCancel = () => done(null);
-		container.addChild(selectList);
-		container.addChild(
-			new Text(theme.fg('dim', '↑↓ navigate • enter select • esc cancel'), 1, 0),
-		);
-		container.addChild(new DynamicBorder((s: string) => theme.fg('accent', s)));
-		return {
-			render: (w) => container.render(w),
-			invalidate: () => container.invalidate(),
-			handleInput: (data) => {
-				selectList.handleInput(data);
-				tui.requestRender();
-			},
-		};
+	return await openListPanel<LogLevel>(ctx, {
+		heading: `设置日志级别：${loggerName === '__default__' ? '默认（所有日志器）' : loggerName}`,
+		items,
+		footer: '↑↓ 选择 · Enter 选定 · Esc 取消（不修改）',
+		commands: logCommands,
+		maxVisible: 10,
 	});
 }
 
@@ -292,49 +307,17 @@ async function interactivePersist(
 		{
 			value: 'none',
 			label: '仅本次会话',
-			description: "Don't persist, apply to current session only",
+			description: '不落盘，只对当前会话生效',
 		},
 	];
 
-	const result = await ctx.ui.custom<string | null>((tui, theme, _kb, done) => {
-		const container = new Container();
-		container.addChild(
-			new TitleBar('Persist Log Level Change?', (s: string) =>
-				theme.fg('accent', theme.bold(s)),
-			),
-		);
-		const selectList = new SelectList(items, items.length, {
-			selectedPrefix: (t) => theme.fg('accent', t),
-			selectedText: (t) => theme.fg('accent', t),
-			description: (t) => theme.fg('muted', t),
-			scrollInfo: (t) => theme.fg('dim', t),
-			noMatch: (t) => theme.fg('warning', t),
-		});
-		selectList.onSelect = (item) => done(item.value);
-		selectList.onCancel = () => done('none');
-		container.addChild(selectList);
-		container.addChild(
-			new Text(
-				theme.fg(
-					'dim',
-					`${loggerName === '__default__' ? 'Default' : loggerName} → ${level.toUpperCase()}`,
-				),
-				1,
-				0,
-			),
-		);
-		container.addChild(
-			new Text(theme.fg('dim', '↑↓ navigate • enter select • esc = session only'), 1, 0),
-		);
-		container.addChild(new DynamicBorder((s: string) => theme.fg('accent', s)));
-		return {
-			render: (w) => container.render(w),
-			invalidate: () => container.invalidate(),
-			handleInput: (data) => {
-				selectList.handleInput(data);
-				tui.requestRender();
-			},
-		};
+	const result = await openListPanel<string>(ctx, {
+		heading: `保存日志级别改动？${loggerName === '__default__' ? '默认' : loggerName} → ${level.toUpperCase()}`,
+		items,
+		footer: '↑↓ 选择 · Enter 选定 · Esc 等同「仅本次会话」',
+		commands: logCommands,
+		maxVisible: items.length,
+		cancelTo: 'none',
 	});
 
 	if (!result || result === 'none') {
@@ -554,16 +537,8 @@ async function logCommandHandler(args: string, ctx: ExtensionCommandContext): Pr
 		}
 
 		default: {
-			const help = [
-				'pi-logger commands:',
-				'  /log config                      Show current configuration',
-				'  /log config reload               Reload config files',
-				'  /log config level <name> [level]  Get/set per-logger level',
-				'  /log level                       Interactive log level changer',
-				'  /log tail [n]                    Show last n log entries (default: 20)',
-				'  /log path                        Show current log file path',
-				'  /log set-output file|console|both',
-			].join('\n');
+			// 文本帮助与面板 `?` 同源（ADR-0139 D6）
+			const help = renderLogHelpText();
 			if (ctx.hasUI) {
 				ctx.ui.notify(help, 'info');
 			} else {

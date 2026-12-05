@@ -8,30 +8,26 @@ import {
 	writeCheckpointStorageManifest,
 } from '../engine';
 import { errorMessage } from '../util';
+import { isUntitledTitle, normalizeTitle } from '../untitled-title';
 import { access } from 'node:fs/promises';
 import path from 'node:path';
 import type { CheckpointSelectorSession, SessionListProgress } from './checkpoint-selector';
+
+// 「空标题」的字面量与判读口径只有一处（`untitled-title.ts`）：显示字面量不能当哨兵比较，
+// 而旧版本已把 `Untitled session` 写进磁盘。这里保留同名再导出，调用方不必改 import。
+export { isUntitledTitle, normalizeTitle };
 
 export function normalizeComparablePath(inputPath: string): string {
 	const resolved = path.resolve(inputPath);
 	return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
 }
 
-export function normalizeTitle(input: string | undefined): string {
-	const collapsed = input?.replace(/\s+/g, ' ').trim() ?? '';
-	return collapsed.length > 0 ? collapsed : 'Untitled session';
-}
-
 function isEmptyUntitledLiveSession(session: SessionInfo): boolean {
-	return (
-		!session.name &&
-		session.messageCount === 0 &&
-		normalizeTitle(session.firstMessage) === 'Untitled session'
-	);
+	return !session.name && session.messageCount === 0 && isUntitledTitle(session.firstMessage);
 }
 
 function isEmptyUntitledManifest(firstUserMessage: string): boolean {
-	return normalizeTitle(firstUserMessage) === 'Untitled session';
+	return isUntitledTitle(firstUserMessage);
 }
 
 export async function fileExists(filePath: string): Promise<boolean> {

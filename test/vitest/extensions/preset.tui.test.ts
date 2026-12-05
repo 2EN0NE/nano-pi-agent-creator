@@ -89,7 +89,7 @@ describe('PresetPanelComponent', () => {
 		expect(text).not.toContain('┐');
 		expect(text).not.toContain('└');
 		expect(text).not.toContain('┘');
-		expect(text).toContain('── 选择预设');
+		expect(text).toContain('── preset · 选择预设');
 	});
 
 	it('2+ 宽度下渲染不超宽', () => {
@@ -102,7 +102,7 @@ describe('PresetPanelComponent', () => {
 	it('列表默认选中当前激活项（active 标记）', () => {
 		const { comp } = makePanel();
 		const text = comp.render(80).map(stripAnsi).join('\n');
-		expect(text).toContain('> [全局] plan (active)');
+		expect(text).toContain('> [全局] plan（已应用）');
 	});
 
 	it('来源标记渲染：行首 [会话]/[项目]/[全局]', () => {
@@ -125,7 +125,7 @@ describe('PresetPanelComponent', () => {
 		const { comp } = makePanel();
 		comp.handleInput('\u001b[C'); // →
 		const text = comp.render(80).map(stripAnsi).join('\n');
-		expect(text).toContain('── 预设详情: plan');
+		expect(text).toContain('── preset · 详情: plan');
 		expect(text).toContain('anthropic');
 		expect(text).toContain('claude-sonnet-4-5');
 		expect(text).toContain('high');
@@ -139,7 +139,7 @@ describe('PresetPanelComponent', () => {
 		comp.handleInput('\u001b[B'); // ↓ minimal
 		comp.handleInput('\u001b[C'); // → 详情
 		const text = comp.render(80).map(stripAnsi).join('\n');
-		expect(text).toContain('── 预设详情: minimal');
+		expect(text).toContain('── preset · 详情: minimal');
 		expect(text).toContain('未设置');
 	});
 
@@ -148,11 +148,11 @@ describe('PresetPanelComponent', () => {
 		comp.handleInput('\u001b[C'); // → 详情
 		comp.handleInput('\u001b[D'); // ← 返回列表
 		const text = comp.render(80).map(stripAnsi).join('\n');
-		expect(text).toContain('── 选择预设');
+		expect(text).toContain('── preset · 选择预设');
 
 		comp.handleInput('\r'); // Enter 进详情（不再是选用）
 		const detailText = comp.render(80).map(stripAnsi).join('\n');
-		expect(detailText).toContain('预设详情');
+		expect(detailText).toContain('preset · 详情');
 
 		comp.handleInput('\u001b[D'); // ← 返回列表
 		comp.handleInput(' '); // Space 对已激活的 plan → 取消选中
@@ -179,7 +179,7 @@ describe('PresetPanelComponent', () => {
 		comp.handleInput('\u001b[B'); // ↓ (none)
 		comp.handleInput('\u001b[C'); // → 详情
 		const text = comp.render(80).map(stripAnsi).join('\n');
-		expect(text).toContain('── 预设详情: (none)');
+		expect(text).toContain('── preset · 详情: (none)');
 		expect(text).toContain('清除活动预设');
 	});
 
@@ -371,7 +371,7 @@ describe('PresetPanelComponent 字段编辑（Ticket 04）', () => {
 		expect(text).toContain('── 编辑预设: minimal');
 		expect(text).toContain('> Name');
 		expect(text).toContain('Model');
-		expect(text).toContain('↑↓ 选字段 · Enter 编辑 · Esc 返回详情');
+		expect(text).toContain('Enter 编辑 · ↑↓ 选字段 · Esc 返回详情');
 		assertWithinWidth(comp.render(60), 60);
 	});
 
@@ -381,7 +381,7 @@ describe('PresetPanelComponent 字段编辑（Ticket 04）', () => {
 		comp.handleInput('\u001b[C'); // → 详情（plan，文件级 user）
 		comp.handleInput('e');
 		const text = comp.render(80).map(stripAnsi).join('\n');
-		expect(text).toContain('── 预设详情: plan');
+		expect(text).toContain('── preset · 详情: plan');
 		expect(text).not.toContain('── 编辑预设');
 	});
 
@@ -411,7 +411,7 @@ describe('PresetPanelComponent 字段编辑（Ticket 04）', () => {
 		expect(text).toContain('> Model');
 		comp.handleInput('\x1b'); // Esc 返回详情
 		const detailText = comp.render(80).map(stripAnsi).join('\n');
-		expect(detailText).toContain('── 预设详情: minimal');
+		expect(detailText).toContain('── preset · 详情: minimal');
 	});
 });
 

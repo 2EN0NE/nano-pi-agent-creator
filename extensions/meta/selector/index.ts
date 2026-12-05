@@ -313,14 +313,13 @@ export async function showSelect<T = string>(
 							: theme.fg('text', state.inputText + cursor));
 					add(inputLine);
 					add('');
-					// 底部快捷键提示（浅色）
-					add(theme.fg('dim', ' Enter 确认  ·  Esc 取消补充'));
+					add(footer('Enter 确认', ['Esc 取消补充']));
 				} else {
 					// === 选择模式：底部快捷键提示（浅色） ===
-					const hint = state.wrapMode
-						? ' ↑↓ 选择  ·  Enter 确认  ·  Ctrl+Shift+O 退出换行  ·  Tab 补充  ·  Esc 取消'
-						: ' ↑↓ 选择  ·  Enter 确认  ·  Ctrl+Shift+O 换行展开  ·  Tab 补充  ·  Esc 取消';
-					add(theme.fg('dim', hint));
+					const wrapKey = state.wrapMode
+						? 'Ctrl+Shift+O 退出换行'
+						: 'Ctrl+Shift+O 换行展开';
+					add(footer('Enter 确认', ['↑↓ 选择', wrapKey, 'Tab 补充', 'Esc 取消']));
 				}
 
 				// ---- 底部分隔线 ----
@@ -328,6 +327,11 @@ export async function showSelect<T = string>(
 
 				return lines;
 			}
+
+			// 页脚：主动作 accent + 其余 dim，用 ` · ` 分隔（ADR-0139 D2 / ADR-0145 D2）
+			const footer = (primary: string, rest: string[]): string =>
+				theme.fg('accent', ` ${primary}`) +
+				(rest.length > 0 ? theme.fg('dim', `  ·  ${rest.join('  ·  ')}`) : '');
 
 			// ============================================================
 			// 输入处理

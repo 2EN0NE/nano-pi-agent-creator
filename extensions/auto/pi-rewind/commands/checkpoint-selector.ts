@@ -124,29 +124,25 @@ class CheckpointSelectorHeader {
 	}
 
 	render(width: number): string[] {
-		const title = this.scope === 'current' ? 'Checkpoint (Current Folder)' : 'Checkpoint (All)';
+		const title = this.scope === 'current' ? '检查点（当前目录）' : '检查点（全部）';
 		const leftText = this.theme.bold(title);
 		const sortLabel =
-			this.sortMode === 'threaded'
-				? 'Threaded'
-				: this.sortMode === 'recent'
-					? 'Recent'
-					: 'Fuzzy';
-		const nameLabel = this.nameFilter === 'all' ? 'All' : 'Named';
+			this.sortMode === 'threaded' ? '线程' : this.sortMode === 'recent' ? '最近' : '模糊';
+		const nameLabel = this.nameFilter === 'all' ? '全部' : '仅命名';
 
 		const scopeText = this.loading
-			? `${this.theme.fg('muted', '○ Current Folder | ')}${this.theme.fg(
+			? `${this.theme.fg('muted', '○ 当前目录 | ')}${this.theme.fg(
 					'accent',
 					this.loadProgress
-						? `Loading ${this.loadProgress.loaded}/${this.loadProgress.total}`
-						: 'Loading ...',
+						? `载入中 ${this.loadProgress.loaded}/${this.loadProgress.total}`
+						: '载入中 …',
 				)}`
 			: this.scope === 'current'
-				? `${this.theme.fg('accent', '◉ Current Folder')}${this.theme.fg('muted', ' | ○ All')}`
-				: `${this.theme.fg('muted', '○ Current Folder | ')}${this.theme.fg('accent', '◉ All')}`;
+				? `${this.theme.fg('accent', '◉ 当前目录')}${this.theme.fg('muted', ' | ○ 全部')}`
+				: `${this.theme.fg('muted', '○ 当前目录 | ')}${this.theme.fg('accent', '◉ 全部')}`;
 
 		const rightText = truncateToWidth(
-			`${scopeText}  ${this.theme.fg('muted', 'Name: ')}${this.theme.fg('accent', nameLabel)}  ${this.theme.fg('muted', 'Sort: ')}${this.theme.fg('accent', sortLabel)}`,
+			`${scopeText}  ${this.theme.fg('muted', '命名：')}${this.theme.fg('accent', nameLabel)}  ${this.theme.fg('muted', '排序：')}${this.theme.fg('accent', sortLabel)}`,
 			width,
 			'',
 		);
@@ -156,18 +152,18 @@ class CheckpointSelectorHeader {
 		const spacing = Math.max(0, width - visibleWidth(left) - visibleWidth(rightText));
 
 		const hintLine1 = truncateToWidth(
-			`${this.keyHint('tui.input.tab', 'scope')} ${this.theme.fg('muted', '·')} ${this.theme.fg('muted', 're:<pattern> regex · "phrase" exact')}`,
+			`${this.keyHint('tui.input.tab', '范围')} ${this.theme.fg('muted', '·')} ${this.theme.fg('muted', 're:<正则> 正则 · "短语" 精确')}`,
 			width,
 			'…',
 		);
 
-		const pathState = this.showPath ? '(on)' : '(off)';
+		const pathState = this.showPath ? '（显示）' : '（隐藏）';
 		const hintLine2 = truncateToWidth(
 			[
-				this.keyHint('app.session.toggleSort', 'sort'),
-				this.keyHint('app.session.toggleNamedFilter', 'named'),
-				this.keyHint('app.session.delete', 'delete'),
-				this.keyHint('app.session.togglePath', `path ${pathState}`),
+				this.keyHint('app.session.toggleSort', '排序'),
+				this.keyHint('app.session.toggleNamedFilter', '仅命名'),
+				this.keyHint('app.session.delete', '删除存储'),
+				this.keyHint('app.session.togglePath', `路径${pathState}`),
 			].join(` ${this.theme.fg('muted', '·')} `),
 			width,
 			'…',
@@ -176,10 +172,10 @@ class CheckpointSelectorHeader {
 		if (this.confirmingDelete) {
 			const confirmLabel =
 				this.confirmingDelete === 'no session'
-					? 'Delete orphan checkpoint storage?'
-					: 'Delete checkpoint storage?';
+					? '删除孤立的检查点存储？'
+					: '删除检查点存储？';
 			const confirmLine = truncateToWidth(
-				`${confirmLabel} ${this.keyHint('tui.select.confirm', 'confirm')} ${this.theme.fg('muted', '·')} ${this.keyHint('tui.select.cancel', 'cancel')}`,
+				`${this.theme.fg('accent', 'Enter 删除')} ${this.theme.fg('muted', '·')} ${this.keyHint('tui.select.cancel', '取消')} · ${confirmLabel}`,
 				width,
 				'…',
 			);
@@ -214,7 +210,6 @@ class CheckpointSelectorHeader {
 export class CheckpointSelectorComponent implements Component, Focusable {
 	private readonly searchInput = new Input();
 	private readonly header: CheckpointSelectorHeader;
-	private readonly titleBorder: DynamicBorder;
 	private readonly bottomBorder: DynamicBorder;
 
 	private scope: CheckpointScope = 'current';
@@ -231,6 +226,8 @@ export class CheckpointSelectorComponent implements Component, Focusable {
 	private allLoadSeq = 0;
 	private maxVisible = 10;
 	private _focused = false;
+	/** 帮助提示注入行（render 时更新） */
+	public footerIndex = 0;
 
 	constructor(private readonly options: CheckpointSelectorOptions) {
 		this.header = new CheckpointSelectorHeader(
@@ -241,9 +238,6 @@ export class CheckpointSelectorComponent implements Component, Focusable {
 			this.options.requestRender,
 			this.options.keybindings,
 			this.options.theme,
-		);
-		this.titleBorder = new DynamicBorder((text: string) =>
-			this.options.theme.fg('accent', text),
 		);
 		this.bottomBorder = new DynamicBorder((text: string) =>
 			this.options.theme.fg('accent', text),
@@ -265,23 +259,29 @@ export class CheckpointSelectorComponent implements Component, Focusable {
 	}
 
 	invalidate(): void {
-		this.titleBorder.invalidate();
 		this.bottomBorder.invalidate();
 	}
 
 	render(width: number): string[] {
 		const lines: string[] = [];
 		lines.push('');
-		lines.push(...this.titleBorder.render(width));
+		{
+			// 顶框：插件名 + 纯横线（ADR-0139 D2）
+			const inner = '── pi-rewind · 检查点存储 ';
+			const fill = '─'.repeat(Math.max(0, width - visibleWidth(inner)));
+			lines.push(this.options.theme.fg('accent', truncateToWidth(inner + fill, width, '')));
+		}
 		lines.push('');
 		lines.push(...this.header.render(width));
+		// header 的最后一行是提示/状态行：`?` 帮助的提示注在这里
+		this.footerIndex = Math.max(0, lines.length - 1);
 		lines.push('');
 		lines.push(...this.searchInput.render(width));
 		lines.push('');
 
 		if (this.filteredSessions.length === 0) {
 			lines.push(
-				this.options.theme.fg('muted', truncateToWidth('  No sessions found', width, '…')),
+				this.options.theme.fg('muted', truncateToWidth('  没有匹配的会话', width, '…')),
 			);
 		} else {
 			const startIndex = Math.max(
@@ -412,7 +412,7 @@ export class CheckpointSelectorComponent implements Component, Focusable {
 		if (!selected) return;
 		if (this.isCurrentSessionPath(selected.path)) {
 			this.header.setStatusMessage(
-				{ type: 'error', message: 'Cannot delete the currently active checkpoint storage' },
+				{ type: 'error', message: '不能删除当前会话正在使用的检查点存储' },
 				3000,
 			);
 			this.options.requestRender();
@@ -437,10 +437,7 @@ export class CheckpointSelectorComponent implements Component, Focusable {
 				return;
 			}
 
-			this.header.setStatusMessage(
-				{ type: 'info', message: 'Checkpoint storage deleted' },
-				2000,
-			);
+			this.header.setStatusMessage({ type: 'info', message: '检查点存储已删除' }, 2000);
 			this.applyOptimisticDelete(selected);
 			this.options.requestRender();
 

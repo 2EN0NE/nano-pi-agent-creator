@@ -111,8 +111,6 @@ export type TodoMenuAction =
 	| 'copyText'
 	| 'view';
 
-export type TodoOverlayAction = 'back' | 'work';
-
 export type TodoToolDetails =
 	| {
 			action: 'list' | 'list-all';

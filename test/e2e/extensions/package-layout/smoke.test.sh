@@ -66,6 +66,37 @@ JS
   done
 TEST
 
+test_it "local package skill collisions are caught by sync and verify, with filters respected" <<'TEST'
+  set -e
+  dir=$(mktemp -d)
+  trap 'rm -rf "$dir"' EXIT
+  cd "$ROOT_DIR"
+  mkdir -p "$dir/legacy/skills/uv" "$dir/cwd"
+  cp skills/tooling/uv/SKILL.md "$dir/legacy/skills/uv/"
+  sync() { ./node_modules/.bin/tsx scripts/sync-to-local-pi.ts --layout package --target "$dir" --skill uv; }
+  printf '%s' '{"packages":[{"source":"./legacy","skills":[]}]}' > "$dir/settings.json"
+  sync
+  node scripts/check-distribution.mjs --verify "$dir"
+  printf '%s' '{"packages":["./legacy","./nano-pi-agent-creator/skill-uv"]}' > "$dir/settings.json"
+  printf 'uv/\n' > "$dir/legacy/skills/.gitignore"
+  node scripts/check-distribution.mjs --verify "$dir"
+  rm "$dir/legacy/skills/.gitignore"
+  for flag in --verify --verify-legacy; do
+    if node scripts/check-distribution.mjs "$flag" "$dir" > "$dir/error" 2>&1; then exit 1; fi
+    grep -q '/legacy/skills/uv/SKILL.md' "$dir/error"
+  done
+  if sync > "$dir/error" 2>&1; then exit 1; fi
+  grep -q '/legacy/skills/uv/SKILL.md' "$dir/error"
+  node --input-type=module - "$dir" <<'JS'
+import assert from 'node:assert/strict';
+import { DefaultResourceLoader } from '@earendil-works/pi-coding-agent';
+const dir = process.argv[2];
+const loader = new DefaultResourceLoader({ cwd: `${dir}/cwd`, agentDir: dir });
+await loader.reload();
+assert(loader.getSkills().diagnostics.some(({ collision }) => collision?.name === 'uv'));
+JS
+TEST
+
 test_it "exported edit and sandbox load and e2e-test is discoverable by real Pi" <<'TEST'
   set -e
   dir=$(mktemp -d)
@@ -206,6 +237,7 @@ test_it "explicit declaration of the same managed entry registers only once and 
   set -e
   dir=$(mktemp -d)
   trap 'rm -rf "$dir"' EXIT
+  export HOME="$dir"
   cd "$ROOT_DIR"
   sync() { ./node_modules/.bin/tsx scripts/sync-to-local-pi.ts --layout package --target "$dir" --ext pi-config; }
   sync
@@ -224,21 +256,23 @@ JS
   node scripts/check-distribution.mjs --verify --verify-legacy "$dir"
 TEST
 
-test_it "empty package profile leaves the existing installation unchanged" <<'TEST'
+test_it "empty package profile prunes the last managed extension but not undeclared types" <<'TEST'
   set -e
   dir=$(mktemp -d)
   trap 'rm -rf "$dir"' EXIT
   cd "$ROOT_DIR"
   sync() { ./node_modules/.bin/tsx scripts/sync-to-local-pi.ts --layout package "$@"; }
-  sync --target "$dir" --ext quit
-  cp "$dir/settings.json" "$dir/original-settings.json"
-  cp "$dir/nano-pi-agent-creator/catalog.json" "$dir/original-catalog.json"
+  sync --target "$dir" --ext quit --skill tmux
   printf 'profiles:\n  empty:\n    target: "%s"\n    extensions: []\n' "$dir" > "$dir/profile.yaml"
-  sync --config "$dir/profile.yaml" --profile empty > "$dir/result" 2>&1
-  grep -q '零资源 profile 不执行删除' "$dir/result"
-  cmp "$dir/settings.json" "$dir/original-settings.json"
-  cmp "$dir/nano-pi-agent-creator/catalog.json" "$dir/original-catalog.json"
-  test -f "$dir/nano-pi-agent-creator/quit/index.ts"
+  sync --config "$dir/profile.yaml" --profile empty
+  test ! -e "$dir/nano-pi-agent-creator/quit"
+  node scripts/check-distribution.mjs --verify "$dir"
+  node - "$dir" <<'JS'
+const assert = require('node:assert/strict');
+const dir = process.argv[2];
+assert.deepEqual(require(`${dir}/settings.json`).packages, [{ source: './nano-pi-agent-creator/skill-tmux' }]);
+assert.deepEqual(require(`${dir}/nano-pi-agent-creator/catalog.json`).items.map(x => x.id), ['skill-tmux']);
+JS
 TEST
 
 test_it "partial package sync reports untracked declarations without removing them" <<'TEST'
@@ -249,12 +283,18 @@ test_it "partial package sync reports untracked declarations without removing th
   sync() { ./node_modules/.bin/tsx scripts/sync-to-local-pi.ts --layout package --target "$dir" "$@"; }
   sync --ext quit
   mkdir "$dir/nano-pi-agent-creator/extra"
+  cp "$dir/nano-pi-agent-creator/catalog.json" "$dir/catalog-before.json"
+  if sync --ext notify > "$dir/result" 2>&1; then exit 1; fi
+  grep -q '盘上有目录但 catalog 无条目：extra' "$dir/result"
+  cmp "$dir/catalog-before.json" "$dir/nano-pi-agent-creator/catalog.json"
+  test -d "$dir/nano-pi-agent-creator/extra"
+  rmdir "$dir/nano-pi-agent-creator/extra"
   printf '%s' '{"packages":["./nano-pi-agent-creator/quit","./nano-pi-agent-creator/extra"]}' > "$dir/settings.json"
   cp "$dir/settings.json" "$dir/expected"
   if sync --ext notify > "$dir/result" 2>&1; then exit 1; fi
   grep -q 'settings 有声明但 catalog 无条目：extra' "$dir/result"
   cmp "$dir/settings.json" "$dir/expected"
-  test -d "$dir/nano-pi-agent-creator/extra"
+  test ! -e "$dir/nano-pi-agent-creator/extra"
   test ! -e "$dir/nano-pi-agent-creator/notify"
 TEST
 
@@ -278,7 +318,7 @@ test_it "legacy probes catch linked extension roots and nested skill names" <<'T
   grep -q '旧技能.*skills/team/renamed' "$dir/result"
 TEST
 
-test_it "package profiles prune declared themes and prompts but preserve other assets" <<'TEST'
+test_it "package profiles leave themes and prompts outside the namespace intact" <<'TEST'
   set -e
   dir=$(mktemp -d)
   trap 'rm -rf "$dir"' EXIT
@@ -286,19 +326,20 @@ test_it "package profiles prune declared themes and prompts but preserve other a
   sync() { ./node_modules/.bin/tsx scripts/sync-to-local-pi.ts --layout package "$@"; }
   prompt=retired-prompt.md
   mkdir -p "$dir/themes" "$dir/prompts"
-  touch "$dir/themes/dayowl.json" "$dir/themes/unmanaged.json"
-  touch "$dir/prompts/$prompt"
+  printf 'local theme\n' > "$dir/themes/dayowl.json"
+  touch "$dir/themes/unmanaged.json"
+  printf 'local retired prompt\n' > "$dir/prompts/$prompt"
   printf 'retiredAssets:\n  prompts: [%s]\nprofiles:\n  trial:\n    target: "%s"\n    extensions: [quit]\n    themes: []\n' "$prompt" "$dir" > "$dir/profile.yaml"
   sync --config "$dir/profile.yaml" --profile trial --dry-run > "$dir/result" 2>&1
-  grep -q 'would delete.*themes:dayowl' "$dir/result"
+  ! grep -q 'would delete.*themes:dayowl' "$dir/result"
   test -f "$dir/themes/dayowl.json"
   sync --config "$dir/profile.yaml" --profile trial
-  test ! -e "$dir/themes/dayowl.json"
+  grep -qx 'local theme' "$dir/themes/dayowl.json"
   test -f "$dir/themes/unmanaged.json"
   test -e "$dir/prompts/$prompt"
   printf '    prompts: []\n' >> "$dir/profile.yaml"
   sync --config "$dir/profile.yaml" --profile trial
-  test ! -e "$dir/prompts/$prompt"
+  grep -qx 'local retired prompt' "$dir/prompts/$prompt"
 TEST
 
 test_it "concurrent package sync keeps both installations and declarations" <<'TEST'
@@ -468,6 +509,27 @@ test_it "flat sync refuses an extension already installed as a project package" 
   test ! -e "$dir/agent/extensions/pi-config"
 TEST
 
+test_it "skill preflight checks user and ancestor .agents discovery" <<'TEST'
+  set -e
+  dir=$(mktemp -d)
+  trap 'rm -rf "$dir"' EXIT
+  export HOME="$dir/home" PI_CODING_AGENT_DIR="$dir/agent"
+  mkdir -p "$HOME" "$dir/project/sub/.pi"
+  git -C "$dir/project" init -q
+  cd "$dir/project/sub"
+  sync() { "$ROOT_DIR/node_modules/.bin/tsx" "$ROOT_DIR/scripts/sync-to-local-pi.ts" --layout package --target "$PWD/.pi" --skill uv; }
+  sync
+  for skill in "$HOME/.agents/skills/uv/SKILL.md" "$dir/project/.agents/skills/nested/uv.md"; do
+    mkdir -p "$(dirname "$skill")"
+    cp "$ROOT_DIR/skills/tooling/uv/SKILL.md" "$skill"
+    if sync > "$dir/error" 2>&1; then exit 1; fi
+    grep -q '同名旧布局技能.*\.agents/skills/' "$dir/error"
+    if node "$ROOT_DIR/scripts/check-distribution.mjs" --namespace nano-pi-agent-creator --verify "$PWD/.pi" > "$dir/error" 2>&1; then exit 1; fi
+    grep -q '新旧技能布局并存.*\.agents/skills/' "$dir/error"
+    rm "$skill"
+  done
+TEST
+
 test_it "skill preflight checks the agent scope and explicit settings paths" <<'TEST'
   set -e
   dir=$(mktemp -d)
@@ -527,6 +589,33 @@ for (const [filter, enabled] of [
   assert.equal(result.status, enabled ? 0 : 1, result.stdout + result.stderr);
   if (!enabled) assert.match(result.stderr, /org: 硬依赖 @zenone\/pi-control/);
 }
+const { symlinkSync } = await import('node:fs');
+symlinkSync(source, join(cwd, '.pi/control-link'), 'dir');
+writeFileSync(join(cwd, '.pi/settings.json'), JSON.stringify({ packages: [{ source: './control-link', extensions: [] }] }));
+const loader = new DefaultResourceLoader({ agentDir, cwd });
+await loader.reload();
+assert.deepEqual(loader.getExtensions().errors, []);
+assert.equal(loader.getExtensions().extensions.some(({ path }) => path.endsWith('/control/index.ts')), false);
+const aliased = spawnSync(process.execPath, [checker, '--namespace', 'nano-pi-agent-creator', '--verify-deps', agentDir], { cwd, encoding: 'utf8' });
+assert.equal(aliased.status, 1, aliased.stdout + aliased.stderr);
+assert.match(aliased.stderr, /org: 硬依赖 @zenone\/pi-control/);
+JS
+
+  project="$dir/project/.pi"
+  printf '%s' '{}' > "$dir/agent/settings.json"
+  printf '%s' '{}' > "$project/settings.json"
+  ./node_modules/.bin/tsx scripts/sync-to-local-pi.ts --layout package --target "$project" --ext control --ext org
+  printf '{"packages":["%s/nano-pi-agent-creator/control"]}' "$project" > "$dir/agent/settings.json"
+  printf '%s' '{"packages":[{"source":"./nano-pi-agent-creator/control","autoload":false},"./nano-pi-agent-creator/org"]}' > "$project/settings.json"
+  node scripts/check-distribution.mjs --verify-deps "$project"
+  node --input-type=module - "$dir" <<'JS'
+import assert from 'node:assert/strict';
+import { DefaultResourceLoader } from '@earendil-works/pi-coding-agent';
+const dir = process.argv[2];
+const loader = new DefaultResourceLoader({ agentDir: dir + '/agent', cwd: dir + '/project' });
+await loader.reload();
+assert.deepEqual(loader.getExtensions().errors, []);
+assert(loader.getExtensions().extensions.some(({ path }) => path.endsWith('/control/index.ts')));
 JS
 TEST
 

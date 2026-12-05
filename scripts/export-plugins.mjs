@@ -7,7 +7,7 @@
  *
  * 用法：
  *   node scripts/export-plugins.mjs --ext permission-gate --ext todos --skill e2e-test -o /media/usb
- *   node scripts/export-plugins.mjs --all -o ./tmp/export            # 全部分发单元
+ *   node scripts/export-plugins.mjs --all -o ./tmp/export            # 全部常规分发单元
  *   node scripts/export-plugins.mjs --ext todos -o ./tmp/export --dry-run
  *
  * 产物：`<out>/<namespace>/<unit>/…` + `<out>/<namespace>/catalog.json`
@@ -17,7 +17,7 @@
 
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { discoverExtensionUnits, materialize, readJson } from './lib/materialize.mjs';
+import { discoverUnits, materialize, readJson } from './lib/materialize.mjs';
 
 const argv = process.argv.slice(2);
 const ext = [];
@@ -49,17 +49,28 @@ if (!out) {
 const rootPkg = readJson(join(process.cwd(), 'package.json'));
 const namespace = rootPkg.piBundle?.namespace;
 
-const selectedIds = [...ext.map((id) => `extension:${id}`), ...skills.map((id) => `skill:${id}`)];
-if (!all && selectedIds.length === 0) {
+const selectedIds = new Set([
+	...ext.map((id) => `extension:${id}`),
+	...skills.map((id) => `skill:${id}`),
+]);
+if (!all && selectedIds.size === 0) {
 	console.error('✖ 至少指定一个 --ext / --skill，或用 --all 导出全部分发单元');
 	process.exit(1);
 }
 
 const targetRoot = join(out, namespace);
 
+const units = discoverUnits(process.cwd());
+if (all) {
+	for (const { kind, id } of units) {
+		// The first TUI pilot is opt-in until user acceptance (SPEC-0003 C5).
+		if (kind !== 'extension' || id !== 'ui-decision') selectedIds.add(`${kind}:${id}`);
+	}
+}
+
 // Validate from the source checkout; the artifact and its verifier need no TS loader.
-const selectedExtensions = discoverExtensionUnits(process.cwd()).filter(
-	({ id }) => all || ext.includes(id),
+const selectedExtensions = units.filter(
+	({ kind, id }) => kind === 'extension' && selectedIds.has(`extension:${id}`),
 );
 if (selectedExtensions.length) {
 	const { assertPluginReadmes } = await import('./check-plugin-readme.ts');
@@ -70,8 +81,7 @@ const { catalog } = materialize({
 	repoRoot: process.cwd(),
 	targetRoot,
 	namespace,
-	selectedIds,
-	allUnits: all,
+	selectedIds: [...selectedIds],
 	mode: 'export',
 	targetKind: 'bundle',
 	dryRun,

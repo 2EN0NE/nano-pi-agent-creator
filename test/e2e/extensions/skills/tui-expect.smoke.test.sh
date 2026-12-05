@@ -30,7 +30,7 @@ test_it "expect: /skills 面板列出真实技能，开关改变 enabled 计数�
 
   tui_expect_test "pi-logger,preset" '
     send "/skills\r"
-    wait_for {技能配置}
+    wait_for {preset · 技能}
     sleep 2
     drain_pty 20
     send "\r"
@@ -46,8 +46,8 @@ test_it "expect: /skills 面板列出真实技能，开关改变 enabled 计数�
     echo "FAIL: TUI exited with code $TUI_EXIT_CODE"; exit 1
   fi
 
-  # 面板真的列了技能（不是 "No skills loaded"）
-  tui_assert_contains "技能配置" "面板标题" || exit 1
+  # 面板真的列了技能（不是「没有已加载的技能」空态）
+  tui_assert_contains "preset · 技能" "面板标题" || exit 1
   tui_assert_contains "demo-skill" "面板应列出预置技能" || exit 1
 
   # 面板行内必须带「已启用」标记（• 前缀）：说明面板读的是真实启用集，不是空列表

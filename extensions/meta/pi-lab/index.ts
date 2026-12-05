@@ -10,6 +10,7 @@ import { createSessionTreeWithPi } from '@zenone/pi-session-tree';
 import { getExperimentManager } from './core/manager.js';
 import { logExtractor, tagExtractor } from './core/ingestion.js';
 import { extractLifecycleDelta, TurnAttributor } from './core/lifecycle.js';
+import { renderLabHelpText } from './commands.js';
 import { showPanel } from './ui/panel.js';
 
 const log = createLogger('pi-lab');
@@ -44,7 +45,8 @@ export default function piLabExtension(pi: ExtensionAPI) {
 		description: '管理pi插件相关的实验',
 		handler: async (_args, ctx) => {
 			if (ctx.mode !== 'tui') {
-				ctx.ui.notify('/lab 命令需要 TUI 模式', 'error');
+				// 非 TUI 没有面板：原因 + 与 `?` 同源的文本帮助合成一条（ADR-0139 D6）
+				ctx.ui.notify(`/lab 命令需要 TUI 模式\n\n${renderLabHelpText()}`, 'error');
 				return;
 			}
 			await showPanel(ctx, manager);

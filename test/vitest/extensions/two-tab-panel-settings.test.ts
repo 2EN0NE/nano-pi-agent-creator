@@ -56,6 +56,8 @@ function setup(
 		promoted?: number;
 		onOpenPromotion?: () => void;
 		modelRegistry?: unknown;
+		modelToken?: () => string | null;
+		requestRender?: () => void;
 		/** 终端行数（分析层视口预算的依据） */
 		rows?: number;
 		/** 当前会话 ID（分析层 session scope 靠它过滤） */
@@ -67,7 +69,10 @@ function setup(
 	const config = extra.config ?? getDefaultConfig();
 	let changed = 0;
 	const panel = new TwoTabPanel({
-		tui: { requestRender: () => {}, terminal: { rows: extra.rows ?? 24 } },
+		tui: {
+			requestRender: extra.requestRender ?? (() => {}),
+			terminal: { rows: extra.rows ?? 24 },
+		},
 		theme: mockTheme(),
 		onClose: () => {},
 		ctx: {
@@ -81,6 +86,7 @@ function setup(
 			changed++;
 		},
 		onOpenPromotion: extra.onOpenPromotion,
+		modelToken: extra.modelToken,
 		getPromotionSummary: () => ({
 			pending: extra.pending ?? 0,
 			promoted: extra.promoted ?? 0,
@@ -464,6 +470,31 @@ function writeAuditFixture(
 }
 
 describe('模型背书设置页', () => {
+	it('禁用后已打开的页面重绘、禁止旧控件，重新允许后不自动修改配置', () => {
+		let token: string | null = 'first';
+		let redraws = 0;
+		const { panel, getChanged } = setup({
+			modelToken: () => token,
+			requestRender: () => {
+				redraws++;
+			},
+		});
+		openModelPage(panel);
+		for (const width of [48, 80]) {
+			token = 'allowed';
+			const before = panel.render(width);
+			expect(before.join('\n')).not.toContain('/ui-decision 已禁用');
+			token = null;
+			const oldRedraws = redraws;
+			panel.refreshModelAvailability();
+			expect(redraws).toBeGreaterThan(oldRedraws);
+			const after = panel.render(width);
+			assertWithinWidth(after, width);
+			expect(after.join('\n')).toContain('/ui-decision 已禁用；仍可人工应答');
+			panel.handleInput(ENTER);
+			expect(getChanged()).toBe(0);
+		}
+	});
 	it('设置一级行显示开关/模型/阈值摘要', () => {
 		const { panel } = setup();
 		gotoLayer(panel, 'settings');

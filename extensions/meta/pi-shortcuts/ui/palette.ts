@@ -11,7 +11,9 @@
 import type { ExtensionContext } from '@earendil-works/pi-coding-agent';
 import { Container, Spacer, Text, truncateToWidth, visibleWidth } from '@earendil-works/pi-tui';
 import { parseKey } from '@earendil-works/pi-tui';
+import { withPluginHelp } from '@zenone/pi-tui-helpers';
 import { groupByPlugin, type ShortcutRegistry, type ShortcutEntry } from '../core/registry.js';
+import { shortcutsCommands } from '../commands.js';
 
 export function showPalette(
 	ctx: ExtensionContext,
@@ -193,7 +195,7 @@ export function showPalette(
 			tui.requestRender();
 		}
 
-		return {
+		const panel = {
 			// 返回类型放宽为 readonly：1.6 起 Container.render 返回缓存数组（调用方不得改动）
 			render(w: number): readonly string[] {
 				width = w;
@@ -208,5 +210,18 @@ export function showPalette(
 			},
 			handleInput,
 		};
+		return withPluginHelp(panel, {
+			commands: shortcutsCommands,
+			title: 'pi-shortcuts',
+			rows: () => tui.terminal.rows,
+			refresh: () => tui.requestRender(),
+			accent,
+			hintStyle: dim,
+			// `?` 让位判据必须看**完整待续序列**：只查顶层 `?` 会漏掉「前缀 + ?」的子键
+			// （如 `f` → `?`），那种情况下 `?` 要交给快捷键、不能开帮助。
+			canOpenWhen: () => pressed.length === 0 && registry.match(['?']).status === 'none',
+			ui: ctx.ui,
+			close: () => done(undefined),
+		});
 	});
 }

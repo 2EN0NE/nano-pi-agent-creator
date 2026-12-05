@@ -27,7 +27,7 @@ import {
 	truncateToWidth,
 	visibleWidth,
 } from '@earendil-works/pi-tui';
-import { topBorder } from '@zenone/pi-tui-helpers';
+import { topBorder, withPluginHelp } from '@zenone/pi-tui-helpers';
 import os from 'node:os';
 import path from 'node:path';
 import fs from 'node:fs/promises';
@@ -1784,6 +1784,7 @@ const ABILITY_TABLE_ROWS = 8;
 interface AbilityTableOptions {
 	offset: number;
 	ascending: boolean;
+	pageSize: number;
 }
 
 interface AbilityTableResult {
@@ -1800,9 +1801,10 @@ function abilityTableFooter(
 	ascending: boolean,
 	shareOf: number,
 	shareUnit: string,
+	pageSize: number,
 ): string {
 	const window = `rows ${offset + 1}-${offset + shown} of ${total}`;
-	const scroll = total > ABILITY_TABLE_ROWS ? ' · PgUp/PgDn scroll' : '';
+	const scroll = total > pageSize ? ' · PgUp/PgDn scroll' : '';
 	// share 的分母必须与口径同源：`calls` 用调用总数，`sess` 只能用「用过这类能力的会话数」。
 	// 若 `sess` 也用窗口内全部会话，会被大量零调用的短会话稀释成个位数百分比。
 	return dim(
@@ -1826,9 +1828,9 @@ function renderToolTable(
 	const sorted = opts.ascending
 		? sortMapByValueAsc(sortBasis, toolFirstDay)
 		: sortMapByValueDesc(sortBasis);
-	const maxOffset = Math.max(0, sorted.length - ABILITY_TABLE_ROWS);
+	const maxOffset = Math.max(0, sorted.length - opts.pageSize);
 	const offset = Math.min(maxOffset, Math.max(0, opts.offset));
-	const rows = sorted.slice(offset, offset + ABILITY_TABLE_ROWS);
+	const rows = sorted.slice(offset, offset + opts.pageSize);
 
 	const callsWidth = 8;
 	const sessWidth = 6;
@@ -1872,6 +1874,7 @@ function renderToolTable(
 				opts.ascending,
 				shareTotal,
 				shareUnit,
+				opts.pageSize,
 			),
 		);
 	}
@@ -1894,9 +1897,9 @@ function renderSkillTable(
 	const sorted = opts.ascending
 		? sortMapByValueAsc(sortBasis, skillFirstDay)
 		: sortMapByValueDesc(sortBasis);
-	const maxOffset = Math.max(0, sorted.length - ABILITY_TABLE_ROWS);
+	const maxOffset = Math.max(0, sorted.length - opts.pageSize);
 	const offset = Math.min(maxOffset, Math.max(0, opts.offset));
-	const rows = sorted.slice(offset, offset + ABILITY_TABLE_ROWS);
+	const rows = sorted.slice(offset, offset + opts.pageSize);
 
 	const callsWidth = 8;
 	const sessWidth = 6;
@@ -1939,6 +1942,7 @@ function renderSkillTable(
 				opts.ascending,
 				shareTotal,
 				shareUnit,
+				opts.pageSize,
 			),
 		);
 	}
@@ -2130,7 +2134,19 @@ export class BreakdownComponent implements Component {
 	 * 打开时才捕获）。
 	 */
 	get capturesViewportInput(): boolean {
-		return this.view === 'tool' || this.view === 'skill';
+		const range = this.data.ranges.get(RANGE_DAYS[this.rangeIndex])!;
+		const byCalls = this.measurement === 'calls';
+		const table =
+			this.view === 'tool'
+				? byCalls
+					? range.toolCalls
+					: range.toolSessions
+				: this.view === 'skill'
+					? byCalls
+						? range.skillCalls
+						: range.skillSessions
+					: undefined;
+		return (table?.size ?? 0) > this.pageRows();
 	}
 
 	private data: BreakdownData;
@@ -2144,7 +2160,12 @@ export class BreakdownComponent implements Component {
 	/** 能力视图表格的窗口起点；render 里回写夹取后的真实值。 */
 	private tableOffset = 0;
 	private cachedWidth?: number;
+	private cachedHeight?: number;
 	private cachedLines?: string[];
+
+	private pageRows(): number {
+		return Math.max(1, Math.min(ABILITY_TABLE_ROWS, (this.tui.terminal?.rows ?? 40) - 12));
+	}
 	private readonly onExport?: () => Promise<{ dir: string }>;
 	/** 导出状态行文本：`null` = 未导出过（成功与失败共用一行，失败时文本自带前缀）。 */
 	private exportNotice: string | null = null;
@@ -2206,11 +2227,14 @@ export class BreakdownComponent implements Component {
 			return;
 		}
 
-		if (abilityView && (matchesKey(data, Key.pageDown) || matchesKey(data, Key.pageUp))) {
+		if (
+			this.capturesViewportInput &&
+			(matchesKey(data, Key.pageDown) || matchesKey(data, Key.pageUp))
+		) {
 			// 只做位移，不回读总数：条目数只有 render 后才知道，这里回读会依赖「先渲染过」这个
 			// 隐式前提（首按键就失效）。越界由 render 夹取，并把真实值写回。
 			const dir = matchesKey(data, Key.pageUp) ? -1 : 1;
-			this.tableOffset = Math.max(0, this.tableOffset + dir * ABILITY_TABLE_ROWS);
+			this.tableOffset = Math.max(0, this.tableOffset + dir * this.pageRows());
 			this.invalidate();
 			this.tui.requestRender();
 			return;
@@ -2288,7 +2312,10 @@ export class BreakdownComponent implements Component {
 	}
 
 	render(width: number): string[] {
-		if (this.cachedWidth === width && this.cachedLines) return this.cachedLines;
+		const height = this.tui.terminal?.rows ?? 40;
+		if (this.cachedWidth === width && this.cachedHeight === height && this.cachedLines)
+			return this.cachedLines;
+		const compact = height < 30;
 
 		const selectedDays = RANGE_DAYS[this.rangeIndex];
 		const range = this.data.ranges.get(selectedDays)!;
@@ -2435,11 +2462,13 @@ export class BreakdownComponent implements Component {
 				renderToolTable(range, this.measurement, this.data.toolFirstDay, selectedDays, {
 					offset: this.tableOffset,
 					ascending: this.sortAscending,
+					pageSize: this.pageRows(),
 				}),
 			skill: () =>
 				renderSkillTable(range, this.measurement, this.data.skillFirstDay, selectedDays, {
 					offset: this.tableOffset,
 					ascending: this.sortAscending,
+					pageSize: this.pageRows(),
 				}),
 		};
 		const table = tableRenderers[this.view]();
@@ -2452,14 +2481,31 @@ export class BreakdownComponent implements Component {
 		lines.push(truncateToWidth(tabsLine, width));
 		const abilityView = this.view === 'tool' || this.view === 'skill';
 		const exportHint = this.onExport ? ' · e export' : '';
+		const canPage = this.capturesViewportInput;
 		const hint = abilityView
-			? `←/→ range · ↑/↓ view · tab metric · s sort · PgUp/PgDn scroll${exportHint} · q to close`
+			? `←/→ range · ↑/↓ view · tab metric · s sort${canPage ? ' · PgUp/PgDn scroll' : ''}${exportHint} · q to close`
 			: `←/→ range · ↑/↓ view · tab metric${exportHint} · q to close`;
-		lines.push(truncateToWidth(dim(hint), width));
+		const shortHint = abilityView
+			? `Esc 返回${canPage ? ' · PgUp/PgDn 翻页' : ''} · Tab 口径${exportHint}`
+			: `Esc 返回 · ↑/↓ 视图 · Tab 口径${exportHint}`;
+		lines.push(truncateToWidth(dim(compact ? shortHint : hint), width));
 		if (this.exporting) {
 			lines.push(truncateToWidth(dim('  exporting snapshot…'), width));
 		} else if (this.exportNotice) {
 			lines.push(truncateToWidth(dim(`  ${this.exportNotice}`), width));
+		}
+		if (compact && abilityView) {
+			// On short screens, devote the viewport to the table and preserve its page indicator.
+			if (height >= 16) lines.push(truncateToWidth(summary, width));
+			if (height >= 22 && width >= 72)
+				lines.push(truncateToWidth(dim(legendTitleFor(this.view)), width));
+			if (degradationLines[0] && height >= 16)
+				lines.push(truncateToWidth(degradationLines[0], width));
+			const body = height < 16 ? tableLines.filter((_, i) => i !== 1) : tableLines;
+			this.cachedWidth = width;
+			this.cachedHeight = height;
+			this.cachedLines = [...lines, ...body.map((line) => truncateToWidth(line, width))];
+			return this.cachedLines;
 		}
 		lines.push('');
 		lines.push(truncateToWidth(summary, width));
@@ -2518,6 +2564,7 @@ export class BreakdownComponent implements Component {
 
 		// Ensure no overly long lines (truncateToWidth already), but keep at least 1 line.
 		this.cachedWidth = width;
+		this.cachedHeight = height;
 		this.cachedLines = lines.map((l) =>
 			visibleWidth(l) > width ? truncateToWidth(l, width) : l,
 		);
@@ -2525,10 +2572,14 @@ export class BreakdownComponent implements Component {
 	}
 }
 
+const ANALYTICS_COMMAND = {
+	usage: '/session-analytics',
+	description: '查看近期会话统计。方向键切换窗口和视图；e 导出当前扫描的完整统计。',
+};
+
 export default function sessionBreakdownExtension(pi: ExtensionAPI) {
 	pi.registerCommand('session-analytics', {
-		description:
-			'交互式统计近 7/30/90 天的 ~/.pi 会话用量（会话/消息/token + 按模型成本；并按模型、目录、星期、时段、工具、技能分视图）',
+		description: ANALYTICS_COMMAND.description,
 		handler: async (_args, ctx: ExtensionContext) => {
 			if (!ctx.hasUI) {
 				// Non-interactive fallback: just notify.
@@ -2618,8 +2669,8 @@ export default function sessionBreakdownExtension(pi: ExtensionAPI) {
 				return;
 			}
 
-			await ctx.ui.custom<void>((tui, _theme, _kb, done) => {
-				return new BreakdownComponent(data, tui, done, {
+			await ctx.ui.custom<void>((tui, theme, _kb, done) => {
+				const panel = new BreakdownComponent(data, tui, done, {
 					// 动态导入：导出层只在用户按键时加载，模块图因此不成环
 					// （导出层需要从本文件拿类型与维度常量）。
 					onExport: async () => {
@@ -2629,6 +2680,17 @@ export default function sessionBreakdownExtension(pi: ExtensionAPI) {
 							piVersion: VERSION,
 						});
 					},
+				});
+				return withPluginHelp(panel, {
+					commands: [ANALYTICS_COMMAND],
+					title: 'session-analytics',
+					footer: () => 2,
+					rows: () => tui.terminal.rows,
+					refresh: () => tui.requestRender(),
+					accent: (s) => theme.fg('accent', s),
+					hintStyle: (s) => theme.fg('dim', s),
+					ui: ctx.ui,
+					close: done,
 				});
 			});
 		},

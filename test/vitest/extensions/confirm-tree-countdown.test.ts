@@ -13,6 +13,7 @@ import {
 	type ConfirmTreeDecision,
 	type ConfirmTreeLeaf,
 	type ConfirmTreeTheme,
+	type CountdownOptions,
 } from '../../../extensions/security/permission-gate/confirm-tree.js';
 
 const theme: ConfirmTreeTheme = {
@@ -25,7 +26,7 @@ const leaves: ConfirmTreeLeaf[] = [{ cmd: 'rm -rf build', tier: 'critical', reas
 function setup(
 	opts: {
 		rows?: number;
-		countdown?: { seconds: number; label?: string; side?: 'approve' | 'deny' };
+		countdown?: CountdownOptions;
 	} = {},
 ) {
 	const decisions: ConfirmTreeDecision[] = [];
@@ -81,6 +82,23 @@ describe('倒计时到期与取消', () => {
 		vi.advanceTimersByTime(5000);
 		expect(decisions).toEqual(['allow-countdown']);
 	});
+
+	it.each(['approve', 'deny'] as const)(
+		'总控代际变更后 %s 旧倒计时不执行，仍可人工应答',
+		(side) => {
+			let token = 'at-request';
+			const { tree, decisions } = setup({
+				countdown: { seconds: 2, side, allowed: () => token === 'at-request' },
+			});
+			vi.advanceTimersByTime(1000);
+			token = 'resumed';
+			vi.advanceTimersByTime(5000);
+			expect(decisions).toEqual([]);
+			expect(stripAnsi(tree.render(80).join('\n'))).toContain('模型结果已失效');
+			tree.handleInput('\r');
+			expect(decisions).toEqual(['allow']);
+		},
+	);
 
 	it('任意键立即取消倒计时，且该键仍生效（d 展开详情）', () => {
 		const { tree, decisions } = setup({ countdown: { seconds: 3 } });

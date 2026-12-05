@@ -13,6 +13,8 @@
 import { VERSION, type ExtensionAPI, type ExtensionContext } from '@earendil-works/pi-coding-agent';
 import { resolveConfigPaths } from '@zenone/pi-config';
 import { createLogger } from '@zenone/pi-logger';
+import { footerLastLine, withPluginHelp } from '@zenone/pi-tui-helpers';
+import { timeCommands } from './commands.js';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -707,7 +709,19 @@ async function showPanel(
 			muted: (text) => theme.fg('muted', text),
 			bold: (text) => theme.bold(text),
 		};
-		return new TimePanel(toPanel(view), styler, tui, done);
+		const panel = new TimePanel(toPanel(view), styler, tui, done);
+		return withPluginHelp(panel, {
+			commands: timeCommands,
+			title: 'pi-time-journal',
+			rows: () => tui.terminal.rows,
+			refresh: () => tui.requestRender(),
+			accent: (text) => theme.fg('accent', text),
+			hintStyle: (text) => theme.fg('dim', text),
+			ui: ctx.ui,
+			close: () => done(),
+			// 面板没有底框：footer 就是最后一行
+			footer: footerLastLine,
+		});
 	});
 }
 

@@ -30,6 +30,7 @@ import {
 } from './git.js';
 import { herdrSession, openReview, type HerdrSession, type ReviewKind } from './herdr.js';
 import { pickCandidate } from './picker.js';
+import { renderPlannotatorHelpText } from './commands.js';
 
 const log = createLogger('plannotator-tui');
 
@@ -210,7 +211,13 @@ export default function (pi: ExtensionAPI) {
 			const session = herdrSession(ctx.cwd);
 			if (!session) {
 				log.warn('当前不在 Herdr 会话里（HERDR_ENV != 1），无法打开面板');
-				ctx.ui.notify('当前不在 Herdr 会话里（HERDR_ENV != 1），无法打开面板', 'warning');
+				// 原因 + 与面板同源的文本帮助合成一条：两条 notify 会互相覆盖，告警会被顶掉（ADR-0139 D6）。
+				// 不能提到 Herdr 判定之前——Herdr 会话下 hasUI 可能为 false，面板仍要打开。
+				const reason = '当前不在 Herdr 会话里（HERDR_ENV != 1），无法打开面板';
+				ctx.ui.notify(
+					ctx.hasUI ? reason : `${reason}\n\n${renderPlannotatorHelpText()}`,
+					'warning',
+				);
 				return;
 			}
 

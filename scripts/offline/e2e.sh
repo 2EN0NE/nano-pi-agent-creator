@@ -170,6 +170,16 @@ mkdir -p "$WORK"
 HOME_DIR="$WORK/home"
 mkdir -p "$HOME_DIR"
 
+if ! tar -tzf "$BUNDLE" > "$WORK/archive-entries.txt"; then
+	echo "无法读取离线包清单：$BUNDLE" >&2
+	exit 1
+fi
+if grep -Eq '(^|/)source/extensions/meta/ui-decision(/|$)' "$WORK/archive-entries.txt"; then
+	bad "未验收的 ui-decision 不在离线载荷中"
+else
+	ok "未验收的 ui-decision 不在离线载荷中"
+fi
+
 manifest_field() {
 	node -p "const m=JSON.parse(require('child_process').execFileSync('tar',['-xzOf','$BUNDLE','./manifest.json'],{encoding:'utf8'}));String(m.$1)" 2>/dev/null
 }

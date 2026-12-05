@@ -44,6 +44,7 @@ import { pickModel } from '../../../extensions/meta/preset/model.js';
 import presetExtension, {
 	type PresetPanelComponent,
 } from '../../../extensions/meta/preset/index.js';
+import { currentPresetSource } from '../../../extensions/meta/preset/command-help.js';
 
 // ──────────────────────────────────────────────────────────────────────────────
 // 捕获型 fake pi / ctx
@@ -108,6 +109,8 @@ function makeFakePi(cfg: FakePiConfig = {}) {
 		getSettings: () => ({ defaultTools: cfg.defaultTools }),
 		getAllTools: () =>
 			(cfg.allTools ?? ['read', 'bash', 'edit', 'write']).map((t) => ({ name: t })),
+		// 链解析要读技能清单（`before_agent_start` 之前的基线判据）；本文件的假 pi 不注册技能
+		getCommands: () => [],
 		appendEntry: (type: string, data: unknown) => {
 			rec.appendEntryCalls.push({ type, data });
 		},
@@ -128,6 +131,8 @@ interface CtxOverrides {
 	available?: Array<{ provider: string; id: string }>;
 	entries?: unknown[];
 	model?: unknown;
+	/** 非交互终端（print/RPC）：面板与 `?` 帮助都不可达，只能走文本帮助回落 */
+	hasUI?: boolean;
 }
 
 function makeCtx(overrides: CtxOverrides = {}) {
@@ -136,7 +141,7 @@ function makeCtx(overrides: CtxOverrides = {}) {
 
 	const ctx = {
 		cwd: tmpCwd,
-		hasUI: true,
+		hasUI: overrides.hasUI ?? true,
 		model: overrides.model ?? { provider: 'mock', id: 'm1' },
 		modelRegistry: {
 			getAvailable: () => overrides.available ?? [],
@@ -310,7 +315,7 @@ describe('preset 真实 closure — applyPreset 失败路径', () => {
 
 		await commands['preset']('plan', ctx);
 
-		expect(notifyCalls.some((n) => n.message.includes('No API key'))).toBe(true);
+		expect(notifyCalls.some((n) => n.message.includes('缺少'))).toBe(true);
 		cleanupDirs();
 	});
 
@@ -833,6 +838,66 @@ describe('preset 真实 closure — session 恢复', () => {
 	});
 });
 
+describe('preset 真实 closure — 面板策略来源接线（ADR-0144 D2）', () => {
+	// 用例自己 `setPresetSourceProvider(...)` 只能证明渲染壳会读提供方；生产接线（工厂期注入）
+	// 一旦被删/改名，面板会静默显示「无策略」而壳测试全绿 —— 这两条驱动真实 closure 补住。
+	it('--preset flag 经真实工厂注入 → currentPresetSource() 为 `--preset <名>`', async () => {
+		setupDirs({ plan: { thinkingLevel: 'high' } });
+		const { pi, handlers } = makeFakePi({ getFlag: () => 'plan' });
+		presetExtension(pi as never);
+		const { ctx } = makeCtx();
+		await fireEvent(handlers, 'session_start', null, ctx);
+
+		expect(currentPresetSource()).toBe('--preset plan');
+		cleanupDirs();
+	});
+
+	it('/preset <名> 手动激活 → `会话记忆 · <名>`；清除后回到「无策略」', async () => {
+		setupDirs({ plan: { thinkingLevel: 'high' } });
+		const { pi, commands, handlers } = makeFakePi();
+		presetExtension(pi as never);
+		const { ctx } = makeCtx();
+		await fireEvent(handlers, 'session_start', null, ctx);
+		expect(currentPresetSource()).toBe('无策略');
+
+		await commands['preset']('plan', ctx);
+		expect(currentPresetSource()).toBe('会话记忆 · plan');
+
+		await commands['preset']('', ctx); // 面板返回 (none) → 清除
+		expect(currentPresetSource()).toBe('无策略');
+		cleanupDirs();
+	});
+
+	// 注入式壳用例只能证明「壳会读提供方」；生产侧 `pickChainLayerPath(chainBannerState…)`
+	// 一旦退化（读不到链报告、指向零贡献层），面板会显示「目录链」（无路径）而壳用例全绿。
+	// 这条走真实链扫描把接线钉住。
+	it('目录链文件施加 → `目录链 <路径>`（真实链扫描）', async () => {
+		setupDirs();
+		mkdirSync(resolve(tmpCwd, '.agents'), { recursive: true });
+		writeFileSync(
+			resolve(tmpCwd, '.agents', 'preset.jsonc'),
+			JSON.stringify({ name: 'chain-x', tools: ['read'] }),
+			'utf8',
+		);
+		const prev = process.env.PI_PRESET_CHAIN;
+		process.env.PI_PRESET_CHAIN = 'on';
+		try {
+			const { pi, handlers } = makeFakePi();
+			presetExtension(pi as never);
+			const { ctx } = makeCtx();
+			await fireEvent(handlers, 'session_start', null, ctx);
+
+			const source = currentPresetSource();
+			expect(source.startsWith('目录链 ')).toBe(true);
+			expect(source).toContain('.agents/preset.jsonc');
+		} finally {
+			if (prev === undefined) delete process.env.PI_PRESET_CHAIN;
+			else process.env.PI_PRESET_CHAIN = prev;
+			cleanupDirs();
+		}
+	});
+});
+
 describe('preset 真实 closure — 清除恢复 originalState', () => {
 	it('applySelection((none)) 恢复 model/thinkingLevel 快照，tools 回到默认工具选择', async () => {
 		setupDirs({ plan: { thinkingLevel: 'high' } });
@@ -1326,6 +1391,39 @@ describe('preset 与 /tree 分支切换', () => {
 		const last = rec.setActiveToolsCalls.at(-1);
 		expect(last).toBeDefined();
 		expect(last!.includes('bash')).toBe(true);
+		cleanupDirs();
+	});
+});
+
+// ──────────────────────────────────────────────────────────────────────────────
+// 非 TUI 文本帮助回落（ADR-0144 D5：命令表与文本帮助同源，别静默返回）
+// ──────────────────────────────────────────────────────────────────────────────
+
+describe('preset 非 TUI 文本帮助', () => {
+	it('/preset 无参数 → 打印与面板 `?` 同源的帮助，且不打开面板', async () => {
+		setupDirs();
+		const { pi, commands, handlers } = makeFakePi();
+		presetExtension(pi as never);
+		const { ctx, notifyCalls } = makeCtx({ hasUI: false });
+		await fireEvent(handlers, 'session_start', null, ctx);
+
+		await commands['preset']('', ctx);
+
+		expect(notifyCalls.some((n) => n.message.includes('/preset'))).toBe(true);
+		cleanupDirs();
+	});
+
+	it('/mode 在非 TUI 下回落到文本帮助，且不调用模型选择器', async () => {
+		setupDirs();
+		const { pi, commands } = makeFakePi();
+		presetExtension(pi as never);
+		const { ctx, notifyCalls } = makeCtx({ hasUI: false });
+		vi.mocked(pickModel).mockClear();
+
+		await commands['mode']('', ctx);
+
+		expect(notifyCalls.some((n) => n.message.includes('/mode'))).toBe(true);
+		expect(pickModel).not.toHaveBeenCalled();
 		cleanupDirs();
 	});
 });

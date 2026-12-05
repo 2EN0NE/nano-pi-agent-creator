@@ -22,6 +22,7 @@ import {
 } from '@earendil-works/pi-tui';
 import { bottomBorder, makeThemeColors, topBorder } from '@zenone/pi-tui-helpers';
 import type { Theme } from '@earendil-works/pi-coding-agent';
+import { deleteMethodCommand, type MethodScope } from './delete-method-menu.js';
 
 export type PolicyTab = 'table' | 'methods' | 'settings';
 
@@ -47,6 +48,8 @@ export interface PolicyRowView {
 	missing?: boolean;
 	/** 目标方法 id（详情页要用） */
 	use: string;
+	/** 生效层的方法名；方法库可能正在编辑另一层。 */
+	methodLabel?: string;
 	/** 原始条件（详情页要逐维展示/编辑） */
 	when?: ConditionWhen;
 }
@@ -67,6 +70,7 @@ export interface PolicyMethodView {
 	/** 执行体类型：external 时在选中行给出 adapter 出口（ADR-0112 D8） */
 	kind?: 'llm' | 'passthrough' | 'external';
 	promptPreview?: string;
+	deleteScope?: MethodScope;
 }
 
 export interface PolicyPanelData {
@@ -76,6 +80,7 @@ export interface PolicyPanelData {
 	rows: PolicyRowView[];
 	fallback: string;
 	methods: PolicyMethodView[];
+	methodsReadOnly?: boolean;
 	settings: Array<{ key: string; label: string; value: string }>;
 	advisorSummary: string;
 	enabled: boolean;
@@ -97,7 +102,7 @@ export type PolicyAction =
 	| { type: 'toggle-candidate'; methodId: string }
 	| { type: 'edit-method'; methodId: string }
 	| { type: 'create-method' }
-	| { type: 'delete-method'; methodId: string }
+	| { type: 'show-delete-command'; command: string }
 	| { type: 'advisor'; toggle?: boolean }
 	| { type: 'advisor-help' }
 	| { type: 'migrate-model-groups' }
@@ -131,6 +136,7 @@ export interface PolicyPanelView {
 	stack?: RowDetailEntry[];
 	/** 一次性焦点：进方法库时选中该方法（ADR-0112 D4 双向定位），消费后丢弃 */
 	focusMethodId?: string;
+	browseEffectiveMethods?: boolean;
 }
 
 export function defaultPanelView(): PolicyPanelView {
@@ -162,12 +168,13 @@ const FOOTER_ROWS = 3;
 const CHROME_ROWS = 7;
 export const PANEL_ROWS = CHROME_ROWS + VIEWPORT + FOOTER_ROWS;
 /** 详情页内容块行数：8 维 + 分隔 + 目标方法 */
-const DETAIL_VIEWPORT = DIMS.length + 2;
+const DETAIL_VIEWPORT = DIMS.length + 1;
 
 export class PolicyPanelComponent implements Component {
 	private data: PolicyPanelData;
 	private onDone: (action: PolicyAction) => void;
 	private tab: PolicyTab = 'table';
+	private browseEffectiveMethods = false;
 	private selectedByTab: Record<PolicyTab, number> = { table: 0, methods: 0, settings: 0 };
 	/** 二级页栈：非空时渲染栈顶页，Esc 逐级返回（§3.7） */
 	private stack: RowDetailEntry[] = [];
@@ -180,6 +187,7 @@ export class PolicyPanelComponent implements Component {
 	private gray!: (s: string) => string;
 
 	private cachedWidth?: number;
+	private cachedHeight?: number;
 	private cachedLines?: string[];
 
 	constructor(
@@ -187,12 +195,14 @@ export class PolicyPanelComponent implements Component {
 		onDone: (action: PolicyAction) => void,
 		theme: Theme,
 		initial?: PolicyPanelView,
+		private readonly terminalHeight: () => number = () => 24,
 	) {
 		this.data = data;
 		this.onDone = onDone;
 		Object.assign(this, makeThemeColors(theme));
 		if (initial) {
 			this.tab = initial.tab;
+			this.browseEffectiveMethods = initial.browseEffectiveMethods === true;
 			this.selectedByTab = { ...this.selectedByTab, ...initial.selected };
 			this.stack = [...(initial.stack ?? [])];
 			if (initial.focusMethodId) {
@@ -205,7 +215,12 @@ export class PolicyPanelComponent implements Component {
 
 	/** 当前视图状态——调用方在面板关闭后读它，下次构造时原样传回 */
 	getView(): PolicyPanelView {
-		return { tab: this.tab, selected: { ...this.selectedByTab }, stack: [...this.stack] };
+		return {
+			tab: this.tab,
+			selected: { ...this.selectedByTab },
+			stack: [...this.stack],
+			...(this.browseEffectiveMethods ? { browseEffectiveMethods: true } : {}),
+		};
 	}
 
 	/** 面板是否停在二级页（调用方据此判断 Esc 的语义） */
@@ -309,12 +324,16 @@ export class PolicyPanelComponent implements Component {
 			const m = this.data.methods[this.selected];
 			// `a` = 新增方案（ADR-0134 修订 ADR-0112 D4 的 `a`）。旧「用此方法建规则」入口已撤销：
 			// 建规则统一走规则页，避免在方法库写出引用了未启用方法的规则。
-			if (input === 'n' || input === 'a') {
+			if (!this.data.methodsReadOnly && (input === 'n' || input === 'a')) {
 				this.onDone({ type: 'create-method' });
 				return true;
 			}
-			if (input === 'x') {
-				if (m) this.onDone({ type: 'delete-method', methodId: m.id });
+			if (input === 'c') {
+				if (m?.deleteScope)
+					this.onDone({
+						type: 'show-delete-command',
+						command: deleteMethodCommand(m.deleteScope, m.id),
+					});
 				return true;
 			}
 			if (input === 'u') {
@@ -322,7 +341,8 @@ export class PolicyPanelComponent implements Component {
 				return true;
 			}
 			if (input === 't') {
-				if (m) this.onDone({ type: 'adapter-template', methodId: m.id });
+				if (m && !this.data.methodsReadOnly)
+					this.onDone({ type: 'adapter-template', methodId: m.id });
 				return true;
 			}
 		}
@@ -333,7 +353,8 @@ export class PolicyPanelComponent implements Component {
 	private handleStateToggle(): void {
 		if (this.tab === 'methods') {
 			const m = this.data.methods[this.selected];
-			if (m) this.onDone({ type: 'toggle-candidate', methodId: m.id });
+			if (m && !this.data.methodsReadOnly)
+				this.onDone({ type: 'toggle-candidate', methodId: m.id });
 			return;
 		}
 		if (this.tab === 'settings') {
@@ -357,7 +378,8 @@ export class PolicyPanelComponent implements Component {
 		}
 		if (this.tab === 'methods') {
 			const m = this.data.methods[this.selected];
-			if (m) this.onDone({ type: 'edit-method', methodId: m.id });
+			if (m && !this.data.methodsReadOnly)
+				this.onDone({ type: 'edit-method', methodId: m.id });
 			return;
 		}
 		const row = this.data.settings[this.selected];
@@ -414,11 +436,76 @@ export class PolicyPanelComponent implements Component {
 	}
 
 	render(width: number): string[] {
-		if (this.cachedWidth === width && this.cachedLines) return this.cachedLines;
-		const lines = this.detail ? this.renderDetail(width) : this.renderList(width);
+		const height = this.terminalHeight();
+		if (this.cachedWidth === width && this.cachedHeight === height && this.cachedLines)
+			return this.cachedLines;
+		const budget = Math.max(4, height - 6);
+		const lines =
+			budget < PANEL_ROWS
+				? this.renderCompact(width, budget)
+				: this.detail
+					? this.renderDetail(width)
+					: this.renderList(width);
 		this.cachedWidth = width;
+		this.cachedHeight = height;
 		this.cachedLines = lines;
 		return lines;
+	}
+
+	private renderCompact(width: number, budget: number): string[] {
+		const line = this.row(width);
+		const rows = Math.min(6, budget);
+		const frame = (body: string[], footer: string) => [
+			...body,
+			...Array.from({ length: rows - 2 - body.length }, () => line('')),
+			line(footer),
+			bottomBorder(width),
+		];
+		const details = this.detail;
+		if (details) {
+			const full = this.renderDetail(width);
+			return frame([full[0], full[3 + details.selected]], this.dim(' Esc 返回 · Enter 修改'));
+		}
+		const method = this.tab === 'methods' ? this.data.methods[this.selected] : undefined;
+		const context =
+			this.tab === 'methods'
+				? this.methodRowHint(method)
+				: this.tab === 'table'
+					? this.selectedRowHint()
+					: this.settingsRowHint(this.data.settings[this.selected]);
+		const lines = [
+			topBorder('── custom-compaction ', width),
+			...(rows >= 5
+				? [
+						line(
+							this.bold(
+								` ${this.tabs().find((tab) => tab.tab === this.tab)?.label ?? ''} · ${this.selected + 1}/${Math.max(1, this.items())}`,
+							),
+						),
+					]
+				: []),
+			line(
+				method?.deleteScope && rows < 6
+					? this.cyan(this.deleteTargetHint(method))
+					: ` > ${context}`,
+			),
+		];
+		if (rows >= 6)
+			lines.push(
+				line(
+					method?.deleteScope
+						? this.cyan(this.deleteTargetHint(method))
+						: this.dim(' ↑/↓ 选择 · ←/→ 切页 · Enter 详情'),
+				),
+			);
+		return frame(
+			lines,
+			(method?.deleteScope
+				? this.cyan(' Enter 详情 · c 查看命令 ·')
+				: this.data.methodsReadOnly && method
+					? this.dim(' 生效层只读 · u 引用 ·')
+					: '') + this.dim(' Esc 返回'),
+		);
 	}
 
 	private row(width: number) {
@@ -588,8 +675,17 @@ export class PolicyPanelComponent implements Component {
 				this.dim(
 					` 说明  这里定义"用什么压"（[x] 才可用，当前 ${picks}/${this.data.methods.length}）；「决策表」(←) 决定何时压`,
 				),
-				this.dim(` 选中  ${this.methodRowHint(m)}`),
-				this.dim(' Enter 详情   a 新增方案   Space 候选   x 删除   u 引用   t 模板'),
+				m?.deleteScope
+					? this.cyan(this.deleteTargetHint(m))
+					: this.dim(` 选中  ${this.methodRowHint(m)}`),
+				this.data.methodsReadOnly
+					? this.dim(' 生效层只读 · u 引用 · Esc 返回')
+					: m?.deleteScope
+						? this.cyan(' Enter 详情 · c 查看命令') +
+							this.dim('   Esc 返回   Space 候选   a 新增   u 引用   t 模板')
+						: this.dim(
+								' Enter 详情   a 新增方案   Space 候选   u 引用   t 模板 · Esc 返回',
+							),
 			];
 		}
 		const row = this.data.settings[this.selected];
@@ -612,6 +708,11 @@ export class PolicyPanelComponent implements Component {
 	}
 
 	/** 方法库选中行：先说"是什么"，external 时给 adapter 出口（ADR-0112 D8 两态） */
+	private deleteTargetHint(method: PolicyMethodView): string {
+		const scope = method.deleteScope === 'project' ? '项目级' : '用户级';
+		return ` 命令 · ${scope} · ${method.id} · ${method.usedBy ?? 0} 条引用`;
+	}
+
 	private methodRowHint(m?: PolicyMethodView): string {
 		if (!m) return '（无方法）→ n 新建一个';
 		const parts = [m.label];
@@ -662,8 +763,7 @@ export class PolicyPanelComponent implements Component {
 		}
 		// 选中判据用"索引"而不是 content.length：中间若插入分隔行会整体错位一格（实测 bug）
 		const selMethod = d.selected === DIMS.length;
-		const methodLabelText =
-			this.data.methods.find((m) => m.id === r?.use)?.label ?? r?.use ?? '—';
+		const methodLabelText = r?.methodLabel ?? r?.use ?? '—';
 		const methodText = `${selMethod ? '>' : ' '} 目标方法 → ${methodLabelText}`;
 		content.push(row(selMethod ? this.cyan(methodText) : methodText));
 
@@ -671,15 +771,7 @@ export class PolicyPanelComponent implements Component {
 		lines.push(...content.slice(0, DETAIL_VIEWPORT));
 
 		lines.push(truncateToWidth('─'.repeat(width), width));
-		const dim = DIMS[d.selected];
 		lines.push(row(this.dim(' 说明  8 个条件同时满足才命中这一行；改成空值即"不限"该维度')));
-		lines.push(
-			row(
-				this.dim(
-					` 选中  ${dim ? `${dim.label} ${formatDim(dim.dim, r?.when?.[dim.dim])}` : '目标方法'}`,
-				),
-			),
-		);
 		lines.push(row(this.dim(' Enter 修改   Del 清空   ↑/↓ 选择   Esc 返回决策表   q 关闭')));
 		lines.push(truncateToWidth(bottomBorder(width), width));
 		return lines;

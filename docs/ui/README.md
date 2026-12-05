@@ -12,5 +12,7 @@
 
 ## 设计稿索引
 
+- [Pi TUI 交互语言：首批四个样板（设计已批准）](interaction-language-pilots.md)
+- [插件 TUI 迁移待办总表：66 个单元的分类、批次与关键项](tui-migration-backlog.md)
 - [custom-compaction：规则、方法库、设置与历史](custom-compaction.md)
 - [review：方案与目标两屏的选项顺序、默认焦点与文案语义](review.md)

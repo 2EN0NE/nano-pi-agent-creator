@@ -33,11 +33,18 @@ import type {
 	ExtensionContext,
 	ExtensionCommandContext,
 	SessionEntry,
+	Theme,
 } from '@earendil-works/pi-coding-agent';
 import { appendFact, makeFact } from '@zenone/pi-journal';
 import { createLogger } from '@zenone/pi-logger';
 import { DynamicBorder, BorderedLoader } from '@earendil-works/pi-coding-agent';
-import { TitleBar } from '@zenone/pi-tui-helpers';
+import {
+	f1HelpAvailable,
+	TitleBar,
+	withPluginHelp,
+	type HelpWrappedComponent,
+} from '@zenone/pi-tui-helpers';
+import { renderReviewHelpText, reviewCommands } from './command-help.js';
 import { selectPanel } from '@zenone/pi-tui-helpers';
 import {
 	Container,
@@ -1107,7 +1114,7 @@ async function checkoutPr(
 	const { stdout, stderr, code } = await pi.exec('gh', ['pr', 'checkout', String(prNumber)]);
 	if (code !== 0) {
 		log.warn('PR checkout failed: #%d — %s', prNumber, (stderr || stdout).trim());
-		return { success: false, error: stderr || stdout || 'Failed to checkout PR' };
+		return { success: false, error: stderr || stdout || '检出 PR 失败' };
 	}
 	log.info('PR #%d checked out successfully', prNumber);
 	return { success: true };
@@ -1412,6 +1419,36 @@ export function buildSelectorItems(
 	return items;
 }
 
+/** 选择器 footer：动作标记 accent + 显式文字，导航键排在其后（ADR-0139 D2/D6）。 */
+function selectorHint(theme: Pick<Theme, 'fg'>, extra?: string): string {
+	const action = theme.fg('accent', 'Enter 确认');
+	const nav = theme.fg('dim', ` · ↑↓ 选择 · Esc 返回${extra ? ` · ${extra}` : ''}`);
+	return action + nav;
+}
+
+/** 给面板挂 `?` 帮助：命令表同源，Enter 只回填不执行（导出供 headless 测试复用同一套接线）。 */
+export function withReviewHelp<T>(
+	panel: Parameters<typeof withPluginHelp>[0],
+	opts: {
+		ui: ExtensionContext['ui'];
+		theme: Pick<Theme, 'fg'>;
+		done: (value: T | null) => void;
+		refresh: () => void;
+		rows: () => number;
+	},
+): HelpWrappedComponent {
+	return withPluginHelp(panel, {
+		commands: reviewCommands,
+		title: 'review',
+		rows: opts.rows,
+		refresh: opts.refresh,
+		accent: (text: string) => opts.theme.fg('accent', text),
+		hintStyle: (text: string) => opts.theme.fg('dim', text),
+		ui: opts.ui,
+		close: () => opts.done(null),
+	});
+}
+
 async function showProfileSelector(ctx: ExtensionContext): Promise<ReviewProfile | null> {
 	const items: SelectItem[] = PROFILES.map((p) => ({
 		value: p.id,
@@ -1424,7 +1461,9 @@ async function showProfileSelector(ctx: ExtensionContext): Promise<ReviewProfile
 
 	const result = await ctx.ui.custom<string | null>((tui, theme, _kb, done) => {
 		const container = new Container();
-		container.addChild(new TitleBar('审查方案', (str) => theme.fg('accent', theme.bold(str))));
+		container.addChild(
+			new TitleBar('review · 审查方案', (str) => theme.fg('accent', theme.bold(str))),
+		);
 
 		const selectList = new SelectList(items, Math.min(items.length, 10), {
 			selectedPrefix: (text) => theme.fg('accent', text),
@@ -1439,21 +1478,30 @@ async function showProfileSelector(ctx: ExtensionContext): Promise<ReviewProfile
 		selectList.onCancel = () => done(null);
 
 		container.addChild(selectList);
-		container.addChild(new Text(theme.fg('dim', '按回车确认，按 ESC 返回')));
+		container.addChild(new Text(selectorHint(theme)));
 		container.addChild(new DynamicBorder((str) => theme.fg('accent', str)));
 
-		return {
-			render(width: number) {
-				return container.render(width);
+		return withReviewHelp<string>(
+			{
+				render(width: number) {
+					return container.render(width);
+				},
+				invalidate() {
+					container.invalidate();
+				},
+				handleInput(data: string) {
+					selectList.handleInput(data);
+					tui.requestRender();
+				},
 			},
-			invalidate() {
-				container.invalidate();
+			{
+				ui: ctx.ui,
+				theme,
+				done,
+				refresh: () => tui.requestRender(),
+				rows: () => tui.terminal.rows,
 			},
-			handleInput(data: string) {
-				selectList.handleInput(data);
-				tui.requestRender();
-			},
-		};
+		);
 	});
 
 	if (!result) return null;
@@ -1504,7 +1552,9 @@ export function createTargetSelectorComponent(opts: {
 	let view = normalizeTargetSelectorView(opts.initial, items.length);
 
 	const container = new Container();
-	container.addChild(new TitleBar(title, (str) => theme.fg('accent', theme.bold(str))));
+	container.addChild(
+		new TitleBar(`review · ${title}`, (str) => theme.fg('accent', theme.bold(str))),
+	);
 
 	const selectList = new SelectList(items, Math.min(items.length, 10), {
 		selectedPrefix: (text) => theme.fg('accent', text),
@@ -1522,7 +1572,7 @@ export function createTargetSelectorComponent(opts: {
 	selectList.onCancel = () => onCancel();
 
 	container.addChild(selectList);
-	container.addChild(new Text(theme.fg('dim', '按回车确认，按 ESC 返回')));
+	container.addChild(new Text(selectorHint(theme)));
 	container.addChild(new DynamicBorder((str) => theme.fg('accent', str)));
 
 	return {
@@ -1578,18 +1628,27 @@ export async function showTargetSelector(
 				onCancel: () => done(null),
 			});
 			panel = component;
-			return {
-				render(width: number) {
-					return component.render(width);
+			return withReviewHelp<TargetPresetValue>(
+				{
+					render(width: number) {
+						return component.render(width);
+					},
+					invalidate() {
+						component.invalidate();
+					},
+					handleInput(data: string) {
+						component.handleInput(data);
+						tui.requestRender();
+					},
 				},
-				invalidate() {
-					component.invalidate();
+				{
+					ui: ctx.ui,
+					theme,
+					done,
+					refresh: () => tui.requestRender(),
+					rows: () => tui.terminal.rows,
 				},
-				handleInput(data: string) {
-					component.handleInput(data);
-					tui.requestRender();
-				},
-			};
+			);
 		});
 
 		// 无论这次是取消还是切开关，都先把光标位置收回，下一轮用它初始化。
@@ -1724,7 +1783,7 @@ async function showBranchSelector(
 	const result = await ctx.ui.custom<string | null>((tui, theme, keybindings, done) => {
 		const container = new Container();
 		container.addChild(
-			new TitleBar('选择基分支', (str) => theme.fg('accent', theme.bold(str))),
+			new TitleBar('review · 基准分支', (str) => theme.fg('accent', theme.bold(str))),
 		);
 
 		const searchInput = new Input();
@@ -1733,7 +1792,7 @@ async function showBranchSelector(
 
 		const listContainer = new Container();
 		container.addChild(listContainer);
-		container.addChild(new Text(theme.fg('dim', '输入筛选 • 回车选中 • ESC 取消')));
+		container.addChild(new Text(selectorHint(theme, '直接输入过滤')));
 		container.addChild(new DynamicBorder((str) => theme.fg('accent', str)));
 
 		let filteredItems = items;
@@ -1772,33 +1831,47 @@ async function showBranchSelector(
 
 		applyFilter();
 
-		return {
-			render(width: number) {
-				return container.render(width);
-			},
-			invalidate() {
-				container.invalidate();
-			},
-			handleInput(data: string) {
-				if (
-					keybindings.matches(data, 'tui.select.up') ||
-					keybindings.matches(data, 'tui.select.down') ||
-					keybindings.matches(data, 'tui.select.confirm') ||
-					keybindings.matches(data, 'tui.select.cancel')
-				) {
-					if (selectList) {
-						selectList.handleInput(data);
-					} else if (keybindings.matches(data, 'tui.select.cancel')) {
-						done(null);
+		return withPluginHelp(
+			{
+				render(width: number) {
+					return container.render(width);
+				},
+				invalidate() {
+					container.invalidate();
+				},
+				handleInput(data: string) {
+					if (
+						keybindings.matches(data, 'tui.select.up') ||
+						keybindings.matches(data, 'tui.select.down') ||
+						keybindings.matches(data, 'tui.select.confirm') ||
+						keybindings.matches(data, 'tui.select.cancel')
+					) {
+						if (selectList) {
+							selectList.handleInput(data);
+						} else if (keybindings.matches(data, 'tui.select.cancel')) {
+							done(null);
+						}
+						tui.requestRender();
+						return;
 					}
+					searchInput.handleInput(data);
+					applyFilter();
 					tui.requestRender();
-					return;
-				}
-				searchInput.handleInput(data);
-				applyFilter();
-				tui.requestRender();
+				},
 			},
-		};
+			{
+				commands: reviewCommands,
+				title: 'review',
+				input: true,
+				inputHelpAvailable: f1HelpAvailable(keybindings),
+				rows: () => tui.terminal.rows,
+				refresh: () => tui.requestRender(),
+				accent: (text: string) => theme.fg('accent', text),
+				hintStyle: (text: string) => theme.fg('dim', text),
+				ui: ctx.ui,
+				close: () => done(null),
+			},
+		);
 	});
 
 	if (!result) return null;
@@ -1901,20 +1974,20 @@ export function commitSelectorKeyHint(
 	let short: string;
 	switch (state) {
 		case 'capped':
-			full = `回车选中 · ESC 取消 · 已到 ${maxItems} 条，更早请用「对比基分支」`;
+			full = `Enter 选中 · Esc 取消 · 已到 ${maxItems} 条，更早请用「对比基分支」`;
 			short = `已到 ${maxItems} 条 · 用「对比基分支」`;
 			break;
 		case 'exhausted':
-			full = '回车选中 · ESC 取消 · 已到最早的提交';
+			full = 'Enter 选中 · Esc 取消 · 已到最早的提交';
 			short = '已到最早的提交';
 			break;
 		case 'failed':
-			full = '回车选中 · ESC 取消 · 读取更早提交失败，按 ↓ 重试';
+			full = 'Enter 选中 · Esc 取消 · 读取更早提交失败，按 ↓ 重试';
 			short = '读取失败 · 按 ↓ 重试';
 			break;
 		default:
-			full = '输入筛选 • 回车选中 • ESC 取消';
-			short = '回车选中 • ESC 取消';
+			full = 'Enter 选中 • Esc 取消 · 输入筛选';
+			short = 'Enter 选中 • Esc 取消';
 	}
 	const maxWidth = opts.maxWidth;
 	if (maxWidth === undefined || visibleWidth(full) <= maxWidth) return full;
@@ -1982,7 +2055,9 @@ export function createCommitSelectorComponent(opts: {
 
 	const container = new Container();
 	container.addChild(
-		new TitleBar('Commits to Review', (str) => theme.fg('accent', theme.bold(str))),
+		new TitleBar(`review · ${mode === 'since' ? '锚点提交' : '选择提交'}`, (str) =>
+			theme.fg('accent', theme.bold(str)),
+		),
 	);
 
 	const searchInput = new Input();
@@ -2242,18 +2317,33 @@ async function showCommitSelector(
 				return more;
 			},
 		});
-		return {
-			render(width: number) {
-				return component.render(width);
+		return withPluginHelp(
+			{
+				render(width: number) {
+					return component.render(width);
+				},
+				invalidate() {
+					component.invalidate();
+				},
+				handleInput(data: string) {
+					component.handleInput(data);
+					tui.requestRender();
+				},
 			},
-			invalidate() {
-				component.invalidate();
+			{
+				commands: reviewCommands,
+				title: 'review',
+				// 搜索框常驻：`?` 是过滤文字，帮助走 F1
+				input: true,
+				inputHelpAvailable: f1HelpAvailable(keybindings),
+				rows: () => tui.terminal.rows,
+				refresh: () => tui.requestRender(),
+				accent: (text: string) => theme.fg('accent', text),
+				hintStyle: (text: string) => theme.fg('dim', text),
+				ui: ctx.ui,
+				close: () => done(null),
 			},
-			handleInput(data: string) {
-				component.handleInput(data);
-				tui.requestRender();
-			},
-		};
+		);
 	});
 
 	if (!result) return null;
@@ -2409,7 +2499,7 @@ export default function reviewExtension(pi: ExtensionAPI) {
 				} catch (error) {
 					reviewOriginId = undefined;
 					ctx.ui.notify(
-						`Failed to start review: ${error instanceof Error ? error.message : String(error)}`,
+						`启动评审失败：${error instanceof Error ? error.message : String(error)}`,
 						'error',
 					);
 					return false;
@@ -2712,11 +2802,11 @@ export default function reviewExtension(pi: ExtensionAPI) {
 				}
 
 				if (reviewSnapshot.stopReason === 'aborted') {
-					ctx.ui.notify('Loop fixing stopped: review was aborted.', 'warning');
+					ctx.ui.notify('循环修复已停止：评审被中断。', 'warning');
 					return;
 				}
 				if (reviewSnapshot.stopReason === 'error') {
-					ctx.ui.notify('Loop fixing stopped: review failed with an error.', 'error');
+					ctx.ui.notify('循环修复已停止：评审报错。', 'error');
 					return;
 				}
 				if (reviewSnapshot.stopReason === 'length') {
@@ -2771,7 +2861,7 @@ export default function reviewExtension(pi: ExtensionAPI) {
 
 				const fixTurnStarted = await waitForLoopTurnToStart(ctx, fixBaselineAssistantId);
 				if (!fixTurnStarted) {
-					ctx.ui.notify('Loop fixing stopped: fix pass did not start in time.', 'error');
+					ctx.ui.notify('循环修复已停止：修复轮次未及时启动。', 'error');
 					return;
 				}
 
@@ -2786,11 +2876,11 @@ export default function reviewExtension(pi: ExtensionAPI) {
 					return;
 				}
 				if (fixSnapshot.stopReason === 'aborted') {
-					ctx.ui.notify('Loop fixing stopped: fix pass was aborted.', 'warning');
+					ctx.ui.notify('循环修复已停止：修复轮次被中断。', 'warning');
 					return;
 				}
 				if (fixSnapshot.stopReason === 'error') {
-					ctx.ui.notify('Loop fixing stopped: fix pass failed with an error.', 'error');
+					ctx.ui.notify('循环修复已停止：修复轮次报错。', 'error');
 					return;
 				}
 				if (fixSnapshot.stopReason === 'length') {
@@ -2883,7 +2973,7 @@ export default function reviewExtension(pi: ExtensionAPI) {
 					const loader = new BorderedLoader(
 						tui,
 						theme,
-						`Returning and summarizing ${profile.label} branch...`,
+						`正在返回并总结 ${profile.label} 分支…`,
 					);
 					loader.onAbort = () => done(null);
 
@@ -3143,7 +3233,8 @@ export default function reviewExtension(pi: ExtensionAPI) {
 			'审查代码变更 / 分析测试覆盖 / 评审 ADR（PR、未提交、分支、提交、某提交之后或文件夹）',
 		handler: async (args, ctx) => {
 			if (!ctx.hasUI) {
-				ctx.ui.notify('审查需要交互模式', 'error');
+				// 非 TUI 没有面板：原因 + 与 `?` 同源的文本帮助合成一条（ADR-0139 D6）
+				ctx.ui.notify(`审查需要交互模式\n\n${renderReviewHelpText()}`, 'error');
 				return;
 			}
 			if (reviewLoopInProgress) {

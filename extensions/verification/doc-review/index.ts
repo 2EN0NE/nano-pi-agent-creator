@@ -32,12 +32,14 @@ import type {
 import { DynamicBorder } from '@earendil-works/pi-coding-agent';
 import { Container, SelectList, Text, type SelectItem } from '@earendil-works/pi-tui';
 import { appendFact, makeFact } from '@zenone/pi-journal';
+import { docReviewCommands, renderDocReviewHelpText } from './command-help.js';
 import { createLogger } from '@zenone/pi-logger';
 import {
 	TitleBar,
 	promptPath,
 	resolvePathInput,
 	selectPanel,
+	withPluginHelp,
 	type PathHistory,
 } from '@zenone/pi-tui-helpers';
 import {
@@ -1156,20 +1158,30 @@ async function selectItem(
 	ctx: ExtensionContext,
 	title: string,
 	items: SelectItem[],
-	hint = '回车确认 · esc 返回上一步',
+	/** 导航键（dim）；命令等价动作用 `opts.action` 单独给，别靠拆字符串猜 */
+	nav = '↑↓ 选择 · Esc 返回上一步',
 	context = '',
 	initialIndex = 0,
+	opts: { action?: string; note?: string } = {},
 ): Promise<string | null> {
 	// 终端专用组件：判据必须是 mode==='tui'（ADR-0068 D8），RPC 下 custom 是空实现
 	if (ctx.mode !== 'tui') {
 		log.warn('selectItem called outside TUI mode (%s)', ctx.mode);
-		ctx.ui.notify('该选择器需要 TUI 交互模式（RPC 下无面板组件）', 'error');
+		// 原因 + 与面板 `?` 同源的文本帮助合成一条：两条 notify 会互相覆盖（ADR-0139 D6）
+		ctx.ui.notify(
+			`该选择器需要 TUI 交互模式（RPC 下无面板组件）\n\n${renderDocReviewHelpText()}`,
+			'error',
+		);
 		return null;
 	}
 	return ctx.ui.custom<string | null>((tui, theme, _kb, done) => {
 		const container = new Container();
-		container.addChild(new TitleBar(title, (text) => theme.fg('accent', theme.bold(text))));
+		container.addChild(
+			new TitleBar(`doc-review · ${title}`, (text) => theme.fg('accent', theme.bold(text))),
+		);
 		if (context) container.addChild(new Text(theme.fg('muted', `  ${context}`)));
+		// 能力提示（如「按标题分不可选」的原因）是说明，不是动作标记：用 dim 独占一行
+		if (opts.note) container.addChild(new Text(theme.fg('dim', `  ${opts.note}`)));
 		const list = new SelectList(items, Math.min(items.length, 10), {
 			selectedPrefix: (text) => theme.fg('accent', text),
 			selectedText: (text) => theme.fg('accent', text),
@@ -1181,16 +1193,32 @@ async function selectItem(
 		list.onCancel = () => done(null);
 		if (initialIndex > 0 && initialIndex < items.length) list.setSelectedIndex(initialIndex);
 		container.addChild(list);
-		container.addChild(new Text(theme.fg('dim', hint)));
+		container.addChild(
+			new Text(
+				theme.fg('accent', opts.action ?? 'Enter 确认') + theme.fg('dim', ` · ${nav}`),
+			),
+		);
 		container.addChild(new DynamicBorder((text) => theme.fg('accent', text)));
-		return {
-			render: (width: number) => container.render(width),
-			invalidate: () => container.invalidate(),
-			handleInput: (data: string) => {
-				list.handleInput(data);
-				tui.requestRender();
+		return withPluginHelp(
+			{
+				render: (width: number) => container.render(width),
+				invalidate: () => container.invalidate(),
+				handleInput: (data: string) => {
+					list.handleInput(data);
+					tui.requestRender();
+				},
 			},
-		};
+			{
+				commands: docReviewCommands,
+				title: 'doc-review',
+				rows: () => tui.terminal.rows,
+				refresh: () => tui.requestRender(),
+				accent: (text: string) => theme.fg('accent', text),
+				hintStyle: (text: string) => theme.fg('dim', text),
+				ui: ctx.ui,
+				close: () => done(null),
+			},
+		);
 	});
 }
 
@@ -1213,7 +1241,7 @@ async function selectType(
 		ctx,
 		'文稿评审类型',
 		items,
-		'回车确认 · esc 取消命令',
+		'Esc 取消命令',
 		context,
 		currentId ? TYPES.findIndex((type) => type.id === currentId) : 0,
 	);
@@ -1241,7 +1269,7 @@ async function selectTarget(
 				description: '(落盘到 tmp/.doc-review 后按路径评审)',
 			},
 		],
-		'回车确认 · esc 返回上一步',
+		'Esc 返回上一步',
 		context,
 	);
 	if (!picked) return null;
@@ -1347,9 +1375,18 @@ async function askStrategy(
 	if (items[0]?.value !== preferred) {
 		items.sort((a, b) => (a.value === preferred ? -1 : b.value === preferred ? 1 : 0));
 	}
-	const notice = strategyNotice(caps);
-	const hint = `${notice ? `${notice} · ` : ''}回车确认 · esc 返回上一步`;
-	const picked = await selectItem(ctx, '分块策略', items, hint, context);
+	// 能力原因走 note（独占 dim 行），不再塞进 hint —— 否则会被当成动作标记染成 accent
+	const picked = await selectItem(
+		ctx,
+		'分块策略',
+		items,
+		'↑↓ 选择 · Esc 返回上一步',
+		context,
+		0,
+		{
+			note: strategyNotice(caps) || undefined,
+		},
+	);
 	if (!picked) return null;
 	const strategy = picked as ChunkStrategy;
 	if (strategy !== defaultStrategy)
@@ -1595,7 +1632,7 @@ export async function askSourceStep(
 				},
 				{ value: 'pick', label: '提供原文路径…', description: '(用于抽查忠实度)' },
 			],
-			'回车确认 · esc 返回上一步',
+			'Esc 返回上一步',
 			context,
 		);
 		if (choice === null) return true;
@@ -1689,7 +1726,7 @@ export async function askModeStep(
 						},
 					]),
 		],
-		'回车确认 · esc 返回上一步',
+		'Esc 返回上一步',
 		context,
 	);
 	if (choice === null) return true;

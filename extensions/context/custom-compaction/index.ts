@@ -35,7 +35,14 @@ import {
 	takePendingAftermath,
 	getAndClearCompactResult,
 } from './compactor.js';
-import { openPolicyPanel } from './settings-panel.js';
+import {
+	BUILTIN_METHOD_IDS,
+	deleteMethod,
+	editablePolicy,
+	openPolicyPanel,
+} from './settings-panel.js';
+import { createDeleteMethodMenu, parseDeleteMethodArgs } from './delete-method-menu.js';
+import { compactionCommands } from './commands.js';
 import { openGroupedPanel } from './model-policy-ui.js';
 import {
 	GrowthForecast,
@@ -995,9 +1002,56 @@ export default function (pi: ExtensionAPI) {
 	});
 
 	// ── Register /custom-compaction-setting command ───────────
+	const deleteMenu = createDeleteMethodMenu();
+	pi.on('session_shutdown', () => deleteMenu.clear());
 	pi.registerCommand('custom-compaction-setting', {
-		description: '打开自定义压缩设置面板',
-		handler: async (_args, ctx) => {
+		description: compactionCommands[0].description,
+		handler: async (args, ctx) => {
+			const [sub = '', rest = ''] = args.trim().split(/\s+([\s\S]+)/, 2);
+			if (sub === 'resolve-option') {
+				const params = rest.split(/\s+/);
+				const command =
+					params.length === 2 &&
+					deleteMenu.resolve(ctx.sessionManager.getSessionId(), params[0], params[1]);
+				ctx.ui.notify(
+					command || '编号无效、已过期或不属于本会话',
+					command ? 'info' : 'warning',
+				);
+				return;
+			}
+			if (sub === 'delete-method' || sub === 'delete-menu') {
+				const target = parseDeleteMethodArgs(rest);
+				if (!target) {
+					ctx.ui.notify(`用法：${sub} --scope user|project --id <方法>`, 'warning');
+					return;
+				}
+				if (sub === 'delete-method') {
+					await deleteMethod(ctx, target.methodId, target.scope);
+					safeStatusRefresh(ctx);
+				} else {
+					const methods = editablePolicy(ctx, target.scope)?.config.methods;
+					const method =
+						methods &&
+						Object.hasOwn(methods, target.methodId) &&
+						!BUILTIN_METHOD_IDS.includes(target.methodId)
+							? methods[target.methodId]
+							: undefined;
+					const text =
+						method &&
+						deleteMenu.show(
+							ctx.sessionManager.getSessionId(),
+							target.scope,
+							target.methodId,
+							method.label,
+						);
+					ctx.ui.notify(text || '目标层没有可展示的方法', text ? 'info' : 'warning');
+				}
+				return;
+			}
+			if (sub) {
+				ctx.ui.notify('未知压缩设置子命令', 'warning');
+				return;
+			}
 			reloadConfig();
 			// 策略缓存也必须失效：`loadPolicy` 的缓存不带 mtime 检查，外部（另一会话/手改
 			// config.json）改过策略时，只刷 legacy store 会让面板展示旧策略，
@@ -1116,9 +1170,7 @@ export default function (pi: ExtensionAPI) {
 	};
 
 	pi.registerCommand('custom-compact', {
-		description:
-			'手动触发压缩。用法：/custom-compact [方法名]。 ' +
-			'不带方法名时，通过选择器挑选（Tab 可补充说明）。',
+		description: compactionCommands[4].description,
 		handler: triggerHandler,
 	});
 

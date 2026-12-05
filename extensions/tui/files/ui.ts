@@ -6,7 +6,7 @@
 
 import type { ExtensionContext } from '@earendil-works/pi-coding-agent';
 import { DynamicBorder } from '@earendil-works/pi-coding-agent';
-import { TitleBar } from '@zenone/pi-tui-helpers';
+import { f1HelpAvailable, TitleBar, withPluginHelp } from '@zenone/pi-tui-helpers';
 import {
 	Container,
 	fuzzyFilter,
@@ -20,6 +20,7 @@ import {
 } from '@earendil-works/pi-tui';
 import { createLogger } from '@zenone/pi-logger';
 import type { ChangeRecord, FileEntry } from './types.js';
+import { filesCommands } from './commands.js';
 
 const log = createLogger('files:ui');
 
@@ -58,13 +59,13 @@ export const showActionSelector = async (
 			? [{ value: 'viewChanges' as const, label: '查看 git 变更' }]
 			: []),
 		...(options.canFileDiff ? [{ value: 'fileDiff' as const, label: '进行 diff 对比' }] : []),
-		{ value: 'reveal' as const, label: '在 Finder 中显示' },
-		{ value: 'open' as const, label: '打开' },
+		{ value: 'reveal' as const, label: '在文件管理器中显示（Finder/资源管理器）' },
+		{ value: 'open' as const, label: '用系统默认程序打开' },
 		{ value: 'addToPrompt' as const, label: '添加到提示词' },
 		...(options.canQuickLook
 			? [{ value: 'quicklook' as const, label: 'Quick Look 预览' }]
 			: []),
-		...(options.canEdit ? [{ value: 'edit' as const, label: '编辑' }] : []),
+		...(options.canEdit ? [{ value: 'edit' as const, label: '用外部编辑器打开' }] : []),
 	];
 
 	const picked = await ctx.ui.custom<
@@ -72,7 +73,7 @@ export const showActionSelector = async (
 	>((tui, theme, _kb, done) => {
 		const container = new Container();
 		container.addChild(
-			new TitleBar('Choose action', (str: string) => theme.fg('accent', theme.bold(str))),
+			new TitleBar('files · 动作 ', (str: string) => theme.fg('accent', theme.bold(str))),
 		);
 
 		const selectList = new SelectList(actions, actions.length, {
@@ -87,10 +88,18 @@ export const showActionSelector = async (
 		selectList.onCancel = () => done(null);
 
 		container.addChild(selectList);
-		container.addChild(new Text(theme.fg('dim', '按 Enter 确认或 Esc 取消')));
+		container.addChild(
+			new Text(
+				'  ' +
+					theme.fg('accent', 'Enter 执行所选动作') +
+					theme.fg('dim', ' · ↑↓ 选择 · Esc 取消'),
+				0,
+				0,
+			),
+		);
 		container.addChild(new DynamicBorder((str) => theme.fg('accent', str)));
 
-		return {
+		const panel = {
 			render(width: number) {
 				return container.render(width);
 			},
@@ -102,6 +111,16 @@ export const showActionSelector = async (
 				tui.requestRender();
 			},
 		};
+		return withPluginHelp(panel, {
+			commands: filesCommands,
+			title: 'files',
+			rows: () => tui.terminal.rows,
+			refresh: () => tui.requestRender(),
+			accent: (text) => theme.fg('accent', text),
+			hintStyle: (text) => theme.fg('dim', text),
+			ui: ctx.ui,
+			close: () => done(null),
+		});
 	});
 
 	return picked;
@@ -132,12 +151,16 @@ export const showFileSelector = async (
 
 			const listContainer = new Container();
 			container.addChild(listContainer);
+			// 动作标记 accent + 显式文字，排在导航键之前（ADR-0139 D2/D6）
 			container.addChild(
 				new Text(
-					theme.fg(
-						'dim',
-						'输入过滤 \u2022 空格开关 \u2022 enter 确认 \u2022 ctrl+shift+d 差异 \u2022 esc 取消',
-					),
+					'  ' +
+						theme.fg('accent', 'Space 多选') +
+						theme.fg('dim', ' · ') +
+						theme.fg('accent', 'Enter 确认') +
+						theme.fg('dim', ' · ') +
+						theme.fg('accent', 'Ctrl+Shift+D 差异') +
+						theme.fg('dim', ' · Esc 取消 · 直接输入过滤'),
 					0,
 					0,
 				),
@@ -150,9 +173,7 @@ export const showFileSelector = async (
 			const updateList = () => {
 				listContainer.clear();
 				if (filteredItems.length === 0) {
-					listContainer.addChild(
-						new Text(theme.fg('warning', '  No matching files'), 0, 0),
-					);
+					listContainer.addChild(new Text(theme.fg('warning', '  没有匹配的文件'), 0, 0));
 					selectList = null;
 					return;
 				}
@@ -201,7 +222,7 @@ export const showFileSelector = async (
 
 			applyFilter();
 
-			return {
+			const panel = {
 				render(width: number) {
 					return container.render(width);
 				},
@@ -278,6 +299,19 @@ export const showFileSelector = async (
 					tui.requestRender();
 				},
 			};
+			// 搜索常驻的自由输入视图：用 F1（ADR-0139 D6），`?` 保持文字输入
+			return withPluginHelp(panel, {
+				commands: filesCommands,
+				title: 'files',
+				input: true,
+				inputHelpAvailable: f1HelpAvailable(keybindings),
+				rows: () => tui.terminal.rows,
+				refresh: () => tui.requestRender(),
+				accent: (text) => theme.fg('accent', text),
+				hintStyle: (text) => theme.fg('dim', text),
+				ui: ctx.ui,
+				close: () => done(null),
+			});
 		},
 	);
 

@@ -171,6 +171,8 @@ describe('materialize（物化器）', () => {
 	it('sha256 稳定，内容变化即变化', () => {
 		const repo = makeRepo();
 		const targetRoot = targetIn(repo);
+		const staleSource = join(repo, 'extensions/acc/feat/stale.ts');
+		writeFileSync(staleSource, 'old');
 		const a = materialize({
 			repoRoot: repo,
 			targetRoot,
@@ -185,7 +187,7 @@ describe('materialize（物化器）', () => {
 		});
 		expect(a.catalog).toEqual(b.catalog);
 
-		writeFileSync(join(targetRoot, 'feat', 'stale.ts'), 'old');
+		rmSync(staleSource);
 		writeFileSync(join(repo, 'extensions/acc/feat/index.ts'), 'export default 42;\n');
 		const c = materialize({
 			repoRoot: repo,
@@ -224,6 +226,22 @@ describe('materialize（物化器）', () => {
 		expect(existsSync(join(targetRoot, 'stale-unit'))).toBe(true);
 		expect(existsSync(join(targetRoot, 'skill-some-skill'))).toBe(false);
 		expect(existsSync(stray)).toBe(true);
+	});
+
+	it('同层 packages 的额外入口引用阻止剪枝', () => {
+		const repo = makeRepo();
+		const targetRoot = targetIn(repo);
+		const settingsFile = join(targetRoot, '../settings.json');
+		const options = { repoRoot: repo, targetRoot, namespace: 'demo-repo', settingsFile };
+		materialize({ ...options, selectedIds: ['extension:feat'] });
+		const settings = JSON.parse(readFileSync(settingsFile, 'utf8'));
+		settings.packages.push({ source: './demo-repo/feat/index.ts' });
+		writeFileSync(settingsFile, JSON.stringify(settings));
+		const result = materialize({ ...options, pruneKinds: ['extension'] });
+		expect(result.removed).toEqual([]);
+		expect(result.pruneWarnings).toEqual([expect.stringContaining('feat/index.ts')]);
+		expect(existsSync(join(targetRoot, 'feat/index.ts'))).toBe(true);
+		expect(JSON.parse(readFileSync(settingsFile, 'utf8'))).toEqual(settings);
 	});
 
 	it('硬依赖缺失即拒绝物化（pi.requires 闭包校验）', () => {

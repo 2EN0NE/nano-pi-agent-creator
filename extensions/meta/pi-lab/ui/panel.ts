@@ -45,6 +45,8 @@ import {
 	truncateToWidth,
 	visibleWidth,
 } from '@earendil-works/pi-tui';
+import { withPluginHelp } from '@zenone/pi-tui-helpers';
+import { labCommands } from '../commands.js';
 import type { ExperimentManager } from '../core/experiment-manager.js';
 import { aaCalibration, checkSRM, MIN_WINNER_SAMPLES } from '../core/aa-check.js';
 import type { ExperimentOperation, MetricDef, PanelTab, PanelView, QueryResult } from '../types.js';
@@ -65,6 +67,8 @@ export function showPanel(ctx: ExtensionCommandContext, manager: ExperimentManag
 		let metricIndex = 0;
 		/** 二级统计页内容滚动偏移（指标/模型/arm 多时 ↑↓ 滚动） */
 		let contentScroll = 0;
+		/** 帮助提示注入行（= 帮助栏；底框之后可能追加补白，不能用 length-2 猜） */
+		let footerIndex = 0;
 
 		const safeDone = () => {
 			if (dismissed) return;
@@ -536,13 +540,12 @@ export function showPanel(ctx: ExtensionCommandContext, manager: ExperimentManag
 			renderDivider();
 			container.addChild(
 				new Text(
-					dim(
-						currentView.kind === 'menu'
-							? '  Tab/\u21E7Tab 切标签 \u00B7 \u2191\u2193 导航 \u00B7 \u23CE 进入 \u00B7 esc 关闭'
-							: currentView.operation === 'stats'
-								? '  Tab/\u21E7Tab 切操作 \u00B7 \u2190\u2192 切指标 \u00B7 \u2191\u2193 滚动 \u00B7 esc 返回'
-								: '  Tab/\u21E7Tab 切操作 \u00B7 esc 返回',
-					),
+					currentView.kind === 'menu'
+						? accent('  Enter 进入实验') + dim(' · Tab 切标签 · ↑↓ 导航 · Esc 关闭')
+						: currentView.operation === 'stats'
+							? accent('  Enter 确认') +
+								dim(' · Tab 切操作 · ←→ 切指标 · ↑↓ 滚动 · Esc 返回')
+							: accent('  Enter 确认') + dim(' · Tab 切操作 · Esc 返回'),
 					0,
 					0,
 				),
@@ -662,7 +665,7 @@ export function showPanel(ctx: ExtensionCommandContext, manager: ExperimentManag
 		// 最小高度：防止 menu/detail/settings 视图切换时面板高度抖动
 		const MIN_TOTAL_LINES = 12;
 
-		return {
+		const panel = {
 			render(width: number) {
 				currentWidth = width;
 				if (needsFirstRebuild) {
@@ -670,6 +673,7 @@ export function showPanel(ctx: ExtensionCommandContext, manager: ExperimentManag
 					rebuild();
 				}
 				const rendered = container.render(width);
+				footerIndex = Math.max(0, rendered.length - 2);
 				if (rendered.length >= MIN_TOTAL_LINES) return rendered;
 				// 复制后追加透明空行，避免污染 Container 内部缓存
 				const lines = [...rendered];
@@ -683,5 +687,17 @@ export function showPanel(ctx: ExtensionCommandContext, manager: ExperimentManag
 			},
 			handleInput,
 		};
+
+		return withPluginHelp(panel, {
+			commands: labCommands,
+			title: 'pi-lab',
+			rows: () => tui.terminal.rows,
+			refresh: () => tui.requestRender(),
+			accent,
+			hintStyle: dim,
+			ui: ctx.ui,
+			close: () => safeDone(),
+			footer: () => footerIndex,
+		});
 	});
 }

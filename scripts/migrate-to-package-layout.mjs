@@ -182,7 +182,7 @@ const scopes = distributionScopes(target).map((scope) => {
 	return { scope, file, settings: readJson(file, true) };
 });
 const declarations = scopes.flatMap(({ scope, file, settings }) =>
-	['packages', 'extensions'].flatMap((key) => {
+	['packages', 'extensions', 'skills'].flatMap((key) => {
 		const entries = settings?.[key];
 		if (entries === undefined) return [];
 		if (!Array.isArray(entries)) throw new Error(`${file}: ${key} 必须是数组`);
@@ -228,7 +228,7 @@ for (const { path, label } of retainedReferences) {
 
 for (const { scope, file, key, source } of declarations) {
 	if (key === 'packages' && /^(npm|git|github|https?|ssh|builtin):/.test(source)) continue;
-	if (key === 'extensions' && /^[+!-]/.test(source)) continue; // filters do not declare resources
+	if (key !== 'packages' && /^[+!-]/.test(source)) continue; // filters do not declare resources
 	const path = resolve(scope, normalizePiPath(source));
 	const real = existsSync(path) ? realpathSync(path) : path;
 	for (const owned of paths) {

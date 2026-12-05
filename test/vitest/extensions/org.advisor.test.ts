@@ -19,6 +19,7 @@ vi.mock('@zenone/pi-logger', () => ({ createLogger: () => logger }));
 
 import {
 	decideAdvice,
+	finalizeAdvice,
 	memberCriteria,
 	resolveAdvisorSettings,
 	smokeAdvisor,
@@ -281,6 +282,75 @@ describe('两级编排（ADR-0132 D2）', () => {
 		expect(entryOf(out).candidates).toEqual(['web']);
 	});
 
+	it('总控阻断路由不会产生无匹配提醒，标签命中仍有效', async () => {
+		const blocked = fakePort(undefined, [{ choice: 'none', p: 0.9 }]);
+		const out = await decideAdvice(baseInput({ port: blocked, memberRouteToken: () => null }));
+		expect(blocked.calls).toBe(1);
+		expect(entryOf(out).reason).toBe('member-route-disabled-or-unreadable');
+		expect(out.reminders).toEqual([]);
+		const tagged = fakePort(undefined, [{ choice: `${ORG}:notes`, p: 0.9 }]);
+		const hit = await decideAdvice(baseInput({ port: tagged, memberRouteToken: () => null }));
+		expect(tagged.calls).toBe(1);
+		expect(hit.reminders).toHaveLength(1);
+		expect(finalizeAdvice(hit, () => 'different')).toBe(hit);
+	});
+
+	it.each([`${ORG}/web`, 'none'])('注入前重新检查已返回的成员路由 %s', async (choice) => {
+		const settings = resolveAdvisorSettings({ tagClassify: 'off', memberRoute: 'remind' });
+		const port = fakePort(undefined, [{ choice, p: 0.9 }]);
+		const out = await decideAdvice(
+			baseInput({ settings, port, memberRouteToken: () => 'before' }),
+		);
+		expect(out.reminders).toHaveLength(1);
+		expect(finalizeAdvice(out, () => 'before')).toBe(out);
+		const invalidated = finalizeAdvice(out, () => 'after');
+		expect(invalidated.reminders).toEqual([]);
+		expect(entryOf(invalidated)).toMatchObject({
+			action: 'off',
+			candidates: [],
+			reason: 'member-route-ui-decision-result-invalidated',
+		});
+	});
+
+	it('只有成员路由把发送前代际检查传给分类端口', async () => {
+		let token = 'before';
+		const port = fakePort(undefined, [{ choice: 'none', p: 0.9 }]);
+		const classify = port.classify.bind(port);
+		const checks: (boolean | undefined)[] = [];
+		port.classify = async (model, payload, opts) => {
+			if (port.calls === 0) {
+				checks.push(opts.canRequest?.());
+				return classify(model, payload, opts);
+			}
+			await Promise.resolve();
+			token = 'after';
+			checks.push(opts.canRequest?.());
+			return { stopReason: 'error', errorMessage: 'request cancelled before send' };
+		};
+		const out = await decideAdvice(baseInput({ port, memberRouteToken: () => token }));
+		expect(checks).toEqual([undefined, false]);
+		expect(port.calls).toBe(1);
+		expect(entryOf(out).reason).toBe('member-route-ui-decision-result-invalidated');
+		expect(out.reminders).toEqual([]);
+	});
+
+	it('成员路由返回前代际变化，旧结果不能触发任何建议', async () => {
+		const settings = resolveAdvisorSettings({ tagClassify: 'off', memberRoute: 'remind' });
+		const port = fakePort(undefined, [{ choice: `${ORG}/web`, p: 0.8 }]);
+		const classify = port.classify.bind(port);
+		let token = 'before';
+		port.classify = async (...args) => {
+			const answer = await classify(...args);
+			token = 'after';
+			return answer;
+		};
+		const out = await decideAdvice(
+			baseInput({ settings, port, memberRouteToken: () => token }),
+		);
+		expect(entryOf(out).reason).toBe('member-route-ui-decision-result-invalidated');
+		expect(out.reminders).toEqual([]);
+	});
+
 	it('两级都落空 + remind 档 → 必须给「无匹配」提醒（D5 不得沉默）', async () => {
 		const port = fakePort(undefined, [
 			{ choice: 'none', p: 0.9 },
@@ -457,6 +527,27 @@ describe('冲烟（ADR-0132 D3：必须真打一次 classify 才能开 remind）
 		const res = await smokeAdvisor(port, REMIND_BOTH);
 		expect(res.ok).toBe(true);
 		expect(port.calls).toBe(1);
+	});
+
+	it('模型解析期间停用成员路由 → 零请求并返回重试原因', async () => {
+		const port = fakePort(undefined, [{ choice: 'smoke:smoke-tag', p: 0.9 }]);
+		let current = true;
+		const pick = port.pick;
+		const res = await smokeAdvisor(
+			{
+				...port,
+				pick: async () => {
+					const model = await pick();
+					current = false;
+					return model;
+				},
+			},
+			REMIND_BOTH,
+			undefined,
+			() => current,
+		);
+		expect(res).toEqual({ ok: false, reason: expect.stringContaining('恢复允许后手动重试') });
+		expect(port.calls).toBe(0);
 	});
 
 	it('判定模型未选择 → ok:false 且**零调用**（不是「通过」）', async () => {

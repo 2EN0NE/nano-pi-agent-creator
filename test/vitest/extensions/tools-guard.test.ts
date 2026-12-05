@@ -46,6 +46,8 @@ vi.mock('@earendil-works/pi-tui', () => ({
 	},
 	Text: class {},
 	truncateToWidth: (s: string) => s,
+	// 面板接线会探一次 F1 键位冲突（f1HelpAvailable）
+	getKeybindings: () => ({ getResolvedBindings: () => ({}) }),
 }));
 
 vi.mock('@zenone/pi-logger', () => ({
@@ -124,7 +126,13 @@ async function openToolsPanel(guard: { allowed: boolean; reason?: string }) {
 		ui: {
 			notify: (message: string, type: string) => notifyCalls.push({ message, type }),
 			custom: (cb: (tui: unknown, theme: unknown, kb: unknown, done: unknown) => unknown) => {
-				cb({ requestRender: () => {} }, mockTheme(), { matches: () => false }, () => {});
+				cb(
+					{ requestRender: () => {}, terminal: { rows: 30 } },
+					mockTheme(),
+					// 面板会向键位表问 `f1` 是否被占用（`f1HelpAvailable`）；空表 = 无冲突
+					{ matches: () => false, getResolvedBindings: () => ({}) },
+					() => {},
+				);
 				return Promise.resolve(undefined);
 			},
 		},

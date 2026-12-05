@@ -1,7 +1,6 @@
 import type { ExtensionAPI, ExtensionCommandContext } from '@earendil-works/pi-coding-agent';
 import {
 	getKeybindings,
-	Text,
 	TruncatedText,
 	truncateToWidth,
 	visibleWidth,
@@ -13,6 +12,8 @@ import { errorMessage, hasItems } from '../util';
 import { getBranchCheckpointEntries } from '../utils/branch-checkpoints';
 import { runRestoreMode } from './restore-mode';
 import { createLogger } from '@zenone/pi-logger';
+import { withPluginHelp } from '@zenone/pi-tui-helpers';
+import { rewindCommands } from '../command-help.js';
 
 const log = createLogger('pi-rewind');
 
@@ -322,20 +323,23 @@ function restoreBackgroundAfterReset(line: string, openBackground: string): stri
 	});
 }
 
-export async function selectCheckpointItem(
+/**
+ * 回退选择器（两个入口共用）：纯横线顶框 + 中文 footer，动作标记 accent。
+ * 返回的组件由 `withPluginHelp` 包一层，`?` 打开命令帮助（ADR-0139 D2/D6）。
+ */
+function buildCheckpointSelector<T>(
 	ctx: Pick<ExtensionCommandContext, 'ui'>,
-	items: readonly string[],
-	initialSelectedItem?: string,
-): Promise<string | undefined> {
-	if (!ctx.ui.custom) return ctx.ui.select('回退到检查点：', [...items]);
-
-	const initialIndex = initialSelectedItem ? items.indexOf(initialSelectedItem) : -1;
-	const initialSelectedIndex = initialIndex >= 0 ? initialIndex : undefined;
-
-	return ctx.ui.custom<string | undefined>((tui, theme, keybindings, done) => {
+	options: {
+		readonly items: readonly string[];
+		readonly initialSelectedIndex?: number;
+		readonly onSelect: (index: number, item: string) => T;
+		readonly title: string;
+	},
+): Promise<T | undefined> {
+	return ctx.ui.custom<T | undefined>((tui, theme, keybindings, done) => {
 		const maxVisibleLines = getMaxVisibleCheckpointLines(tui.terminal.rows);
 		const checkpointList = new CheckpointList(
-			items,
+			options.items,
 			maxVisibleLines,
 			{
 				accent: (text) => theme.fg('accent', text),
@@ -344,26 +348,26 @@ export async function selectCheckpointItem(
 				selectedText: (text) => theme.bold(text),
 				muted: (text) => theme.fg('muted', text),
 			},
-			initialSelectedIndex,
+			options.initialSelectedIndex,
 		);
-		checkpointList.onSelect = (_index, item) => done(item);
+		checkpointList.onSelect = (index, item) => done(options.onSelect(index, item));
 		checkpointList.onCancel = () => done(undefined);
 
-		const title = new Text(theme.bold('  Rewind Checkpoints'), 1, 0);
-		const hint = new TruncatedText(
+		const hintLine =
+			'   ' +
+			theme.fg('accent', `${keyText(keybindings, 'tui.select.confirm')} 选择`) +
 			theme.fg(
 				'muted',
-				`  ${keyText(keybindings, 'tui.select.up')}/${keyText(keybindings, 'tui.select.down')}: move. ${keyText(keybindings, 'tui.select.confirm')}: select. ${keyText(keybindings, 'tui.select.cancel')}: cancel`,
-			),
-			0,
-			0,
-		);
+				` · ${keyText(keybindings, 'tui.select.up')}/${keyText(keybindings, 'tui.select.down')} 移动 · ${keyText(keybindings, 'tui.select.cancel')} 取消`,
+			);
+		const hint = new TruncatedText(hintLine, 0, 0);
 
-		return {
+		const panel: Component = {
 			render(width: number) {
+				const inner = `── pi-rewind · ${options.title} `;
+				const fill = '─'.repeat(Math.max(0, width - visibleWidth(inner)));
 				return [
-					renderBorder(width, (text) => theme.fg('border', text)),
-					...title.render(width),
+					theme.fg('accent', truncateToWidth(inner + fill, width, '')),
 					...hint.render(width),
 					renderBorder(width, (text) => theme.fg('border', text)),
 					'',
@@ -376,21 +380,40 @@ export async function selectCheckpointItem(
 				checkpointList.handleInput(data);
 			},
 			invalidate() {
-				title.invalidate();
 				checkpointList.invalidate();
 				hint.invalidate();
 			},
-		} satisfies Component;
+		};
+
+		return withPluginHelp(panel, {
+			commands: rewindCommands,
+			title: 'pi-rewind',
+			rows: () => tui.terminal.rows,
+			refresh: () => tui.requestRender(),
+			accent: (text: string) => theme.fg('accent', text),
+			hintStyle: (text: string) => theme.fg('muted', text),
+			ui: ctx.ui,
+			close: () => done(undefined),
+			// footer = 提示行（顶框下第一行）
+			footer: () => 1,
+		});
 	});
 }
 
-function buildFallbackIndexedItems(items: readonly string[]): readonly string[] {
-	const counts = new Map<string, number>();
-	for (const item of items) {
-		counts.set(item, (counts.get(item) ?? 0) + 1);
-	}
+export async function selectCheckpointItem(
+	ctx: Pick<ExtensionCommandContext, 'ui'>,
+	items: readonly string[],
+	initialSelectedItem?: string,
+): Promise<string | undefined> {
+	if (!ctx.ui.custom) return ctx.ui.select('回退到检查点：', [...items]);
 
-	return items.map((item, index) => (counts.get(item) === 1 ? item : `#${index + 1} ${item}`));
+	const initialIndex = initialSelectedItem ? items.indexOf(initialSelectedItem) : -1;
+	return buildCheckpointSelector<string>(ctx, {
+		items,
+		initialSelectedIndex: initialIndex >= 0 ? initialIndex : undefined,
+		onSelect: (_index, item) => item,
+		title: '回退检查点',
+	});
 }
 
 export async function selectCheckpointIndex(
@@ -406,56 +429,21 @@ export async function selectCheckpointIndex(
 		return selectedIndex >= 0 ? selectedIndex : undefined;
 	}
 
-	return ctx.ui.custom<number | undefined>((tui, theme, keybindings, done) => {
-		const maxVisibleLines = getMaxVisibleCheckpointLines(tui.terminal.rows);
-		const checkpointList = new CheckpointList(
-			items,
-			maxVisibleLines,
-			{
-				accent: (text) => theme.fg('accent', text),
-				selectedBg: (text) => theme.bg('selectedBg', text),
-				selectedCursor: (text) => theme.fg('accent', text),
-				selectedText: (text) => theme.bold(text),
-				muted: (text) => theme.fg('muted', text),
-			},
-			initialSelectedIndex,
-		);
-		checkpointList.onSelect = (index) => done(index);
-		checkpointList.onCancel = () => done(undefined);
-
-		const title = new Text(theme.bold('  Rewind Checkpoints'), 1, 0);
-		const hint = new TruncatedText(
-			theme.fg(
-				'muted',
-				`  ${keyText(keybindings, 'tui.select.up')}/${keyText(keybindings, 'tui.select.down')}: move. ${keyText(keybindings, 'tui.select.confirm')}: select. ${keyText(keybindings, 'tui.select.cancel')}: cancel`,
-			),
-			0,
-			0,
-		);
-
-		return {
-			render(width: number) {
-				return [
-					renderBorder(width, (text) => theme.fg('border', text)),
-					...title.render(width),
-					...hint.render(width),
-					renderBorder(width, (text) => theme.fg('border', text)),
-					'',
-					...checkpointList.render(width),
-					'',
-					renderBorder(width, (text) => theme.fg('border', text)),
-				];
-			},
-			handleInput(data: string) {
-				checkpointList.handleInput(data);
-			},
-			invalidate() {
-				title.invalidate();
-				checkpointList.invalidate();
-				hint.invalidate();
-			},
-		} satisfies Component;
+	return buildCheckpointSelector<number>(ctx, {
+		items,
+		initialSelectedIndex,
+		onSelect: (index) => index,
+		title: '回退检查点',
 	});
+}
+
+function buildFallbackIndexedItems(items: readonly string[]): readonly string[] {
+	const counts = new Map<string, number>();
+	for (const item of items) {
+		counts.set(item, (counts.get(item) ?? 0) + 1);
+	}
+
+	return items.map((item, index) => (counts.get(item) === 1 ? item : `#${index + 1} ${item}`));
 }
 
 type ResolveRewindRepoResult =

@@ -531,6 +531,7 @@ export async function judgeCommandWithModel(opts: {
 	history?: readonly HistoryPayloadEntry[];
 	timeoutMs?: number;
 	signal?: AbortSignal;
+	canRequest?: () => boolean;
 }): Promise<EndorsementRecord> {
 	const { registry, model, input, threshold } = opts;
 	const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
@@ -578,7 +579,17 @@ export async function judgeCommandWithModel(opts: {
 		JSON.stringify(context),
 	);
 	try {
-		const classifying = registry.classify(model, context, { signal: controller.signal });
+		const { canRequest } = opts;
+		const classifying = registry.classify(model, context, {
+			signal: controller.signal,
+			...(canRequest && {
+				// Pi runs this after asynchronous auth preparation and before calling the provider.
+				transformHeaders: (headers) => {
+					if (!canRequest()) throw new Error('ui-decision state changed before send');
+					return headers;
+				},
+			}),
+		});
 		// race 落败后 classifying 仍可能迟到 reject（注入的 registry 不保证自吞错误）→ 先挂上 catch
 		classifying.catch(() => {});
 		result = await Promise.race([classifying, deadline]);
@@ -724,6 +735,7 @@ export async function decideEndorsement(opts: {
 	 * 前者支持用户把某条否决调窄到 exact / 调宽到 verb。
 	 */
 	veto?: (command: string) => unknown | null;
+	canRequest?: () => boolean;
 	signal?: AbortSignal;
 	timeoutMs?: number;
 }): Promise<EndorsementDecision> {
@@ -810,7 +822,15 @@ export async function decideEndorsement(opts: {
 		};
 	}
 
+	if (opts.canRequest?.() === false) {
+		return {
+			outcome: 'skip',
+			record: endorsementSkipRecord('disabled', threshold),
+			note: '模型总控状态变化，仍需人工应答',
+		};
+	}
 	const record = await judgeCommandWithModel({
+		canRequest: opts.canRequest,
 		registry: opts.registry,
 		model: resolved.model,
 		input: opts.input,

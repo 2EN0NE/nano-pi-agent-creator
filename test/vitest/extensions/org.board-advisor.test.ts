@@ -5,7 +5,7 @@
  * （本机偏好，ADR-0132 D3「存储位置」）；词表落盘 org.json；词表可增删；成员标签可勾选；
  * 最近判定能读到审计流水（含空态）。
  */
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { mkdtempSync, mkdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -157,6 +157,31 @@ describe('派活顾问子页（ADR-0132 D3）', () => {
 			await sleep(10);
 		}
 		expect(orgConfigStore.get().tagClassify).toBe('off');
+	});
+
+	it('成员路由总控禁用时不冲烟；恢复后只在手动重试时切档', async () => {
+		let allowed = false;
+		const smoke = vi.fn(async () => ({ ok: true }));
+		const board = await makeBoard('chief', {
+			advisorRouteAllowed: () => allowed,
+			advisorSmoke: smoke,
+		});
+		await gotoSettingsRow(board, '派活顾问');
+		board.handleInput('\r');
+		await sleep(20);
+		board.handleInput('\u001b[B');
+		expect(view(board)).toContain('成员路由不可用');
+		expect(view(board)).toContain('恢复允许后手动重试');
+		board.handleInput(' ');
+		await sleep(20);
+		expect(smoke).not.toHaveBeenCalled();
+		expect(orgConfigStore.get().memberRoute).toBe('observe');
+		allowed = true;
+		expect(orgConfigStore.get().memberRoute).toBe('observe');
+		board.handleInput(' ');
+		await sleep(20);
+		expect(smoke).toHaveBeenCalledWith('memberRoute');
+		expect(orgConfigStore.get().memberRoute).toBe('remind');
 	});
 
 	it('提醒阈值只走 Space：Enter 不得偷偷改阈值（§3.6【强制】）', async () => {

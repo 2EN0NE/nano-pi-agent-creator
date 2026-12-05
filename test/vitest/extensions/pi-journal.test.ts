@@ -333,7 +333,6 @@ describe('deriveClass 对本仓埋点 writer 的归类', () => {
 		'worktree',
 		'ci-watch',
 		'session-analytics',
-		'git-merge-and-resolve',
 	];
 
 	for (const writer of WRITERS) {

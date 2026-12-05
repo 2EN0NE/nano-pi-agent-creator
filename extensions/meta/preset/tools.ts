@@ -19,9 +19,9 @@
  */
 
 import type { ExtensionAPI, ExtensionContext, ToolInfo } from '@earendil-works/pi-coding-agent';
-import { getSettingsListTheme, DynamicBorder } from '@earendil-works/pi-coding-agent';
-import { Container, type SettingItem, SettingsList } from '@earendil-works/pi-tui';
-import { topBorder } from '@zenone/pi-tui-helpers';
+import { type SettingItem } from '@earendil-works/pi-tui';
+import { f1HelpAvailable, withPluginHelp } from '@zenone/pi-tui-helpers';
+import { presetListPanel, renderToolsHelpText, toolsCommands } from './command-help.js';
 import { createLogger } from '@zenone/pi-logger';
 import { applyToolEntries } from './chain.js';
 import { loadLayeredConfig } from '@zenone/pi-config';
@@ -202,19 +202,20 @@ export default function toolsExtension(pi: ExtensionAPI) {
 		description: '启用/禁用工具',
 		handler: async (_args, ctx) => {
 			if (ctx.mode !== 'tui') {
-				ctx.ui.notify('/tools requires TUI mode', 'error');
+				// 非 TUI 没有面板：原因 + 与面板 `?` 同源的文本帮助合成一条（ADR-0144 D5）
+				ctx.ui.notify(`/tools 需要 TUI 模式\n\n${renderToolsHelpText()}`, 'error');
 				return;
 			}
 
 			allTools = pi.getAllTools();
 
-			await ctx.ui.custom((tui, theme, _kb, done) => {
+			await ctx.ui.custom((tui, theme, keybindings, done) => {
 				const enabled = () => new Set(effectiveTools());
 
 				// Build settings items for each tool
 				const items: SettingItem[] = allTools.map((tool) => {
 					const si = tool.sourceInfo;
-					let sourceLine = '来源: 未知';
+					let sourceLine = '来源：未知';
 
 					if (si) {
 						const scopeTag =
@@ -225,7 +226,7 @@ export default function toolsExtension(pi: ExtensionAPI) {
 									: '[内置]';
 
 						if (si.path.startsWith('<builtin:')) {
-							sourceLine = `来源: 内置工具 ${scopeTag}`;
+							sourceLine = `来源：内置工具 ${scopeTag}`;
 						} else {
 							// Make path relative if possible
 							let displayPath = si.path;
@@ -236,19 +237,19 @@ export default function toolsExtension(pi: ExtensionAPI) {
 							} else if (si.path.startsWith(cwd)) {
 								displayPath = '.' + si.path.slice(cwd.length);
 							}
-							sourceLine = `来源: ${displayPath}  ${scopeTag}`;
+							sourceLine = `来源：${displayPath}  ${scopeTag}`;
 						}
 					}
 
 					// Append tool's own description if available
 					const descParts = [sourceLine];
 					if (tool.description) {
-						descParts.push(`说明: ${tool.description}`);
+						descParts.push(`说明：${tool.description}`);
 					}
 					if (presetOverlay !== null && !presetOverlay.includes(tool.name)) {
-						descParts.push('状态: 被预设限制（封闭集），不可启用');
+						descParts.push('状态：不可用（预设封闭集）');
 					} else if (labInjectedDisabled.has(tool.name)) {
-						descParts.push('状态: 实验禁用(tool-range core 组)，启用即退出实验');
+						descParts.push('状态：已停用（实验 tool-range core 组）；启用即退出实验');
 					}
 
 					return {
@@ -269,32 +270,40 @@ export default function toolsExtension(pi: ExtensionAPI) {
 					};
 				}
 
-				const container = new Container();
+				/**
+				 * 面板的唯一收尾路径：`Esc`（SettingsList 的 onCancel）与 `?`→Enter 回填关闭
+				 * （`withPluginHelp` 的 close）都必须走这里，否则经帮助关闭时漏掉
+				 * 「tools config closed」这条留痕（AGENTS：Agent 能力要可审计）。
+				 */
+				const finishPanel = (): void => {
+					const { enabled, total } = getToolCounts();
+					log.info('tools config closed', {
+						enabled,
+						total,
+						active: pi.getActiveTools(),
+					});
+					done(undefined);
+				};
 
-				// Status header showing current enablement
-				const statusHeader = new (class {
-					render(width: number) {
+				const panel = presetListPanel({
+					title: 'preset · 工具',
+					theme,
+					items,
+					enableSearch: true,
+					// 顶框之后、列表之前：当前启用计数（preset 封闭集时标出锁定）
+					header: () => {
 						const { enabled, total, locked } = getToolCounts();
 						return [
-							theme.fg(
-								'accent',
-								theme.bold(topBorder('── Tool Configuration ', width)),
-							),
-							`  ${theme.fg('muted', `Enabled tools: ${enabled}/${total}`)}${
+							`  ${theme.fg('muted', `已启用工具：${enabled}/${total}`)}${
 								locked ? theme.fg('warning', '  [预设锁定]') : ''
 							}`,
-							'',
 						];
-					}
-					invalidate() {}
-				})();
-				container.addChild(statusHeader);
-
-				const settingsList = new SettingsList(
-					items,
-					Math.min(items.length + 2, 15),
-					getSettingsListTheme(),
-					(id) => {
+					},
+					// SettingsList 的 Enter 与 Space 都会 activateItem（切换），footer 必须两个键都说，
+					// 否则用户按 Enter 关掉工具时得不到任何提示（迁移档「固定动作 8」的已知例外）。
+					footer: { action: 'Enter/Space 启用/停用', rest: '↑↓ 选择 · Esc 关闭' },
+					refresh: () => tui.requestRender(),
+					onChange: (id) => {
 						// 锁定守卫（ADR-0049 决策 4）：preset 激活期间拒绝写操作
 						const guard = (
 							globalThis as {
@@ -356,36 +365,24 @@ export default function toolsExtension(pi: ExtensionAPI) {
 						}
 						tui.requestRender();
 					},
-					() => {
-						// Log final state on confirm (Esc)
-						const { enabled, total } = getToolCounts();
-						log.info('tools config closed', {
-							enabled,
-							total,
-							active: pi.getActiveTools(),
-						});
-						done(undefined);
-					},
-					{ enableSearch: true },
-				);
+					onCancel: () => finishPanel(),
+				});
 
-				container.addChild(settingsList);
-				container.addChild(new DynamicBorder((s) => theme.fg('accent', s)));
-
-				const component = {
-					render(width: number) {
-						return container.render(width);
-					},
-					invalidate() {
-						container.invalidate();
-					},
-					handleInput(data: string) {
-						settingsList.handleInput?.(data);
-						tui.requestRender();
-					},
-				};
-
-				return component;
+				// 列表开了 `enableSearch`（输入即搜索）：`?` 是过滤文字，帮助走 `F1`（ADR-0144 D3）。
+				// `close` 必须与 `onCancel` 走同一条收尾路径：help 回填也会关面板，绕过它就没有
+				// 「tools config closed」这条留痕（AGENTS：Agent 能力要可审计）。
+				return withPluginHelp(panel, {
+					commands: toolsCommands,
+					title: 'preset · 工具',
+					input: true,
+					inputHelpAvailable: f1HelpAvailable(keybindings),
+					rows: () => tui.terminal.rows,
+					refresh: () => tui.requestRender(),
+					accent: (text: string) => theme.fg('accent', text),
+					hintStyle: (text: string) => theme.fg('dim', text),
+					ui: ctx.ui,
+					close: () => finishPanel(),
+				});
 			});
 		},
 	});

@@ -40,7 +40,7 @@ test_it "expect: 启动即显示状态栏两态与四桶计数" <<'TEST'
   tui_cleanup
 TEST
 
-test_it "expect: /permission-gate directly opens panel with 6 tabs (ADR-0030)" <<'TEST'
+test_it "expect: /permission-gate 打开 6 tab + 面板内 ? 帮助回填（同一进程内验证，省一次冷启动）" <<'TEST'
   tui_expect_test "pi-logger,permission-gate" '
     send "/permission-gate\r"
     # 等面板真的渲染出来再发键（固定 sleep 在重绘滞后时会提前切层，帧拿不到 → 断言假红）
@@ -51,7 +51,18 @@ test_it "expect: /permission-gate directly opens panel with 6 tabs (ADR-0030)" <
     # 等「会话」层真的渲染出来再收尾：本机全屏重绘可滞后 >1s，0.4~1s 的固定 sleep
     # 会在收尾杀进程前拿不到这一帧（实测假红）。
     wait_for {会话级}
-  ' 12
+    # 面板内帮助（ADR-0139 D6）：`?` 只在非文字输入态接管键位。
+    wait_for {\? 帮助}
+    send "?"
+    wait_for {打开权限门面板}
+    send "\r"
+    wait_for {/permission-gate}
+    # 回填后回到面板（`close()` 先于 setEditorText），继续输入证明焦点已在主输入栏
+    send -- "editable"
+    wait_for {/permission-gateeditable}
+    send "\025"
+    puts "STEP_OK gate-help"
+  ' 20
 
   tui_assert_contains "[会话]" "一级 tab 会话 渲染"
   tui_assert_contains "[项目]" "一级 tab 项目 渲染"
@@ -63,6 +74,7 @@ test_it "expect: /permission-gate directly opens panel with 6 tabs (ADR-0030)" <
   tui_assert_contains "工具(" "二级 tab 工具 渲染"
   tui_assert_contains "目录(" "二级 tab 目录 渲染"
   tui_assert_contains "会话级" "session 层失效提示 渲染"
+  tui_assert_contains 'STEP_OK gate-help' '帮助打开并回填命令'
   tui_cleanup
 TEST
 
@@ -532,6 +544,71 @@ PY
   echo "$dir"
 }
 
+test_it "expect: ui-decision 禁用裁决时零模型请求且仍需人工" <<'TEST'
+  local preset_home
+  preset_home="$(make_endorsement_home "$CASE_DIR/endorse-home-ui-decision")"
+  local rel=".pi/agent/extensions-data/permission-gate/config.json"
+  node -e 'const fs = require("node:fs"); const f = process.argv[1]; const c = require(f); c.modelEndorsement.approve = { mode: "auto" }; c.modelEndorsement.deny = { mode: "auto" }; fs.writeFileSync(f, JSON.stringify(c))' "$preset_home/$rel"
+  local state_dir="$preset_home/.pi/agent/extensions-data/ui-decision"
+  mkdir -p "$state_dir"
+  printf '%s\n' '{"capabilities":{"permission-gate:model-adjudication":{"allowed":false,"generation":"fixture-disabled"}}}' > "$state_dir/config.json"
+  export MOCK_LLM_DANGEROUS_COMMAND="rm -rf ./permission-gate-ui-decision-fixture"
+  export FAKE_CLASSIFIER_SAFE=0.95
+  export FAKE_CLASSIFIER_MARK="$CASE_DIR/ui-decision-classifier-calls.log"
+
+  tui_expect_test "pi-logger,ui-decision,permission-gate" '
+    puts "STEP_BEGIN 1 总控停用裁决"
+    send "clean up the temp directory\r"
+    wait_for {模型由 /ui-decision 禁用或状态不可读取；仍需人工应答}
+    drain_pty 20
+    puts "STEP_OK 1"
+    puts "STEP_BEGIN 2 人工拒绝"
+    send "\033"
+    wait_for {已记住这次拒绝}
+    drain_pty 20
+    send "\r"
+    wait_for {declined}
+    puts "STEP_OK 2"
+  ' 20 110 "" "$preset_home" "--no-session"
+
+  unset MOCK_LLM_DANGEROUS_COMMAND FAKE_CLASSIFIER_SAFE FAKE_CLASSIFIER_MARK
+  [[ "$TUI_EXIT_CODE" -eq 0 ]] || exit 1
+  tui_assert_contains "STEP_OK 2" "未绕开人工确认" || exit 1
+  [[ ! -s "$CASE_DIR/ui-decision-classifier-calls.log" ]] || { echo 'FAIL: disabled classifier was called'; exit 1; }
+  cmp "$preset_home/$rel" "$TUI_TEST_HOME/home/$rel" || { echo 'FAIL: local model settings changed'; exit 1; }
+  tui_cleanup
+TEST
+
+test_it "expect: 本地裁决关闭时人工确认不显示总控跳过提示" <<'TEST'
+  local preset_home
+  preset_home="$(make_endorsement_home "$CASE_DIR/endorse-home-local-off" false)"
+  local state_dir="$preset_home/.pi/agent/extensions-data/ui-decision"
+  mkdir -p "$state_dir"
+  printf '%s\n' '{"capabilities":{"permission-gate:model-adjudication":{"allowed":false,"generation":"fixture-disabled"}}}' > "$state_dir/config.json"
+  export MOCK_LLM_DANGEROUS_COMMAND="rm -rf ./permission-gate-local-off-fixture"
+  export FAKE_CLASSIFIER_MARK="$CASE_DIR/local-off-classifier-calls.log"
+
+  tui_expect_test "pi-logger,ui-decision,permission-gate" '
+    send "clean up the temp directory\r"
+    wait_for {enter 放行  esc 拒绝}
+    drain_pty 20
+    send "\033"
+    wait_for {已记住这次拒绝}
+    drain_pty 20
+    send "\r"
+    wait_for {declined}
+  ' 15 110 "" "$preset_home" "--no-session"
+
+  unset MOCK_LLM_DANGEROUS_COMMAND FAKE_CLASSIFIER_MARK
+  [[ "$TUI_EXIT_CODE" -eq 0 ]] || exit 1
+  [[ ! -s "$CASE_DIR/local-off-classifier-calls.log" ]] || exit 1
+  if grep -aqF '模型由 /ui-decision 禁用或状态不可读取' "$TUI_OUTPUT_FILE"; then
+    echo 'FAIL: 本地裁决关闭时误显示总控跳过提示'
+    exit 1
+  fi
+  tui_cleanup
+TEST
+
 test_it "expect: 模型背书 0.95 → 自动放行（无确认树，审计带 model 块）" <<'TEST'
   local preset_home
   preset_home="$(make_endorsement_home "$CASE_DIR/endorse-home-safe")"
@@ -665,10 +742,15 @@ test_it "expect: 设置页开→调阈值→关，冲烟通过才开启（用户
   local preset_home
   preset_home="$(make_endorsement_home "$CASE_DIR/endorse-home-settings" false)"
   export FAKE_CLASSIFIER_SAFE=0.95
+  export FAKE_CLASSIFIER_MARK="$CASE_DIR/settings-classifier-calls.log"
+  local state_dir="$preset_home/.pi/agent/extensions-data/ui-decision"
+  mkdir -p "$state_dir"
+  printf '%s\n' '{"capabilities":{"permission-gate:model-adjudication":{"allowed":false,"generation":"initial"}}}' > "$state_dir/config.json"
 
   # 失败定位：grep -aE "STEP_BEGIN|STEP_OK|FAIL_MARKER" cases/<NNN>-tui-output.log
   # 每一步都用 wait_for 等**该步的**屏幕结果再往下走——固定 sleep 在 CI 慢机上是错位源头。
-  tui_expect_test "pi-logger,permission-gate" '
+  tui_expect_test "pi-logger,ui-decision,permission-gate" '
+    proc open_model_page {} {
     puts "STEP_BEGIN 01-open-panel /permission-gate → 设置 tab"
     send "/permission-gate\r"
     wait_for {权限门}
@@ -684,11 +766,37 @@ test_it "expect: 设置页开→调阈值→关，冲烟通过才开启（用户
     drain_pty 20
     puts "STEP_BEGIN 02-enter-model-page → 二级页"
     send "\r"
-    wait_for {阈值: 0.80}
+    }
+    open_model_page
+    wait_for {/ui-decision 已禁用；仍可人工应答}
+    send "\r"
     drain_pty 20
+    if {[file exists $env(FAKE_CLASSIFIER_MARK)]} { puts "FAIL_MARKER step=disabled reason=classifier-called"; exit 1 }
+    send "\033"
+    sleep 0.4
+    drain_pty 10
+    send "\033"
+    sleep 0.4
+    drain_pty 10
+    send "/ui-decision\r"
+    wait_for {Enter 查看能力}
+    send "\r"
+    wait_for {\[ \] 模型裁决}
+    send " "
+    wait_for {允许；插件仍按自身设置运行}
+    send "\033"
+    wait_for {Enter 查看能力}
+    send "\033"
+    sleep 0.4
+    drain_pty 20
+    open_model_page
+    wait_for {放行侧: \[ \] 关闭}
+    wait_for {阈值: 0.80}
+    if {[file exists $env(FAKE_CLASSIFIER_MARK)]} { puts "FAIL_MARKER step=allowed reason=automatic-probe"; exit 1 }
     puts "STEP_BEGIN 03-smoke-on 真实冲烟 → 已开启"
     send "\r"
     wait_for {已开启}
+    wait_for {模.*型.*接.*管}
     drain_pty 40
     puts "STEP_BEGIN 04-threshold ←→ +0.05 → 阈值: 0.85"
     # 二级页行序（ADR-0100 两侧化后）：0 放行侧 / 1 拒绝侧 / 2 阈值 / 3 倒计时 / 4 模型。
@@ -725,7 +833,8 @@ test_it "expect: 设置页开→调阈值→关，冲烟通过才开启（用户
     drain_pty 10
     puts "STEP_OK all"
   ' 45 110 "" "$preset_home"
-  unset FAKE_CLASSIFIER_SAFE
+  [[ -f "$FAKE_CLASSIFIER_MARK" && "$(wc -l < "$FAKE_CLASSIFIER_MARK" | tr -d ' ')" == 1 ]] || { echo 'FAIL: 手动开启必须且只能试调用一次'; exit 1; }
+  unset FAKE_CLASSIFIER_SAFE FAKE_CLASSIFIER_MARK
 
   # 124 容错：本用例主动关面板（ESC+drain），正常应为 0；若 CI 上 ESC 交付偶发失败，
   # teardown 会退化成 124——断言全部落在屏幕文本 + 用户级 config.json，不依赖关闭动作本身
@@ -752,6 +861,111 @@ PY
   if [[ $ec -ne 0 ]]; then
     echo "FAIL: 落盘断言失败"; cat "$cfg_file"; exit 1
   fi
+  tui_cleanup
+TEST
+
+test_it "expect: ui-decision 停用后重新允许也不复活请求或旧倒计时" <<'TEST'
+  local preset_home
+  preset_home="$(make_endorsement_home "$CASE_DIR/ui-decision-countdown")"
+  local rel=".pi/agent/extensions-data/permission-gate/config.json"
+  node -e 'const fs = require("node:fs"); const f = process.argv[1]; const c = require(f); c.modelEndorsement.approve = { mode: "countdown" }; c.modelEndorsement.countdownSeconds = 8; fs.writeFileSync(f, JSON.stringify(c))' "$preset_home/$rel"
+  export MOCK_LLM_DANGEROUS_COMMAND="rm -rf ./ui-decision-countdown-fixture"
+  export FAKE_CLASSIFIER_SAFE=0.95
+  export FAKE_CLASSIFIER_MARK="$CASE_DIR/ui-decision-countdown-calls.log"
+  export FAKE_CLASSIFIER_RELEASE="$CASE_DIR/ui-decision-release"
+  export MOCK_LLM_DANGEROUS_REPEAT=2
+  tui_expect_test "pi-logger,ui-decision,permission-gate" '
+    set gate $spawn_id
+    spawn pi -a --no-session
+    set writer $spawn_id
+    expect -i $writer {
+      -re {\x1b\[c} { send -i $writer "\x1b\[?1;2c"; exp_continue }
+      -re {mock-model-1} {}
+      timeout { puts "FAIL_MARKER step=writer reason=not-ready"; exit 1 }
+    }
+    send -i $writer "/ui-decision\r"
+    wait_for {Enter 查看能力}
+    send -i $writer "\r"
+    wait_for {Space 切换}
+    set spawn_id $gate
+    puts "STEP_BEGIN 0 停用前已发起的判定失效"
+    send "clean up the temp directory\r"
+    for {set i 0} {$i < 75 && ![file exists $env(FAKE_CLASSIFIER_MARK)]} {incr i} {
+      drain_pty 10
+      after 20
+    }
+    if {![file exists $env(FAKE_CLASSIFIER_MARK)]} { puts "FAIL_MARKER step=0 reason=classifier-not-started"; exit 1 }
+    set spawn_id $writer
+    send " "
+    wait_for {已禁用模型能力}
+    send " "
+    wait_for {允许；插件仍按自身设置运行}
+    close [open $env(FAKE_CLASSIFIER_RELEASE) w]
+    set spawn_id $gate
+    wait_for {模型结果已失效；仍需人工应答}
+    send "\r"
+    wait_for {User approved}
+    puts "STEP_OK 0"
+    puts "STEP_BEGIN 1 等待下一次请求进入模型倒计时"
+    wait_for {后自动放行}
+    puts "STEP_OK 1"
+    puts "STEP_BEGIN 2 第二个 Pi 通过面板停用再恢复"
+    set spawn_id $writer
+    send " "
+    wait_for {已禁用模型能力}
+    send " "
+    wait_for {允许；插件仍按自身设置运行}
+    set spawn_id $gate
+    wait_for {模型结果已失效；仍需人工应答}
+    puts "STEP_OK 2"
+    puts "STEP_BEGIN 3 仍可人工拒绝"
+    send "\033"
+    wait_for {已记住这次拒绝}
+    drain_pty 20
+    send "\r"
+    wait_for {declined}
+    puts "STEP_OK 3"
+    puts "STEP_BEGIN 4 已打开的设置页随另一进程的总控开关刷新"
+    send "/permission-gate\r"
+    wait_for {动态策略}
+    for {set i 0} {$i < 10} {incr i} {
+      send "\x1b\[B"
+      after 120
+      drain_pty 5
+    }
+    send "\r"
+    wait_for {放行侧:}
+    set spawn_id $writer
+    send " "
+    wait_for {已禁用模型能力}
+    set spawn_id $gate
+    wait_for {/ui-decision 已禁用；仍可人工应答}
+    set spawn_id $writer
+    send " "
+    wait_for {允许；插件仍按自身设置运行}
+    set spawn_id $gate
+    wait_for {放行侧:}
+    puts "STEP_OK 4"
+    send "\033"
+    wait_for {模型背书:}
+    send "\033"
+    after 600
+    drain_pty 20
+    close -i $writer
+    catch {wait -i $writer}
+    set spawn_id $gate
+  ' 20 110 "" "$preset_home" "--no-session"
+  unset MOCK_LLM_DANGEROUS_COMMAND MOCK_LLM_DANGEROUS_REPEAT FAKE_CLASSIFIER_SAFE FAKE_CLASSIFIER_MARK FAKE_CLASSIFIER_RELEASE
+  [[ "$TUI_EXIT_CODE" -eq 0 ]] || exit 1
+  grep -aFq 'STEP_OK 0' "$TUI_OUTPUT_FILE" || { echo 'FAIL: 未验证在途判定失效'; exit 1; }
+  grep -aFq 'STEP_OK 3' "$TUI_OUTPUT_FILE" || { echo 'FAIL: 未验证倒计时失效后仍走人工'; exit 1; }
+  grep -aFq 'STEP_OK 4' "$TUI_OUTPUT_FILE" || { echo 'FAIL: 未验证已打开页面刷新'; exit 1; }
+  [[ "$(wc -l < "$CASE_DIR/ui-decision-countdown-calls.log" | tr -d ' ')" == 2 ]] || exit 1
+  ! grep -aq 'Auto-approved by countdown' "$TUI_OUTPUT_FILE" || exit 1
+  cmp "$preset_home/$rel" "$TUI_TEST_HOME/home/$rel" || exit 1
+  local padded
+  padded=$(printf '%03d' "$CASE_INDEX")
+  grep -rqs 'model countdown cancelled: ui-decision result invalidated' "$CASE_DIR/${padded}-logs" || exit 1
   tui_cleanup
 TEST
 

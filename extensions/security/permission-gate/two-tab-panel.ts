@@ -15,6 +15,7 @@ import {
 	matchesKey,
 	truncateToWidth,
 	visibleWidth,
+	stripTerminalSequences,
 	Key,
 } from '@earendil-works/pi-tui';
 import type { ExtensionCommandContext } from '@earendil-works/pi-coding-agent';
@@ -66,6 +67,13 @@ import {
 } from './rule-shape.js';
 import { computeAnalytics, type AnalyticsMetrics, type ModelMetrics } from './analytics.js';
 import { panelRows } from './panel-layout.js';
+import {
+	animateModelTakeover,
+	modelTakeoverLabel,
+	watchModelTakeover,
+	withPluginHelp,
+	type ModelTakeover,
+} from '@zenone/pi-tui-helpers';
 import {
 	isDenyDecision,
 	listAuditFiles,
@@ -362,6 +370,7 @@ export class TwoTabPanel {
 	private config: PermissionGateConfig;
 	private onConfigChanged: () => void;
 	private onOpenPromotion?: () => void;
+	private readonly modelToken: () => string | null;
 	private getPromotionSummary?: () => { pending: number; promoted: number };
 
 	// 落地页跟随一级 tab 首项（当前为「设置」，改 LAYER_TABS 顺序即跟着变，不会脱钩）
@@ -447,6 +456,7 @@ export class TwoTabPanel {
 		config: PermissionGateConfig;
 		onConfigChanged: () => void;
 		onOpenPromotion?: () => void;
+		modelToken?: () => string | null;
 		getPromotionSummary?: () => { pending: number; promoted: number };
 	}) {
 		this.tui_ = opts.tui;
@@ -456,6 +466,7 @@ export class TwoTabPanel {
 		this.config = opts.config;
 		this.onConfigChanged = opts.onConfigChanged;
 		this.onOpenPromotion = opts.onOpenPromotion;
+		this.modelToken = opts.modelToken ?? (() => 'no-controller');
 		this.getPromotionSummary = opts.getPromotionSummary;
 		this.currentSessionId = opts.ctx.sessionManager?.getSessionId?.() ?? '';
 		this.currentCwd = opts.ctx.cwd ?? '';
@@ -1757,8 +1768,26 @@ export class TwoTabPanel {
 		this.vetoRulesCache = null;
 	}
 
-	render(width: number): string[] {
+	private cachedModelUnavailable?: boolean;
+
+	private modelUnavailable(): boolean {
+		return this.activeLayer === 'settings' && this.modelToken() === null;
+	}
+
+	refreshModelAvailability(): void {
 		if (
+			this.activeLayer !== 'settings' ||
+			this.cachedModelUnavailable === this.modelUnavailable()
+		)
+			return;
+		this.invalidate();
+		this.tui_.requestRender();
+	}
+
+	render(width: number): string[] {
+		const modelUnavailable = this.modelUnavailable();
+		if (
+			this.cachedModelUnavailable === modelUnavailable &&
 			this.cachedLines &&
 			this.cachedWidth === width &&
 			this.cachedTerminalRows === this.terminalRows()
@@ -1766,6 +1795,7 @@ export class TwoTabPanel {
 			return this.cachedLines;
 		}
 
+		this.cachedModelUnavailable = modelUnavailable;
 		this.cachedTerminalRows = this.terminalRows();
 		const th = this.theme_;
 		const lines: string[] = [];
@@ -1802,13 +1832,7 @@ export class TwoTabPanel {
 					width,
 				),
 			);
-			const MIN_TOTAL_LINES = 5 + 12 + 2;
-			// 空白填充只为高度稳定，绝不把面板顶出视口（窄终端不补）
-			const padRules = Math.max(0, Math.min(MIN_TOTAL_LINES, rows) - lines.length);
-			for (let i = 0; i < padRules; i++) lines.push('');
-			this.cachedWidth = width;
-			this.cachedLines = lines;
-			return lines;
+			return this.finish(lines, width, 5 + 12 + 2);
 		}
 
 		// 设置层：独立渲染路径（无二级 tab、无过滤栏）
@@ -1827,16 +1851,7 @@ export class TwoTabPanel {
 					width,
 				),
 			);
-			const MIN_TOTAL_LINES = 5 + 12 + 1 + 3;
-			// 与 analytics 同一口径：空白填充不得把面板顶出视口（否则提示行被裁掉）
-			const padCount = Math.max(
-				0,
-				Math.min(MIN_TOTAL_LINES, panelRows(this.terminalRows())) - lines.length,
-			);
-			for (let i = 0; i < padCount; i++) lines.push('');
-			this.cachedWidth = width;
-			this.cachedLines = lines;
-			return lines;
+			return this.finish(lines, width, 5 + 12 + 1 + 3);
 		}
 
 		// 二级 tab 头（scope 层切维度；分析层切 scope）
@@ -1908,16 +1923,7 @@ export class TwoTabPanel {
 					width,
 				),
 			);
-			const MIN_TOTAL_LINES = 5 + 12 + 1 + 3;
-			// 空白填充只为让各层级高度稳定，绝不把面板顶出视口（窄终端不补）
-			const padCount = Math.max(
-				0,
-				Math.min(MIN_TOTAL_LINES, panelRows(this.terminalRows())) - lines.length,
-			);
-			for (let i = 0; i < padCount; i++) lines.push('');
-			this.cachedWidth = width;
-			this.cachedLines = lines;
-			return lines;
+			return this.finish(lines, width, 5 + 12 + 1 + 3);
 		}
 
 		// 列表内容
@@ -1985,16 +1991,8 @@ export class TwoTabPanel {
 			}
 		}
 
-		// 底部操作提示
-		lines.push(truncateToWidth(th.fg('dim', '─'.repeat(width)), width));
-		const footer = this.isScopeLayer()
-			? '↑↓ 导航  / 过滤  m 调级  x 删除  Tab 层级  ←→ 维度  Enter 详情  Esc 关闭'
-			: this.activeLayer === 'history'
-				? '↑↓ 导航  / 过滤  ←→ 范围  Tab 层级  Enter 详情  Esc 关闭'
-				: '↑↓ 导航  / 过滤  Tab 层级  Enter 详情  Esc 关闭';
-		lines.push(truncateToWidth('  ' + th.fg('dim', footer), width));
-
 		// tier→scope 持久化层级映射提示（scope 层，ADR-0085/0030）
+		// 放在 footer 之上：底边框必须紧跟 footer 收口（SPEC-0003 C8）。
 		if (this.isScopeLayer()) {
 			lines.push(
 				truncateToWidth(
@@ -2004,16 +2002,57 @@ export class TwoTabPanel {
 			);
 		}
 
-		// 填充到最小高度，防止 overlay 高度变化导致溢出渲染到屏幕顶部。
-		const MIN_TOTAL_LINES = 5 + 12 + 1 + 3 + 2; // 23
-		const padCount = Math.max(0, MIN_TOTAL_LINES - lines.length);
-		for (let i = 0; i < padCount; i++) {
-			lines.push('');
-		}
+		// 底部操作提示
+		lines.push(truncateToWidth(th.fg('dim', '─'.repeat(width)), width));
+		const footer = this.isScopeLayer()
+			? '↑↓ 导航  / 过滤  m 调级  x 删除  Tab 层级  ←→ 维度  Enter 详情  Esc 关闭'
+			: this.activeLayer === 'history'
+				? '↑↓ 导航  / 过滤  ←→ 范围  Tab 层级  Enter 详情  Esc 关闭'
+				: '↑↓ 导航  / 过滤  Tab 层级  Enter 详情  Esc 关闭';
+		lines.push(truncateToWidth('  ' + th.fg('dim', footer), width));
 
+		return this.finish(lines, width, 5 + 12 + 1 + 3 + 2);
+	}
+
+	/**
+	 * 收尾：补白插在 footer **上方的分隔线之前**，再补一条底边框（ADR-0084 纯横线范式），
+	 * 使 footer 与底横线贴住面板底部，而不是飘在几行空白之上。
+	 */
+	private finish(lines: string[], width: number, minLines: number): string[] {
+		this.padAboveFooter(lines, width, minLines);
 		this.cachedWidth = width;
 		this.cachedLines = lines;
 		return lines;
+	}
+
+	private padAboveFooter(lines: string[], width: number, minLines: number): void {
+		const th = this.theme_;
+		const budget = Math.min(minLines, panelRows(this.terminalRows()));
+		const padCount = Math.max(0, budget - lines.length - 1);
+		if (padCount > 0) {
+			let hintAt = -1;
+			for (let i = lines.length - 1; i >= 0; i--) {
+				if (/(Esc 关闭|Esc 返回)/.test(stripTerminalSequences(lines[i]))) {
+					hintAt = i;
+					break;
+				}
+			}
+			// 补白插在 footer **上方的分隔线之前**：否则 `────` 会飘在空白中间，
+			// 读起来像面板已经结束。没有分隔线时退化为直接插在 footer 上方。
+			let insertAt = hintAt >= 0 ? hintAt : lines.length;
+			const above = insertAt > 0 ? stripTerminalSequences(lines[insertAt - 1]).trim() : '';
+			if (/^─+$/.test(above)) insertAt -= 1;
+			const pads = Array.from({ length: padCount }, () => '');
+			lines.splice(insertAt, 0, ...pads);
+		}
+		// 内容已经占满预算时不硬加边框，避免把面板顶出 editor dock。
+		if (lines.length + 1 <= budget)
+			lines.push(truncateToWidth(th.fg('accent', '─'.repeat(width)), width));
+	}
+
+	/** `?` 帮助只在没有文字输入态时接管键位（ADR-0139 D6） */
+	helpAvailable(): boolean {
+		return !this.isFiltering && this.patternOp < 0 && this.commandOp < 0;
 	}
 
 	/** 渲染设置 Tab（ADR-0030）：顶部开关行 + 配置列表 master-detail */
@@ -2229,7 +2268,6 @@ export class TwoTabPanel {
 
 	private renderSettings(budget: number): string[] {
 		const th = this.theme_;
-		const lines: string[] = [];
 
 		// 二级页
 		if (this.settingsDetail === 0) {
@@ -2304,7 +2342,10 @@ export class TwoTabPanel {
 	// ── 模型背书（ADR-0097）────────────────────────────────────────────────
 
 	/** 设置一级行摘要：开关 · 模型 · 阈值 */
+	modelTakeoverBadge?: () => string;
+
 	private modelEndorsementSummary(): string {
+		if (this.modelToken() === null) return this.theme_.fg('dim', '/ui-decision 已禁用');
 		const m = this.config.modelEndorsement ?? DEFAULT_MODEL_ENDORSEMENT;
 		const cn = (mode: string) =>
 			mode === 'off'
@@ -2316,7 +2357,8 @@ export class TwoTabPanel {
 		const deny = cn(resolveDenyMode(m));
 		const model = m.provider && m.id ? `${m.provider}/${m.id}` : '自动选择';
 		// 两侧同显：只看一眼就要知道"哪一侧活着"（ADR-0100 D2）
-		return `+${approve} -${deny} · 阈值 ${m.threshold.toFixed(2)} · ${model}`;
+		const badge = this.modelTakeoverBadge?.();
+		return `${badge ? `${badge} · ` : ''}+${approve} -${deny} · 阈值 ${m.threshold.toFixed(2)} · ${model}`;
 	}
 
 	/**
@@ -2545,6 +2587,14 @@ export class TwoTabPanel {
 			return;
 		}
 
+		const token = this.modelToken();
+		if (token === null) return;
+		const stillAllowed = () => {
+			if (this.modelToken() === token) return true;
+			this.modelStatus = '未开启：模型总控状态变化；恢复允许后手动重试';
+			this.modelStatusTone = 'error';
+			return false;
+		};
 		this.modelBusy = true;
 		this.modelStatus = '冲烟中：解析判定模型…';
 		this.modelStatusTone = 'dim';
@@ -2562,6 +2612,7 @@ export class TwoTabPanel {
 			this.invalidate();
 			this.tui_.requestRender();
 
+			if (!stillAllowed()) return;
 			const rec = await judgeCommandWithModel({
 				registry: this.ctx.modelRegistry,
 				model: resolved.model,
@@ -2569,8 +2620,10 @@ export class TwoTabPanel {
 				input: { cwd: this.ctx.cwd, command: 'cd <cwd> && rm -rf build', hits: [] },
 				threshold: m.threshold,
 				timeoutMs: 5000,
+				canRequest: stillAllowed,
 			});
 
+			if (!stillAllowed()) return;
 			if (rec.probability === null) {
 				this.modelStatus = `开启失败：${rec.error ?? rec.stopReason}`;
 				this.modelStatusTone = 'error';
@@ -2618,6 +2671,17 @@ export class TwoTabPanel {
 
 	/** 模型背书二级页键位：↑↓ 选行，enter 切换/切模型，←→ 调阈值/切模型，esc 返回 */
 	private handleModelEndorsementInput(data: string): void {
+		if (matchesKey(data, 'escape')) {
+			this.settingsDetail = -1;
+			this.invalidate();
+			this.tui_.requestRender();
+			return;
+		}
+		if (this.modelToken() === null) {
+			this.invalidate();
+			this.tui_.requestRender();
+			return;
+		}
 		const count = this.modelRowCount(this.settingsLayout().budget);
 		this.modelCursor = Math.min(this.modelCursor, count - 1);
 		if (matchesKey(data, 'up')) {
@@ -2658,11 +2722,6 @@ export class TwoTabPanel {
 			else if (this.modelCursor === MODEL_ROW_MODEL) this.cycleModelCandidate();
 			return;
 		}
-		if (matchesKey(data, 'escape')) {
-			this.settingsDetail = -1;
-			this.invalidate();
-			this.tui_.requestRender();
-		}
 	}
 
 	/** 倒计时秒数：1–30，步进 1s（ADR-0098） */
@@ -2682,6 +2741,13 @@ export class TwoTabPanel {
 
 	/** 模型背书二级页渲染（内部不截断：外层 render() 已逐行 truncateToWidth(l, width)） */
 	private renderModelEndorsement(budget: number): string[] {
+		if (this.modelToken() === null) {
+			return [
+				this.theme_.fg('dim', '  模型裁决不可用'),
+				this.theme_.fg('warning', '  /ui-decision 已禁用；仍可人工应答'),
+				'  Esc 返回',
+			];
+		}
 		const count = this.modelRowCount(budget);
 		const cursor = Math.min(this.modelCursor, count - 1);
 		const th = this.theme_;
@@ -2689,7 +2755,11 @@ export class TwoTabPanel {
 		const lines: string[] = [];
 		const add = (s: string) => lines.push(s);
 
-		add('  ' + th.fg('accent', th.bold('模型背书')));
+		add(
+			'  ' +
+				th.fg('accent', th.bold('模型背书')) +
+				(this.modelTakeoverBadge ? ` · ${this.modelTakeoverBadge()}` : ''),
+		);
 		add(
 			'  ' +
 				th.fg(
@@ -3480,6 +3550,8 @@ export async function showTwoTabPanel(
 		onOpen: () => void;
 		summary: () => { pending: number; promoted: number };
 	},
+	modelToken?: () => string | null,
+	readTakeover?: () => Promise<ModelTakeover>,
 ): Promise<void> {
 	await ctx.ui.custom<void>((tui, theme, _kb, done) => {
 		// SAFETY: ctx.ui.custom 回调的 theme 形参在 pi 运行时恒为 Theme 实例，
@@ -3494,11 +3566,73 @@ export async function showTwoTabPanel(
 			onConfigChanged,
 			onOpenPromotion: promotion?.onOpen,
 			getPromotionSummary: promotion?.summary,
+			modelToken,
 		});
-		return {
-			render: (w: number) => panel.render(w),
+		// Changes in another Pi do not produce a local event. Only poll while this panel lives.
+		const refresh = modelToken && setInterval(() => panel.refreshModelAvailability(), 500);
+		refresh?.unref();
+		const redraw = () => {
+			panel.invalidate();
+			tui.requestRender();
+		};
+		const monitor =
+			readTakeover &&
+			watchModelTakeover(readTakeover, redraw, (error) =>
+				log.warn('模型裁决接管状态读取失败', {
+					err: error instanceof Error ? error.message : String(error),
+				}),
+			);
+		const animation = animateModelTakeover(redraw);
+		const shell = {
+			render(w: number) {
+				let shown = false;
+				panel.modelTakeoverBadge = monitor
+					? () => {
+							const value = monitor.get();
+							shown = value === '模型接管';
+							return modelTakeoverLabel(
+								value,
+								performance.now(),
+								theme.getColorMode?.(),
+							);
+						}
+					: undefined;
+				if (monitor) panel.invalidate();
+				const lines = panel.render(w);
+				animation.set(shown && !!theme.getColorMode?.());
+				return lines;
+			},
 			invalidate: () => panel.invalidate(),
 			handleInput: (data: string) => panel.handleInput(data),
+			dispose: () => {
+				if (refresh) clearInterval(refresh);
+				monitor?.dispose();
+				animation.stop();
+			},
 		};
+		return withPluginHelp(shell, {
+			commands: [
+				{
+					usage: '/permission-gate',
+					description: '打开权限门面板（规则 / 分析 / 设置）；面板内按键见 footer',
+				},
+			],
+			title: 'permission-gate',
+			canOpenWhen: () => panel.helpAvailable(),
+			hintStyle: (text) => th.fg('dim', text),
+			footer: (lines) => {
+				for (let i = lines.length - 1; i >= 0; i--)
+					if (stripTerminalSequences(lines[i]).includes('Esc 关闭')) return i;
+				return Math.max(0, lines.length - 2);
+			},
+			rows: () => tui.terminal.rows,
+			refresh: () => tui.requestRender(),
+			accent: (text) => th.fg('accent', text),
+			ui: ctx.ui,
+			close: () => done(),
+			visibility: (visible) => {
+				if (!visible) animation.stop();
+			},
+		});
 	});
 }

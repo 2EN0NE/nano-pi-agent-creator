@@ -4,7 +4,7 @@ exports[`session-analytics — skill 视图：聚合与渲染 > calls / sess 两
 "### skill / sess / 80
 ── Session breakdown ───────────────────────────────────────────────────────────
    7d [30d] 90d    calls [sess]   model  cwd  dow  tod  tool [skill]
-←/→ range · ↑/↓ view · tab metric · s sort · PgUp/PgDn scroll · q to close
+←/→ range · ↑/↓ view · tab metric · s sort · q to close
 
 Last 30 days: 3 sessions · $0.0000   (graph: skill sessions/day)
 1 次技能文件读取无法校验（marker-only）
@@ -25,7 +25,7 @@ grilling         1       1  extension:index          50%  11-02
 ### skill / sess / 120
 ── Session breakdown ───────────────────────────────────────────────────────────────────────────────────────────────────
    7d [30d] 90d    calls [sess]   model  cwd  dow  tod  tool [skill]
-←/→ range · ↑/↓ view · tab metric · s sort · PgUp/PgDn scroll · q to close
+←/→ range · ↑/↓ view · tab metric · s sort · q to close
 
 Last 30 days: 3 sessions · $0.0000   (graph: skill sessions/day)
 1 次技能文件读取无法校验（marker-only）
@@ -46,7 +46,7 @@ grilling         1       1  extension:index          50%  11-02
 ### skill / calls / 80
 ── Session breakdown ───────────────────────────────────────────────────────────
    7d [30d] 90d   [calls] sess    model  cwd  dow  tod  tool [skill]
-←/→ range · ↑/↓ view · tab metric · s sort · PgUp/PgDn scroll · q to close
+←/→ range · ↑/↓ view · tab metric · s sort · q to close
 
 Last 30 days: 3 sessions · 3 skill activations · $0.0000   (graph: skill acti...
 1 次技能文件读取无法校验（marker-only）
@@ -67,7 +67,7 @@ grilling         1       1  extension:index          33%  11-02
 ### skill / calls / 120
 ── Session breakdown ───────────────────────────────────────────────────────────────────────────────────────────────────
    7d [30d] 90d   [calls] sess    model  cwd  dow  tod  tool [skill]
-←/→ range · ↑/↓ view · tab metric · s sort · PgUp/PgDn scroll · q to close
+←/→ range · ↑/↓ view · tab metric · s sort · q to close
 
 Last 30 days: 3 sessions · 3 skill activations · $0.0000   (graph: skill activations/day)
 1 次技能文件读取无法校验（marker-only）

@@ -125,13 +125,14 @@ TEST
 test_it "expect: /todos 面板打开并落 todos 日志" <<'TEST'
   tui_expect_test "pi-logger,pi-config,todos" '
     send "/todos\r"
-    wait_for {todos}
+    wait_for {Todos}
     sleep 1
     send "\033\[C"
     sleep 0.3
   ' 20
 
-  if [[ "$TUI_EXIT_CODE" -ne 0 ]]; then
+  # 面板仍打开时 expect 必然以 124 收尾（与相邻用例同口径）：124 = 在跑、没崩
+  if [[ "$TUI_EXIT_CODE" -ne 0 && "$TUI_EXIT_CODE" -ne 124 ]]; then
     echo "FAIL: TUI exited with code $TUI_EXIT_CODE"; exit 1
   fi
 

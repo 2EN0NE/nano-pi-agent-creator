@@ -4,6 +4,8 @@
 import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent';
 import { appendFact, makeFact } from '@zenone/pi-journal';
 import { createLogger } from '@zenone/pi-logger';
+import { withPluginHelp } from '@zenone/pi-tui-helpers';
+import { todosCommands } from './commands.js';
 import {
 	getTodosDir,
 	getGlobalTodosDir,
@@ -194,7 +196,7 @@ export default function todosExtension(pi: ExtensionAPI) {
 						)
 					: allTodos;
 
-				return new TodoPanel(
+				const panel = new TodoPanel(
 					theme,
 					ctx,
 					tui,
@@ -216,6 +218,17 @@ export default function todosExtension(pi: ExtensionAPI) {
 					currentSessionId,
 					true,
 				);
+				return withPluginHelp(panel, {
+					commands: todosCommands,
+					title: 'todos',
+					rows: () => tui.terminal.rows,
+					refresh: () => tui.requestRender(),
+					accent: (text) => theme.fg('accent', text),
+					hintStyle: (text) => theme.fg('dim', text),
+					canOpenWhen: () => panel.helpAvailable(),
+					ui: ctx.ui,
+					close: () => done(),
+				});
 			});
 
 			if (nextPrompt) {

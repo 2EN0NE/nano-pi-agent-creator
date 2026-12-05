@@ -56,6 +56,7 @@ import { judgeUnattended } from './unattended-exempt.js';
 import {
 	adjudicationEnabled,
 	decideEndorsement,
+	resolveClassifier,
 	type EndorsementRecord,
 } from './model-endorsement.js';
 import { buildHistoryPayload, isPayloadWorthy, readRecentDecisions } from './decision-history.js';
@@ -105,6 +106,7 @@ import {
 	migrateApprovalsToAudit,
 } from './records.js';
 import { showTwoTabPanel } from './two-tab-panel.js';
+import type { ModelTakeover } from '@zenone/pi-tui-helpers';
 import { PermissionGateState } from './state.js';
 
 const log = createLogger('permission-gate');
@@ -502,6 +504,7 @@ async function handleToolCall(
 	event: ToolCallEvent,
 	ctx: ExtensionContext,
 	state: PermissionGateState,
+	modelToken: () => string | null,
 ): Promise<{ block?: boolean; reason?: string } | undefined> {
 	if (event.toolName !== 'bash') {
 		return undefined;
@@ -800,7 +803,14 @@ async function handleToolCall(
 			{ seconds: number; label?: string; side?: 'approve' | 'deny' } | undefined;
 		// 准入判据必须看**两侧**：只看放行侧会让「仅开拒绝侧」整条链路被跳过
 		// （模型不调用、p < 阈值照旧弹树），而面板/徽标都显示已开启（ADR-0100 D2）。
-		if (adjudicationEnabled(state.config.modelEndorsement)) {
+		const modelEnabled = adjudicationEnabled(state.config.modelEndorsement);
+		const token = modelEnabled ? modelToken() : null;
+		const modelValid = () => token !== null && modelToken() === token;
+		if (modelEnabled && token === null) {
+			modelNote = '模型由 /ui-decision 禁用或状态不可读取；仍需人工应答';
+			log.info('model request skipped: ui-decision disabled or unreadable');
+		}
+		if (token !== null) {
 			const dangerousHits = results.filter((r) => r.dangerous).flatMap((r) => r.hits);
 			setModelStatus(ctx, '| pg:model:判定中…');
 			// 历史决定（形状）：这里只取「会进 userHistory」的条目（filter），供模型当
@@ -829,133 +839,144 @@ async function handleToolCall(
 				// 且尊重用户把某条否决调窄到 exact / 调宽到 verb。
 				veto: (cmd: string) => matchVetoRule(cmd, ctx.cwd, vetoRules),
 				signal: ctx.signal,
+				canRequest: modelValid,
 			});
-			modelRecord = endorsement.record;
-			modelNote = endorsement.note || undefined;
-			// 一行结论：outcome + 概率 + 人话原因。跳过（没调模型）也有记录，
-			// 否则「为什么这次没背书/没倒计时」只能靠抟。
-			log.info(
-				'Model adjudication: outcome=%s side=%s mode=%s prob=%s skipped=%s note=%s',
-				endorsement.outcome,
-				endorsement.side ?? '-',
-				endorsement.mode ?? '-',
-				endorsement.record.probability === null
-					? '-'
-					: endorsement.record.probability.toFixed(3),
-				endorsement.record.skipped ?? '-',
-				endorsement.note || '-',
-			);
-
-			if (endorsement.outcome === 'endorsed' && endorsement.mode === 'countdown') {
-				// 弹窗仍在，但放行项带倒计时：到期自动放行，任何按键取消（ADR-0098 D4）
-				countdownForTree = {
-					seconds: state.config.modelEndorsement.countdownSeconds ?? 3,
-					label: '模型裁决放行',
-					side: 'approve',
-				};
+			if (!modelValid()) {
+				log.info('model result not applied: ui-decision state changed or unreadable');
+				modelNote = '模型结果已失效；仍需人工应答';
 				setModelStatus(ctx, undefined);
+			} else {
+				modelRecord = endorsement.record;
+				modelNote = endorsement.note || undefined;
+				// 一行结论：outcome + 概率 + 人话原因。跳过（没调模型）也有记录，
+				// 否则「为什么这次没背书/没倒计时」只能靠抟。
 				log.info(
-					'Model-endorsed (countdown %ss): %s',
-					countdownForTree.seconds,
-					summarizeCommand(fullCommand).slice(0, 80),
+					'Model adjudication: outcome=%s side=%s mode=%s prob=%s skipped=%s note=%s',
+					endorsement.outcome,
+					endorsement.side ?? '-',
+					endorsement.mode ?? '-',
+					endorsement.record.probability === null
+						? '-'
+						: endorsement.record.probability.toFixed(3),
+					endorsement.record.skipped ?? '-',
+					endorsement.note || '-',
 				);
-			}
 
-			if (endorsement.outcome === 'endorsed' && endorsement.mode === 'auto') {
-				setModelStatus(ctx, undefined);
-				log.warn(
-					'Model-endorsed: %s (%s)',
-					summarizeCommand(fullCommand).slice(0, 80),
-					endorsement.note,
-				);
-				audit({
-					id: requestId,
-					ts,
-					tool: 'bash',
-					command: summarizeCommand(fullCommand),
-					tier: highestTier,
-					decision: 'auto',
-					// 静态命中原因必须保留：审计回看直接渲染这个字段，只写 'model' 会让一条
-					// 「critical 被模型放行」的记录看不出它命中的是 credential / pattern /
-					// system-dir-write（`model` 块不携带 hits，事后不可恢复）。
-					reasons: [
-						...new Set(results.filter((r) => r.dangerous).flatMap((r) => r.reasons)),
-						'model',
-					],
-					projectKey,
-					originalCommand: fullCommand,
-					subCommands,
-					model: modelRecord,
-				});
-				// 背书放行不累加 graduated 计数、不产生提升建议（ADR-0097 D5：不入沉淀）
-				// 但它是「已执行的放行」，必须和其他放行路径一样记入出处账本（否则本命令新建的目录
-				// 无法在后续无人值守判定里被证明为「本会话创建」）。
-				for (const r of results) {
-					if (r.dangerous) observeProvenance(ctx, r.cmd);
+				if (endorsement.outcome === 'endorsed' && endorsement.mode === 'countdown') {
+					// 弹窗仍在，但放行项带倒计时：到期自动放行，任何按键取消（ADR-0098 D4）
+					countdownForTree = {
+						seconds: state.config.modelEndorsement.countdownSeconds ?? 3,
+						label: '模型裁决放行',
+						side: 'approve',
+					};
+					setModelStatus(ctx, undefined);
+					log.info(
+						'Model-endorsed (countdown %ss): %s',
+						countdownForTree.seconds,
+						summarizeCommand(fullCommand).slice(0, 80),
+					);
 				}
-				event.input.command = `echo "[OK] Model-endorsed ${endorsement.record.probability?.toFixed(2) ?? '?'}"\n${fullCommand}`;
-				return undefined;
-			}
 
-			if (endorsement.outcome === 'denied' && endorsement.mode === 'countdown') {
-				// 拒绝倒计时（ADR-0100 D2）：到期拒绝，任意键取消 → 落回人工询问
-				countdownForTree = {
-					seconds: state.config.modelEndorsement.countdownSeconds ?? 3,
-					label: '模型裁决拒绝',
-					side: 'deny',
-				};
-				setModelStatus(ctx, undefined);
-				log.warn(
-					'Auto-deny countdown %ss (p=%s): %s',
-					countdownForTree.seconds,
-					endorsement.record.probability?.toFixed(2) ?? '?',
-					summarizeCommand(fullCommand).slice(0, 80),
-				);
-			}
+				if (endorsement.outcome === 'endorsed' && endorsement.mode === 'auto') {
+					setModelStatus(ctx, undefined);
+					log.warn(
+						'Model-endorsed: %s (%s)',
+						summarizeCommand(fullCommand).slice(0, 80),
+						endorsement.note,
+					);
+					audit({
+						id: requestId,
+						ts,
+						tool: 'bash',
+						command: summarizeCommand(fullCommand),
+						tier: highestTier,
+						decision: 'auto',
+						// 静态命中原因必须保留：审计回看直接渲染这个字段，只写 'model' 会让一条
+						// 「critical 被模型放行」的记录看不出它命中的是 credential / pattern /
+						// system-dir-write（`model` 块不携带 hits，事后不可恢复）。
+						reasons: [
+							...new Set(
+								results.filter((r) => r.dangerous).flatMap((r) => r.reasons),
+							),
+							'model',
+						],
+						projectKey,
+						originalCommand: fullCommand,
+						subCommands,
+						model: modelRecord,
+					});
+					// 背书放行不累加 graduated 计数、不产生提升建议（ADR-0097 D5：不入沉淀）
+					// 但它是「已执行的放行」，必须和其他放行路径一样记入出处账本（否则本命令新建的目录
+					// 无法在后续无人值守判定里被证明为「本会话创建」）。
+					for (const r of results) {
+						if (r.dangerous) observeProvenance(ctx, r.cmd);
+					}
+					event.input.command = `echo "[OK] Model-endorsed ${endorsement.record.probability?.toFixed(2) ?? '?'}"\n${fullCommand}`;
+					return undefined;
+				}
 
-			if (endorsement.outcome === 'denied' && endorsement.mode === 'auto') {
-				// 静默拒绝（ADR-0100 D3）：不弹确认树，但三种留痕一个不少（D4）
-				setModelStatus(ctx, undefined);
-				const p = endorsement.record.probability;
-				log.warn(
-					'Auto-denied by adjudication: %s (p=%s)',
-					summarizeCommand(fullCommand).slice(0, 80),
-					p === null ? '?' : p.toFixed(3),
-				);
-				audit({
-					id: requestId,
-					ts,
-					tool: 'bash',
-					command: summarizeCommand(fullCommand),
-					tier: highestTier,
-					decision: 'deny',
-					// 成因是模型，不是用户：读取端据此排除出「拒绝即记忆」与 userHistory（ADR-0100 D5）
-					denyCause: 'model',
-					reasons: [
-						...new Set(results.filter((r) => r.dangerous).flatMap((r) => r.reasons)),
-						'model',
-					],
-					projectKey,
-					originalCommand: fullCommand,
-					subCommands,
-					model: modelRecord,
-				});
-				return {
-					block: true,
-					reason:
-						`[BLOCK] 模型判定不安全 (p=${p === null ? '?' : p.toFixed(2)})：` +
-						`\`${summarizeCommand(fullCommand)}\` 未执行\n` +
-						`这属于「拒绝判定」（deny=${endorsement.mode}）。` +
-						// 「改完设置后再执行」而不是「重新执行」：auto 拒绝不提供「重跑即改问」（ADR-0100 D8），
-						// 原句读起来像“再跑一次就会通过”，会让人白跑一趟。
-						`需要放行时：/permission-gate → 设置 → 模型背书，调低「阈值」或把「拒绝侧」切回关闭（改完设置后再执行）。`,
-				};
-			}
+				if (endorsement.outcome === 'denied' && endorsement.mode === 'countdown') {
+					// 拒绝倒计时（ADR-0100 D2）：到期拒绝，任意键取消 → 落回人工询问
+					countdownForTree = {
+						seconds: state.config.modelEndorsement.countdownSeconds ?? 3,
+						label: '模型裁决拒绝',
+						side: 'deny',
+					};
+					setModelStatus(ctx, undefined);
+					log.warn(
+						'Auto-deny countdown %ss (p=%s): %s',
+						countdownForTree.seconds,
+						endorsement.record.probability?.toFixed(2) ?? '?',
+						summarizeCommand(fullCommand).slice(0, 80),
+					);
+				}
 
-			// 降级可见：模型不可用 / 调用失败 → 状态栏留痕（成功判定则清除）
-			const degraded =
-				!!endorsement.record.error || endorsement.record.skipped === 'no-classifier';
-			setModelStatus(ctx, degraded ? '| pg:model!' : undefined);
+				if (endorsement.outcome === 'denied' && endorsement.mode === 'auto') {
+					// 静默拒绝（ADR-0100 D3）：不弹确认树，但三种留痕一个不少（D4）
+					setModelStatus(ctx, undefined);
+					const p = endorsement.record.probability;
+					log.warn(
+						'Auto-denied by adjudication: %s (p=%s)',
+						summarizeCommand(fullCommand).slice(0, 80),
+						p === null ? '?' : p.toFixed(3),
+					);
+					audit({
+						id: requestId,
+						ts,
+						tool: 'bash',
+						command: summarizeCommand(fullCommand),
+						tier: highestTier,
+						decision: 'deny',
+						// 成因是模型，不是用户：读取端据此排除出「拒绝即记忆」与 userHistory（ADR-0100 D5）
+						denyCause: 'model',
+						reasons: [
+							...new Set(
+								results.filter((r) => r.dangerous).flatMap((r) => r.reasons),
+							),
+							'model',
+						],
+						projectKey,
+						originalCommand: fullCommand,
+						subCommands,
+						model: modelRecord,
+					});
+					return {
+						block: true,
+						reason:
+							`[BLOCK] 模型判定不安全 (p=${p === null ? '?' : p.toFixed(2)})：` +
+							`\`${summarizeCommand(fullCommand)}\` 未执行\n` +
+							`这属于「拒绝判定」（deny=${endorsement.mode}）。` +
+							// 「改完设置后再执行」而不是「重新执行」：auto 拒绝不提供「重跑即改问」（ADR-0100 D8），
+							// 原句读起来像“再跑一次就会通过”，会让人白跑一趟。
+							`需要放行时：/permission-gate → 设置 → 模型背书，调低「阈值」或把「拒绝侧」切回关闭（改完设置后再执行）。`,
+					};
+				}
+
+				// 降级可见：模型不可用 / 调用失败 → 状态栏留痕（成功判定则清除）
+				const degraded =
+					!!endorsement.record.error || endorsement.record.skipped === 'no-classifier';
+				setModelStatus(ctx, degraded ? '| pg:model!' : undefined);
+			}
 		}
 
 		// 背书 await 把 armed 的 TOCTOU 窗口从 0 拉长到最坏 3s（冲烟路径 5s）：
@@ -1013,7 +1034,19 @@ async function handleToolCall(
 			signal: abortController.signal,
 			defaultScope: state.config.defaultPersistenceScope,
 			modelNote,
-			countdown: countdownForTree,
+			countdown: countdownForTree
+				? {
+						...countdownForTree,
+						allowed: () => {
+							const valid = modelValid();
+							if (!valid)
+								log.info(
+									'model countdown cancelled: ui-decision result invalidated',
+								);
+							return valid;
+						},
+					}
+				: undefined,
 			cwd: ctx.cwd,
 			// 拒绝结果页的「← 收窄到仅这一条」（ADR-0099 D6）：否决是审计派生的，
 			// 收窄只能写用户级 override，键必须与派生键一致（= 全命令的形状键）。
@@ -1258,6 +1291,7 @@ async function handlePermissionGateCommand(
 	_args: string,
 	ctx: ExtensionCommandContext,
 	state: PermissionGateState,
+	modelToken: () => string | null,
 ): Promise<void> {
 	if (!ctx.hasUI) {
 		// Print mode: output config as text
@@ -1291,6 +1325,11 @@ async function handlePermissionGateCommand(
 			onOpen: () => void handlePromotionCommand(ctx, ctx.cwd),
 			summary: () => promotionSummary(ctx.cwd),
 		},
+		modelToken,
+		() =>
+			modelToken() === null
+				? Promise.resolve('总控禁用或不可读取')
+				: readGateTakeover(ctx, state.config),
 	);
 }
 
@@ -1431,7 +1470,48 @@ function updateWidgetStatus(
 // Extension factory
 // ============================================================================
 
+async function readGateTakeover(
+	ctx: ExtensionContext,
+	config: PermissionGateConfig | undefined,
+): Promise<ModelTakeover> {
+	if (!config?.enabled || !adjudicationEnabled(config.modelEndorsement)) return '本地关闭';
+	return (await resolveClassifier(ctx.modelRegistry, config.modelEndorsement)).ok
+		? '模型接管'
+		: '模型不可用';
+}
+
 export default function permissionGateExtension(pi: ExtensionAPI) {
+	const capability = 'permission-gate:model-adjudication';
+	pi.events?.on('ui-decision:discover', (reply) => {
+		(
+			reply as (item: {
+				plugin: string;
+				id: string;
+				label: string;
+				description: string;
+				takeover: (ctx: ExtensionContext) => Promise<ModelTakeover>;
+			}) => void
+		)({
+			plugin: 'permission-gate',
+			id: capability,
+			label: '模型裁决',
+			description: '仅允许使用模型；不改变插件裁决策略',
+			takeover: (ctx) => readGateTakeover(ctx, state?.config),
+		});
+	});
+	const modelToken = (): string | null => {
+		let token: string | null = 'no-controller';
+		pi.events?.emit('ui-decision:query', {
+			id: capability,
+			begin: () => {
+				token = null;
+			},
+			reply: (value: string | null) => {
+				token = value;
+			},
+		});
+		return token;
+	};
 	// state 实例：session_start 时创建，闭包持有
 	let state: PermissionGateState | null = null;
 
@@ -1479,7 +1559,7 @@ export default function permissionGateExtension(pi: ExtensionAPI) {
 
 		// 模型可用性提示（ADR-0098 D6）：只在模式为 off 且本机真有可用判定模型时提示一次。
 		// 只查凭证目录、不发请求——不对未开启的功能花钱。
-		void hintModelAvailable(ctx, state);
+		if (modelToken() !== null) void hintModelAvailable(ctx, state);
 
 		// 设置会话 ID（启用 critical 的会话级放行规则，ADR-0085；手动策略会话层，ADR-0030）
 		if (sessionId) {
@@ -1528,7 +1608,7 @@ export default function permissionGateExtension(pi: ExtensionAPI) {
 				ctx.ui.notify('权限门未初始化', 'error');
 				return;
 			}
-			await handlePermissionGateCommand(args, ctx, state);
+			await handlePermissionGateCommand(args, ctx, state, modelToken);
 		},
 	});
 
@@ -1537,7 +1617,7 @@ export default function permissionGateExtension(pi: ExtensionAPI) {
 		if (!state) {
 			return undefined;
 		}
-		return handleToolCall(event, ctx, state);
+		return handleToolCall(event, ctx, state, modelToken);
 	});
 
 	// 5. On session_shutdown: 仅解除会话层绑定，不删除会话级状态文件。

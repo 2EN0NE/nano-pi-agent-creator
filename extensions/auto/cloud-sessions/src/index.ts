@@ -12,6 +12,9 @@ import {
 	type CloudSessionsConfig,
 } from './config.js';
 import { isAttended } from '@zenone/pi-selector';
+import { f1HelpAvailable, withPluginHelp } from '@zenone/pi-tui-helpers';
+import { cloudSessionsCommands, renderCloudSessionsHelpText } from './commands.js';
+import { configFooter, configHeader } from './panel-chrome.js';
 import { Sync, type SyncResult } from './sync.js';
 import { selectPanel } from './select-panel.js';
 import {
@@ -357,7 +360,12 @@ export default function cloudSessions(pi: ExtensionAPI): void {
 		description: '云会话 TUI 面板：同步、配置后端、查看状态和编辑设置',
 		handler: async (_args, ctx) => {
 			if (typeof (ctx as any).mode !== 'string' || (ctx as any).mode !== 'tui') {
-				ctx.ui.notify('/cloud-sessions 需要 TUI 模式。', 'warning');
+				// 非 TUI 没有面板：先给原因，再接与面板 `?` 同源的文本帮助（ADR-0139 D6）。
+				// 两条 notify 会互相覆盖，合成一条才能保证帮助真的送达。
+				ctx.ui.notify(
+					`/cloud-sessions 需要 TUI 模式。\n\n${renderCloudSessionsHelpText()}`,
+					'warning',
+				);
 				return;
 			}
 
@@ -385,7 +393,7 @@ export default function cloudSessions(pi: ExtensionAPI): void {
 				}
 
 				ctx.ui.setStatus(STATUS_KEY, ctx.ui.theme.fg('accent', `|sessions: ${provider}`));
-				ctx.ui.notify('Cloud sessions configured.', 'info');
+				ctx.ui.notify('云会话已配置。', 'info');
 				return true;
 			}
 
@@ -416,22 +424,22 @@ export default function cloudSessions(pi: ExtensionAPI): void {
 					{
 						id: 'autoPush',
 						label: '自动推送：{v}',
-						hint: 'Automatically push sessions after each turn.',
+						hint: '每轮结束后自动推送会话。',
 					},
 					{
 						id: 'pullOnStart',
 						label: '启动时拉取：{v}',
-						hint: 'Pull from remote sessions when pi starts.',
+						hint: 'pi 启动时从远端拉取会话。',
 					},
 					{
 						id: 'pollIntervalMs',
 						label: '轮询间隔（毫秒）：{v}',
-						hint: 'How often to check for remote changes. 0 = disable polling.',
+						hint: '检查远端变更的间隔；0 = 关闭轮询。',
 					},
 					{
 						id: 'pushDebounceMs',
 						label: '推送防抖（毫秒）：{v}',
-						hint: 'Delay in ms before pushing after a turn ends.',
+						hint: '轮次结束后延迟多少毫秒再推送。',
 					},
 					{
 						id: 'suffixSegments',
@@ -441,7 +449,7 @@ export default function cloudSessions(pi: ExtensionAPI): void {
 					{
 						id: 'gitRemote',
 						label: 'Git 远程匹配：{v}',
-						hint: 'Match sessions by git remote URL via .project-map.json.',
+						hint: '按 .project-map.json 里的 git 远端 URL 匹配会话。',
 					},
 					{
 						id: 'save',
@@ -499,8 +507,10 @@ export default function cloudSessions(pi: ExtensionAPI): void {
 				let inputBuffer = '';
 				let saved = false;
 				let detailsExpanded = false;
+				// footer 行号（渲染时记录，供 `?` 帮助注入提示）
+				let footerLineIndex = 0;
 
-				await ctx.ui.custom<void>((tui, theme, _kb, done) => {
+				await ctx.ui.custom<void>((tui, theme, keybindings, done) => {
 					const render = (width: number): string[] => {
 						const lines: string[] = [];
 						const cw = width;
@@ -511,7 +521,7 @@ export default function cloudSessions(pi: ExtensionAPI): void {
 						};
 
 						const sepLine = theme.fg('borderMuted', '─'.repeat(cw - 1));
-						add(theme.fg('accent', 'Cloud Sessions Config'));
+						add(configHeader(cw, theme));
 						add(sepLine);
 
 						if (detailsExpanded) {
@@ -552,21 +562,18 @@ export default function cloudSessions(pi: ExtensionAPI): void {
 						} else if (editingField) {
 							add(padRight(theme.fg('muted', '输入数字，Enter 确认，Esc 取消。')));
 						} else {
-							add(
-								theme.fg(
-									'dim',
-									padRight(
-										'Up/Down 导航  Enter 开关/编辑  Ctrl+Shift+O 详情  Esc 关闭',
-									),
-								),
-							);
+							add(padRight(configFooter(theme)));
 							saved = false;
 						}
+						// 刚追加的这行才是 footer/提示行：必须在这里记行号，
+						// 后面还可能追加「已保存。」（那时 `lines.length - 1` 就指到它了）
+						const footerAt = Math.max(0, lines.length - 1);
 
 						if (saved) {
-							add(theme.fg('success', padRight('Saved.')));
+							add(theme.fg('success', padRight('已保存。')));
 						}
 
+						footerLineIndex = footerAt;
 						const padCount = Math.max(0, MIN_HEIGHT - lines.length);
 						for (let i = 0; i < padCount; i++) lines.push(' '.repeat(width));
 
@@ -584,7 +591,7 @@ export default function cloudSessions(pi: ExtensionAPI): void {
 						tui.requestRender();
 					}
 
-					return {
+					const panel = {
 						render,
 						invalidate: () => {},
 						handleInput: (data: string) => {
@@ -666,6 +673,22 @@ export default function cloudSessions(pi: ExtensionAPI): void {
 						},
 						dispose: () => {},
 					};
+					return withPluginHelp(panel, {
+						commands: cloudSessionsCommands,
+						title: 'cloud-sessions',
+						// 数字字段编辑（`editingField`）是自由文本输入：`?` 让给输入缓冲
+						input: true,
+						inputHelpAvailable: f1HelpAvailable(keybindings),
+						canOpenWhen: () => editingField === null,
+						rows: () => tui.terminal.rows,
+						refresh: () => tui.requestRender(),
+						accent: (text: string) => theme.fg('accent', text),
+						hintStyle: (text: string) => theme.fg('dim', text),
+						ui: ctx.ui,
+						close: () => done(),
+						// 面板末尾有补白：提示注入记录的 footer 行
+						footer: () => footerLineIndex,
+					});
 				});
 			}
 
@@ -677,21 +700,23 @@ export default function cloudSessions(pi: ExtensionAPI): void {
 				const pm = await loadProjectMatchConfig();
 				let lastResult: SyncResult | null = null;
 				let syncRunning = false;
+				/** 帮助提示注入行（= 页脚；其后还有补白，不能用 length-2 猜） */
+				let footerLineIndex = 0;
 
 				// Compute one-line status heading
 				function statusLine(): string {
-					if (!isProviderConfigured(cfg)) return 'Not configured';
-					if (syncRunning) return `Syncing (${cfg.provider})...`;
+					if (!isProviderConfigured(cfg)) return '未配置';
+					if (syncRunning) return `同步中（${cfg.provider}）…`;
 					if (lastResult) {
 						const parts: string[] = [];
 						if (lastResult.pushed.length)
-							parts.push(`${lastResult.pushed.length} pushed`);
+							parts.push(`推送 ${lastResult.pushed.length}`);
 						if (lastResult.pulled.length)
-							parts.push(`${lastResult.pulled.length} pulled`);
-						if (lastResult.unchanged) parts.push(`${lastResult.unchanged} unchanged`);
-						return parts.join(', ') || 'up to date';
+							parts.push(`拉取 ${lastResult.pulled.length}`);
+						if (lastResult.unchanged) parts.push(`${lastResult.unchanged} 未变`);
+						return parts.join('，') || '已是最新';
 					}
-					return 'Idle';
+					return '空闲';
 				}
 
 				const actionFields: { id: MainAction; label: string; hint: string }[] = [
@@ -743,16 +768,20 @@ export default function cloudSessions(pi: ExtensionAPI): void {
 							};
 
 							const sepLine = theme.fg('borderMuted', '─'.repeat(cw - 1));
-							add(theme.fg('accent', 'Cloud Sessions'));
-							add(sepLine);
+							{
+								// 顶框：插件名 + 纯横线（ADR-0139 D2）
+								const inner = '── cloud-sessions · 状态 ';
+								const fill = '─'.repeat(Math.max(0, cw - visibleWidth(inner)));
+								add(theme.fg('accent', inner + fill));
+							}
 
 							// ── Provider ──
-							add(theme.fg('dim', `Provider: ${providerDesc}`));
+							add(theme.fg('dim', `后端：${providerDesc}`));
 
 							// ── Status ──
 							const statusText = statusLine();
 							const statusFg = syncRunning ? 'text' : lastResult ? 'success' : 'dim';
-							add(theme.fg(statusFg, `Status: ${statusText}`));
+							add(theme.fg(statusFg, `状态：${statusText}`));
 
 							if (summaryLine) {
 								add(theme.fg('muted', summaryLine));
@@ -779,8 +808,15 @@ export default function cloudSessions(pi: ExtensionAPI): void {
 							add(theme.fg('muted', hint));
 
 							// ── Footer help bar ──
-							add(theme.fg('dim', padRight('Up/Down 导航  Enter 确认  Esc 关闭')));
+							add(
+								padRight(
+									'  ' +
+										theme.fg('accent', 'Enter 确认') +
+										theme.fg('dim', ' · ↑↓ 导航 · Esc 关闭'),
+								),
+							);
 
+							footerLineIndex = Math.max(0, lines.length - 1);
 							const padCount = Math.max(0, MIN_HEIGHT - lines.length);
 							// 必须用空格而非空字符串，否则旧渲染内容无法清除导致残影
 							for (let i = 0; i < padCount; i++) lines.push(' '.repeat(width));
@@ -788,7 +824,7 @@ export default function cloudSessions(pi: ExtensionAPI): void {
 							return lines;
 						};
 
-						return {
+						const mainPanel = {
 							render,
 							invalidate: () => {},
 							handleInput: async (data: string) => {
@@ -848,6 +884,22 @@ export default function cloudSessions(pi: ExtensionAPI): void {
 							},
 							dispose: () => {},
 						};
+
+						// `?` 帮助（命令表同源）；提示注入页脚行，不落补白/边框
+						return withPluginHelp(mainPanel, {
+							commands: cloudSessionsCommands,
+							title: 'cloud-sessions',
+							rows: () => tui.terminal.rows,
+							refresh: () => tui.requestRender(),
+							accent: (text: string) => theme.fg('accent', text),
+							hintStyle: (text: string) => theme.fg('dim', text),
+							ui: ctx.ui,
+							close: () => {
+								done();
+								resolve('close');
+							},
+							footer: () => footerLineIndex,
+						});
 					});
 				});
 			}
@@ -860,7 +912,7 @@ export default function cloudSessions(pi: ExtensionAPI): void {
 				if (!isProviderConfigured(cfg)) {
 					if (!firstRun) {
 						// Came back from reconfigure that resulted in no config
-						ctx.ui.notify('Cloud sessions not configured.', 'warning');
+						ctx.ui.notify('云会话尚未配置。', 'warning');
 						break;
 					}
 					const ok = await runSetup(cfg);

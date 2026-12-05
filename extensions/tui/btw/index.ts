@@ -28,7 +28,7 @@ import {
 } from '@earendil-works/pi-tui';
 import { appendFact, makeFact } from '@zenone/pi-journal';
 import { bottomBorder, topBorder } from '@zenone/pi-tui-helpers';
-import { selectPanel } from '@zenone/pi-tui-helpers';
+import { selectPanel, withPluginHelp } from '@zenone/pi-tui-helpers';
 
 const BTW_ENTRY_TYPE = 'btw-thread-entry';
 const BTW_RESET_TYPE = 'btw-thread-reset';
@@ -213,6 +213,14 @@ function notify(
 	}
 }
 
+const BTW_COMMAND = {
+	usage: '/btw [问题]',
+	draft: '/btw ',
+	description: '打开侧聊；带问题直接发送侧聊。',
+};
+
+export const BTW_OVERLAY_OPTIONS = { width: '100%', anchor: 'bottom-center' } as const;
+
 export class BtwOverlay extends Container implements Focusable {
 	private readonly input: Input;
 	private readonly tui: TUI;
@@ -294,31 +302,30 @@ export class BtwOverlay extends Container implements Focusable {
 	}
 
 	override render(width: number): string[] {
-		const dialogWidth = Math.max(56, Math.min(width, Math.floor(width * 0.9)));
-		const innerWidth = Math.max(40, dialogWidth - 2);
-		const terminalRows = process.stdout.rows ?? 30;
-		const dialogHeight = Math.max(16, Math.min(30, Math.floor(terminalRows * 0.75)));
-		const chromeHeight = 7;
-		const transcriptHeight = Math.max(6, dialogHeight - chromeHeight);
+		const innerWidth = Math.max(1, width - 2);
+		const terminalRows = this.tui.terminal.rows;
+		// 高度按内容收缩（ADR-0139 D2「短窄屏先收紧面板内容」）：
+		// 上限取「半屏」与「至少留 8 行主对话」的较小者；下限 6 行——5 行框架
+		//（顶边+状态+输入+提示+底边）之外**至少留 1 行正文**，否则短屏下侧聊一条都看不到。
+		const half = Math.floor(terminalRows / 2);
+		const keepConversation = Math.max(5, terminalRows - 8);
+		const maxHeight = Math.min(30, Math.max(6, Math.min(half, keepConversation)));
 
 		// Markdown renders to innerWidth already — no manual wrapping needed
 		const transcript = this.getTranscript(innerWidth, this.theme);
-		const visibleTranscript = transcript.slice(-transcriptHeight);
+		// 屏高本身不足 6 行时以屏高为限（此时 `dialogHeight >= 5` 的守卫才会生效）
+		const dialogHeight = Math.min(
+			terminalRows,
+			Math.max(6, Math.min(maxHeight, transcript.length + 5)),
+		);
+		const transcriptHeight = Math.max(0, dialogHeight - 5);
+		const visibleTranscript = transcriptHeight > 0 ? transcript.slice(-transcriptHeight) : [];
 		const transcriptPadding = Math.max(0, transcriptHeight - visibleTranscript.length);
 
 		const status = this.getStatus();
 
-		const previousFocused = this.input.focused;
-		this.input.focused = false;
 		const inputLine = this.input.render(innerWidth)[0] ?? '';
-		this.input.focused = previousFocused;
-
-		const lines = [
-			this.borderLine(innerWidth, 'top'),
-			this.frameLine(this.theme.fg('accent', this.theme.bold(' BTW side chat ')), innerWidth),
-			this.frameLine(this.theme.fg('dim', '独立的侧边对话。Esc 关闭。'), innerWidth),
-			this.theme.fg('borderMuted', ' ' + bottomBorder(innerWidth) + ' '),
-		];
+		const lines = [this.borderLine(innerWidth, 'top')];
 
 		for (const line of visibleTranscript) {
 			lines.push(this.frameLine(line, innerWidth));
@@ -327,13 +334,19 @@ export class BtwOverlay extends Container implements Focusable {
 			lines.push(this.frameLine('', innerWidth));
 		}
 
-		lines.push(this.theme.fg('borderMuted', ' ' + bottomBorder(innerWidth) + ' '));
-		lines.push(this.frameLine(this.theme.fg('warning', status), innerWidth));
-		lines.push(inputLine);
-		lines.push(this.frameLine(this.theme.fg('dim', 'Enter 发送 · Esc 关闭'), innerWidth));
+		if (dialogHeight >= 5)
+			lines.push(this.frameLine(this.theme.fg('warning', status), innerWidth));
+		lines.push('  ' + inputLine);
+		lines.push(
+			this.frameLine(
+				this.theme.fg('dim', 'Esc 返回 · ') +
+					this.theme.fg('accent', 'Enter 发送 · 命令 /btw'),
+				innerWidth,
+			),
+		);
 		lines.push(this.borderLine(innerWidth, 'bottom'));
 
-		return lines;
+		return lines.slice(-terminalRows).map((line) => truncateToWidth(line, width, ''));
 	}
 }
 
@@ -758,17 +771,24 @@ export default function (pi: ExtensionAPI) {
 						done();
 					}
 
-					return overlay;
+					return withPluginHelp(overlay, {
+						commands: [BTW_COMMAND],
+						title: 'btw',
+						input: true,
+						inputHelpAvailable: !Object.values(keybindings.getResolvedBindings())
+							.flat()
+							.includes('f1'),
+						rows: () => tui.terminal.rows,
+						refresh: () => tui.requestRender(),
+						accent: (s) => theme.fg('accent', s),
+						hintStyle: (s) => theme.fg('dim', s),
+						ui: ctx.ui,
+						close: () => runtime.close?.(),
+					});
 				},
 				{
 					overlay: true,
-					overlayOptions: {
-						width: '80%',
-						minWidth: 72,
-						maxHeight: '78%',
-						anchor: 'top-center',
-						margin: { top: 1, left: 2, right: 2 },
-					},
+					overlayOptions: BTW_OVERLAY_OPTIONS,
 					onHandle: (handle) => {
 						runtime.handle = handle;
 						handle.focus();
@@ -979,7 +999,7 @@ export default function (pi: ExtensionAPI) {
 	}
 
 	pi.registerCommand('btw', {
-		description: '打开一个 BTW 侧聊弹出窗口。`/btw <文本>` 立即提问，`/btw` 打开侧线程。',
+		description: BTW_COMMAND.description,
 		handler: async (args, ctx) => {
 			const question = args.trim();
 

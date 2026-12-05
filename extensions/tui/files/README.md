@@ -16,14 +16,15 @@
 
 ## 接口
 
-| 类型   | 名称                           | 说明                                                       |
-| ------ | ------------------------------ | ---------------------------------------------------------- |
-| 命令   | `/files`                       | 浏览文件（reveal/open/edit/diff/quicklook）                |
-| 命令   | `/diff`                        | 选 tracked 文件直接看 diff                                 |
-| 命令   | `/changes`                     | 列出本会话记录的文件变更（`cls` 清空）                     |
-| 快捷键 | leader `f` `o`、`ctrl+shift+o` | 打开文件浏览器（`pi-shortcuts` 缺失时回退 `ctrl+shift+o`） |
-| 快捷键 | leader `f` `r`、`ctrl+shift+f` | 在 Finder 中显示最近引用的文件（回退 `ctrl+shift+f`）      |
-| 快捷键 | leader `f` `q`、`ctrl+shift+r` | 快速预览最近引用的文件（回退 `ctrl+shift+r`）              |
+| 类型   | 名称                           | 说明                                                          |
+| ------ | ------------------------------ | ------------------------------------------------------------- |
+| 命令   | `/files`                       | 浏览文件（reveal/open/edit/diff/quicklook）                   |
+| 命令   | `/diff`                        | 选 tracked 文件直接看 diff                                    |
+| 命令   | `/changes`                     | 列出本会话记录的文件变更（`cls` 清空）                        |
+| 帮助   | `F1` / `?`                     | 选择器里搜索常驻，用 `F1`；动作菜单用 `?`。只回填命令，不执行 |
+| 快捷键 | leader `f` `o`、`ctrl+shift+o` | 打开文件浏览器（`pi-shortcuts` 缺失时回退 `ctrl+shift+o`）    |
+| 快捷键 | leader `f` `r`、`ctrl+shift+f` | 在 Finder 中显示最近引用的文件（回退 `ctrl+shift+f`）         |
+| 快捷键 | leader `f` `q`、`ctrl+shift+r` | 快速预览最近引用的文件（回退 `ctrl+shift+r`）                 |
 
 ## 配置
 

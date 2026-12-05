@@ -40,6 +40,196 @@ const run = (script: string, ...args: string[]) => runIn(root, script, ...args);
 const verify = (target: string, flag = '--verify-catalog') =>
 	run('check-distribution.mjs', flag, '--target', target, '--error');
 
+const sync = (target: string, ...args: string[]) => {
+	const { status, stdout, stderr, error } = spawnSync(
+		join(root, 'node_modules/.bin/tsx'),
+		[
+			join(root, 'scripts/sync-to-local-pi.ts'),
+			...(target ? ['--target', target] : []),
+			...args,
+		],
+		{ cwd: root, encoding: 'utf8' },
+	);
+	if (error) throw error;
+	return { status, output: stdout + stderr };
+};
+
+it('平铺预检识别命名空间外的本地包，并尊重禁用过滤', () => {
+	const dir = fixture();
+	const bundle = join(dir, 'vendor');
+	const agent = join(dir, 'agent');
+	mkdirSync(agent);
+	expect(run('export-plugins.mjs', '--ext', 'pi-config', '-o', bundle).status).toBe(0);
+	const source = `../vendor/${namespace}/pi-config`;
+	const settings = join(agent, 'settings.json');
+	writeFileSync(settings, JSON.stringify({ packages: [source] }));
+	expect(sync(agent, '--ext', 'pi-config')).toMatchObject({
+		status: 1,
+		output: expect.stringContaining('同名 package 布局扩展'),
+	});
+	writeFileSync(settings, JSON.stringify({ packages: [{ source, extensions: [] }] }));
+	expect(sync(agent, '--ext', 'pi-config', '--dry-run').status).toBe(0);
+});
+
+it('平铺形态升级拒绝移动显式引用的旧入口', () => {
+	const dir = fixture();
+	mkdirSync(join(dir, 'extensions'));
+	const old = join(dir, 'extensions/quit.ts');
+	const raw = 'export default function () {}\n';
+	writeFileSync(old, raw);
+	writeFileSync(
+		join(dir, 'settings.json'),
+		JSON.stringify({ extensions: ['./extensions/quit.ts'] }),
+	);
+	expect(sync(dir, '--ext', 'quit')).toMatchObject({
+		status: 1,
+		output: expect.stringContaining('请先迁移显式引用'),
+	});
+	expect(readFileSync(old, 'utf8')).toBe(raw);
+});
+
+it.each(['answer.ts', 'answer.js', 'linked:answer.ts'])(
+	'平铺形态升级将旧入口 %s 备份到自动发现目录之外',
+	(entry) => {
+		const dir = fixture();
+		mkdirSync(join(dir, 'extensions'));
+		const [kind, linkedName] = entry.split(':');
+		const old = join(dir, 'extensions', linkedName ?? kind);
+		const local = 'export default function customizedAnswer() {}\n';
+		if (linkedName) {
+			writeFileSync(join(dir, 'legacy.ts'), local);
+			symlinkSync('../legacy.ts', old);
+		} else writeFileSync(old, local);
+		expect(sync(dir, '--ext', 'answer', '--dry-run').output).toContain(
+			'would back up form-conflict',
+		);
+		expect(readFileSync(old, 'utf8')).toBe(local);
+		const result = sync(dir, '--ext', 'answer');
+		expect(result.status).toBe(0);
+		const backup = result.output.match(/\[BACKUP form-conflict\] .* → (.*)/)?.[1];
+		expect(backup).toBeDefined();
+		expect(readFileSync(backup!, 'utf8')).toBe(local);
+		if (linkedName) expect(lstatSync(backup!).isSymbolicLink()).toBe(true);
+		expect(() => lstatSync(old)).toThrow(/ENOENT/);
+		expect(lstatSync(join(dir, 'extensions/answer/index.ts')).isFile()).toBe(true);
+	},
+);
+
+it('平铺形态升级拒绝丢失旧入口的禁用规则', () => {
+	const dir = fixture();
+	mkdirSync(join(dir, 'extensions'));
+	const old = join(dir, 'extensions/protected-paths.ts');
+	const settings = join(dir, 'settings.json');
+	const rule = '-extensions/protected-paths.ts';
+	const raw = JSON.stringify({ extensions: [rule] });
+	writeFileSync(old, 'export default function () {}\n');
+	writeFileSync(settings, raw);
+	expect(sync(dir, '--ext', 'protected-paths')).toMatchObject({
+		status: 1,
+		output: expect.stringContaining(rule),
+	});
+	expect(lstatSync(old).isFile()).toBe(true);
+	expect(readFileSync(settings, 'utf8')).toBe(raw);
+	expect(() => lstatSync(join(dir, 'extensions/protected-paths/index.ts'))).toThrow(/ENOENT/);
+});
+
+it('旧包 manifest 的排除规则先于 settings 包级过滤', () => {
+	const dir = fixture();
+	const legacy = join(dir, 'legacy');
+	const entry = join(legacy, 'extensions/answer/index.ts');
+	mkdirSync(join(legacy, 'extensions/answer'), { recursive: true });
+	copyFileSync(join(root, 'extensions/tui/answer/index.ts'), entry);
+	const manifest = join(legacy, 'package.json');
+	writeFileSync(
+		join(dir, 'settings.json'),
+		JSON.stringify({
+			packages: [{ source: './legacy', extensions: ['**/*.ts'] }],
+		}),
+	);
+	const args = ['--layout', 'package', '--ext', 'answer', '--dry-run'];
+	writeFileSync(
+		manifest,
+		JSON.stringify({ pi: { extensions: ['./extensions', '!**/index.ts'] } }),
+	);
+	expect(sync(dir, ...args).status).toBe(0);
+	writeFileSync(manifest, JSON.stringify({ pi: { extensions: ['./extensions'] } }));
+	expect(sync(dir, ...args)).toMatchObject({ status: 1, output: expect.stringContaining(entry) });
+});
+
+it('ui-decision 不随 --all 取件或默认项目同步，点名仍可安装', () => {
+	const dir = fixture();
+	const exported = run('export-plugins.mjs', '--all', '--dry-run', '-o', dir);
+	expect(exported.status).toBe(0);
+	expect(exported.output).not.toContain('/ui-decision');
+	expect(
+		run('export-plugins.mjs', '--all', '--ext', 'ui-decision', '--dry-run', '-o', dir).output,
+	).toContain('/ui-decision');
+	const project = sync('', '--profile', 'project', '--dry-run');
+	expect(project.status).toBe(0);
+	// A worktree can explicitly install the pilot for UAT; a dry-run may list it for removal.
+	expect(project.output).not.toMatch(
+		/(?:extensions\/ \(\d+\):|\[(?:NEW|UPDATE)\] extensions:)[^\n]*ui-decision/,
+	);
+	expect(sync(dir, '--layout', 'package', '--ext', 'ui-decision').status).toBe(0);
+});
+
+it('重新同步选中但漂移的包会拒绝，保留本地修改和 catalog', () => {
+	const dir = fixture();
+	const args = ['--layout', 'package', '--ext', 'answer'];
+	expect(sync(dir, ...args).status).toBe(0);
+	const installed = join(dir, namespace, 'answer/index.ts');
+	const catalog = join(dir, namespace, 'catalog.json');
+	const before = readFileSync(catalog, 'utf8');
+	const local = readFileSync(installed, 'utf8') + '\n// local customization\n';
+	writeFileSync(installed, local);
+	expect(sync(dir, ...args)).toMatchObject({
+		status: 1,
+		output: expect.stringContaining('drift'),
+	});
+	expect(readFileSync(installed, 'utf8')).toBe(local);
+	expect(readFileSync(catalog, 'utf8')).toBe(before);
+});
+
+it('预检和体检都拒绝内容已改动的同名显式旧入口', () => {
+	const dir = fixture();
+	const legacy = join(dir, 'legacy');
+	mkdirSync(legacy);
+	writeFileSync(join(legacy, 'answer.ts'), 'export default function customized() {}');
+	const settings = join(dir, 'settings.json');
+	writeFileSync(settings, JSON.stringify({ extensions: ['./legacy/answer.ts'] }));
+	expect(sync(dir, '--layout', 'package', '--ext', 'answer')).toMatchObject({
+		status: 1,
+		output: expect.stringContaining('legacy/answer.ts'),
+	});
+	expect(run('export-plugins.mjs', '--ext', 'answer', '-o', dir).status).toBe(0);
+	writeFileSync(
+		settings,
+		JSON.stringify({
+			extensions: ['./legacy/answer.ts'],
+			packages: [{ source: `./${namespace}/answer` }],
+		}),
+	);
+	expect(verify(dir, '--verify')).toMatchObject({
+		status: 1,
+		output: expect.stringContaining('legacy/answer.ts'),
+	});
+});
+
+it('迁移保留被显式技能路径引用的旧扩展', () => {
+	const dir = fixture();
+	const old = join(dir, 'extensions/custom-compaction');
+	cpSync(join(root, 'extensions/context/custom-compaction'), old, { recursive: true });
+	const raw = '{"skills":["./extensions/custom-compaction/skills/compaction-adapter/SKILL.md"]}';
+	const settings = join(dir, 'settings.json');
+	writeFileSync(settings, raw);
+	expect(run('migrate-to-package-layout.mjs', '--target', dir, '--yes')).toMatchObject({
+		status: 1,
+		output: expect.stringContaining('skills 引用'),
+	});
+	expect(lstatSync(join(old, 'skills/compaction-adapter/SKILL.md')).isFile()).toBe(true);
+	expect(readFileSync(settings, 'utf8')).toBe(raw);
+});
+
 it('版本门禁和全量导出拒绝缺少 manifest 的扩展入口', () => {
 	const dir = fixture();
 	const unit = join(dir, 'extensions/auto/sample/src');

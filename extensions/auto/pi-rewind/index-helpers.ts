@@ -18,6 +18,7 @@ import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { AutoCheckpointProducer, EventCheckpointCapturer } from './auto-checkpoint';
 import { extractFirstUserPrompt } from './utils/prompt';
+import { normalizeTitle } from './untitled-title';
 import { findLatestBranchCheckpoint } from './utils/branch-checkpoints';
 import { isEntryWithId, isUserMessageEntry, type TreeEntryRecord } from './utils/tree-entry';
 
@@ -92,9 +93,9 @@ export function resolveTreeRestoreMode(settings: Record<string, unknown>): TreeR
 		: 'ask';
 }
 
+/** 会话标题显示口径：空标题 → `未命名会话`（判读见 `isUntitledTitle`，别混用）。 */
 export function normalizeSessionTitle(prompt: string | undefined): string {
-	const collapsed = prompt?.replace(/\s+/g, ' ').trim() ?? '';
-	return collapsed.length > 0 ? collapsed : 'Untitled session';
+	return normalizeTitle(prompt);
 }
 
 export function toMaxFileBytes(config: CheckpointConfig): number | undefined {

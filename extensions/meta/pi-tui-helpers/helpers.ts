@@ -9,7 +9,13 @@
  * 用法示例见 docs/ui/template-ui/tui-helpers.md。
  */
 
-import { Text, truncateToWidth, visibleWidth } from '@earendil-works/pi-tui';
+import {
+	Text,
+	truncateToWidth,
+	visibleWidth,
+	type SettingsListTheme,
+} from '@earendil-works/pi-tui';
+import { getSettingsListTheme } from '@earendil-works/pi-coding-agent';
 
 // ── 主题辅助函数（按需传入 theme）──
 
@@ -190,6 +196,98 @@ export function makeThemeColors(theme: {
  */
 export function bottomBorder(width: number): string {
 	return '─'.repeat(Math.max(0, width));
+}
+
+/**
+ * 面板只需要语义色子集（accent/dim/muted + bold）；真实 `Theme` 与 headless mock 都能窄化到它。
+ * 手绘面板统一用它，不要每个插件各写一份 `fg`/`bold` 转发（widget-wrangler 与
+ * resources-tree 曾逐字复制同一个适配器）。
+ */
+export interface PanelTheme {
+	fg: (color: 'accent' | 'dim' | 'muted', text: string) => string;
+	bold: (text: string) => string;
+}
+
+export function makePanelTheme(theme: {
+	fg: (color: any, text: string) => string;
+	bold: (text: string) => string;
+}): PanelTheme {
+	return {
+		fg: (color, text) => theme.fg(color, text),
+		bold: (text) => theme.bold(text),
+	};
+}
+
+/**
+ * `SettingsList` 的键位提示是 pi-tui 内置英文行（`Type to search · Enter/Space to change …`），
+ * 与「页脚统一 / 其余用户可见文案中文」（ADR-0139 D1/D2）冲突：把它让空，改由插件自己的中文
+ * footer 承担。空态与「过滤无命中」（`No settings available` / `No matching settings`）一并
+ * 改写成中文——它们同样是内置英文，且「过滤无命中」是最常见的操作态。
+ *
+ * pi-tui 的 theme 接口只给「改写 hint 文本」这一个把手，所以这里只能匹配文案：匹配面写成特征词
+ * 而不是整句，上游换措辞时仍能命中；万一它彻底改名，`preset-panel-migration` 里「底框之上必须是
+ * 空行」的**按位置断言**会红，不至于静默多出一行英文。`base` 可注入，便于 headless 断言与上游替身。
+ */
+const SETTINGS_HINT_REWRITES: ReadonlyArray<readonly [RegExp, string]> = [
+	[/No settings available/, '没有可配置项'],
+	[/No matching settings/, '没有匹配项'],
+];
+
+export function listThemeWithoutEnglishHint(base = getSettingsListTheme()): SettingsListTheme {
+	const isKeyHint = (text: string) => /\bto (change|search|select|cancel)\b/i.test(text);
+	return {
+		...base,
+		hint: (text: string) => {
+			if (isKeyHint(text)) return '';
+			for (const [pattern, replacement] of SETTINGS_HINT_REWRITES) {
+				if (pattern.test(text)) return base.hint(text.replace(pattern, replacement));
+			}
+			return base.hint(text);
+		},
+	};
+}
+
+/**
+ * 手绘面板的一行三列（名字 / 类别 / 状态词）+ `>` 光标：迁移档「固定动作 2」里唯一的行形态。
+ *
+ * resources-tree 与 widget-wrangler 曾各写一份 `pad` / 列宽常量 / `' > '` 前缀拼装，
+ * 两处口径必然漂移（名字列宽 14 vs 22 是插件自己的选择，但对齐与截断算法不该有两份）。
+ */
+export interface LabeledRow {
+	name: string;
+	category: string;
+	value: string;
+}
+
+/** 按**显示宽度**右侧补空格到 target（中文双宽，不能用 `.length`）。 */
+export function padCell(text: string, target: number): string {
+	return text + ' '.repeat(Math.max(0, target - visibleWidth(text)));
+}
+
+/**
+ * 行形态里名字/类别两列必须**先裁到列宽**：`padCell` 只补不裁，超长内容会把行尾的
+ * 状态词挤出列宽，而调用方只在整行末尾做一次 `truncateToWidth` 兜底 → 被截掉的正好是
+ * 「已启用 / 已停用 / 不可用」这条面板存在的理由。
+ */
+export function renderLabeledRow(
+	row: LabeledRow,
+	opts: { nameWidth: number; categoryWidth: number; selected: boolean },
+): string {
+	const name = padCell(truncateToWidth(row.name, opts.nameWidth, '…'), opts.nameWidth);
+	const category = padCell(
+		truncateToWidth(row.category, opts.categoryWidth, '…'),
+		opts.categoryWidth,
+	);
+	return `${opts.selected ? ' > ' : '   '}${name}  ${category}  ${row.value}`;
+}
+
+/**
+ * 状态词统一口径：`已启用 / 已停用 / 不可用`（迁移档「固定动作 3」：加载 / 空 / 失败 / 不可用
+ * 四态在同一插件所有视图里措辞一致）。`available=false` = 内容缺失/被遮罩，永远优先于开关态。
+ */
+export function statusWord(enabled: boolean, available = true): string {
+	if (!available) return '不可用';
+	return enabled ? '已启用' : '已停用';
 }
 
 /**

@@ -14,6 +14,151 @@
 
 test_describe "org extension (TUI 任务看板)"
 
+test_it "expect: 两个 Pi 的成员路由停用、旧结果失效及新请求恢复" <<'TEST'
+  local fixture chief preset now
+  # Short path: macOS limits Unix socket paths used by /control on.
+  fixture=$(mktemp -d /tmp/od-XXXXXX)
+  trap 'rm -rf "$fixture"' EXIT
+  chief="$fixture/chief"
+  preset="$fixture/home"
+  now="2026-01-01T00:00:00.000Z"
+  local data="$preset/.pi/org/route-team" config="$preset/.pi/agent/extensions-data/org/config.json"
+  local provider="$preset/.pi/agent/extensions/route-classifier.ts"
+  mkdir -p "$chief" "$fixture/worker" "$data/tasks" "$(dirname "$config")" "$(dirname "$provider")"
+  cp "$ROOT_DIR/test/e2e/extensions/org/helpers/route-classifier.ts" "$provider"
+  printf '%s\n' '{"tagClassify":"off","memberRoute":"observe","provider":"org-route-fixture","id":"route","minConfidence":0.6,"sortNewFirst":true,"annotate":true,"memberLaunchArgs":"","memberQueueCap":3,"abandonedSlotReleaseAfterMs":1200000}' > "$config"
+  cat > "$data/org.json" <<EOF
+{"schemaVersion":1,"name":"route-team","chiefName":"chief","chiefDir":"$chief","createdAt":"$now","updatedAt":"$now","members":[{"name":"chief","dir":"$chief","role":"chief","manifest":{"label":"负责人"},"joinedAt":"$now"},{"name":"worker","dir":"$fixture/worker","role":"member","manifest":{"description":"审阅发布说明"},"joinedAt":"$now"}]}
+EOF
+  export ORG_ROUTE_FIXTURE_CALLS="$CASE_DIR/route-classifier-calls.log"
+  export MOCK_LLM_RECORD_CONTEXT=1 MOCK_LLM_DUMP_PAYLOAD="$CASE_DIR/route-model-payload.jsonl"
+  export TUI_SANDBOX_ROOT="$fixture/sb"
+  tui_expect_test "control,org,ui-decision" '
+    proc await_file {file} {
+      for {set i 0} {$i < 75} {incr i} {
+        if {[file exists $file]} { return }
+        drain_pty 10
+        after 20
+      }
+      puts "FAIL_MARKER step=provider reason=no-classifier-call"
+      exit 1
+    }
+    send "/control on\r"
+    wait_for {待上岗}
+    send "/org on\r"
+    wait_for {已在岗：org 工具}
+    set consumer $spawn_id
+    spawn pi -a --no-session
+    set writer $spawn_id
+    expect -i $writer {
+      -re {\x1b\[c} { send -i $writer "\x1b\[?1;2c"; exp_continue }
+      -re {mock-model-1} {}
+      timeout { puts "FAIL_MARKER step=writer reason=not-ready"; exit 1 }
+    }
+    send "/ui-decision\r"
+    wait_for {Enter 查看能力}
+    send "\r"
+    wait_for {Space 切换}
+    send " "
+    wait_for {已禁用模型能力}
+    puts "STEP_BEGIN 0 禁用时本地不能切档；恢复后手动冲烟"
+    set spawn_id $consumer
+    send "/org\r"
+    wait_for {route-team}
+    send "\x1b\[D"
+    wait_for {任务排序}
+    foreach label {任务排序 行尾标注 自动唤醒 派活顾问} {
+      send "\x1b\[B"
+      wait_for [format {>[^\r\n]*%s} $label]
+    }
+    send "\r"
+    wait_for {成员路由：不可用}
+    send "\x1b\[B"
+    after 150
+    drain_pty 10
+    send " "
+    drain_pty 10
+    if {[file exists $env(ORG_ROUTE_FIXTURE_CALLS)]} { puts "FAIL_MARKER step=0 reason=disabled-probe"; exit 1 }
+    set spawn_id $writer
+    send " "
+    wait_for {允许；插件仍按自身设置运行}
+    set spawn_id $consumer
+    send "\x1b\[A"
+    wait_for {成员路由：.*\[记录\]}
+    send "\x1b\[B"
+    after 150
+    drain_pty 10
+    if {[file exists $env(ORG_ROUTE_FIXTURE_CALLS)]} { puts "FAIL_MARKER step=0 reason=automatic-probe"; exit 1 }
+    close [open $env(ORG_ROUTE_FIXTURE_CALLS).continue w]
+    send " "
+    wait_for {成员路由：.*\[提醒\]}
+    wait_for {模.*型.*接.*管}
+    await_file $env(ORG_ROUTE_FIXTURE_CALLS)
+    file rename $env(ORG_ROUTE_FIXTURE_CALLS) $env(ORG_ROUTE_FIXTURE_CALLS).smoke
+    file delete $env(ORG_ROUTE_FIXTURE_CALLS).continue
+    send "\033"
+    wait_for {o 离岗}
+    send "\033"
+    wait_for {Pi can explain its own features}
+    set spawn_id $writer
+    send " "
+    wait_for {已禁用模型能力}
+    puts "STEP_OK 0"
+    puts "STEP_BEGIN 1 禁用后不发新请求"
+    set spawn_id $consumer
+    send "Review the release notes while routing is disabled\r"
+    wait_for {\[mock-llm-context\].*call=1}
+    wait_for {Mock LLM is ready\.}
+    if {[file exists $env(ORG_ROUTE_FIXTURE_CALLS)]} { puts "FAIL_MARKER step=1 reason=disabled-called"; exit 1 }
+    puts "STEP_OK 1"
+    puts "STEP_BEGIN 2 等待的旧结果不得采纳"
+    set spawn_id $writer
+    send " "
+    wait_for {允许；插件仍按自身设置运行}
+    set spawn_id $consumer
+    send "Review the release notes while the classifier waits\r"
+    await_file $env(ORG_ROUTE_FIXTURE_CALLS)
+    set spawn_id $writer
+    send " "
+    wait_for {已禁用模型能力}
+    send " "
+    wait_for {允许；插件仍按自身设置运行}
+    close [open $env(ORG_ROUTE_FIXTURE_CALLS).continue w]
+    set spawn_id $consumer
+    wait_for {\[mock-llm-context\].*call=2}
+    sleep 0.5
+    drain_pty 20
+    puts "STEP_OK 2"
+    puts "STEP_BEGIN 3 恢复后仅新请求生效"
+    send "Review the release notes with a fresh routing request\r"
+    wait_for {\[mock-llm-context\].*call=3}
+    puts "STEP_OK 3"
+    close -i $writer
+    catch {wait -i $writer}
+    drain_pty 20
+  ' 15 100 "$chief" "$preset" "--no-session"
+  local audit="$TUI_TEST_HOME/home/.pi/agent/extensions-data/org/audit"
+  if [[ -d "$audit" ]]; then cp -R "$audit" "$CASE_DIR/org-routing-audit"; fi
+  [[ "$TUI_EXIT_CODE" -eq 0 ]] || exit 1
+  local config_after="$TUI_TEST_HOME/home/.pi/agent/extensions-data/org/config.json"
+  node -e 'const assert = require("node:assert/strict"); const before = require(process.argv[1]); const after = require(process.argv[2]); assert.deepEqual(after, {...before, memberRoute: "remind"})' "$config" "$config_after" || exit 1
+  [[ "$(wc -l < "$ORG_ROUTE_FIXTURE_CALLS.smoke" | tr -d ' ')" == 1 ]] || exit 1
+  [[ "$(wc -l < "$ORG_ROUTE_FIXTURE_CALLS" | tr -d ' ')" == 2 ]] || exit 1
+  grep -qs 'member-route-disabled-or-unreadable' "$audit"/*.jsonl || exit 1
+  grep -qs 'member-route-ui-decision-result-invalidated' "$audit"/*.jsonl || exit 1
+  python3 - "$MOCK_LLM_DUMP_PAYLOAD" <<'PY'
+import json, sys
+lines = open(sys.argv[1]).read().splitlines()
+assert len(lines) == 3, len(lines)
+texts = [next(m for m in reversed(json.loads(line)) if m.get('role') == 'user')['content'][0]['text'] for line in lines]
+assert 'org:派活建议' not in texts[0]
+assert 'org:派活建议' not in texts[1]
+assert 'org:派活建议' in texts[2] and 'worker' in texts[2]
+PY
+  unset ORG_ROUTE_FIXTURE_CALLS MOCK_LLM_RECORD_CONTEXT MOCK_LLM_DUMP_PAYLOAD
+  tui_cleanup
+TEST
+
 test_it "expect: /org 无参打开看板 → 渲染本机组织与任务 → Esc 关闭" <<'TEST'
   ROOT="$(mktemp -d /tmp/org-tui-data-XXXX)"
   CHIEF_DIR="$ROOT/chief"
@@ -50,6 +195,34 @@ EOF
     echo "FAIL: expect 异常退出码 $TUI_EXIT_CODE"
     exit 1
   fi
+  tui_cleanup
+TEST
+
+test_it "expect: ? 帮助列出 /org 命令，Enter 只回填不执行，Esc 回原位" <<'TEST'
+  ROOT="$(mktemp -d /tmp/org-tui-data-XXXX)"
+  CHIEF_DIR="$ROOT/chief"
+  mkdir -p "$CHIEF_DIR" "$ROOT/preset/.pi/org/dev-team/tasks"
+  NOW="2026-01-01T00:00:00.000Z"
+
+  cat >"$ROOT/preset/.pi/org/dev-team/org.json" <<EOF
+{"schemaVersion":1,"name":"dev-team","chiefName":"chief","chiefDir":"$CHIEF_DIR","createdAt":"$NOW","updatedAt":"$NOW","members":[{"name":"chief","dir":"$CHIEF_DIR","role":"chief","manifest":{"label":"负责人"},"joinedAt":"$NOW"}]}
+EOF
+
+  tui_expect_test "org" '
+    send "/org\r"
+    wait_for {\? 帮助}
+    send "?"
+    wait_for {/org wake}
+    send "\r"
+    wait_for {/org}
+    send -- "editable"
+    wait_for {/orgeditable}
+    send "\025"
+    puts "STEP_OK org-help"
+  ' 45 90 "$CHIEF_DIR" "$ROOT/preset"
+
+  [[ "$TUI_EXIT_CODE" -eq 0 ]] || exit 1
+  tui_assert_contains 'STEP_OK org-help' '帮助打开、回填、返回看板' || exit 1
   tui_cleanup
 TEST
 

@@ -24,7 +24,7 @@ import {
 	type SettingItem,
 } from '@earendil-works/pi-tui';
 import type { TUI } from '@earendil-works/pi-tui';
-import { topBorder } from '@zenone/pi-tui-helpers';
+import { bottomBorder, topBorder, withPluginHelp } from '@zenone/pi-tui-helpers';
 import {
 	loadFileRenameConfig,
 	loadRenameConfig,
@@ -32,6 +32,7 @@ import {
 	saveRenameConfig,
 	type RenameSessionConfig,
 } from './pure.js';
+import { autoRenameCommands } from './commands.js';
 
 const log = createLogger('custom-rename-ui');
 
@@ -92,6 +93,13 @@ export function configPatchFor(id: string, newValue: string): Partial<RenameSess
 
 export class RenameSettingsPanel implements Component {
 	private mainSettings: SettingsList | null = null;
+	/** 「标题最大长度」子菜单是自由文本输入（`Editor`）：此时 `?` 是输入字符（ADR-0144 D3） */
+	private textEditing = false;
+	/**
+	 * 模型 / Thinking 子菜单（`SelectList`）是否打开：子菜单态下 `回车`/`Esc` 的语义
+	 * 是「选中 / 返回」，footer 不能继续写列表页的「修改 / 退出」。
+	 */
+	private selectSubmenuOpen = false;
 
 	constructor(
 		private tui: TUI,
@@ -99,9 +107,21 @@ export class RenameSettingsPanel implements Component {
 		private deps: RenameSettingsDeps,
 	) {}
 
+	/** 供帮助层判定是否让出 `?`：文本输入态让位。 */
+	isEditingText(): boolean {
+		return this.textEditing;
+	}
+
 	handleInput(data: string): void {
 		if (!this.mainSettings) this.buildMain();
 		this.mainSettings?.handleInput(data);
+	}
+
+	/** footer 只列**当前**真能按的键（SPEC-0003 C6 / 迁移档固定动作 4）。 */
+	private footerText(): string {
+		if (this.textEditing) return ' Enter 确认 · Esc 取消';
+		if (this.selectSubmenuOpen) return ' ↑↓ 选择 · Enter 选中 · Esc 返回';
+		return ' 回车/空格 修改 · Esc 退出';
 	}
 
 	render(width: number): string[] {
@@ -114,11 +134,16 @@ export class RenameSettingsPanel implements Component {
 			),
 		);
 		lines.push(...(this.mainSettings?.render(width) ?? []));
+		// footer 必须紧贴底框上一行：`?` 帮助按这个位置注入提示（ADR-0139 D6）
+		lines.push(truncateToWidth(this.theme.fg('dim', this.footerText()), width));
+		lines.push(truncateToWidth(this.theme.fg('accent', bottomBorder(width)), width));
 		return lines;
 	}
 
 	invalidate(): void {
 		this.mainSettings = null;
+		this.textEditing = false;
+		this.selectSubmenuOpen = false;
 	}
 
 	// ── 主列表 ──
@@ -136,6 +161,8 @@ export class RenameSettingsPanel implements Component {
 				id: 'model',
 				label: '重命名模型',
 				currentValue: modelRefOf(cfg) || FOLLOW_CURRENT_LABEL,
+				// 未接入 ui-decision 能力位：模型不可用时只用文字说明，不做彩色接管提示
+				description: this.modelDescription(cfg),
 				submenu: (_cur: string, done: (v?: string) => void) => this.buildModelSubmenu(done),
 			},
 			{
@@ -205,6 +232,13 @@ export class RenameSettingsPanel implements Component {
 		return true;
 	}
 
+	/** 模型可用性说明：显式 ref 不在可用列表里时提示「模型不可用」（文字，不抢焦点）。 */
+	private modelDescription(cfg: RenameSessionConfig): string {
+		const ref = modelRefOf(cfg);
+		if (!ref) return '不指定则用会话当前模型';
+		return this.deps.getModelSpecs().includes(ref) ? '已配置' : `模型不可用：${ref}`;
+	}
+
 	// ── 二级 submenu ──
 
 	/** 模型列表（SelectList）：首项「跟随当前模型」= 空 ref，其余为具体模型。 */
@@ -244,8 +278,14 @@ export class RenameSettingsPanel implements Component {
 		done: (v?: string) => void,
 	): Component {
 		const list = new SelectList(items, Math.min(items.length, 10), this.selectTheme());
-		list.onSelect = (item) => done(item.value);
-		list.onCancel = () => done();
+		// 进入子菜单即置位；`SettingsList` 通过这个 done 关掉子菜单，所以用它复位最可靠
+		this.selectSubmenuOpen = true;
+		const finish = (v?: string): void => {
+			this.selectSubmenuOpen = false;
+			done(v);
+		};
+		list.onSelect = (item) => finish(item.value);
+		list.onCancel = () => finish();
 		return this.wrapWithTitle(title, list);
 	}
 
@@ -255,6 +295,12 @@ export class RenameSettingsPanel implements Component {
 			borderColor: (s: string) => this.theme.fg('accent', s),
 			selectList: this.selectTheme(),
 		});
+		// 进入子菜单即进入文本输入态；不论确认/取消/越界，收尾都要退出该态
+		this.textEditing = true;
+		const finish = (v?: string): void => {
+			this.textEditing = false;
+			done(v);
+		};
 		editor.setText(current);
 		editor.onSubmit = (text: string) => {
 			const trimmed = text.trim();
@@ -262,7 +308,7 @@ export class RenameSettingsPanel implements Component {
 				this.deps.notify('标题长度须为正整数', 'warning');
 				return;
 			}
-			done(trimmed);
+			finish(trimmed);
 		};
 		return {
 			render: (width: number) => {
@@ -274,7 +320,7 @@ export class RenameSettingsPanel implements Component {
 			},
 			handleInput(data: string) {
 				if (data === '\x1b' || data === 'Escape') {
-					done();
+					finish();
 					return;
 				}
 				editor.handleInput(data);
@@ -320,7 +366,8 @@ export class RenameSettingsPanel implements Component {
 				selected ? theme.fg('accent', text) : theme.fg('muted', text),
 			description: (text: string) => theme.fg('dim', text),
 			cursor: theme.fg('accent', '> '),
-			hint: () => theme.fg('dim', '回车/空格 修改 · Esc 退出'),
+			// footer 由面板统一渲染（紧贴底框上一行，`?` 帮助按该位置注入），列表内 hint 留空
+			hint: () => '',
 		};
 	}
 }
@@ -361,7 +408,7 @@ function availableModelSpecs(ctx: ExtensionContext): string[] {
 /** 打开 TUI 配置面板（/auto-rename 无参数入口）。 */
 export function openRenameSettings(ctx: ExtensionContext): void {
 	void ctx.ui.custom<boolean>((tui, theme, _kb, done) => {
-		return new RenameSettingsPanel(tui, theme, {
+		const panel = new RenameSettingsPanel(tui, theme, {
 			getConfig: () => loadRenameConfig(),
 			getModelSpecs: () => availableModelSpecs(ctx),
 			applyPatch: (patch) => {
@@ -374,6 +421,18 @@ export function openRenameSettings(ctx: ExtensionContext): void {
 			},
 			notify: (message, type) => ctx.ui.notify(message, type),
 			onClose: () => done(true),
+		});
+		return withPluginHelp(panel, {
+			commands: autoRenameCommands,
+			title: 'custom-rename',
+			rows: () => tui.terminal.rows,
+			refresh: () => tui.requestRender(),
+			accent: (text) => theme.fg('accent', text),
+			hintStyle: (text) => theme.fg('dim', text),
+			// 「标题最大长度」子菜单是自由文本输入：`?` 让给编辑器（ADR-0144 D3）
+			canOpenWhen: () => !panel.isEditingText(),
+			ui: ctx.ui,
+			close: () => done(true),
 		});
 	});
 }

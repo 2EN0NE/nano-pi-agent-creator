@@ -104,6 +104,7 @@ export interface CountdownOptions {
 	side?: 'approve' | 'deny';
 	/** 可选标签（例如「模型背书 0.95」），渲染在倒计时文案前 */
 	label?: string;
+	allowed?: () => boolean;
 }
 
 /**
@@ -273,7 +274,7 @@ export class ConfirmTree {
 		private readonly onDone: (r: ConfirmTreeDecision | null) => void,
 		defaultScope: StrategyScope = 'session',
 		private readonly onAddStrategy?: AddStrategyHandler,
-		private readonly modelNote?: string,
+		private modelNote?: string,
 		private readonly countdown?: CountdownOptions,
 		cwd = '',
 		/** 拒绝结果页「← 收窄到 exact」的落盘回调（缺席 = 不提供收窄入口） */
@@ -321,6 +322,12 @@ export class ConfirmTree {
 	 */
 	tickCountdown(): void {
 		if (!this.countdownActive) return;
+		if (this.countdown?.allowed?.() === false) {
+			this.modelNote = '模型结果已失效；仍需人工应答';
+			this.clearCountdown();
+			this.tui.requestRender();
+			return;
+		}
 		this.countdownRemaining -= 1;
 		if (this.countdownRemaining > 0) {
 			this.tui.requestRender();

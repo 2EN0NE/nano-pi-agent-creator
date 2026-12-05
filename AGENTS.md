@@ -45,6 +45,7 @@ pi-rewind 只 checkpoint **会话 cwd 内、未被排除**的文件；cwd 外（
 | 写 e2e（真实 Pi、只 mock LLM）                    | 技能 `e2e-test`、`test/README.md`、`docs/e2e-performance.md`                                                                         |
 | TUI 视觉规范（字符/边框/对齐）+ 设计稿归档        | `docs/ui/template-ui/tui-compliance-checklist.md`、`docs/ui/README.md`                                                               |
 | TUI 交互模式（入口 / 导航 / 表单 / 键位）         | `docs/ui/template-ui/tui-interaction-patterns.md`                                                                                    |
+| 哪些插件还没迁移、迁移要做什么                    | `docs/ui/tui-migration-backlog.md`                                                                                                   |
 | 弹框 A-B 类与远端豁免                             | `docs/adr/0068-*.md`                                                                                                                 |
 | 观察分析类插件的导出四件套                        | `extensions/observability/AGENTS.md`                                                                                                 |
 | 日志（禁止裸 console）                            | 技能 `pi-logger`                                                                                                                     |

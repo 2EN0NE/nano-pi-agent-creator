@@ -2,6 +2,11 @@
 # ──────────────────────────────────────────────────────────────────────────────
 # skills 扩展端到端测试
 # 验证 pi-logger 集成是否正常工作，日志是否按预期输出
+#
+# 沙箱扩展名必须是 `preset`：`/skills` 由 preset 的子模块注册，而
+# `extensions/meta/preset/skills.ts` 现在 import 同目录的 `./command-help.js`。
+# 只拷这一个文件会得到 `Cannot find module './command-help.js'`（扩展根本没加载，
+# 断言随之变红）。与 `test/e2e/extensions/tools/smoke.test.sh` 同口径。
 # ──────────────────────────────────────────────────────────────────────────────
 
 test_describe "skills extension (logging)"
@@ -9,7 +14,7 @@ test_describe "skills extension (logging)"
 # ── 用例 1：加载无报错 ──
 test_it "loads without errors" <<'TEST'
   run_pi_and_check \
-    --extensions "pi-logger,skills" \
+    --extensions "pi-logger,preset" \
     --prompt "hi" \
     --expect-no-error
 TEST
@@ -19,7 +24,7 @@ TEST
 #     事件无人监听而丢失，故断言改为 session_start 时可靠写入的 "Skills: session started"。
 test_it "logs 'Skills: session started' on startup" <<'TEST'
   run_pi_and_check \
-    --extensions "pi-logger,skills" \
+    --extensions "pi-logger,preset" \
     --prompt "hi" \
     --save-output
   # 检查 skills 日志文件是否包含启动消息
@@ -46,7 +51,7 @@ TEST
 # ── 用例 4：日志不包含 ERROR ──
 test_it "no ERROR in skills log" <<'TEST'
   run_pi_and_check \
-    --extensions "pi-logger,skills" \
+    --extensions "pi-logger,preset" \
     --prompt "hi" \
     --save-output
 

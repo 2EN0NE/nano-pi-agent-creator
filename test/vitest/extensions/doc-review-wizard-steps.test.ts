@@ -179,7 +179,7 @@ describe('askTypeStep（类型屏）', () => {
 		expect(await askTypeStep(ctx, state, '')).toBe(false);
 		expect(state.type?.id).toBe('technical-article');
 		expect(renders).toHaveLength(3);
-		expect(renders[1]).toContain('doc-review 分块设置');
+		expect(renders[1]).toContain('doc-review · 分块设置');
 	});
 });
 
