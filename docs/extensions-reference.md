@@ -553,7 +553,8 @@ CLI 桥接（用于 shell 脚本/后台任务）：
 
 **命令**
 
-- `/plannotator-tui` — 在 Herdr 面板里评审文档 / 文件夹 / 变更文件 / agent 回复 / 终端输出（不会走网页）
+- `/plannotator-tui` — 在 Herdr 面板里评审文档 / 文件夹 / 变更差异（含挑选范围与 `--gate`）/ agent 回复 / 终端输出（不会走网页）
+    - `diff [staged|unstaged|pick|--base <ref>|--commit <sha>] [--gate]` — 打开上游原生 diff 视图
 
 ### questionnaire
 

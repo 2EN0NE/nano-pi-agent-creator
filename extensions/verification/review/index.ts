@@ -47,13 +47,39 @@ import {
 import { renderReviewHelpText, reviewCommands } from './command-help.js';
 import { selectPanel } from '@zenone/pi-tui-helpers';
 import {
+	appendLoopReport,
+	registerLoopReportRenderer,
+	type LoopOutcome,
+	type LoopPassRecord,
+} from './report.js';
+import {
+	DEFAULT_BLOCKING_LEVELS,
+	blockingBreakdown,
+	loopPolicyPaths,
+	readLoopPolicy,
+	setBlockingLevels,
+	setMaxPasses,
+	tallyBlocking,
+} from './config.js';
+import {
+	OPEN_SETTINGS_VALUE,
+	REVIEW_COMMANDS,
+	configSourceLabel,
+	nextBlockingLevels,
+	nextLoopMode,
+	nextMaxPasses,
+	parseSettingArgs,
+} from './settings.js';
+import {
 	Container,
 	fuzzyFilter,
 	Input,
+	Key,
 	type SelectItem,
 	SelectList,
 	Spacer,
 	Text,
+	matchesKey,
 	truncateToWidth,
 	visibleWidth,
 } from '@earendil-works/pi-tui';
@@ -81,6 +107,158 @@ function suppressRewindTreeRestore(ctx: {
 	const sessionId = ctx.sessionManager.getSessionId();
 	bridge.suppressTreeRestore(sessionId);
 	return () => bridge.clearSuppressTreeRestore(sessionId);
+}
+
+/**
+ * 免模型返回主线：`navigateTree(origin, { summarize: false })`。
+ *
+ * 「仅返回」、「总结失败降级」、循环收尾的自动返回三处共用这一条路径——它们的差别只在
+ * 之后说什么，而不是怎么导航；各写一份必然漂移（已经漂移过一次）。
+ * `cancelled`（用户/宿主取消导航）与其它失败分开报，调用方要给出不同的出路。
+ */
+async function navigateBackWithoutModel(
+	ctx: ExtensionCommandContext,
+	originId: string,
+): Promise<{ ok: true } | { ok: false; cancelled: boolean; reason: string }> {
+	const clearSuppress = suppressRewindTreeRestore(ctx);
+	try {
+		const result = await ctx.navigateTree(originId, { summarize: false });
+		return result.cancelled
+			? { ok: false, cancelled: true, reason: '导航已取消' }
+			: { ok: true };
+	} catch (error) {
+		const reason = error instanceof Error ? error.message : String(error);
+		log.error('return to origin %s failed: %s', originId, reason);
+		return { ok: false, cancelled: false, reason };
+	} finally {
+		clearSuppress();
+	}
+}
+
+/** 循环收尾时「为何没自动返回」的四种真实原因（提示文案必须对应其一） */
+export type NotReturnedReason = 'draft' | 'busy' | 'no-origin' | 'nav-cancelled' | 'nav-failed';
+
+/** `decideLoopLanding()` 的输入：两个探针只在需要导航时才会被调用 */
+export interface LoopLandingInput {
+	outcome: LoopOutcome;
+	originId: string | undefined;
+	/** 编辑器里是否有未提交的草稿（`ctx.hasUI && ctx.ui.getEditorText().trim()`） */
+	hasDraft: () => boolean;
+	/** 会话是否空闲（`ctx.isIdle()`） */
+	isIdle: () => boolean;
+}
+
+export interface LoopLandingDecision {
+	/** 是否应该自动返回主线（收敛与基础设施故障为真，ADR-0147 D1） */
+	shouldReturn: boolean;
+	/** 本该返回却不能返回的真实原因；为空 = 可以直接导航 */
+	notReturnedBecause?: NotReturnedReason;
+}
+
+/**
+ * 循环收尾的落点决策（ADR-0147 D1/D2）。
+ *
+ * 抽成纯函数的理由：这是「要不要把用户从旁支挪到主线」的唯一门，其中「有草稿」一条
+ * 关乎丢掉用户正在写的内容——只有纯函数形式才能不启动真实会话就把它钉住。
+ *
+ * 探针是函数而不是布尔值：结局为「留人」的路径（中止 / 未收敛）确实不需要读编辑器，
+ * 而读编辑器是有时序要求的（轮次未收尾时读到的东西没有意义）。
+ */
+export function decideLoopLanding(input: LoopLandingInput): LoopLandingDecision {
+	const shouldReturn = input.outcome === 'converged' || input.outcome === 'infra-error';
+	if (!shouldReturn) return { shouldReturn: false };
+	if (!input.originId) return { shouldReturn: true, notReturnedBecause: 'no-origin' };
+	if (input.hasDraft()) return { shouldReturn: true, notReturnedBecause: 'draft' };
+	if (!input.isIdle()) return { shouldReturn: true, notReturnedBecause: 'busy' };
+	return { shouldReturn: true };
+}
+
+/**
+ * 循环收尾的「人在哪」提示：原因必须是真的那个（草稿 / 忙 / 缺起点 / 导航取消 / 导航失败）。
+ *
+ * 判据是**审查状态是否还在**（`onReviewBranch`），不是修复模式：每轮审查都另起旁支
+ * （`executeReview` 的 `navigateTree(firstUserMessage)`），所以 `main` 模式中止时人也在旁支上；
+ * 反之 `main` 模式的修复轮失败时状态已被交接清掉，`/end-review` 只会答「当前没有活跃的
+ * 审查会话」——给这条命令等于给一条空转路径（ADR-0147 D1）。
+ */
+export interface ReturnedHintInput {
+	returned: boolean;
+	/** 审查状态是否仍在（有 active origin = 人在旁支且 `/end-review` 真的可用） */
+	onReviewBranch: boolean;
+	shouldReturn: boolean;
+	notReturnedBecause?: NotReturnedReason;
+}
+
+export function returnedHint(input: ReturnedHintInput): string {
+	if (input.returned) return '已返回主分支。';
+	if (input.notReturnedBecause === 'no-origin') {
+		// 不能说「未自动返回」：`main` 模式的交接已经把导航做完了，人就在主线，
+		// 只是起点已随状态清空、无从再导（ADR-0147 D1 修订注记第 2 条）。
+		return '审查状态已清空，未做导航；要回到某条旧的会话分支时用 /tree。';
+	}
+	if (!input.shouldReturn) {
+		// 未要求返回（中止 / 未收敛）：只有在状态仍 active 时旁支里才有可用出路。
+		return input.onReviewBranch
+			? '你仍在分支上，输入 /end-review（选「仅返回」）可返回主分支。'
+			: '';
+	}
+	const why = {
+		draft: '检测到输入草稿',
+		busy: '会话仍在收尾（未空闲）',
+		'nav-cancelled': '导航被取消',
+		'nav-failed': '导航失败，详见日志',
+	}[input.notReturnedBecause ?? 'nav-failed'];
+	return `未自动返回（${why}）；输入 /end-review 选「仅返回」可回主分支。`;
+}
+
+/** `/end-review` 的三个选项（`END_REVIEW_OPTIONS` 的机器名） */
+export type EndReviewAction = 'returnOnly' | 'returnAndFix' | 'returnAndSummarize';
+
+export interface SummaryFailurePlan {
+	/** 是否还要安排那一轮修复（`returnAndFix` 为真） */
+	scheduleFix: boolean;
+	/** 给用户的降级说明：必须点明发生了什么，不能静默换个落点 */
+	notice: string;
+}
+
+/**
+ * 总结失败后的降级计划（ADR-0147 D3 修订）。
+ *
+ * 降级只约束**落点**（导航不走总结），不丢该选项的第二个动作：`returnAndFix` 的修复任务
+ * 不依赖总结，仍要安排——否则「返回并修复」被静默降成「仅返回」，用户点的那个动作没发生
+ * 却没人告诉他。`returnAndSummarize` 反过来：总结已经失败，再排一轮总结没有意义。
+ *
+ * 抽成纯函数以便钉住这一条：这条分支的真实失败模式是「动作被静默丢掉」，
+ * 只有断言「有第二个动作 + 通知里说清未生成总结」才能拦住。
+ */
+export function summaryFailurePlan(action: EndReviewAction, error: string): SummaryFailurePlan {
+	if (action === 'returnAndFix') {
+		return {
+			scheduleFix: true,
+			notice: `总结失败（${error}），已返回主分支并安排了后续修复任务（未生成总结）`,
+		};
+	}
+	return { scheduleFix: false, notice: `总结失败（${error}），已返回主分支但未生成总结` };
+}
+
+/** 自定义审查指令的编辑器结果该落成什么（三态，见 `planInstructionsEdit()`） */
+export type InstructionsEditPlan =
+	{ kind: 'save'; text: string } | { kind: 'remove' } | { kind: 'noop' };
+
+/**
+ * `Enter` 打开的编辑器返回后要做什么。
+ *
+ * 三态必须分开，混成 `text?.trim()` 就会让「清空后确认」静默保留旧值：
+ * `undefined` = 取消（不改）；空串 = 用户清空了内容（**移除**，与 `Space` 同一动作）；
+ * 非空 = 保存。抽成纯函数以便不启动真实编辑器就把「清空 = 移除」钉住。
+ */
+export function planInstructionsEdit(
+	before: string | undefined,
+	text: string | undefined,
+): InstructionsEditPlan {
+	if (text === undefined) return { kind: 'noop' };
+	if (text.trim()) return { kind: 'save', text };
+	return before ? { kind: 'remove' } : { kind: 'noop' };
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -369,7 +547,8 @@ let lastProfileId: string = DEFAULT_PROFILE.id;
  */
 export type LoopFixingMode = 'off' | 'main' | 'branch';
 
-export const LOOP_FIXING_MODES: readonly LoopFixingMode[] = ['off', 'main', 'branch'];
+/** 三档模式的**唯一**声明在 `settings.ts`（命令解析共用），此处再导出供既有调用方 */
+export { LOOP_FIXING_MODES } from './settings.js';
 
 /** 选择器里的一行文案（值 → 中文名） */
 export const LOOP_FIXING_MODE_LABELS: Record<LoopFixingMode, string> = {
@@ -469,7 +648,6 @@ const REVIEW_SETTINGS_TYPE = 'review-settings';
 // 不再新写入：新状态一律用 REVIEW_STATE_TYPE / REVIEW_SETTINGS_TYPE。
 const LEGACY_ANALYSIS_STATE_TYPE = 'test-analysis-session';
 const LEGACY_ANALYSIS_SETTINGS_TYPE = 'test-analysis-settings';
-const REVIEW_LOOP_MAX_ITERATIONS = 10;
 const REVIEW_LOOP_START_TIMEOUT_MS = 15000;
 const REVIEW_LOOP_START_POLL_MS = 50;
 
@@ -491,6 +669,85 @@ type ReviewSettingsState = {
 		}
 	>;
 };
+
+/**
+ * 状态栏的宽度预算：状态栏与其它扩展共享，插件读不到真实列宽，取一个保守值。
+ * 中档还要再让出 `STATUS_BAR_OTHER_ITEMS_RESERVE` 列给它们。
+ */
+const STATUS_BAR_WIDTH_BUDGET = 60;
+const STATUS_BAR_OTHER_ITEMS_RESERVE = 16;
+
+/**
+ * 循环进度的状态栏文案（ADR-0146 D9）。
+ *
+ * 语义降级：先丢方案与计数，再丢轮次——「卡住了还是在跑第 4 轮」只有阶段与轮次能回答。
+ * 纯函数以便直接钉住「窄了先丢什么」，不依赖渲染器。
+ *
+ * 计数按 `blockingLevels` 求和：等级可配（D10）后写死 P0/P1 会让「上轮阻塞 0」与
+ * 「循环还在跑」自相矛盾。
+ *
+ * 靠 verdict 词阻塞的那一轮没有 `[Pn]` 计数（`basis=verdict` 且求和为 0）：此时报「上轮阻塞 0」
+ * 同样自相矛盾，故改成写出判定依据。
+ *
+ * 中档**丢掉等级明细、只留计数**：明细按生效等级全列，四个等级就有 50+ 列，会撑破中档预算，
+ * 于是 D10 特意做成可见的计数反而整段消失（落回最窄档）。降级顺序仍是「先丢明细，再丢计数」。
+ */
+export function loopStatusText(
+	profileId: string,
+	state: {
+		pass: number;
+		maxPasses: number;
+		stage: '审查' | '修复';
+		counts?: PriorityCounts;
+		/** 生效等级；缺省按默认 P0/P1（与循环实际使用的口径一致） */
+		blockingLevels?: readonly string[];
+		/** 上一轮的判定依据；`verdict` 且计数为 0 时说明阻塞来自结论词而非标签行 */
+		basis?: BlockingBasis;
+	},
+	width = STATUS_BAR_WIDTH_BUDGET,
+): string {
+	const rounds = `${state.pass}/${state.maxPasses} · ${state.stage}`;
+	const levels = state.blockingLevels ?? DEFAULT_BLOCKING_LEVELS;
+	const tally = state.counts ? tallyBlocking(state.counts, levels, state.basis) : undefined;
+	let counts = '';
+	let countsCompact = '';
+	if (tally) {
+		if (tally.verdictOnly) {
+			// 靠 verdict 词阻塞的那一轮没有生效等级的标签行，计数恒为 0——「0」在那里含义不同，改说依据。
+			counts = ' · 上轮阻塞：verdict 判定';
+			countsCompact = counts;
+		} else {
+			counts = ` · 上轮阻塞 ${tally.blocked}（${tally.breakdown}）`;
+			// 中档只留计数、不留等级明细（明细全列会把中档撑破，反而丢掉计数）。
+			countsCompact = ` · 上轮阻塞 ${tally.blocked}`;
+		}
+	}
+	const full = `| review:${rounds}${counts} · ${profileId}`;
+	const medium = `| review:${rounds}${countsCompact}`;
+	const minimal = `| review:${rounds}`;
+	if (visibleWidth(full) <= width) return full;
+	// 中档要给状态栏里的其他项留位置；「20」是再窄就不值得为计数牺牲可读性的下限。
+	const mediumBudget = Math.max(20, width - STATUS_BAR_OTHER_ITEMS_RESERVE);
+	if (visibleWidth(medium) <= mediumBudget) return medium;
+	return minimal;
+}
+
+/** 把循环进度写进状态栏（key 用插件名，避免与其他扩展冲突） */
+function setLoopStatus(
+	ctx: ExtensionContext,
+	profile: ReviewProfile,
+	state: {
+		pass: number;
+		maxPasses: number;
+		stage: '审查' | '修复';
+		counts?: PriorityCounts;
+		blockingLevels: readonly string[];
+		basis?: BlockingBasis;
+	},
+): void {
+	if (!ctx.hasUI) return;
+	ctx.ui.setStatus('review', loopStatusText(profile.id, state, STATUS_BAR_WIDTH_BUDGET));
+}
 
 function setReviewWidget(ctx: ExtensionContext, active: boolean, profile: ReviewProfile) {
 	if (!ctx.hasUI) return;
@@ -816,9 +1073,77 @@ function hasBlockingVerdict(messageText: string, verdictRule: VerdictRule): bool
 	return false;
 }
 
-function hasBlockingFindings(messageText: string, profile: ReviewProfile): boolean {
+/**
+ * 一次判定用的依据：`tag` = 由 `[Pn]` 标签行决定；`verdict` = 回落结论词；`none` = 该方案不循环。
+ * 阻塞等级**默认值的唯一定义处**是 `config.ts` 的 `DEFAULT_BLOCKING_LEVELS`（ADR-0146 D10）。
+ */
+export type BlockingBasis = 'tag' | 'verdict' | 'none';
+
+export type PriorityCounts = { P0: number; P1: number; P2: number; P3: number };
+
+/**
+ * 一次判定所需的全部事实：是否阻塞、依据是什么、各级计数、以及造成阻塞的条目原文行。
+ *
+ * 数字与判定必须出自同一次解析（ADR-0146 D2）——否则报告会说「P1 ×2」而循环按
+ * 「P1 ×1」收尾，读者无从判断哪个是真的。
+ */
+export interface BlockingAnalysis {
+	blocking: boolean;
+	/** `tag` = 由生效等级的标签行决定；`verdict` = 回落结论词；`none` = 该方案不循环 */
+	basis: BlockingBasis;
+	counts: PriorityCounts;
+	/** 造成阻塞的条目行原文（生效等级，逐字、未改写） */
+	blockingLines: string[];
+	/** findings 段内识别到的全部带标签行原文（含未生效等级的 P2/P3，口径同 `blockingLevels`） */
+	taggedLines: string[];
+}
+
+/**
+ * 未修复条目的逐字引用（ADR-0146 D2 的 `remaining`）。
+ *
+ * 优先生效等级的标签行原文；靠 verdict 词阻塞时没有这类行可引用，退回其余带标签行原文——
+ * 否则报告会一边说「未收敛」一边说「剩余 0 条」。两者都没有（纯 verdict）时为空数组，
+ * 由调用方的文案说明「结论仍为阻塞」。
+ */
+function remainingLines(analysis: BlockingAnalysis): string[] {
+	if (!analysis.blocking) return [];
+	if (analysis.blockingLines.length > 0) return analysis.blockingLines;
+	return analysis.taggedLines;
+}
+
+function emptyAnalysis(basis: BlockingBasis): BlockingAnalysis {
+	return {
+		blocking: false,
+		basis,
+		counts: { P0: 0, P1: 0, P2: 0, P3: 0 },
+		blockingLines: [],
+		taggedLines: [],
+	};
+}
+
+/**
+ * 解析一次审查报告，回答「是否还有阻塞发现项」。
+ *
+ * 规则（ADR-0146 D3，其「P0/P1」自 D10 起只是**默认值**）：
+ *   1. findings 段内出现**生效等级**的标签行（默认 `[P0]`/`[P1]`，可经 `loopFixing.blockingLevels`
+ *      调整）→ 阻塞，basis=`tag`；
+ *   2. 生效等级内没有标签行（其余等级的标签行，或完全没有标签行）→ 回落 verdict 词，
+ *      basis=`verdict`。**不得**因为「存在标签行」就压掉 verdict——那会让「只写了 P2 的发现 +
+ *      结论 needs attention」被读成无阻塞。
+ *
+ *      ⚠️ 回落**与生效等级无关**（ADR-0146 D10 修订注记）：所以 `blockingLevels: ["P0"]` 时，
+ *      「只有 `[P1]` 行 + 结论 `needs attention`」仍会阻塞（basis=`verdict`）。等级只决定
+ *      **标签行**的拦截口径，不是「关掉 verdict 回落」的开关——后者会推翻本条规则 2。
+ *   3. 不提供循环修复的方案 → 永不阻塞，basis=`none`。
+ */
+export function analyzeBlocking(
+	messageText: string,
+	profile: ReviewProfile,
+	options?: { blockingLevels?: readonly string[] },
+): BlockingAnalysis {
+	const blockingLevels = options?.blockingLevels ?? DEFAULT_BLOCKING_LEVELS;
 	// 只有提供循环修复的方案才有判定结束条件（adr-review 这类不循环的方案 → 永不阻塞）。
-	if (!profile.supportsLoopFixing) return false;
+	if (!profile.supportsLoopFixing) return emptyAnalysis('none');
 	// 循环方案的规则由 loadProfile 的 assertLoopRules 在加载期校验，此处缺规则属内部错误：
 	// 宁可炸掉，也不能静默返回 false 让循环「第一轮就宣告无阻塞问题」。
 	const { verdict: verdictRule, findings, findingLine } = profile;
@@ -830,8 +1155,11 @@ function hasBlockingFindings(messageText: string, profile: ReviewProfile): boole
 	const bounds = getFindingsSectionBounds(lines, findings);
 	const candidateLines = bounds ? lines.slice(bounds.start, bounds.end) : lines;
 
+	const counts: PriorityCounts = { P0: 0, P1: 0, P2: 0, P3: 0 };
+	const blockingLines: string[] = [];
+	const taggedLines: string[] = [];
+
 	let inCodeFence = false;
-	let foundTaggedFinding = false;
 	for (const line of candidateLines) {
 		if (/^\s*```/.test(line)) {
 			inCodeFence = !inCodeFence;
@@ -840,12 +1168,28 @@ function hasBlockingFindings(messageText: string, profile: ReviewProfile): boole
 		if (inCodeFence) continue;
 		if (!isLikelyFindingLine(line, findingLine)) continue;
 
-		foundTaggedFinding = true;
-		if (/\[(P0|P1|P2)\]/i.test(line)) return true;
+		const tag = line.match(/\[(P[0-3])\]/i)?.[1]?.toUpperCase();
+		if (tag !== 'P0' && tag !== 'P1' && tag !== 'P2' && tag !== 'P3') continue;
+
+		counts[tag] += 1;
+		const text = line.trim();
+		taggedLines.push(text);
+		if (blockingLevels.includes(tag)) blockingLines.push(text);
 	}
 
-	if (foundTaggedFinding) return false;
-	return hasBlockingVerdict(messageText, verdictRule);
+	if (blockingLines.length > 0) {
+		return { blocking: true, basis: 'tag', counts, blockingLines, taggedLines };
+	}
+
+	// 生效等级内没有标签行 → 结论词说了算。**等级不参与这一步**（D10 修订注记）：
+	// 把 `["P0"]` 读成「忽略 verdict」会让 D3 规则 2 的判据失效。
+	return {
+		blocking: hasBlockingVerdict(messageText, verdictRule),
+		basis: 'verdict',
+		counts,
+		blockingLines,
+		taggedLines,
+	};
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -1269,7 +1613,16 @@ type AssistantSnapshot = {
 	id: string;
 	text: string;
 	stopReason?: string;
+	/** provider 报错时的原始说明（用于报告与通知里的「精简原因」） */
+	errorMessage?: string;
 };
+
+/** 把失败原因压成一行：通知与报告都不适合承载原始的堆栈/长句 */
+function clipReason(text: string | undefined, max = 80): string | undefined {
+	const normalized = text?.replace(/\s+/g, ' ').trim();
+	if (!normalized) return undefined;
+	return normalized.length > max ? `${normalized.slice(0, max)}…` : normalized;
+}
 
 function extractAssistantTextContent(content: unknown): string {
 	if (typeof content === 'string') return content.trim();
@@ -1293,11 +1646,16 @@ function getLastAssistantSnapshot(ctx: ExtensionContext): AssistantSnapshot | nu
 	for (let i = entries.length - 1; i >= 0; i--) {
 		const entry = entries[i];
 		if (entry.type !== 'message' || entry.message.role !== 'assistant') continue;
-		const assistantMessage = entry.message as { content?: unknown; stopReason?: string };
+		const assistantMessage = entry.message as {
+			content?: unknown;
+			stopReason?: string;
+			errorMessage?: string;
+		};
 		return {
 			id: entry.id,
 			text: extractAssistantTextContent(assistantMessage.content),
 			stopReason: assistantMessage.stopReason,
+			errorMessage: assistantMessage.errorMessage,
 		};
 	}
 	return null;
@@ -1330,8 +1688,7 @@ async function waitForLoopTurnToStart(
 // 选择器
 // ═══════════════════════════════════════════════════════════════════════════
 
-const SELECT_LOOP_FIXING_VALUE = 'selectLoopFixing' as const;
-const TOGGLE_CUSTOM_INSTRUCTIONS_VALUE = 'toggleCustomInstructions' as const;
+/** 设置入口：在目标列表里只占一行，进入后是同面板内的二级视图（ADR-0146 D5） */
 /** 目标档位（**不带顺序语义**：展示顺序只由 `targetPresetItems()` 决定） */
 type TargetPresetValue =
 	| 'staged'
@@ -1341,8 +1698,7 @@ type TargetPresetValue =
 	| 'baseBranch'
 	| 'pullRequest'
 	| 'folder'
-	| typeof SELECT_LOOP_FIXING_VALUE
-	| typeof TOGGLE_CUSTOM_INSTRUCTIONS_VALUE;
+	| typeof OPEN_SETTINGS_VALUE;
 
 /**
  * 目标档位 = 四组，组内与组间都按「审查范围递增」排：
@@ -1392,30 +1748,43 @@ function targetPresetItems(profile: ReviewProfile): SelectItem[] {
 }
 
 /**
- * 目标选择器的完整条目（目标 + 设置开关）。
+ * 设置页的快照（每次渲染重取，切换后立刻反映）。
  *
- * `supportsLoopFixing: false` 的方案不渲染循环开关——它的语义是「不允许扩展驱动模型
- * 自动改写被审工件」，开关存在但点不动比不显示更糟。
+ * `supportsLoopFixing` 决定「循环修复 / 轮次上限」两行是否出现：不提供循环修复的方案
+ * （如 `adr-review`）只保留自定义审查指令——它仍然要能改，把整页对这类方案藏起来会让
+ * 这个既往可用的开关变得不可达。
  */
-export function buildSelectorItems(
-	profile: ReviewProfile,
-	settings: { loopFixingMode: LoopFixingMode; customInstructions?: string },
-): SelectItem[] {
+export interface SelectorSettingsSnapshot {
+	supportsLoopFixing: boolean;
+	loopFixingMode: LoopFixingMode;
+	customInstructions?: string;
+	maxPasses: number;
+	/** 上限的生效层（default / user / project） */
+	maxPassesSource: string;
+	/** 阻止收敛的优先级（默认 P0/P1，可经策略层放宽） */
+	blockingLevels: readonly string[];
+	blockingLevelsSource: string;
+}
+
+/**
+ * 目标选择器的完整条目（目标 + 设置入口）。
+ *
+ * 设置不再是两行独立开关，而是一行入口——进入后是**同一面板内的二级视图**（ADR-0146 D5）。
+ * 理由不只是「少两行」：开关散在目标列表里时，用户会把它读成又一个审查目标。
+ *
+ * `supportsLoopFixing: false` 的方案（`adr-review`）仍保留这个入口——自定义审查指令对它
+ * 可用；只是入口文案不再提循环，二级页也不会出现循环那三行。
+ */
+export function buildSelectorItems(profile: ReviewProfile): SelectItem[] {
 	const items = targetPresetItems(profile);
 	items.push({
-		value: TOGGLE_CUSTOM_INSTRUCTIONS_VALUE,
-		// 「设置 · 」前缀是唯一可用的层级信号：SelectList 不支持不可选的分隔行，
-		// 不加前缀时开关与目标档位长得一模一样。
-		label: `设置 · ${settings.customInstructions ? '移除自定义审查指令' : '添加自定义审查指令'}`,
-		description: settings.customInstructions ? '(当前已设置)' : '(适用于所有审查模式)',
+		value: OPEN_SETTINGS_VALUE,
+		// 「设置 · 」前缀是唯一可用的层级信号：SelectList 不支持不可选的分隔行。
+		label: profile.supportsLoopFixing
+			? '设置 · 循环修复 / 轮次上限 / 自定义审查指令'
+			: '设置 · 自定义审查指令',
+		description: '(Enter 进入；Esc 逐级返回)',
 	});
-	if (profile.supportsLoopFixing) {
-		items.push({
-			value: SELECT_LOOP_FIXING_VALUE,
-			label: `设置 · 循环修复：${LOOP_FIXING_MODE_LABELS[settings.loopFixingMode]}`,
-			description: LOOP_FIXING_MODE_HINTS[settings.loopFixingMode],
-		});
-	}
 	return items;
 }
 
@@ -1535,27 +1904,58 @@ export function normalizeTargetSelectorView(
  * `getView()` 并在下次构造时传回 `initial`；组件只保证「构造时落在 initial 上、离开时能报出
  * 当前位置、越界被夹紧」。
  */
+export interface SettingsViewCallbacks {
+	get: () => SelectorSettingsSnapshot;
+	/** 循环切换修复模式（Space） */
+	cycleMode: () => void;
+	/** 循环切换上限预设（Space），写到生效的那一层 */
+	cycleMaxPasses: () => void;
+	/** 循环切换阻塞等级预设（Space），写到生效的那一层 */
+	cycleBlockingLevels: () => void;
+	/** 状态变更（Space）：已设置则清除；未设置则什么都不做——打开编辑器归 `Enter`（§3.6） */
+	toggleInstructions: () => void;
+}
+
+export interface TargetSelectorPanelState {
+	mode: 'list' | 'settings' | 'help';
+	selected: number;
+	settingsIndex: number;
+}
+
+/**
+ * 目标选择器组件——导出以便 headless 断言视图状态（§3.7 的回归保护）。
+ *
+ * 三个视图（目标列表 / 设置 / 帮助）都在**同一个面板**内切换：不新开第二层 `ui.custom`，
+ * 这是本仓交互语言对「详情」的硬要求（浏览型内容一律内嵌二级视图）。
+ */
 export function createTargetSelectorComponent(opts: {
 	items: SelectItem[];
 	title: string;
 	initial?: TargetSelectorView;
 	theme: SelectorTheme;
+	settings?: SettingsViewCallbacks;
 	onSelect: (value: string) => void;
 	onCancel: () => void;
+	/** 面板内帮助（来源：settings.REVIEW_COMMANDS） */
+	helpLines?: () => string[];
 }): {
 	render(width: number): string[];
 	invalidate(): void;
 	handleInput(data: string): void;
 	getView(): TargetSelectorView;
+	getPanelState(): TargetSelectorPanelState;
+	/** 消费一次「请打开自定义指令编辑器」的请求（外层异步实现） */
+	takePendingEdit(): boolean;
+	/** 重建当前视图（行文案是烘进子组件的，异步改完设置后必须重建才能看到新值） */
+	refresh(): void;
 } {
-	const { items, title, theme, onSelect, onCancel } = opts;
+	const { items, title, theme, onSelect, onCancel, settings } = opts;
 	let view = normalizeTargetSelectorView(opts.initial, items.length);
+	let mode: TargetSelectorPanelState['mode'] = 'list';
+	let settingsIndex = 0;
+	let pendingEdit = false;
 
 	const container = new Container();
-	container.addChild(
-		new TitleBar(`review · ${title}`, (str) => theme.fg('accent', theme.bold(str))),
-	);
-
 	const selectList = new SelectList(items, Math.min(items.length, 10), {
 		selectedPrefix: (text) => theme.fg('accent', text),
 		selectedText: (text) => theme.fg('accent', text),
@@ -1568,12 +1968,99 @@ export function createTargetSelectorComponent(opts: {
 		const index = items.indexOf(item as SelectItem);
 		if (index >= 0) view = { selected: index };
 	};
-	selectList.onSelect = (item) => onSelect(item.value);
+	selectList.onSelect = (item) => {
+		if (item.value === OPEN_SETTINGS_VALUE) {
+			// 设置入口**永不**走 `onSelect`/`done()`：那个值不在 `showTargetSelector` 的
+			// switch 里，漏出去只会被 `default: return null` 读成「用户取消了审查」。
+			// 没有设置回调时留在列表里（无事可做，但也不把人踢出去）。
+			if (!settings) return;
+			mode = 'settings';
+			settingsIndex = 0;
+			rebuild();
+			return;
+		}
+		onSelect(item.value);
+	};
 	selectList.onCancel = () => onCancel();
 
-	container.addChild(selectList);
-	container.addChild(new Text(selectorHint(theme)));
-	container.addChild(new DynamicBorder((str) => theme.fg('accent', str)));
+	/** 设置行的身份：按 kind 分派动作，不让「第几行」成为隐式契约 */
+	type SettingsRowKind = 'mode' | 'maxPasses' | 'blockingLevels' | 'instructions';
+
+	/**
+	 * 设置页的行。**每行都带自己的作用域**（ADR-0146 D5）：循环修复与自定义指令按方案、
+	 * 仅本会话，轮次上限与收敛判定等级跨方案、走配置层。仅支持循环的方案才出循环那三行
+	 * （模式 / 上限 / 等级）。
+	 */
+	function settingsRows(): { kind: SettingsRowKind; label: string; description: string }[] {
+		if (!settings) return [];
+		const snapshot = settings.get();
+		const rows: { kind: SettingsRowKind; label: string; description: string }[] = [];
+		if (snapshot.supportsLoopFixing) {
+			rows.push({
+				kind: 'mode',
+				label: `循环修复：${LOOP_FIXING_MODE_LABELS[snapshot.loopFixingMode]}`,
+				description: `(按方案，仅本会话) ${LOOP_FIXING_MODE_HINTS[snapshot.loopFixingMode]}`,
+			});
+			rows.push({
+				kind: 'maxPasses',
+				label: `轮次上限：${snapshot.maxPasses}`,
+				description: `(跨方案；来源 ${configSourceLabel(snapshot.maxPassesSource)}；Space 切换预设)`,
+			});
+			rows.push({
+				kind: 'blockingLevels',
+				label: `收敛判定等级：${snapshot.blockingLevels.join('/')}`,
+				description: `(跨方案；来源 ${configSourceLabel(snapshot.blockingLevelsSource)}；Space 切换预设)`,
+			});
+		}
+		rows.push({
+			kind: 'instructions',
+			label: `自定义审查指令：${snapshot.customInstructions ? '已设置' : '未设置'}`,
+			description: snapshot.customInstructions
+				? '(按方案，仅本会话；Space 移除、Enter 编辑)'
+				: '(按方案，仅本会话；Enter 输入)',
+		});
+		return rows;
+	}
+
+	function rebuild(): void {
+		container.clear();
+		// 顶框带插件名（ADR-0139 D2）：一眼能看出这是哪个插件的面板
+		const heading =
+			mode === 'settings'
+				? 'review · 设置'
+				: mode === 'help'
+					? 'review · 帮助'
+					: `review · ${title}`;
+		container.addChild(new TitleBar(heading, (str) => theme.fg('accent', theme.bold(str))));
+
+		if (mode === 'list') {
+			container.addChild(selectList);
+			// 动作标记 accent 且排在导航键之前（ADR-0139 D2/D6）
+			container.addChild(new Text(selectorHint(theme)));
+		} else if (mode === 'settings') {
+			const rows = settingsRows();
+			for (let i = 0; i < rows.length; i++) {
+				const selected = i === settingsIndex;
+				const prefix = selected ? '> ' : '  ';
+				const label = `${prefix}${rows[i].label}`;
+				container.addChild(new Text(selected ? theme.fg('accent', label) : label));
+				if (selected) {
+					container.addChild(new Text(theme.fg('muted', `    ${rows[i].description}`)));
+				}
+			}
+			container.addChild(
+				new Text(theme.fg('dim', '↑↓ 选择 · Space 切换 · Enter 编辑 · ? 帮助 · Esc 返回')),
+			);
+		} else {
+			const lines = opts.helpLines?.() ?? [];
+			for (const line of lines) container.addChild(new Text(theme.fg('text', line)));
+			container.addChild(new Text(theme.fg('dim', 'Esc 返回设置')));
+		}
+
+		container.addChild(new DynamicBorder((str) => theme.fg('accent', str)));
+	}
+
+	rebuild();
 
 	return {
 		render(width: number) {
@@ -1584,10 +2071,69 @@ export function createTargetSelectorComponent(opts: {
 			container.invalidate();
 		},
 		handleInput(data: string) {
-			selectList.handleInput(data);
+			if (mode === 'list') {
+				selectList.handleInput(data);
+				return;
+			}
+			if (mode === 'help') {
+				if (matchesKey(data, Key.escape) || data === '?' || matchesKey(data, Key.enter)) {
+					mode = 'settings';
+					rebuild();
+				}
+				return;
+			}
+			// settings 视图
+			if (matchesKey(data, Key.escape)) {
+				mode = 'list';
+				rebuild();
+				return;
+			}
+			if (data === '?') {
+				mode = 'help';
+				rebuild();
+				return;
+			}
+			if (matchesKey(data, Key.up)) {
+				settingsIndex = Math.max(0, settingsIndex - 1);
+				rebuild();
+				return;
+			}
+			if (matchesKey(data, Key.down)) {
+				settingsIndex = Math.min(Math.max(0, settingsRows().length - 1), settingsIndex + 1);
+				rebuild();
+				return;
+			}
+			if (matchesKey(data, Key.space)) {
+				const kind = settingsRows()[settingsIndex]?.kind;
+				if (kind === 'mode') settings?.cycleMode();
+				else if (kind === 'maxPasses') settings?.cycleMaxPasses();
+				else if (kind === 'blockingLevels') settings?.cycleBlockingLevels();
+				// 「自定义审查指令」的切换 = 移除已设置的内容，属**状态变更**，归 `Space`；
+				// `Enter` 只负责打开编辑器（预填当前内容）——两类动作分到两个键
+				// （docs/ui/template-ui/tui-interaction-patterns.md §3.6【强制】）。
+				else if (kind === 'instructions') settings?.toggleInstructions();
+				rebuild();
+				return;
+			}
+			if (matchesKey(data, Key.enter)) {
+				if (settingsRows()[settingsIndex]?.kind !== 'instructions' || !settings) return;
+				// Enter = 进入编辑：无论是否已设置都打开编辑器（外层预填当前内容）。
+				pendingEdit = true;
+			}
 		},
 		getView() {
 			return view;
+		},
+		getPanelState() {
+			return { mode, selected: view.selected, settingsIndex };
+		},
+		takePendingEdit() {
+			if (!pendingEdit) return false;
+			pendingEdit = false;
+			return true;
+		},
+		refresh() {
+			rebuild();
 		},
 	};
 }
@@ -1607,15 +2153,37 @@ export async function showTargetSelector(
 	const smartDefaultIndex = targetPresetItems(profile).findIndex(
 		(item) => item.value === smartDefault,
 	);
-	// 视图状态在循环**外**持有：切开关/改指令后重开面板必须回到原位置（§3.7 A）。
+	// 视图状态在循环**外**持有：改设置后重开面板必须回到原位置（§3.7 A）。
 	let view: TargetSelectorView | undefined =
 		smartDefaultIndex >= 0 ? { selected: smartDefaultIndex } : undefined;
 
 	while (true) {
-		const settings = getProfileSettings(profile.id);
-		const items = buildSelectorItems(profile, settings);
+		const items = buildSelectorItems(profile);
 		// 该方案不提供循环修复时，残留的循环模式一律按无效处理（不静默）。
-		const loopRequested = settings.loopFixingMode !== 'off' && profile.supportsLoopFixing;
+		// **现读**而不是本轮开头拍快照：设置页在同一个面板里就地改状态（D5），
+		// 拍下来的旧值会让「刚关掉循环」的人仍被告知去关，反之则漏掉拦截。
+		const loopRequested = (): boolean =>
+			getProfileSettings(profile.id).loopFixingMode !== 'off' && profile.supportsLoopFixing;
+
+		/**
+		 * 设置视图的实时快照：面板内切换后立刻生效，不必关掉重开。
+		 *
+		 * `readLoopPolicy()` 会读两层配置文件（不缓存），而本函数在**每次 `rebuild()`**
+		 * （每次按键）都会被调到——所以这里只取一次、别在循环里重复调。
+		 */
+		const snapshot = (): SelectorSettingsSnapshot => {
+			const policy = readLoopPolicy();
+			const current = getProfileSettings(profile.id);
+			return {
+				supportsLoopFixing: profile.supportsLoopFixing,
+				loopFixingMode: profile.supportsLoopFixing ? current.loopFixingMode : 'off',
+				customInstructions: current.customInstructions,
+				maxPasses: policy.maxPasses,
+				maxPassesSource: policy.maxPassesSource,
+				blockingLevels: policy.blockingLevels,
+				blockingLevelsSource: policy.blockingLevelsSource,
+			};
+		};
 
 		let panel: ReturnType<typeof createTargetSelectorComponent> | undefined;
 		const result = await ctx.ui.custom<TargetPresetValue | null>((tui, theme, _kb, done) => {
@@ -1624,6 +2192,45 @@ export async function showTargetSelector(
 				title: `${profile.verb}目标`,
 				initial: view,
 				theme,
+				// 设置页对**所有**方案提供：不支持循环的方案也要能改自定义审查指令。
+				// 循环那三行由快照的 `supportsLoopFixing` 决定是否渲染。
+				settings: {
+					get: snapshot,
+					cycleMode: () => {
+						if (!profile.supportsLoopFixing) return;
+						const next = nextLoopMode(getProfileSettings(profile.id).loopFixingMode);
+						setProfileLoopFixingMode(pi, profile.id, next);
+						ctx.ui.notify(`循环修复：${LOOP_FIXING_MODE_LABELS[next]}`, 'info');
+					},
+					cycleMaxPasses: () => {
+						const policy = readLoopPolicy();
+						const next = nextMaxPasses(policy.maxPasses);
+						// 写盘目标是「该键被写在哪一层」，不是「生效值来自哪一层」：上层写了非法值时
+						// 生效来源是 default，写用户级就会落在被遮挡的下层，改了却不变。
+						if (!setMaxPasses(next, policy.maxPassesScope ?? 'user')) {
+							ctx.ui.notify('轮次上限未更改（写入失败）', 'error');
+						}
+					},
+					cycleBlockingLevels: () => {
+						const policy = readLoopPolicy();
+						const next = nextBlockingLevels(policy.blockingLevels);
+						if (!setBlockingLevels(next, policy.blockingLevelsScope ?? 'user')) {
+							ctx.ui.notify('收敛判定等级未更改（写入失败）', 'error');
+						}
+					},
+					toggleInstructions: () => {
+						if (getProfileSettings(profile.id).customInstructions) {
+							setProfileCustomInstructions(pi, profile.id, undefined);
+							ctx.ui.notify('自定义审查指令已移除', 'info');
+						}
+					},
+				},
+				helpLines: () =>
+					REVIEW_COMMANDS.map((decl) =>
+						decl.args
+							? `${decl.name} ${decl.args} · ${decl.description}`
+							: `${decl.name} · ${decl.description}`,
+					),
 				onSelect: (value) => done(value as TargetPresetValue),
 				onCancel: () => done(null),
 			});
@@ -1639,6 +2246,31 @@ export async function showTargetSelector(
 					handleInput(data: string) {
 						component.handleInput(data);
 						tui.requestRender();
+						// 编辑器是异步的：面板不能 await，故组件只置标记，外层补完后再刷新
+						if (component.takePendingEdit()) {
+							void (async () => {
+								const before = getProfileSettings(profile.id).customInstructions;
+								// `Enter` = 编辑：预填当前指令（否则「已设置」就只能删了重打，没路可改）。
+								const text = await ctx.ui.editor(
+									'输入自定义审查指令（适用于所有审查模式）：',
+									before ?? '',
+								);
+								const plan = planInstructionsEdit(before, text);
+								if (plan.kind === 'save') {
+									setProfileCustomInstructions(pi, profile.id, plan.text);
+									ctx.ui.notify('自定义审查指令已保存', 'info');
+								} else if (plan.kind === 'remove') {
+									// 编辑器里清空后确认 = 移除（与 `Space` 同一动作），不静默保留旧值
+									setProfileCustomInstructions(pi, profile.id, undefined);
+									ctx.ui.notify('自定义审查指令已移除', 'info');
+								} else {
+									ctx.ui.notify('自定义审查指令未更改', 'info');
+								}
+								// 行文案在 rebuild() 时烘进子组件：不重建就仍显示旧值
+								component.refresh();
+								tui.requestRender();
+							})();
+						}
 					},
 				},
 				{
@@ -1651,47 +2283,10 @@ export async function showTargetSelector(
 			);
 		});
 
-		// 无论这次是取消还是切开关，都先把光标位置收回，下一轮用它初始化。
+		// 无论这次是取消还是改设置，都先把光标位置收回，下一轮用它初始化。
 		if (panel) view = panel.getView();
 
 		if (!result) return null;
-
-		if (result === SELECT_LOOP_FIXING_VALUE) {
-			// 三选走子选择器（Enter 进入/编辑，Space 不用在这里——只有单选）：
-			// 二态开关表达不了「主线修复 / 分支修复」这两种都开启但落点不同的模式。
-			const picked = await selectPanel(
-				ctx,
-				'循环修复',
-				LOOP_FIXING_MODES.map((mode) => LOOP_FIXING_MODE_LABELS[mode]),
-			);
-			const next = LOOP_FIXING_MODES.find((mode) => LOOP_FIXING_MODE_LABELS[mode] === picked);
-			if (!next) {
-				ctx.ui.notify('循环修复未更改', 'info');
-				continue;
-			}
-			setProfileLoopFixingMode(pi, profile.id, next);
-			ctx.ui.notify(`循环修复：${LOOP_FIXING_MODE_LABELS[next]}`, 'info');
-			continue;
-		}
-
-		if (result === TOGGLE_CUSTOM_INSTRUCTIONS_VALUE) {
-			if (settings.customInstructions) {
-				setProfileCustomInstructions(pi, profile.id, undefined);
-				ctx.ui.notify('自定义审查指令已移除', 'info');
-				continue;
-			}
-			const customInstructions = await ctx.ui.editor(
-				'输入自定义审查指令（适用于所有审查模式）：',
-				'',
-			);
-			if (!customInstructions?.trim()) {
-				ctx.ui.notify('自定义审查指令未更改', 'info');
-				continue;
-			}
-			setProfileCustomInstructions(pi, profile.id, customInstructions);
-			ctx.ui.notify('自定义审查指令已保存', 'info');
-			continue;
-		}
 
 		switch (result) {
 			case 'staged':
@@ -1704,10 +2299,10 @@ export async function showTargetSelector(
 				break;
 			}
 			case 'commit': {
-				if (loopRequested) {
+				if (loopRequested()) {
 					// 报错必须给出恢复路径：循环模式仍然开着，用户不说清楚就只能靠试错去找设置项。
 					ctx.ui.notify(
-						'循环模式不适用于单条提交：请先把「设置 · 循环修复」关掉，或改选「某提交之后」',
+						'循环模式不适用于单条提交：请在「设置」里关闭循环修复，或改选「某提交之后」',
 						'error',
 					);
 					break;
@@ -2424,6 +3019,9 @@ async function showPrInput(pi: ExtensionAPI, ctx: ExtensionContext): Promise<Rev
 // ═══════════════════════════════════════════════════════════════════════════
 
 export default function reviewExtension(pi: ExtensionAPI) {
+	// 循环报告作为会话内 custom entry 渲染（不参与 LLM 上下文，ADR-0146 D1）
+	registerLoopReportRenderer(pi);
+
 	function applyAllState(ctx: ExtensionContext) {
 		applyReviewSettings(ctx);
 		applyReviewState(ctx);
@@ -2431,6 +3029,13 @@ export default function reviewExtension(pi: ExtensionAPI) {
 
 	pi.on('session_start', (_event, ctx) => applyAllState(ctx));
 	pi.on('session_tree', (_event, ctx) => applyAllState(ctx));
+
+	/**
+	 * 一次审查启动的结果。三类必须分开：只有 `cancelled` 是用户意图（ADR-0147 D1「留人」），
+	 * 抛异常 / 起点未定 / 状态残留都属基础设施故障，调用方要按 `infra-error` 处理
+	 * （自动回主线并清状态），不能把它们记成用户中止。
+	 */
+	type ReviewStartResult = 'ok' | 'cancelled' | 'error';
 
 	async function executeReview(
 		ctx: ExtensionCommandContext,
@@ -2447,13 +3052,15 @@ export default function reviewExtension(pi: ExtensionAPI) {
 			 * `branch` 模式主线叶子在循环期间不动，必须传循环起点，否则返回目标会变成旁支末端。
 			 */
 			originOverride?: string;
+			/** 审查分支在 /tree 里的标签；缺省用 profile id（循环传入带轮次的标签） */
+			label?: string;
 		},
-	): Promise<boolean> {
+	): Promise<ReviewStartResult> {
 		// originOverride 存在 = 循环自己在管返回目标，此时残留的 reviewOriginId 不是「另一轮审查」。
 		if (reviewOriginId && !options?.originOverride) {
 			log.warn('executeReview blocked: review already in progress');
 			ctx.ui.notify('已在审查中，请先使用 /end-review 结束', 'warning');
-			return false;
+			return 'error';
 		}
 
 		log.info(
@@ -2473,7 +3080,7 @@ export default function reviewExtension(pi: ExtensionAPI) {
 			}
 			if (!originId) {
 				ctx.ui.notify('失败：无法确定审查起点', 'error');
-				return false;
+				return 'error';
 			}
 			reviewOriginId = originId;
 			activeProfileId = profile.id;
@@ -2490,11 +3097,11 @@ export default function reviewExtension(pi: ExtensionAPI) {
 				try {
 					const result = await ctx.navigateTree(firstUserMessage.id, {
 						summarize: false,
-						label: profile.id,
+						label: options?.label ?? profile.id,
 					});
 					if (result.cancelled) {
 						reviewOriginId = undefined;
-						return false;
+						return 'cancelled';
 					}
 				} catch (error) {
 					reviewOriginId = undefined;
@@ -2502,7 +3109,7 @@ export default function reviewExtension(pi: ExtensionAPI) {
 						`启动评审失败：${error instanceof Error ? error.message : String(error)}`,
 						'error',
 					);
-					return false;
+					return 'error';
 				} finally {
 					clearSuppress();
 				}
@@ -2569,7 +3176,7 @@ export default function reviewExtension(pi: ExtensionAPI) {
 			}),
 		);
 		pi.sendUserMessage(fullPrompt, { deliverAs: 'followUp' });
-		return true;
+		return 'ok';
 	}
 
 	type ParsedReviewArgs = {
@@ -2738,43 +3345,76 @@ export default function reviewExtension(pi: ExtensionAPI) {
 			return;
 		}
 
+		// 轮次上限是策略层配置（项目级 > 用户级 > 默认，ADR-0146 D4），不是常量。
+		const policy = readLoopPolicy();
+		const maxPasses = policy.maxPasses;
+		const blockingLevels = policy.blockingLevels;
 		log.info(
-			'Starting loop-fixing review: profile=%s, target=%s, mode=%s, max_iterations=%d',
+			'Starting loop-fixing review: profile=%s, target=%s, mode=%s, max_iterations=%d (source=%s), blocking_levels=%s (source=%s)',
 			profile.id,
 			target.type,
 			mode,
-			REVIEW_LOOP_MAX_ITERATIONS,
+			maxPasses,
+			policy.maxPassesSource,
+			blockingLevels.join('/'),
+			policy.blockingLevelsSource,
 		);
 		if (extraInstruction) log.debug('Extra instruction: %s', extraInstruction);
+
+		// 循环的事实全部在这里累积，报告只读这里（ADR-0146 D2：数字不采信模型自述）。
+		const passes: LoopPassRecord[] = [];
+		const targetDegrades: string[] = [];
+		const branchLabels: string[] = [];
+		let remaining: string[] = [];
+		let outcome: LoopOutcome | undefined;
+		let failureDetail: string | undefined;
+		let passNo = 0;
+		let stage: '审查' | '修复' = '审查';
+
+		/** 记录停止原因：第一次调用决定结局，后续不再覆盖 */
+		const stop = (next: LoopOutcome, detail?: string): void => {
+			if (outcome) return;
+			outcome = next;
+			failureDetail = detail;
+		};
 
 		reviewLoopInProgress = true;
 		setReviewWidget(ctx, Boolean(reviewOriginId), profile);
 		try {
 			ctx.ui.notify(
-				`循环${profile.verb}已启用（${LOOP_FIXING_MODE_LABELS[mode]}）：循环${profile.verb}直至无阻塞发现项。`,
+				`循环${profile.verb}已启用（${LOOP_FIXING_MODE_LABELS[mode]}）：直至无阻塞发现项（生效等级 ${blockingLevels.join('/')}；上限 ${maxPasses} 轮）。`,
 				'info',
 			);
 
-			for (let pass = 1; pass <= REVIEW_LOOP_MAX_ITERATIONS; pass++) {
+			for (let pass = 1; pass <= maxPasses; pass++) {
+				passNo = pass;
+				stage = '审查';
+				setLoopStatus(ctx, profile, { pass, maxPasses, stage, blockingLevels });
 				const reviewBaselineAssistantId = getLastAssistantSnapshot(ctx)?.id;
 				// 有效目标可能因不可收敛而漂移（ADR-0106 D2/D4）：每轮都记一条，便于事后核对。
 				const effectiveTarget = degradeLoopTarget(target, pass);
+				if (effectiveTarget.type !== target.type) {
+					targetDegrades.push(`pass ${pass}: ${target.type} → ${effectiveTarget.type}`);
+				}
 				log.info(
 					'Loop pass %d effective target: %s (original=%s)',
 					pass,
 					effectiveTarget.type,
 					target.type,
 				);
+				const branchLabel = `${profile.id} p${pass}`;
+				branchLabels.push(branchLabel);
 				const started = await executeReview(ctx, profile, effectiveTarget, true, {
 					includeLocalChanges: true,
 					extraInstruction,
 					originOverride: loopOriginId,
+					label: branchLabel,
 				});
-				if (!started) {
-					ctx.ui.notify(
-						'Loop fixing stopped before starting the review pass.',
-						'warning',
-					);
+				if (started !== 'ok') {
+					// 只有「导航被取消」是用户意图（ADR-0147 D1 留人）；其余（抛异常 / 起点未定 /
+					// 状态残留）都是基础设施故障，必须回主线并清状态。
+					if (started === 'cancelled') stop('aborted', '审查未能启动（导航已取消）');
+					else stop('infra-error', '审查未能启动');
 					return;
 				}
 
@@ -2783,10 +3423,7 @@ export default function reviewExtension(pi: ExtensionAPI) {
 					reviewBaselineAssistantId,
 				);
 				if (!reviewTurnStarted) {
-					ctx.ui.notify(
-						'Loop fixing stopped: review pass did not start in time.',
-						'error',
-					);
+					stop('infra-error', '审查轮次未在超时时间内启动');
 					return;
 				}
 
@@ -2794,60 +3431,80 @@ export default function reviewExtension(pi: ExtensionAPI) {
 
 				const reviewSnapshot = getLastAssistantSnapshot(ctx);
 				if (!reviewSnapshot || reviewSnapshot.id === reviewBaselineAssistantId) {
-					ctx.ui.notify(
-						'Loop fixing stopped: could not read the review result.',
-						'warning',
-					);
+					stop('infra-error', '读不到本轮审查结果');
 					return;
 				}
 
 				if (reviewSnapshot.stopReason === 'aborted') {
-					ctx.ui.notify('循环修复已停止：评审被中断。', 'warning');
+					stop('aborted', '审查被中止');
 					return;
 				}
 				if (reviewSnapshot.stopReason === 'error') {
-					ctx.ui.notify('循环修复已停止：评审报错。', 'error');
+					const reason = clipReason(reviewSnapshot.errorMessage);
+					stop(
+						'infra-error',
+						reason ? `审查时模型服务报错：${reason}` : '审查时模型服务报错',
+					);
 					return;
 				}
 				if (reviewSnapshot.stopReason === 'length') {
-					ctx.ui.notify(
-						'Loop fixing stopped: review output was truncated (stopReason=length).',
-						'warning',
-					);
+					stop('infra-error', '审查输出被截断（length）');
 					return;
 				}
 
-				if (!hasBlockingFindings(reviewSnapshot.text, profile)) {
-					const finalized = await executeEndReviewAction(ctx, 'returnAndSummarize', {
-						showSummaryLoader: true,
-						notifySuccess: false,
-					});
-					if (finalized !== 'ok') return;
+				const analysis = analyzeBlocking(reviewSnapshot.text, profile, { blockingLevels });
+				passes.push({
+					pass,
+					blocking: analysis.blocking,
+					counts: analysis.counts,
+					basis: analysis.basis,
+					blockingLines: analysis.blockingLines,
+				});
+				// 「剩余条目」优先引用 P0/P1 原文；靠 verdict 词阻塞时退回 P2/P3 行原文，
+				// 否则报告会一边说「未收敛」一边说「剩余 0 条」（见 remainingLines）。
+				remaining = remainingLines(analysis);
 
+				if (!analysis.blocking) {
+					stop('converged');
 					log.info(
-						'Loop fixing complete: no blocking findings remain after %d passes',
+						'Loop fixing complete: no blocking findings remain after %d passes (basis=%s)',
 						pass,
+						analysis.basis,
 					);
-					ctx.ui.notify('循环修复完成：无阻塞问题。', 'info');
 					return;
 				}
 
 				log.info(
-					'Loop fixing pass %d: blocking findings found, fix iteration starting',
+					'Loop fixing pass %d: blocking findings found (%s, basis=%s), fix iteration starting',
 					pass,
+					blockingBreakdown(analysis.counts, blockingLevels),
+					analysis.basis,
 				);
+				// 靠 verdict 词阻塞的那一轮没有 `[Pn]` 标签行，计数为 0——报「共 0 条」会与
+				// 「发现阻塞项」自相矛盾，故改说判定依据；「生效等级无可引用条目」而不是
+				// 「无可引用条目」：等级调窄时报告里可能有 P2/P3 行，只是它们不拦收敛，
+				// 说成「模型没打标签」会把排查引到错方向（D10）。
+				const tally = tallyBlocking(analysis.counts, blockingLevels, analysis.basis);
 				ctx.ui.notify(
-					`Loop fixing pass ${pass}: found blocking findings, returning to fix them...`,
+					tally.verdictOnly
+						? `第 ${pass} 轮审查判定为阻塞（依据 verdict，生效等级无可引用的 [Pn] 条目），开始修复…`
+						: `第 ${pass} 轮审查发现阻塞项（共 ${tally.blocked} 条：${tally.breakdown}），开始修复…`,
 					'info',
 				);
 
+				stage = '修复';
+				setLoopStatus(ctx, profile, {
+					pass,
+					maxPasses,
+					stage,
+					counts: analysis.counts,
+					blockingLevels,
+					basis: analysis.basis,
+				});
 				const fixBaselineAssistantId = getLastAssistantSnapshot(ctx)?.id;
 				const originId = getActiveReviewOrigin(ctx);
 				if (!originId) {
-					ctx.ui.notify(
-						'Loop fixing stopped: review origin is unknown, cannot return to fix.',
-						'error',
-					);
+					stop('infra-error', '审查起点丢失，无法返回修复');
 					return;
 				}
 				const handedOff = await handoffFindingsToFixPass(
@@ -2857,11 +3514,18 @@ export default function reviewExtension(pi: ExtensionAPI) {
 					reviewSnapshot.text,
 					mode,
 				);
-				if (handedOff !== 'ok') return;
+				if (handedOff === 'cancelled') {
+					stop('aborted', '返回修复的导航被取消');
+					return;
+				}
+				if (handedOff !== 'ok') {
+					stop('infra-error', '返回修复失败');
+					return;
+				}
 
 				const fixTurnStarted = await waitForLoopTurnToStart(ctx, fixBaselineAssistantId);
 				if (!fixTurnStarted) {
-					ctx.ui.notify('循环修复已停止：修复轮次未及时启动。', 'error');
+					stop('infra-error', '修复轮次未在超时时间内启动');
 					return;
 				}
 
@@ -2869,59 +3533,153 @@ export default function reviewExtension(pi: ExtensionAPI) {
 
 				const fixSnapshot = getLastAssistantSnapshot(ctx);
 				if (!fixSnapshot || fixSnapshot.id === fixBaselineAssistantId) {
-					ctx.ui.notify(
-						'Loop fixing stopped: could not read the fix pass result.',
-						'warning',
-					);
+					stop('infra-error', '读不到本轮修复结果');
 					return;
 				}
 				if (fixSnapshot.stopReason === 'aborted') {
-					ctx.ui.notify('循环修复已停止：修复轮次被中断。', 'warning');
+					stop('aborted', '修复被中止');
 					return;
 				}
 				if (fixSnapshot.stopReason === 'error') {
-					ctx.ui.notify('循环修复已停止：修复轮次报错。', 'error');
+					const reason = clipReason(fixSnapshot.errorMessage);
+					stop(
+						'infra-error',
+						reason ? `修复时模型服务报错：${reason}` : '修复时模型服务报错',
+					);
 					return;
 				}
 				if (fixSnapshot.stopReason === 'length') {
-					ctx.ui.notify(
-						'Loop fixing stopped: fix pass output was truncated (stopReason=length).',
-						'warning',
-					);
+					stop('infra-error', '修复输出被截断（length）');
 					return;
 				}
 			}
 
-			log.warn(
-				'Loop fixing hit safety limit: %d passes exceeded',
-				REVIEW_LOOP_MAX_ITERATIONS,
-			);
-			ctx.ui.notify(
-				`Loop fixing stopped after ${REVIEW_LOOP_MAX_ITERATIONS} passes (safety limit reached).`,
-				'warning',
-			);
+			// 跑到上限仍未收敛：第三态（ADR-0146 D7）。
+			stop('not-converged');
+			log.warn('Loop fixing hit safety limit: %d passes', maxPasses);
+		} catch (error) {
+			// 未预期异常（`executeReview` / `navigateTree` 抛出）只能在这里归类：
+			// 不能与「用户中止」共用 outcome，否则一次崩溃在审计里被写成用户意图。
+			// 记完就重新抛出——本层不是能安全恢复的边界。
+			const reason = clipReason(error instanceof Error ? error.message : String(error));
+			log.error('Loop fixing crashed: %s', reason ?? String(error));
+			stop('infra-error', reason ? `循环内部异常：${reason}` : '循环内部异常');
+			throw error;
 		} finally {
+			// 所有 return 路径都已 `stop(...)`；此处仍可能为空（异常从 `stop` 之前的
+			// 极早期抛出），按基础设施故障记，**不得**回落到 `aborted`。
+			const finalOutcome: LoopOutcome = outcome ?? 'infra-error';
 			log.info(
-				'Loop fixing review ended: profile=%s, target=%s, mode=%s, still_on_branch=%s',
+				'Loop fixing review ended: profile=%s, target=%s, mode=%s, outcome=%s, passes=%d',
 				profile.id,
 				target.type,
 				mode,
-				mode === 'branch' && Boolean(reviewOriginId),
+				finalOutcome,
+				passes.length,
 			);
+
+			// 收敛与基础设施故障都把人送回主线（ADR-0147 D1）；中止与未收敛留人。
+			// D2 的前置条件：**空闲且没有正在编辑的内容**才自动导航，否则降级为提示——
+			// 用户正在输入时把他挪走会丢草稿，而 try 块内抛错时轮次也可能还没收尾。
+			const originId = getActiveReviewOrigin(ctx);
+			const landing = decideLoopLanding({
+				outcome: finalOutcome,
+				originId,
+				hasDraft: () => ctx.hasUI && Boolean(ctx.ui.getEditorText().trim()),
+				isIdle: () => ctx.isIdle(),
+			});
+			const shouldReturn = landing.shouldReturn;
+			let notReturnedBecause = landing.notReturnedBecause;
+
+			let returned = false;
+			if (shouldReturn && originId && !notReturnedBecause) {
+				const nav = await navigateBackWithoutModel(ctx, originId);
+				returned = nav.ok;
+				if (!nav.ok) notReturnedBecause = nav.cancelled ? 'nav-cancelled' : 'nav-failed';
+			}
+			if (shouldReturn && returned) clearReviewState(ctx);
+
+			// 报告在所有退出路径产出（ADR-0146 D7）。放在导航之后：分支模式下它必须落在主线上。
+			appendLoopReport(pi, {
+				profileId: profile.id,
+				mode,
+				outcome: finalOutcome,
+				passesUsed: passes.length,
+				maxPasses,
+				passes,
+				remaining,
+				targetDegrades,
+				branchLabels,
+				blockingLevels: [...blockingLevels],
+				failureDetail,
+			});
+
+			ctx.ui.setStatus('review', undefined);
 			reviewLoopInProgress = false;
 			setReviewWidget(ctx, Boolean(reviewOriginId), profile);
-			// `branch` 模式停在中途时人在旁支上，且状态是 active（ADR-0136 D4）——必须告诉用户出路，
-			// 否则他看到的只是「循环停了」，而后续对话仍落在这条旁支里。
-			if (mode === 'branch' && reviewOriginId) {
-				ctx.ui.notify(
-					`循环${profile.verb}停在中途：你仍在分支上，输入 /end-review 可返回主分支。`,
-					'warning',
-				);
+
+			// 出路提示必须覆盖「本该自动返回却没返回」的情况（有草稿 / 忙 / 导航失败），
+			// 且要说出**真实原因**：把导航失败说成「检测到输入草稿」会把人引向错误的排查方向。
+			// `onReviewBranch` 用导航前的 originId：它就是「审查状态当时还在不在」。
+			const branchHint = returnedHint({
+				returned,
+				onReviewBranch: Boolean(originId),
+				shouldReturn,
+				notReturnedBecause,
+			});
+			const reportHint = '报告已记入会话（不进入上下文）。';
+
+			switch (finalOutcome) {
+				case 'converged':
+					ctx.ui.notify(
+						`循环修复完成：无阻塞问题（${passes.length}/${maxPasses} 轮）。${branchHint}${reportHint}`,
+						'info',
+					);
+					break;
+				case 'not-converged': {
+					// 靠 verdict 词阻塞的那一轮没有标签行可引用——不能说「仍有 0 条」，
+					// 那会让「未收敛」读成「没问题」；反之也不能把 P2/P3 原文叫「阻塞项」
+					// （它们按 D3/D10 的定义恰好不阻塞），故统一说「未修复条目」。
+					const rest =
+						remaining.length > 0
+							? `仍有 ${remaining.length} 条未修复条目`
+							: '结论仍为阻塞（最后一轮没给出可引用的 [Pn] 条目）';
+					ctx.ui.notify(
+						`循环修复未收敛：跑满 ${maxPasses} 轮后${rest}。${branchHint}${reportHint}重跑 /review 可再来一轮。`,
+						'warning',
+					);
+					break;
+				}
+				case 'infra-error':
+					ctx.ui.notify(
+						`循环修复失败（第 ${passNo} 轮${stage}）：${failureDetail ?? '未知原因'}。工作区改动已保留。${branchHint}${reportHint}`,
+						'error',
+					);
+					break;
+				case 'aborted':
+					ctx.ui.notify(
+						`循环修复已中止（第 ${passNo} 轮${stage}）。${branchHint}${reportHint}`,
+						'warning',
+					);
+					break;
 			}
 		}
 	}
 
-	type EndReviewAction = 'returnOnly' | 'returnAndFix' | 'returnAndSummarize';
+	/**
+	 * 「仅返回」必须自己声明不需要模型：模型服务挂着时，另外两个选项都会失败一次，
+	 * 而用户此刻最需要的是**确定能出去**的那一条（ADR-0147 D3）。
+	 */
+	const END_REVIEW_LABELS = {
+		returnOnly: '仅返回（不需要模型）',
+		fix: '返回并修复发现项',
+		summarize: '返回并总结',
+	} as const;
+	const END_REVIEW_OPTIONS = [
+		END_REVIEW_LABELS.returnOnly,
+		END_REVIEW_LABELS.fix,
+		END_REVIEW_LABELS.summarize,
+	] as const;
 	type EndReviewActionResult = 'ok' | 'cancelled' | 'error';
 	type EndReviewActionOptions = {
 		showSummaryLoader?: boolean;
@@ -3017,6 +3775,30 @@ export default function reviewExtension(pi: ExtensionAPI) {
 		}
 	}
 
+	/**
+	 * 安排一轮修复：注入 fix 提示词（不需要模型总结）。
+	 *
+	 * `returnAndFix` 与它的降级路径共用：总结失败不代表用户要的「修复」也该作废，
+	 * 而 fix 提示词本来就不依赖总结。
+	 */
+	function scheduleFixPass(
+		ctx: ExtensionCommandContext,
+		profile: ReviewProfile,
+		action: EndReviewAction,
+	): void {
+		appendFact(
+			pi,
+			makeFact({
+				kind: 'inject',
+				writer: 'review',
+				channel: 'command',
+				mode: ctx.mode,
+				detail: { route: 'review-fix-prompt', action, profile: profile.id },
+			}),
+		);
+		pi.sendUserMessage(profile.prompts.get('fix')!, { deliverAs: 'followUp' });
+	}
+
 	async function executeEndReviewAction(
 		ctx: ExtensionCommandContext,
 		action: EndReviewAction,
@@ -3034,21 +3816,15 @@ export default function reviewExtension(pi: ExtensionAPI) {
 		const notifySuccess = options.notifySuccess ?? true;
 
 		if (action === 'returnOnly') {
-			const clearSuppress = suppressRewindTreeRestore(ctx);
-			try {
-				const result = await ctx.navigateTree(originId, { summarize: false });
-				if (result.cancelled) {
-					ctx.ui.notify('导航已取消，如需重试请再次输入 /end-review', 'info');
-					return 'cancelled';
-				}
-			} catch (error) {
+			const nav = await navigateBackWithoutModel(ctx, originId);
+			if (!nav.ok) {
 				ctx.ui.notify(
-					`返回失败：${error instanceof Error ? error.message : String(error)}`,
-					'error',
+					nav.cancelled
+						? '导航已取消，如需重试请再次输入 /end-review'
+						: `返回失败：${nav.reason}`,
+					nav.cancelled ? 'info' : 'error',
 				);
-				return 'error';
-			} finally {
-				clearSuppress();
+				return nav.cancelled ? 'cancelled' : 'error';
 			}
 
 			clearReviewState(ctx);
@@ -3069,8 +3845,28 @@ export default function reviewExtension(pi: ExtensionAPI) {
 			return 'cancelled';
 		}
 		if (summaryResult.error) {
-			ctx.ui.notify(`总结失败：${summaryResult.error}`, 'error');
-			return 'error';
+			// 总结失败不再把人留在分支上（ADR-0147 D3）：降级为免模型的「仅返回」，
+			// 并说明发生了什么——故障本身已经够让人困惑了，不能再静默换个落点。
+			log.warn(
+				'/end-review summary failed, falling back to summarize:false: %s',
+				summaryResult.error,
+			);
+			const nav = await navigateBackWithoutModel(ctx, originId);
+			if (!nav.ok) {
+				ctx.ui.notify(
+					nav.cancelled
+						? '总结失败且导航已取消，如需重试请再次输入 /end-review'
+						: `总结失败且返回失败：${nav.reason}`,
+					nav.cancelled ? 'info' : 'error',
+				);
+				return nav.cancelled ? 'cancelled' : 'error';
+			}
+			clearReviewState(ctx);
+			const plan = summaryFailurePlan(action, summaryResult.error);
+			// 修复任务不依赖总结：降级后仍要安排（计划由 `summaryFailurePlan()` 决定）。
+			if (plan.scheduleFix) scheduleFixPass(ctx, profile, action);
+			ctx.ui.notify(plan.notice, 'warning');
+			return 'ok';
 		}
 		if (summaryResult.cancelled) {
 			ctx.ui.notify('导航已取消，如需重试请再次输入 /end-review', 'info');
@@ -3089,17 +3885,7 @@ export default function reviewExtension(pi: ExtensionAPI) {
 			return 'ok';
 		}
 
-		appendFact(
-			pi,
-			makeFact({
-				kind: 'inject',
-				writer: 'review',
-				channel: 'command',
-				mode: ctx.mode,
-				detail: { route: 'review-fix-prompt', action, profile: profile.id },
-			}),
-		);
-		pi.sendUserMessage(profile.prompts.get('fix')!, { deliverAs: 'followUp' });
+		scheduleFixPass(ctx, profile, action);
 		if (notifySuccess) {
 			ctx.ui.notify(`${profile.verb}完成！已返回并安排了后续修复任务。`, 'info');
 		}
@@ -3180,6 +3966,97 @@ export default function reviewExtension(pi: ExtensionAPI) {
 		return 'ok';
 	}
 
+	/**
+	 * `/review setting …`：设置的命令化入口（ADR-0146 D5）。
+	 *
+	 * 与面板里的设置页**共用**同一条写入路径（`setMaxPasses` / `setProfileLoopFixingMode`），
+	 * 所以「命令改了、面板还显示旧的」这种分叉在结构上不存在。
+	 */
+	async function runReviewSetting(ctx: ExtensionCommandContext, tokens: string[]): Promise<void> {
+		const parsed = parseSettingArgs(tokens);
+		if (!parsed.ok) {
+			ctx.ui.notify(
+				`${parsed.error}\n用法：/review setting [max-passes <1–50> [--scope user|project] | blocking-levels <P0,P1,…> [--scope user|project] | mode <off|main|branch> | instructions <文本|--clear>]`,
+				'error',
+			);
+			return;
+		}
+
+		const action = parsed.action;
+		if (action.kind === 'mode') {
+			const profile = getProfile(lastProfileId);
+			if (!profile.supportsLoopFixing) {
+				ctx.ui.notify(`${profile.label}不提供循环修复，模式未更改`, 'error');
+				return;
+			}
+			setProfileLoopFixingMode(pi, profile.id, action.mode);
+			ctx.ui.notify(
+				`${profile.label}的循环修复：${LOOP_FIXING_MODE_LABELS[action.mode]}（仅本会话）`,
+				'info',
+			);
+			return;
+		}
+
+		if (action.kind === 'max-passes') {
+			if (!setMaxPasses(action.value, action.scope)) {
+				ctx.ui.notify(`轮次上限未更改：${action.value} 不合法或写入失败`, 'error');
+				return;
+			}
+			const policy = readLoopPolicy();
+			ctx.ui.notify(
+				`轮次上限已设为 ${policy.maxPasses}（来源 ${configSourceLabel(policy.maxPassesSource)}）`,
+				'info',
+			);
+			return;
+		}
+
+		if (action.kind === 'blocking-levels') {
+			// 解析阶段已按 config 层的同一份校验规范化过，此处只落盘
+			if (!setBlockingLevels(action.levels, action.scope)) {
+				ctx.ui.notify('收敛判定等级未更改（写入失败）', 'error');
+				return;
+			}
+			const policy = readLoopPolicy();
+			ctx.ui.notify(
+				`收敛判定等级已设为 ${policy.blockingLevels.join('/')}（来源 ${configSourceLabel(policy.blockingLevelsSource)}）`,
+				'info',
+			);
+			return;
+		}
+
+		if (action.kind === 'instructions') {
+			// 与面板的 Enter 走同一套读写：自定义审查指令按方案、仅本会话（不落盘）。
+			const profile = getProfile(lastProfileId);
+			setProfileCustomInstructions(pi, profile.id, action.text);
+			ctx.ui.notify(
+				action.text
+					? `${profile.label}的自定义审查指令已设置（仅本会话）`
+					: `${profile.label}的自定义审查指令已清除`,
+				'info',
+			);
+			return;
+		}
+
+		// show
+		const profile = getProfile(lastProfileId);
+		const policy = readLoopPolicy();
+		const paths = loopPolicyPaths();
+		const custom = getProfileSettings(profile.id).customInstructions;
+		ctx.ui.notify(
+			[
+				'[review] 循环策略',
+				`  模式：${LOOP_FIXING_MODE_LABELS[getProfileSettings(profile.id).loopFixingMode]}（本会话，方案 ${profile.id}）`,
+				`  轮次上限：${policy.maxPasses}（来源 ${configSourceLabel(policy.maxPassesSource)}）`,
+				`  收敛判定等级：${policy.blockingLevels.join('/')}（来源 ${configSourceLabel(policy.blockingLevelsSource)}）`,
+				`  自定义审查指令：${custom ? `${custom.length} 字（本会话，方案 ${profile.id}）` : '未设置'}`,
+				`  用户级：${paths.userFile}`,
+				`  项目级：${paths.projectFile}`,
+				'  改：/review setting max-passes <1–50> [--scope user|project] · /review setting blocking-levels <P0,P1,…> [--scope user|project] · /review setting mode <off|main|branch> · /review setting instructions <文本|--clear>',
+			].join('\n'),
+			'info',
+		);
+	}
+
 	async function runEndReview(ctx: ExtensionCommandContext): Promise<void> {
 		if (!ctx.hasUI) {
 			ctx.ui.notify('/end-review 需要交互模式', 'error');
@@ -3200,11 +4077,7 @@ export default function reviewExtension(pi: ExtensionAPI) {
 
 		endReviewInProgress = true;
 		try {
-			const choice = await selectPanel(ctx, '结束审查', [
-				'仅返回',
-				'返回并修复发现项',
-				'返回并总结',
-			]);
+			const choice = await selectPanel(ctx, '结束审查', [...END_REVIEW_OPTIONS]);
 
 			if (choice === undefined) {
 				ctx.ui.notify('已取消。如需重试请再次输入 /end-review', 'info');
@@ -3212,9 +4085,9 @@ export default function reviewExtension(pi: ExtensionAPI) {
 			}
 
 			const action: EndReviewAction =
-				choice === '返回并修复发现项'
+				choice === END_REVIEW_LABELS.fix
 					? 'returnAndFix'
-					: choice === '返回并总结'
+					: choice === END_REVIEW_LABELS.summarize
 						? 'returnAndSummarize'
 						: 'returnOnly';
 
@@ -3243,6 +4116,13 @@ export default function reviewExtension(pi: ExtensionAPI) {
 			}
 			if (reviewOriginId) {
 				ctx.ui.notify('已在审查中，请先使用 /end-review 结束', 'warning');
+				return;
+			}
+
+			// 设置在 git 仓库之外也要能读（用户经常只是想确认当前上限）。
+			const rawTokens = tokenizeArgs(args?.trim() ?? '');
+			if (rawTokens[0]?.toLowerCase() === 'setting') {
+				await runReviewSetting(ctx, rawTokens.slice(1));
 				return;
 			}
 
@@ -3333,7 +4213,7 @@ export default function reviewExtension(pi: ExtensionAPI) {
 
 				if (loopMode !== 'off' && !isLoopCompatibleTarget(target)) {
 					ctx.ui.notify(
-						'循环模式不适用于单条提交：请先把「设置 · 循环修复」关掉，或改选「某提交之后」',
+						'循环模式不适用于单条提交：请先在「设置」里关闭循环修复，或改选「某提交之后」',
 						'error',
 					);
 					if (fromSelector) {

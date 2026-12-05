@@ -79,6 +79,8 @@ const REPO_SCOPED_CONFIG_CONSUMERS = [
 	'extensions/context/custom-compaction/policy',
 	// smart-context 装配器：指导包映射是仓库级声明（ADR-0129 D1），锚 repoRoot
 	'extensions/context/smart-context/src/assembly/config',
+	// review：轮次上限 loopFixing.maxPasses 是仓库级策略（ADR-0138 D4），锚 repoRoot
+	'extensions/verification/review/config',
 ];
 
 /** 会话 cwd 值表达式（用作配置锚点 = 违反规则 3） */

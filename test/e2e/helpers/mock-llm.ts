@@ -40,11 +40,17 @@ const MOCK_MODEL_ID = 'mock-model-1';
 // 注意：本文件被 run-e2e.sh **单文件拷贝**成 `<sandbox>/.pi/extensions/mock-llm/index.ts`，
 // 因此纯逻辑必须内联在此（不能拆到同目录文件）。
 
-/** 脚本的一步：一次工具调用，或一段文本（吸收中间轮次 / 收尾） */
+/** 脚本的一步：一次工具调用、一段文本，或一次**失败收尾**（注入 error / length / aborted） */
 export interface ToolScriptStep {
 	tool?: string;
 	args?: Record<string, unknown>;
 	text?: string;
+	/**
+	 * 注入停止原因：`error`（模型服务报错）/ `length`（输出被截断）/ `aborted`（用户中止）。
+	 * 用于验证「失败落点」这类只在故障时出现的分支，不必真去打断进程。
+	 */
+	stopReason?: 'error' | 'length' | 'aborted';
+	errorMessage?: string;
 }
 
 /**
@@ -66,7 +72,31 @@ export function parseToolScript(raw: string | undefined): ToolScriptStep[] {
 		if (typeof el !== 'object' || el === null) {
 			throw new Error(`MOCK_LLM_TOOL_SCRIPT[${i}] 必须是对象`);
 		}
-		const { tool, args, text } = el as { tool?: unknown; args?: unknown; text?: unknown };
+		const { tool, args, text, stopReason, errorMessage, error } = el as {
+			tool?: unknown;
+			args?: unknown;
+			text?: unknown;
+			stopReason?: unknown;
+			errorMessage?: unknown;
+			error?: unknown;
+		};
+		const reason = stopReason ?? (typeof error === 'string' ? 'error' : undefined);
+		if (reason !== undefined) {
+			if (reason !== 'error' && reason !== 'length' && reason !== 'aborted') {
+				throw new Error(
+					`MOCK_LLM_TOOL_SCRIPT[${i}].stopReason 只接受 error / length / aborted`,
+				);
+			}
+			const message = errorMessage ?? error;
+			if (message !== undefined && typeof message !== 'string') {
+				throw new Error(`MOCK_LLM_TOOL_SCRIPT[${i}].errorMessage 必须是字符串`);
+			}
+			return {
+				text: typeof text === 'string' ? text : '',
+				stopReason: reason,
+				errorMessage: message as string | undefined,
+			};
+		}
 		if (text !== undefined) {
 			if (typeof text !== 'string') {
 				throw new Error(`MOCK_LLM_TOOL_SCRIPT[${i}].text 必须是字符串`);
@@ -248,6 +278,12 @@ export default function (pi: ExtensionAPI) {
 			cursor += 1;
 			faux.appendResponses([scriptLoop]); // 无限链：后续请求仍有响应
 			if (!step) return fauxAssistantMessage('Mock LLM script finished.');
+			if (step.stopReason) {
+				return fauxAssistantMessage(applyVars(step.text ?? '', vars) as string, {
+					stopReason: step.stopReason as never,
+					errorMessage: step.errorMessage,
+				});
+			}
 			if (typeof step.text === 'string') {
 				return fauxAssistantMessage(applyVars(step.text, vars) as string);
 			}

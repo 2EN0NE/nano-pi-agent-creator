@@ -28,19 +28,30 @@ import {
 	shortSha,
 	type CandidateSet,
 } from './git.js';
-import { herdrSession, openReview, type HerdrSession, type ReviewKind } from './herdr.js';
+import {
+	herdrSession,
+	openDiffReview,
+	openReview,
+	type DiffScope,
+	type HerdrSession,
+	type ReviewKind,
+} from './herdr.js';
 import { pickCandidate } from './picker.js';
 import { renderPlannotatorHelpText } from './commands.js';
 
 const log = createLogger('plannotator-tui');
 
-type MenuValue = 'changed' | 'commit' | 'files' | 'folders' | 'last' | 'newest' | 'terminal';
+type MenuValue =
+	'diff' | 'changed' | 'commit' | 'files' | 'folders' | 'last' | 'newest' | 'terminal';
 
 const MENU: { label: string; value: MenuValue }[] = [
-	{ label: '未提交的变更…', value: 'changed' },
-	{ label: '某个提交的变更…', value: 'commit' },
-	{ label: '全部文件…', value: 'files' },
-	{ label: '文件夹…', value: 'folders' },
+	// 差异评审是 0.11 才有的原生能力（`herdr review --pick`）；「未提交的文件」是
+	// 候选集过滤（ADR-0064），选中后默认打开该范围的整仓差异，可切换为源文件全文。
+	{ label: '评审变更差异（未提交改动）', value: 'diff' },
+	{ label: '未提交的文件（可选查看差异）', value: 'changed' },
+	{ label: '某个提交的文件', value: 'commit' },
+	{ label: '全部文件', value: 'files' },
+	{ label: '文件夹', value: 'folders' },
 	{ label: 'agent 最近回复（可挑选）', value: 'last' },
 	{ label: 'agent 最新回复', value: 'newest' },
 	{ label: '本 pane 最近终端输出', value: 'terminal' },
@@ -55,8 +66,41 @@ const REVIEW_ALIASES = new Set<ReviewKind>(['last', 'newest', 'terminal']);
 
 export type Invocation =
 	| { kind: 'review'; reviewKind: ReviewKind; target: string }
+	| { kind: 'diff'; scope: DiffScope; gate: boolean }
 	| { kind: 'removed'; argument: string }
 	| { kind: 'unknown'; argument: string };
+
+const DIFF_USAGE =
+	'diff | diff staged | diff unstaged | diff pick | diff --base <ref> | diff --commit <sha>（可加 --gate）';
+
+/**
+ * 解析 `diff …`：范围 flags 与 `plannotator-tui herdr review` 一一对应。
+ * 无法识别的组合返回 null，由调用方按「未知参数」处理（不猜、不回落成 worktree）。
+ */
+export function parseDiffArgument(argument: string): { scope: DiffScope; gate: boolean } | null {
+	const tokens = argument.split(/\s+/).filter(Boolean);
+	if (tokens[0] !== 'diff') return null;
+	const rest = tokens.slice(1).filter((token) => token !== '--gate');
+	const gate = rest.length !== tokens.length - 1;
+	const strip = (token: string): string => token.replace(/^--/, '');
+
+	if (rest.length === 0) return { scope: { kind: 'worktree' }, gate };
+	if (rest.length === 1) {
+		const scope = strip(rest[0]!);
+		if (scope === 'staged') return { scope: { kind: 'staged' }, gate };
+		if (scope === 'unstaged') return { scope: { kind: 'unstaged' }, gate };
+		if (scope === 'pick') return { scope: { kind: 'pick' }, gate };
+		if (scope === 'worktree') return { scope: { kind: 'worktree' }, gate };
+		return null;
+	}
+	if (rest.length === 2) {
+		const scope = strip(rest[0]!);
+		const value = rest[1]!;
+		if (scope === 'base') return { scope: { kind: 'base', ref: value }, gate };
+		if (scope === 'commit') return { scope: { kind: 'commit', sha: value }, gate };
+	}
+	return null;
+}
 
 /**
  * 解析命令参数。纯函数（`exists` 注入）以便单测覆盖各分支。
@@ -68,6 +112,8 @@ export function resolveArgument(
 	exists: (path: string) => boolean,
 ): Invocation {
 	if (REMOVED_ARGUMENTS.has(argument)) return { kind: 'removed', argument };
+	const diff = parseDiffArgument(argument);
+	if (diff) return { kind: 'diff', ...diff };
 	if (REVIEW_ALIASES.has(argument as ReviewKind)) {
 		return { kind: 'review', reviewKind: argument as ReviewKind, target: '' };
 	}
@@ -98,17 +144,44 @@ function reportCandidates(
 	return false;
 }
 
-/** 打开候选集里选中的那一项。 */
+/** 二级「打开方式」的两个选项：默认第一个（差异），Enter 即差异。 */
+const OPEN_DIFF_LABEL = '查看差异';
+const OPEN_SOURCE_LABEL = '打开源文件全文';
+
+/**
+ * 打开候选集里选中的那一项。
+ *
+ * Herdr 模式的 diff 评审**不接受文件/目录范围**（上游原文：`herdr review takes no folder`），
+ * 所以「选中某个文件 → 只看它的差异」不可得。这里做的是：默认打开**该范围的整仓差异**，
+ * 并提示在面板里用 `/` 过滤到刚选的文件；「打开源文件全文」保留为第二项（ADR-0064 决定①）。
+ */
 async function pickAndOpen(
 	ctx: ExtensionCommandContext,
 	session: HerdrSession,
 	title: string,
 	set: CandidateSet,
 	emptyHint: string,
+	diff?: { root: string; scope: DiffScope; label: string },
 ): Promise<void> {
 	if (reportCandidates(ctx, title, set, emptyHint)) return;
 	const picked = await pickCandidate(ctx, title, set.items);
 	if (!picked) return;
+
+	if (!diff) {
+		await openReview(ctx, session, 'file', picked.path);
+		return;
+	}
+
+	const choice = await selectPanel(ctx, '打开方式', [diff.label, OPEN_SOURCE_LABEL]);
+	if (!choice) return;
+	if (choice === diff.label) {
+		await openDiffReview(ctx, session, diff.root, diff.scope, false);
+		ctx.ui.notify(
+			`差异评审是整仓范围：面板里按 / 输入 "${picked.display}" 可过滤到该文件`,
+			'info',
+		);
+		return;
+	}
 	await openReview(ctx, session, 'file', picked.path);
 }
 
@@ -161,6 +234,11 @@ async function chooseCommit(
 		'提交的文件',
 		files,
 		`提交 ${shortSha(commit.sha)} 没有可打开的文件`,
+		{
+			root,
+			scope: { kind: 'commit', sha: commit.sha },
+			label: `${OPEN_DIFF_LABEL}（提交 ${shortSha(commit.sha)}，整仓）`,
+		},
 	);
 }
 
@@ -200,7 +278,27 @@ async function chooseChanged(
 	if (!root) return;
 
 	const changed = await listChangedFiles(pi, root);
-	await pickAndOpen(ctx, session, '未提交的变更', changed, '没有未提交的变更');
+	await pickAndOpen(ctx, session, '未提交的变更', changed, '没有未提交的变更', {
+		root,
+		scope: { kind: 'worktree' },
+		label: `${OPEN_DIFF_LABEL}（未提交改动，整仓）`,
+	});
+}
+
+/**
+ * 差异评审：先确认在仓库里（子目录也能用，但统一用仓库根作为 cwd），再交给
+ * `openDiffReview`——二进制选择与能力提示在 herdr.ts 一侧，这里只管仓库边界。
+ */
+async function chooseDiff(
+	pi: ExtensionAPI,
+	ctx: ExtensionCommandContext,
+	session: HerdrSession,
+	scope: DiffScope,
+	gate: boolean,
+): Promise<void> {
+	const root = await requireRepo(pi, ctx, session, '评审变更差异');
+	if (!root) return;
+	await openDiffReview(ctx, session, root, scope, gate);
 }
 
 export default function (pi: ExtensionAPI) {
@@ -228,17 +326,20 @@ export default function (pi: ExtensionAPI) {
 					case 'review':
 						await openReview(ctx, session, invocation.reviewKind, invocation.target);
 						return;
+					case 'diff':
+						await chooseDiff(pi, ctx, session, invocation.scope, invocation.gate);
+						return;
 					case 'removed':
 						log.warn(`终端批注能力已移除，忽略参数：${invocation.argument}`);
 						ctx.ui.notify(
-							`终端批注能力已移除：${invocation.argument}\n可用：open | last | newest | terminal，或文件/文件夹路径`,
+							`终端批注能力已移除：${invocation.argument}\n可用：open | last | newest | terminal | ${DIFF_USAGE}，或文件/文件夹路径`,
 							'warning',
 						);
 						return;
 					case 'unknown':
 						log.warn(`无法识别的参数：${invocation.argument}`);
 						ctx.ui.notify(
-							`无法识别的参数：${invocation.argument}\n可用：open | last | newest | terminal，或文件/文件夹路径`,
+							`无法识别的参数：${invocation.argument}\n可用：open | last | newest | terminal | ${DIFF_USAGE}，或文件/文件夹路径`,
 							'warning',
 						);
 						return;
@@ -255,6 +356,11 @@ export default function (pi: ExtensionAPI) {
 			if (!target) return;
 
 			switch (target.value) {
+				case 'diff':
+					// 裸 `herdr review`：有未提交改动就直接进 diff；没有时上游自己会弹挑选器。
+					// 想主动挑范围用 `/plannotator-tui diff pick`。
+					await chooseDiff(pi, ctx, session, { kind: 'worktree' }, false);
+					return;
 				case 'changed':
 					await chooseChanged(pi, ctx, session);
 					return;

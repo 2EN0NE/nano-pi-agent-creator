@@ -122,7 +122,7 @@ describe('循环语义', () => {
 
 describe('目标列表的可见性', () => {
 	function values(profile: ReviewProfile): string[] {
-		return buildSelectorItems(profile, { loopFixingMode: 'off' }).map((i) => i.value);
+		return buildSelectorItems(profile).map((i) => i.value);
 	}
 
 	it('提供循环修复的方案有该档，且排在单条提交之后、PR 之前', () => {

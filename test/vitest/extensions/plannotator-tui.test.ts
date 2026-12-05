@@ -101,6 +101,30 @@ function makeCtx(menuAnswers: (string | undefined)[] = [], cwd = process.cwd()) 
 	return { ctx, notes };
 }
 
+/**
+ * 同一队列喂多种面板：菜单/二级选择返回字符串，候选集选择器返回 FileCandidate 对象。
+ * `makeCtx` 只接受字符串，这里放宽到 unknown 以覆盖「选文件 → 选打开方式」的两跳流程。
+ */
+function makeAnswers(answers: unknown[], cwd = process.cwd()) {
+	const notes: string[] = [];
+	const pending = [...answers];
+	const ctx = {
+		cwd,
+		hasUI: true,
+		ui: {
+			custom: async () => {
+				const answer = pending.shift();
+				notes.push(`custom -> ${String(answer)}`);
+				return answer;
+			},
+			notify: (message: string, level?: string) => {
+				notes.push(`notify[${level ?? 'info'}] ${message}`);
+			},
+		},
+	};
+	return { ctx, notes };
+}
+
 let tmp: string;
 let tuiLog: string;
 
@@ -117,6 +141,29 @@ function fakeTui(): string {
 		`printf '%s\\n' "$*" >> "${tuiLog}"\nprintf 'cwd=%s\\n' "$(pwd)" >> "${tuiLog}"`,
 	);
 }
+
+/**
+ * 会应答 `--help` 的假二进制：差异评审入口先探测 usage。
+ * 传入的 usage 必须含 `plannotator-tui herdr review` 才会被认作支持差异评审。
+ */
+function fakeTuiWithUsage(usage: string): string {
+	return writeFake(
+		'fake-plannotator-tui-usage',
+		[
+			'case "$1" in',
+			`  --help) printf '%s\\n' "${usage.replace(/"/g, '\\"')}"; exit 0;;`,
+			'esac',
+			`printf '%s\\n' "$*" >> "${tuiLog}"`,
+			`printf 'cwd=%s\\n' "$(pwd)" >> "${tuiLog}"`,
+		].join('\n'),
+	);
+}
+
+/** `herdr review` 的能力行（0.18 形状）。 */
+const USAGE_WITH_REVIEW = '  plannotator-tui herdr review [--staged | --pick] --deliver-to <pane>';
+/** 有 review 但没有 --pick（0.11.0 形状）。 */
+const USAGE_WITHOUT_PICK =
+	'  plannotator-tui herdr review [--staged | --base REF] --deliver-to <pane>';
 
 function tuiCalls(): string[] {
 	if (!existsSync(tuiLog)) return [];
@@ -289,6 +336,113 @@ describe('plannotator-tui — 评审 argv 映射', () => {
 	});
 });
 
+describe('plannotator-tui — 差异评审', () => {
+	/** 在真实 tmp 目录里"假装是仓库根"：差异评审会拿仓库根当 cwd spawn 二进制。 */
+	function inRepoAt(root: string, afterRevParse: ExecLike): ExecLike {
+		return async (command, args) => {
+			if (args[0] === 'rev-parse')
+				return { code: 0, stdout: `${root}\n`, stderr: '', killed: false };
+			return afterRevParse(command, args);
+		};
+	}
+
+	const gitOk: ExecLike = async () => ({ code: 0, stdout: '', stderr: '', killed: false });
+
+	it('diff → herdr review，cwd 是仓库根', async () => {
+		useHerdrEnv({ PLANNOTATOR_TUI_BIN: fakeTuiWithUsage(USAGE_WITH_REVIEW) });
+		piState.exec = inRepoAt(tmp, gitOk);
+		const { ctx, notes } = makeCtx([], tmp);
+
+		await handler('diff', ctx);
+
+		expect(tuiCalls()[0]).toBe(`herdr review --deliver-to ${PANE_ID}`);
+		expect(tuiCalls()).toContain(`cwd=${realpathSync(tmp)}`);
+		expect(notes.join('\n')).toContain('已在 Herdr 面板打开差异评审：worktree');
+	});
+
+	it('diff --gate staged → scope flag 与 --gate 都在', async () => {
+		useHerdrEnv({ PLANNOTATOR_TUI_BIN: fakeTuiWithUsage(USAGE_WITH_REVIEW) });
+		piState.exec = inRepoAt(tmp, gitOk);
+		const { ctx } = makeCtx([], tmp);
+
+		await handler('diff --gate staged', ctx);
+
+		expect(tuiCalls()[0]).toBe(`herdr review --staged --gate --deliver-to ${PANE_ID}`);
+	});
+
+	it('diff 不在仓库里 → 明确提示，不 spawn 二进制', async () => {
+		useHerdrEnv({ PLANNOTATOR_TUI_BIN: fakeTuiWithUsage(USAGE_WITH_REVIEW) });
+		piState.exec = noRepo;
+		const { ctx, notes } = makeCtx([], tmp);
+
+		await handler('diff', ctx);
+
+		expect(notes.join('\n')).toContain('无法评审变更差异');
+		expect(tuiCalls()).toHaveLength(0);
+	});
+
+	it('二进制没有 --pick 时拒绝 pick 并点名 0.11.7', async () => {
+		useHerdrEnv({ PLANNOTATOR_TUI_BIN: fakeTuiWithUsage(USAGE_WITHOUT_PICK) });
+		piState.exec = inRepoAt(tmp, gitOk);
+		const { ctx, notes } = makeCtx([], tmp);
+
+		await handler('diff pick', ctx);
+
+		expect(notes.join('\n')).toContain('0.11.7');
+		expect(tuiCalls()).toHaveLength(0);
+	});
+
+	it('菜单首项 → 裸 herdr review（不带 --pick，见 ADR-0148 D6b）', async () => {
+		useHerdrEnv({ PLANNOTATOR_TUI_BIN: fakeTuiWithUsage(USAGE_WITH_REVIEW) });
+		piState.exec = inRepoAt(tmp, gitOk);
+		const { ctx, notes } = makeCtx(['评审变更差异（未提交改动）'], tmp);
+
+		await handler('', ctx);
+
+		// 裸 review：有未提交改动就直接进 diff；没有时上游自己弹挑选器。
+		expect(tuiCalls()[0]).toBe(`herdr review --deliver-to ${PANE_ID}`);
+		expect(notes.join('\n')).toContain('已在 Herdr 面板打开差异评审：worktree');
+	});
+
+	it('未提交的文件 → 选中文件后默认打开该范围的整仓差异', async () => {
+		useHerdrEnv({ PLANNOTATOR_TUI_BIN: fakeTuiWithUsage(USAGE_WITH_REVIEW) });
+		piState.exec = inRepoAt(tmp, async (_command, args) =>
+			args[0] === 'status'
+				? { code: 0, stdout: ' M a.ts\0', stderr: '', killed: false }
+				: { code: 0, stdout: '', stderr: '', killed: false },
+		);
+		const picked = { path: join(tmp, 'a.ts'), display: 'a.ts', isDirectory: false };
+		const { ctx, notes } = makeAnswers(
+			['未提交的文件（可选查看差异）', picked, '查看差异（未提交改动，整仓）'],
+			tmp,
+		);
+
+		await handler('', ctx);
+
+		expect(tuiCalls()[0]).toBe(`herdr review --deliver-to ${PANE_ID}`);
+		expect(notes.join('\n')).toContain('按 / 输入 "a.ts" 可过滤到该文件');
+	});
+
+	it('未提交的文件 → 二级选「打开源文件全文」仍走 herdr open', async () => {
+		useHerdrEnv({ PLANNOTATOR_TUI_BIN: fakeTuiWithUsage(USAGE_WITH_REVIEW) });
+		piState.exec = inRepoAt(tmp, async (_command, args) =>
+			args[0] === 'status'
+				? { code: 0, stdout: ' M a.ts\0', stderr: '', killed: false }
+				: { code: 0, stdout: '', stderr: '', killed: false },
+		);
+		writeFileSync(join(tmp, 'a.ts'), 'export const a = 1;\n');
+		const picked = { path: join(tmp, 'a.ts'), display: 'a.ts', isDirectory: false };
+		const { ctx } = makeAnswers(
+			['未提交的文件（可选查看差异）', picked, '打开源文件全文'],
+			tmp,
+		);
+
+		await handler('', ctx);
+
+		expect(tuiCalls()[0]).toBe(`herdr open ${join(tmp, 'a.ts')} --deliver-to ${PANE_ID}`);
+	});
+});
+
 describe('plannotator-tui — 参数', () => {
 	it('拼错的子命令给出用法提示，不当作路径', async () => {
 		useHerdrEnv({ PLANNOTATOR_TUI_BIN: fakeTui() });
@@ -338,7 +492,7 @@ describe('plannotator-tui — 顶层菜单', () => {
 
 	it('未提交的变更 → 非 git 仓库时给出可读提示', async () => {
 		useHerdrEnv({ PLANNOTATOR_TUI_BIN: fakeTui() });
-		const { ctx, notes } = makeCtx(['未提交的变更…']);
+		const { ctx, notes } = makeCtx(['未提交的文件（可选查看差异）']);
 
 		await handler('', ctx);
 
@@ -355,7 +509,7 @@ describe('plannotator-tui — 顶层菜单', () => {
 			stderr: 'fatal: index file corrupt',
 			killed: false,
 		}));
-		const { ctx, notes } = makeCtx(['未提交的变更…']);
+		const { ctx, notes } = makeCtx(['未提交的文件（可选查看差异）']);
 
 		await handler('', ctx);
 
@@ -370,7 +524,7 @@ describe('plannotator-tui — 顶层菜单', () => {
 	it('未提交的变更 → 查询成功但为空时给出「没有变更」', async () => {
 		useHerdrEnv({ PLANNOTATOR_TUI_BIN: fakeTui() });
 		piState.exec = inRepo(async () => ({ code: 0, stdout: '', stderr: '', killed: false }));
-		const { ctx, notes } = makeCtx(['未提交的变更…']);
+		const { ctx, notes } = makeCtx(['未提交的文件（可选查看差异）']);
 
 		await handler('', ctx);
 

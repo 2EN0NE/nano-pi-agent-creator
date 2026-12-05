@@ -1,12 +1,13 @@
 # plannotator-tui 在 TUI 里打开 plannotator 评审面板
 
-**一句话**：在 TUI 里打开 plannotator 评审面板。
-**解决什么**：想把计划/文档交给人在浏览器里批注，又不想离开终端手敲命令。
+**一句话**：在 TUI 里打开 plannotator 评审面板（文档、变更差异、agent 回复）。
+**解决什么**：想把计划/文档/变更差异交给人在面板里批注，又不想离开终端手敲命令。
 **别用它**：它不是编辑器：批注结果要人主动提交才会回到会话；也不替代 `/review`（后者把变更交给模型）。
 
 ## 安装
 
 - 依赖（运行时）：`@zenone/pi-logger`、`@zenone/pi-tui-helpers`
+- 外部二进制：`plannotator-tui`（由 Herdr 的 annotate 插件自带，或自行 `cargo` / `brew` 安装）
 - pi 版本下限：跟随本仓基线
 - 三种落点：
     - 用户级：先复制到 Pi 的 agent 目录，再在其 `settings.json` 的 `packages` 登记 `./nano-pi-agent-creator/plannotator-tui`。
@@ -15,10 +16,18 @@
 
 ## 接口
 
-| 类型 | 名称               | 说明                                                            |
-| ---- | ------------------ | --------------------------------------------------------------- |
-| 命令 | `/plannotator-tui` | 在 Herdr 面板里评审文档/变更/回复                               |
-| 帮助 | `F1`               | 选择器里搜索常驻，用 `F1`（`?` 是过滤文字）；`Enter` 只回填命令 |
+| 类型 | 名称                                           | 说明                                                                                                                         |
+| ---- | ---------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| 命令 | `/plannotator-tui`                             | 一屏目标选择：差异评审（可挑选范围）/ 未提交的文件 / 某个提交的文件 / 全部文件 / 文件夹 / agent 回复 / 终端输出              |
+| 参数 | `diff …`                                       | 差异评审：`diff`、`diff staged`、`diff unstaged`、`diff pick`、`diff --base <ref>`、`diff --commit <sha>`（均可加 `--gate`） |
+| 参数 | `open \| last \| newest \| terminal \| <路径>` | 打开目录（文件夹模式）、agent 最近/最新回复、本 pane 终端输出、单个文件或文件夹                                              |
+
+「评审变更差异」与「未提交的文件」是两件事：前者直接打开 **diff 视图**（`plannotator-tui` 0.11+ 的原生
+`herdr review`；有未提交改动就直接进 diff，没有时上游自己弹挑选器；`diff pick` 才是显式挑选），后者是**候选集过滤**——选一个文件后，二级菜单
+默认「查看差异（该范围整仓）」，也可切换为「打开源文件全文」（候选集过滤语义见 ADR-0064 D1，默认落点见 ADR-0148 D7）。
+
+> 上游 Herdr 模式的 diff 评审不接受文件/目录范围（`herdr review takes no folder`），所以「只看某个文件的
+> diff」不可得：默认打开的是**该范围的整仓差异**，面板里按 `/` 输入文件名即可过滤到刚选的那个文件。
 
 ## 配置
 
@@ -30,10 +39,18 @@
 | ---------- | ------------------------------------------- |
 | 关键动作   | `~/.pi/logs/plannotator-tui_<YYYYMMDD>.log` |
 
+日志里每次差异评审会记录 `scope`、`gate` 与二进制来源（`env` / `path` / `herdr-plugin`）。
+
 ## 已知边界
 
 - 需要本机有 plannotator 可用；没有时降级为打印路径。
+- **差异评审要求 `plannotator-tui` ≥ 0.11**（提供 `herdr review`），**挑选器要求 ≥ 0.11.7**（`--pick`）。
+  Herdr 的 annotate 插件自带的二进制可能更旧：插件按**能力**在 `PLANNOTATOR_TUI_BIN` → PATH →
+  Herdr 插件目录里挑第一个支持的；都不支持时通知里直接给出升级命令。
+- 升级二选一：`herdr plugin update annotate --yes`（插件自带那份）或
+  `cargo install plannotator-tui --force`（PATH 那份）。
 - 评审开着时不要并发改同一份文件，否则批注锚点会漂。
+- `--gate` 会给面板加一个「批准」动作，适合 agent 在等签字；人自己评审时不需要。
 
 ## 依赖与版本
 
@@ -43,4 +60,6 @@
 
 ## 相关 ADR
 
+- [ADR-0064 变更作为候选集过滤](../../../docs/adr/0064-plannotator-tui-change-as-candidate-filter.md)（部分被 ADR-0148 修订）
+- [ADR-0148 差异评审走上游原生 review](../../../docs/adr/0140-plannotator-tui-native-diff-review.md)
 - [ADR-0137 自包含插件包](../../../docs/adr/0137-self-contained-plugin-packages.md)

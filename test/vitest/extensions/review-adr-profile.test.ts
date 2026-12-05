@@ -341,20 +341,17 @@ describe('review 通用化：连接语与选择器按方案生成', () => {
 		expect(code).toContain('请审查以下范围内的代码变更：');
 	});
 
-	it('选择器：不循环的方案不渲染循环模式项', () => {
-		const values = (p: ReviewProfile) =>
-			buildSelectorItems(p, { loopFixingMode: 'off' }).map((item) => item.value);
-
-		expect(values(adrReview!)).not.toContain('selectLoopFixing');
-		expect(values(codeReview)).toContain('selectLoopFixing');
-		expect(values(testAnalysis)).toContain('selectLoopFixing');
+	it('选择器：所有方案都有唯一「设置」入口（循环项按方案能力决定是否可改）', () => {
+		// ADR-0138 D5：开关收进「设置」二级页——循环模式对不支持循环的方案显示不适用。
+		const values = (p: ReviewProfile) => buildSelectorItems(p).map((item) => item.value);
+		for (const profile of [adrReview!, codeReview, testAnalysis]) {
+			expect(values(profile).filter((v) => v === 'openReviewSettings')).toHaveLength(1);
+		}
 	});
 
-	it('选择器：自定义指令开关对所有方案可用', () => {
-		for (const p of [adrReview!, codeReview, testAnalysis]) {
-			expect(buildSelectorItems(p, { loopFixingMode: 'off' }).map((i) => i.value)).toContain(
-				'toggleCustomInstructions',
-			);
-		}
+	it('选择器：设置入口只有一行，不把三个开关平铺回列表', () => {
+		const labels = buildSelectorItems(codeReview).map((item) => item.label);
+		expect(labels.some((label) => label.startsWith('设置 · '))).toBe(true);
+		expect(labels.filter((label) => label.startsWith('设置 · '))).toHaveLength(1);
 	});
 });

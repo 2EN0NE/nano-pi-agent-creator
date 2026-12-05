@@ -202,7 +202,7 @@ PY
 }
 
 # 断言「修复 pass 收到的请求」：报告原文逐字 + `## fix` 提示词 + 无分支总结前导语，
-# 且循环真的越过了交接继续跑（请求数 >= 4：审查 → 修复 → 再审 → 收尾）。
+# 且循环真的越过了交接继续跑（请求数 == 3：审查 → 修复 → 再审；**收尾不再调 LLM**，ADR-0146 D6）。
 assert_fix_handoff_payload() {
   local payload="$1" out rc=0
   out=$(python3 - "$payload" <<'PY'
@@ -246,8 +246,8 @@ for needle, why in [
 if PREAMBLE in body:
     print("FAIL: 交接请求里出现 pi 分支总结前导语——仍然走了 summarize 路径")
     sys.exit(1)
-if len(requests) < 4:
-    print(f"FAIL: 只发出 {len(requests)} 次请求，循环在交接后就停了（期望 >=4）")
+if len(requests) != 3:
+    print(f"FAIL: 发出 {len(requests)} 次请求（期望 3：审查 → 修复 → 再审；收尾不调模型）")
     sys.exit(1)
 
 print(f"PASS: 交接请求带报告原文 + fix 提示词且无总结前导语；requests={len(requests)}")
@@ -318,9 +318,10 @@ def text(e):
 
 review = next((e for e in E if text(e).startswith("# 审查指南")), None)
 handoff = next((e for e in E if text(e).startswith("以下是本轮审查的完整报告原文")), None)
-summary = next((e for e in E if e.get("type") == "branch_summary"), None)
-if not (review and handoff and summary):
-    print(f"FAIL: 树里缺节点 review={bool(review)} handoff={bool(handoff)} summary={bool(summary)}")
+# 收敛收尾不再调 pi 分支总结（ADR-0146 D6）：树里应出现会话内报告 entry，而不是 branch_summary
+report = next((e for e in E if e.get("customType") == "review-loop-report"), None)
+if not (review and handoff and report):
+    print(f"FAIL: 树里缺节点 review={bool(review)} handoff={bool(handoff)} report={bool(report)}")
     sys.exit(1)
 
 
@@ -343,16 +344,13 @@ if want == "branch":
     if not same_branch:
         print("FAIL: branch 模式里修复离开了审查旁支——应留在同一条分支上")
         sys.exit(1)
-    # 收尾总结必须挂在**分叉点或更上面**（= 主线看得见），不能在旁支里。
-    # 判据用祖先链，不用父节点类型：pi 把 branch_summary 挂在「被放弃旁支」与目标的
-    # 分叉点上（实测是共享主干上的 model_change 条目），父节点因此天然是 handoff 的祖先；
-    # 反过来，如果总结被挂在旁支内部，它的祖先链里必然出现审查提示词或交接消息。
-    summary_anc = {e.get("id") for e in ancestry(summary.get("id"))}
-    if handoff.get("id") in summary_anc:
-        print("FAIL: 收尾总结的祖先链上有交接消息——修复过程污染了主线")
+    # 报告必须落在**主线上**（收敛后已返回），不能在旁支里——否则用户主线上看不到痕迹。
+    report_anc = {e.get("id") for e in ancestry(report.get("id"))}
+    if review.get("id") in report_anc:
+        print("FAIL: 报告挂在审查旁支里（祖先链含审查提示词）——主线看不到它")
         sys.exit(1)
-    if review.get("id") in summary_anc:
-        print("FAIL: 收尾总结挂在审查旁支里（祖先链含审查提示词）——主线看不到它")
+    if handoff.get("id") in report_anc:
+        print("FAIL: 报告的祖先链上有交接消息——说明没回主线就写了报告")
         sys.exit(1)
 
 print(f"PASS: 落点符合 {want} 模式（修复与审查提示词同枝={same_branch}）")
@@ -397,6 +395,288 @@ PY
   printf '%s\n' "$out"
   [[ "$rc" -eq 0 && "$out" == PASS:* ]]
 }
+
+# 断言「报告进了会话、但没进上下文」（ADR-0146 D1/D2/D6/D7）：
+#   - 会话里有 review-loop-report，outcome=converged，两轮的计数与判定依据正确；
+#   - 模型 payload 里没有任何报告正文（报告是给人看的，不是给模型的）；
+#   - 收敛收尾没有额外请求（截止在第 3 次：审查 → 修复 → 再审），且全程无分支总结前导语。
+assert_loop_report_converged() {
+  local sess="$1" payload="$2" out rc=0
+  out=$(python3 - "$sess" "$payload" <<'PY'
+import json, sys
+
+sess, payload = sys.argv[1], sys.argv[2]
+E = [json.loads(l) for l in open(sess, encoding="utf-8") if l.strip()]
+reports = [e for e in E if e.get("customType") == "review-loop-report"]
+if len(reports) != 1:
+    print(f"FAIL: review-loop-report 条目数={len(reports)}（期望 1）")
+    sys.exit(1)
+data = reports[0].get("data") or {}
+if data.get("outcome") != "converged":
+    print(f"FAIL: outcome={data.get('outcome')}（期望 converged）")
+    sys.exit(1)
+if data.get("passesUsed") != 2 or len(data.get("passes") or []) != 2:
+    print(f"FAIL: passesUsed={data.get('passesUsed')} passes={len(data.get('passes') or [])}（期望 2/2）")
+    sys.exit(1)
+first, second = data["passes"]
+if first.get("blocking") is not True or first.get("basis") != "tag" or first["counts"].get("P1") != 1:
+    print(f"FAIL: 第一轮记录不对：{first}")
+    sys.exit(1)
+if second.get("blocking") is not False:
+    print(f"FAIL: 第二轮应为无阻塞：{second}")
+    sys.exit(1)
+if data.get("remaining"):
+    print(f"FAIL: 收敛时 remaining 应为空，实际 {data.get('remaining')}")
+    sys.exit(1)
+if data.get("mode") != "branch":
+    print(f"FAIL: mode={data.get('mode')}（期望 branch）")
+    sys.exit(1)
+if any(e.get("type") == "branch_summary" for e in E):
+    print("FAIL: 收敛收尾仍然产生了 branch_summary（应改为 summarize:false）")
+    sys.exit(1)
+
+requests = [json.loads(l) for l in open(payload, encoding="utf-8") if l.strip()]
+blob = "\n".join(json.dumps(r, ensure_ascii=False) for r in requests)
+if "review-loop-report" in blob or "── review" in blob:
+    print("FAIL: 报告正文出现在模型请求里——它不该进上下文")
+    sys.exit(1)
+PREAMBLE = "The user explored a different conversation branch before returning here."
+if PREAMBLE in blob:
+    print("FAIL: 请求里出现分支总结前导语")
+    sys.exit(1)
+if len(requests) != 3:
+    print(f"FAIL: 请求数={len(requests)}（期望 3：审查 → 修复 → 再审，收尾不调模型）")
+    sys.exit(1)
+print(f"PASS: 报告 outcome=converged，2 轮记录正确；payload 无报告正文、无总结前导语；requests={len(requests)}")
+PY
+) || rc=$?
+  printf '%s\n' "$out"
+  [[ "$rc" -eq 0 && "$out" == PASS:* ]]
+}
+
+# 断言「未收敛也产出报告，且列出剩余条目」（ADR-0146 D7）：
+# 报告是用户事后唯一能回看的东西，跑满上限恰恰是最需要它的场合。
+assert_loop_report_not_converged() {
+  local sess="$1" out rc=0
+  out=$(python3 - "$sess" <<'PY'
+import json, sys
+
+E = [json.loads(l) for l in open(sys.argv[1], encoding="utf-8") if l.strip()]
+reports = [e for e in E if e.get("customType") == "review-loop-report"]
+if len(reports) != 1:
+    print(f"FAIL: review-loop-report 条目数={len(reports)}（期望 1）")
+    sys.exit(1)
+data = reports[0].get("data") or {}
+if data.get("outcome") != "not-converged":
+    print(f"FAIL: outcome={data.get('outcome')}（期望 not-converged）")
+    sys.exit(1)
+if not data.get("remaining"):
+    print("FAIL: 未收敛报告没有列出剩余阻塞条目")
+    sys.exit(1)
+if not str(data["remaining"][0]).startswith("- [P1]"):
+    print(f"FAIL: 剩余条目不是原文引用：{data['remaining'][0]}")
+    sys.exit(1)
+if data.get("passesUsed") != data.get("maxPasses"):
+    print(f"FAIL: passesUsed={data.get('passesUsed')} maxPasses={data.get('maxPasses')}（未收敛应跑满）")
+    sys.exit(1)
+print(f"PASS: 未收敛报告 outcome=not-converged，剩余 {len(data['remaining'])} 条，跑满 {data.get('passesUsed')} 轮")
+PY
+) || rc=$?
+  printf '%s\n' "$out"
+  [[ "$rc" -eq 0 && "$out" == PASS:* ]]
+}
+
+# ── 基础设施故障：自动回主线并清状态（ADR-0147 D1/D2）────────────────────────
+#
+# 判据是「人在哪」与「状态是什么」：审查轮次以 `error` 结束后，会话叶必须离开审查旁支，
+# 审查状态必须被关掉——否则用户被留在旁支、而回到主线的路径恰好依赖已经挂掉的模型。
+test_it "expect: 模型报错后自动回到主线并留下失败报告" <<'TEST'
+  local repo sess
+  repo="$ROOT_DIR/tmp/e2e-review-infra-error-$$"
+  make_review_repo "$repo"
+  sess="$repo/seeded.jsonl"
+  seed_review_session "$sess" "$repo" '{"loopFixingMode": "branch"}'
+
+  export MOCK_LLM_TOOL_SCRIPT
+  # 多给几步：pi 对 provider 报错可能重试，单步会被重试吃掉（实测 1 步时第二轮拿到收尾文本）
+  MOCK_LLM_TOOL_SCRIPT='[{"stopReason":"error","errorMessage":"mock provider 503"},{"stopReason":"error","errorMessage":"mock provider 503"},{"stopReason":"error","errorMessage":"mock provider 503"},{"stopReason":"error","errorMessage":"mock provider 503"}]'
+  export MOCK_LLM_DUMP_PAYLOAD="$repo/payload.jsonl"
+
+  tui_expect_test "pi-logger,review,mock-llm" '
+    send "/review uncommitted\r"
+    expect {
+      -re "循环修复失败" { }
+      timeout { }
+    }
+    drain_pty 200
+  ' 60 110 "$repo" "" "--session $sess"
+
+  if [[ "$TUI_EXIT_CODE" -ne 0 ]]; then
+    echo "FAIL: TUI 退出码 $TUI_EXIT_CODE（payload: $MOCK_LLM_DUMP_PAYLOAD）"
+    rm -rf "$repo"
+    tui_cleanup
+    exit 1
+  fi
+
+  tui_assert_contains "已返回主分支" "基础设施故障应自动回主线（ADR-0147 D1）" || {
+    rm -rf "$repo"
+    tui_cleanup
+    exit 1
+  }
+  assert_review_state "$sess" cleared || {
+    rm -rf "$repo"
+    tui_cleanup
+    exit 1
+  }
+  python3 - "$sess" <<'PY' || {
+import json, sys
+E = [json.loads(l) for l in open(sys.argv[1], encoding="utf-8") if l.strip()]
+reports = [e for e in E if e.get("customType") == "review-loop-report"]
+if len(reports) != 1:
+    print(f"FAIL: 报告条目数={len(reports)}（期望 1）")
+    sys.exit(1)
+data = reports[0].get("data") or {}
+if data.get("outcome") != "infra-error":
+    print(f"FAIL: outcome={data.get('outcome')}（期望 infra-error）")
+    sys.exit(1)
+if "503" not in str(data.get("failureDetail")):
+    print(f"FAIL: failureDetail 没带上原因：{data.get('failureDetail')}")
+    sys.exit(1)
+print(f"PASS: 失败报告 outcome=infra-error，原因可见")
+PY
+    rm -rf "$repo"
+    tui_cleanup
+    exit 1
+  }
+
+  rm -rf "$repo"
+  tui_cleanup
+TEST
+
+# ── 基础设施故障的第二种：输出被截断（length）也要回主线（ADR-0147 D1）───────
+#
+# `length` 与 `error` 在循环里走同一个分支（`stopReason` 判断），但它是唯一一种「模型确实
+# 回了内容、只是被截断」的失败：旧实现把它归入「途中停下」留人，而它和 `error` 一样
+# 没有可用的产物。用例只断言落点与状态，不看文案措辞。
+test_it "expect: 输出被截断（length）后也自动回到主线" <<'TEST'
+  local repo sess
+  repo="$ROOT_DIR/tmp/e2e-review-length-$$"
+  make_review_repo "$repo"
+  sess="$repo/seeded.jsonl"
+  seed_review_session "$sess" "$repo" '{"loopFixingMode": "branch"}'
+
+  export MOCK_LLM_TOOL_SCRIPT
+  MOCK_LLM_TOOL_SCRIPT='[{"stopReason":"length","text":"## Verdict\nneeds att"},{"stopReason":"length","text":"## Verdict\nneeds att"},{"stopReason":"length","text":"## Verdict\nneeds att"},{"stopReason":"length","text":"## Verdict\nneeds att"}]'
+  export MOCK_LLM_DUMP_PAYLOAD="$repo/payload.jsonl"
+
+  tui_expect_test "pi-logger,review,mock-llm" '
+    send "/review uncommitted\r"
+    expect {
+      -re "循环修复失败" { }
+      timeout { }
+    }
+    drain_pty 200
+  ' 60 110 "$repo" "" "--session $sess"
+
+  if [[ "$TUI_EXIT_CODE" -ne 0 ]]; then
+    echo "FAIL: TUI 退出码 $TUI_EXIT_CODE（payload: $MOCK_LLM_DUMP_PAYLOAD）"
+    rm -rf "$repo"
+    tui_cleanup
+    exit 1
+  fi
+
+  tui_assert_contains "已返回主分支" "length 也应自动回主线（ADR-0147 D1）" || {
+    rm -rf "$repo"
+    tui_cleanup
+    exit 1
+  }
+  assert_review_state "$sess" cleared || {
+    rm -rf "$repo"
+    tui_cleanup
+    exit 1
+  }
+  python3 - "$sess" <<'PY' || {
+import json, sys
+E = [json.loads(l) for l in open(sys.argv[1], encoding="utf-8") if l.strip()]
+reports = [e for e in E if e.get("customType") == "review-loop-report"]
+if len(reports) != 1:
+    print(f"FAIL: 报告条目数={len(reports)}（期望 1）")
+    sys.exit(1)
+data = reports[0].get("data") or {}
+if data.get("outcome") != "infra-error":
+    print(f"FAIL: outcome={data.get('outcome')}（期望 infra-error）")
+    sys.exit(1)
+if "length" not in str(data.get("failureDetail")):
+    print(f"FAIL: failureDetail 没说明是截断：{data.get('failureDetail')}")
+    sys.exit(1)
+print("PASS: 截断也归入 infra-error，且原因可见")
+PY
+    rm -rf "$repo"
+    tui_cleanup
+    exit 1
+  }
+
+  rm -rf "$repo"
+  tui_cleanup
+TEST
+
+# ── 用户中止：留在旁支并保持状态（ADR-0147 D1）──────────────────────────────
+#
+# 与上一条的唯一差别是停止原因（aborted）。中止是用户的意图，插件不擅自导航——
+# 但必须保持状态 active，否则 `/end-review` 会答「没有活跃的审查会话」，人被困住。
+test_it "expect: 中止后留在审查旁支且状态保持 active" <<'TEST'
+  local repo sess
+  repo="$ROOT_DIR/tmp/e2e-review-aborted-$$"
+  make_review_repo "$repo"
+  sess="$repo/seeded.jsonl"
+  seed_review_session "$sess" "$repo" '{"loopFixingMode": "branch"}'
+
+  export MOCK_LLM_TOOL_SCRIPT
+  MOCK_LLM_TOOL_SCRIPT='[{"stopReason":"aborted"},{"stopReason":"aborted"},{"stopReason":"aborted"},{"stopReason":"aborted"}]'
+  export MOCK_LLM_DUMP_PAYLOAD="$repo/payload.jsonl"
+
+  tui_expect_test "pi-logger,review,mock-llm" '
+    send "/review uncommitted\r"
+    expect {
+      -re "循环修复已中止" { }
+      timeout { }
+    }
+    drain_pty 200
+  ' 60 110 "$repo" "" "--session $sess"
+
+  if [[ "$TUI_EXIT_CODE" -ne 0 ]]; then
+    echo "FAIL: TUI 退出码 $TUI_EXIT_CODE（payload: $MOCK_LLM_DUMP_PAYLOAD）"
+    rm -rf "$repo"
+    tui_cleanup
+    exit 1
+  fi
+
+  assert_review_state "$sess" active || {
+    rm -rf "$repo"
+    tui_cleanup
+    exit 1
+  }
+  python3 - "$sess" <<'PY' || {
+import json, sys
+E = [json.loads(l) for l in open(sys.argv[1], encoding="utf-8") if l.strip()]
+reports = [e for e in E if e.get("customType") == "review-loop-report"]
+if len(reports) != 1:
+    print(f"FAIL: 报告条目数={len(reports)}（期望 1）")
+    sys.exit(1)
+data = reports[0].get("data") or {}
+if data.get("outcome") != "aborted":
+    print(f"FAIL: outcome={data.get('outcome')}（期望 aborted）")
+    sys.exit(1)
+print("PASS: 中止报告 outcome=aborted，且状态保持 active")
+PY
+    rm -rf "$repo"
+    tui_cleanup
+    exit 1
+  }
+
+  rm -rf "$repo"
+  tui_cleanup
+TEST
 
 # ── off：不进入循环，只发一次审查（ADR-0136 D1 的第三面）─────────────────────
 #
@@ -557,6 +837,140 @@ test_it "expect: 分支修复模式的 fix 落在审查旁支上" <<'TEST'
   tui_cleanup
 TEST
 
+# ── 收敛收尾：报告进会话、不进上下文，且不再调分支总结（ADR-0146 D1/D6/D7）───────
+#
+# 断言口径：看会话条目与模型 payload 两处「事实」，不看日志措辞：
+#   1. 会话里恰好一条 review-loop-report，outcome=converged，两轮的计数/依据都记对；
+#   2. 会话里**没有** branch_summary（收尾不再调 LLM）；
+#   3. 模型 payload 里没有报告正文，请求数停在 3（审查 → 修复 → 再审）。
+test_it "expect: 收敛收尾写入会话内报告，且报告不进模型上下文" <<'TEST'
+  local repo sess
+  repo="$ROOT_DIR/tmp/e2e-review-report-$$"
+  make_review_repo "$repo"
+  sess="$repo/seeded.jsonl"
+  seed_review_session "$sess" "$repo" '{"loopFixingMode": "branch"}'
+
+  export MOCK_LLM_TOOL_SCRIPT
+  MOCK_LLM_TOOL_SCRIPT=$(mock_loop_review_script)
+  export MOCK_LLM_DUMP_PAYLOAD="$repo/payload.jsonl"
+
+  tui_expect_test "pi-logger,review,mock-llm" '
+    send "/review uncommitted\r"
+    expect {
+      -re "循环修复完成" { }
+      timeout { }
+    }
+    drain_pty 200
+  ' 60 110 "$repo" "" "--session $sess"
+
+  if [[ "$TUI_EXIT_CODE" -ne 0 ]]; then
+    echo "FAIL: TUI 退出码 $TUI_EXIT_CODE（payload: $MOCK_LLM_DUMP_PAYLOAD）"
+    rm -rf "$repo"
+    tui_cleanup
+    exit 1
+  fi
+  if [[ ! -s "$MOCK_LLM_DUMP_PAYLOAD" ]]; then
+    echo "FAIL: 模型请求 payload 为空"
+    rm -rf "$repo"
+    tui_cleanup
+    exit 1
+  fi
+
+  assert_loop_report_converged "$sess" "$MOCK_LLM_DUMP_PAYLOAD" || {
+    rm -rf "$repo"
+    tui_cleanup
+    exit 1
+  }
+  assert_review_state "$sess" cleared || {
+    rm -rf "$repo"
+    tui_cleanup
+    exit 1
+  }
+
+  rm -rf "$repo"
+  tui_cleanup
+TEST
+
+# ── 收敛判定等级可配：项目级配置 P2 阻塞后，P2 发现项真的拦住收敛（ADR-0146 D10）──
+#
+# 为什么不能只靠单测：等级来自**策略层文件**，而配置文件的位置/锚点（仓库根）与「读到的值是否
+# 真的进了循环」是两件事。这条用例把 P2 写进项目级 config，再让模型只报 P2 + verdict=correct，
+# 证明拦住它的是**配置的等级**而不是 verdict 词。
+test_it "expect: 配置 P2 为阻塞等级后，P2 发现项阻止收敛" <<'TEST'
+  local repo sess
+  repo="$ROOT_DIR/tmp/e2e-review-blocking-levels-$$"
+  make_review_repo "$repo"
+  mkdir -p "$repo/.pi/extensions-data/review"
+  printf '%s' '{"loopFixing":{"blockingLevels":["P0","P1","P2"]}}' \
+    >"$repo/.pi/extensions-data/review/config.json"
+  sess="$repo/seeded.jsonl"
+  seed_review_session "$sess" "$repo" '{"loopFixingMode": "branch"}'
+
+  export MOCK_LLM_TOOL_SCRIPT
+  MOCK_LLM_TOOL_SCRIPT=$(python3 - <<'PY'
+import json
+p2 = "\n".join(
+    [
+        "## 结论",
+        "correct",  # verdict 说不阻塞，拦住它的必须是配置的 P2 等级
+        "",
+        "## 发现项",
+        "- [P2] src/a.ts:1 · 命名不清晰",
+    ]
+)
+print(json.dumps([{"text": p2}, {"text": "已重命名。"}, {"text": "## 结论\ncorrect"}], ensure_ascii=False))
+PY
+)
+  export MOCK_LLM_DUMP_PAYLOAD="$repo/payload.jsonl"
+
+  tui_expect_test "pi-logger,review,mock-llm" '
+    send "/review uncommitted\r"
+    expect {
+      -re "循环修复完成" { }
+      timeout { }
+    }
+    drain_pty 200
+  ' 60 110 "$repo" "" "--session $sess"
+
+  if [[ "$TUI_EXIT_CODE" -ne 0 ]]; then
+    echo "FAIL: TUI 退出码 $TUI_EXIT_CODE（payload: $MOCK_LLM_DUMP_PAYLOAD）"
+    rm -rf "$repo"
+    tui_cleanup
+    exit 1
+  fi
+
+  python3 - "$sess" <<'PY' || {
+import json, sys
+E = [json.loads(l) for l in open(sys.argv[1], encoding="utf-8") if l.strip()]
+reports = [e for e in E if e.get("customType") == "review-loop-report"]
+if len(reports) != 1:
+    print(f"FAIL: 报告条目数={len(reports)}（期望 1）")
+    sys.exit(1)
+data = reports[0].get("data") or {}
+if data.get("blockingLevels") != ["P0", "P1", "P2"]:
+    print(f"FAIL: 报告记录的等级={data.get('blockingLevels')}（期望项目级配置生效）")
+    sys.exit(1)
+first = (data.get("passes") or [{}])[0]
+if first.get("blocking") is not True or first.get("basis") != "tag":
+    print(f"FAIL: 第一轮未被 P2 拦住：{first}")
+    sys.exit(1)
+if first.get("counts", {}).get("P2") != 1:
+    print(f"FAIL: 第一轮 P2 计数不对：{first.get('counts')}")
+    sys.exit(1)
+if data.get("outcome") != "converged" or data.get("passesUsed") != 2:
+    print(f"FAIL: 结局/轮次不对：outcome={data.get('outcome')} passes={data.get('passesUsed')}")
+    sys.exit(1)
+print("PASS: 项目级 blockingLevels 生效，P2 标签行按 tag 拦住第一轮")
+PY
+    rm -rf "$repo"
+    tui_cleanup
+    exit 1
+  }
+
+  rm -rf "$repo"
+  tui_cleanup
+TEST
+
 # ── 分支修复停在中途：状态仍是 active，`/end-review` 能送回主分支（ADR-0136 D4）──
 #
 # 这是三态里唯一「必须有人兜底」的一条：停在旁支时若清了审查状态，`/end-review` 会回答
@@ -566,18 +980,23 @@ test_it "expect: 分支修复停在中途时 /end-review 能送回主分支" <<'
   local repo sess
   repo="$ROOT_DIR/tmp/e2e-review-branch-stop-$$"
   make_review_repo "$repo"
+  # 上限调成 3 轮（本项目级配置）：本用例要验的是「撞上限后停在旁支」，
+  # 跑满 10 轮与跑满 3 轮是**同一条代码路径**，但前者要 20 次真实 agent turn
+  # （实测占掉整个插件预算的一半），后者 6 次。省下的时间留给语义断言，不是省断言。
+  mkdir -p "$repo/.pi/extensions-data/review"
+  printf '%s' '{"loopFixing":{"maxPasses":3}}' >"$repo/.pi/extensions-data/review/config.json"
   sess="$repo/seeded.jsonl"
   seed_review_session "$sess" "$repo" '{"loopFixingMode": "branch"}'
 
-  # 10 轮安全上限 × 每轮 2 请求（审 + 修），给 30 步剧本足够用尽
+  # 3 轮 × 每轮 2 请求（审 + 修）= 6，给 10 步剧本留余量
   export MOCK_LLM_TOOL_SCRIPT
-  MOCK_LLM_TOOL_SCRIPT=$(mock_always_blocking_script 30)
+  MOCK_LLM_TOOL_SCRIPT=$(mock_always_blocking_script 10)
   export MOCK_LLM_DUMP_PAYLOAD="$repo/payload.jsonl"
 
   tui_expect_test "pi-logger,review,mock-llm" '
     send "/review uncommitted\r"
     expect {
-      -re "safety limit reached" { }
+      -re "循环修复未收敛" { }
       timeout { }
     }
     drain_pty 200
@@ -602,6 +1021,11 @@ test_it "expect: 分支修复停在中途时 /end-review 能送回主分支" <<'
     exit 1
   fi
 
+  assert_loop_report_not_converged "$sess" || {
+    rm -rf "$repo"
+    tui_cleanup
+    exit 1
+  }
   # 停在旁支时：状态是 active（D4 的前提），且提示里明确给出路
   assert_review_state "$sess" cleared || {
     rm -rf "$repo"
@@ -614,6 +1038,177 @@ test_it "expect: 分支修复停在中途时 /end-review 能送回主分支" <<'
     exit 1
   }
   tui_assert_contains "已返回原位置" "「仅返回」应真的回到主分支" || {
+    rm -rf "$repo"
+    tui_cleanup
+    exit 1
+  }
+
+  rm -rf "$repo"
+  tui_cleanup
+TEST
+
+# ── /end-review 总结失败：「返回并修复」仍回主线，且修复任务真的被安排（ADR-0147 D3 修订）──
+#
+# 判据不是「有报错」也不是「文案对」，而是**动作没被丢掉**：
+#   ① 人回到主线（审查状态 cleared，且新的修复提示词不在审查旁支的祖先链上）；
+#   ② 修复提示词（不带 `<review-report>` 的那种，即降级路径注入的裸 fix 提示词）
+#      真的作为模型请求发了出去——这只能由 payload 证明，纯函数与源码扫描都证明不了；
+#   ③ 通知里点明「未生成总结」，否则用户以为总结成功、只是没显示。
+#
+# 为什么把 `maxPasses` 压到 1：跑满即停在旁支（状态 active），循环的请求数固定为
+# 2（审查 → 修复），于是「第 3 个请求 = 分支总结」是确定的，不必数十步去猜剧本位置。
+test_it "expect: 总结失败时「返回并修复」仍回主线并真的开始修复" <<'TEST'
+  local repo sess
+  repo="$ROOT_DIR/tmp/e2e-review-end-fix-summary-fail-$$"
+  make_review_repo "$repo"
+  mkdir -p "$repo/.pi/extensions-data/review"
+  printf '%s' '{"loopFixing":{"maxPasses":1}}' \
+    >"$repo/.pi/extensions-data/review/config.json"
+  sess="$repo/seeded.jsonl"
+  seed_review_session "$sess" "$repo" '{"loopFixingMode": "branch"}'
+
+  export MOCK_LLM_TOOL_SCRIPT
+  MOCK_LLM_TOOL_SCRIPT=$(python3 - <<'PY'
+import json
+report = "\n".join(
+    [
+        "## 结论",
+        "needs attention",
+        "",
+        "## 发现项",
+        "- [P1] 未校验读取结果",
+        "  - 位置: `a.txt:1`",
+    ]
+)
+print(
+    json.dumps(
+        [
+            {"text": report},           # ① 审查（唯一一轮）
+            {"text": "未修复。"},        # ② 修复回执 → 跑满上限，停在旁支
+            {                            # ③ /end-review 的分支总结：模型服务不可用
+                "stopReason": "error",
+                "errorMessage": "summary model unavailable",
+            },
+        ],
+        ensure_ascii=False,
+    )
+)
+PY
+  )
+  export MOCK_LLM_DUMP_PAYLOAD="$repo/payload.jsonl"
+
+  tui_expect_test "pi-logger,review,mock-llm" '
+    send "/review uncommitted\r"
+    expect {
+      -re "循环修复未收敛" { }
+      timeout { }
+    }
+    drain_pty 200
+    send "/end-review\r"
+    expect {
+      -re "结束审查" { }
+      timeout { }
+    }
+    sleep 1
+    send "\x1b\[B"
+    sleep 0.3
+    send "\r"
+    # 就绪门看「修复提示词的回复已到」而不是看通知文案：那是长句，TUI 折行会让
+    # 字面串在原始流里断开（`expect -re` 匹配的是原始字节，不是抽出的可见文本）。
+    # 它同时证明降级后真的又跑了一轮：剧本第 4 步已耗尽，只能以这句收尾。
+    expect {
+      -re {Mock LLM script finished\.} { }
+      timeout { }
+    }
+    drain_pty 100
+  ' 90 110 "$repo" "" "--session $sess"
+
+  if [[ "$TUI_EXIT_CODE" -ne 0 ]]; then
+    echo "FAIL: TUI 退出码 $TUI_EXIT_CODE（payload: $MOCK_LLM_DUMP_PAYLOAD）"
+    rm -rf "$repo"
+    tui_cleanup
+    exit 1
+  fi
+
+  # ② 通知必须点明未生成总结，且说明修复已安排
+  tui_assert_contains "未生成总结" "总结失败的通知里必须说明没生成总结" || {
+    rm -rf "$repo"
+    tui_cleanup
+    exit 1
+  }
+  # 通知文案会按 110 列折行，`tui_assert_contains` 匹配的是抽出后的可见文本（含换行），
+  # 故断言「不跨折行点」的短片段；完整语义由下面的会话树/payload 断言补齐。
+  tui_assert_contains "安排了后续修复" "「返回并修复」的第二个动作不能被静默丢掉" || {
+    rm -rf "$repo"
+    tui_cleanup
+    exit 1
+  }
+
+  # ① 落点：审查状态被关掉
+  assert_review_state "$sess" cleared || {
+    rm -rf "$repo"
+    tui_cleanup
+    exit 1
+  }
+
+  # ①+② 会话树与 payload：修复提示词落在主线、且真的发给了模型
+  python3 - "$sess" "$MOCK_LLM_DUMP_PAYLOAD" <<'PY' || {
+import json, sys
+
+sess, payload = sys.argv[1], sys.argv[2]
+E = [json.loads(l) for l in open(sess, encoding="utf-8") if l.strip()]
+by = {e.get("id"): e for e in E}
+FIX_MARKER = "立即实施审查发现项"
+
+
+def text(e):
+    if e.get("type") != "message":
+        return ""
+    c = e.get("message", {}).get("content")
+    out = []
+    if isinstance(c, str):
+        out.append(c)
+    elif isinstance(c, list):
+        for x in c:
+            if isinstance(x, dict) and isinstance(x.get("text"), str):
+                out.append(x["text"])
+    return "".join(out)
+
+
+review = next((e for e in E if text(e).startswith("# 审查指南")), None)
+if review is None:
+    print("FAIL: 会话里没有审查提示词——循环根本没跑起来")
+    sys.exit(1)
+
+fix_msg = next(
+    (e for e in E if FIX_MARKER in text(e) and "<review-report>" not in text(e)),
+    None,
+)
+if fix_msg is None:
+    print("FAIL: 降级后没有注入裸修复提示词——「返回并修复」被降成了「仅返回」")
+    sys.exit(1)
+
+anc, cur, n = set(), fix_msg.get("id"), 0
+while cur and cur in by and n < 20000:
+    anc.add(cur)
+    cur = by[cur].get("parentId")
+    n += 1
+if review.get("id") in anc:
+    print("FAIL: 修复提示词挂在审查旁支上——没有回到主线")
+    sys.exit(1)
+
+requests = [json.loads(l) for l in open(payload, encoding="utf-8") if l.strip()]
+bare_fix = [
+    i
+    for i, r in enumerate(requests)
+    if FIX_MARKER in json.dumps(r, ensure_ascii=False)
+    and "<review-report>" not in json.dumps(r, ensure_ascii=False)
+]
+if not bare_fix:
+    print(f"FAIL: 模型从未收到裸修复提示词（requests={len(requests)}）——修复任务没有真的开始")
+    sys.exit(1)
+print(f"PASS: 修复提示词落在主线且已发给模型（第 {bare_fix[-1] + 1}/{len(requests)} 个请求）")
+PY
     rm -rf "$repo"
     tui_cleanup
     exit 1

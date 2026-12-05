@@ -5,8 +5,11 @@
  * `send` / `paste` 已随终端批注能力移除，只保留「已移除」提示。
  */
 import { describe, expect, it } from 'vitest';
-import { resolveArgument } from '../../../extensions/tui/plannotator-tui/index.js';
-import { tuiArgs } from '../../../extensions/tui/plannotator-tui/herdr.js';
+import {
+	parseDiffArgument,
+	resolveArgument,
+} from '../../../extensions/tui/plannotator-tui/index.js';
+import { diffArgs, tuiArgs } from '../../../extensions/tui/plannotator-tui/herdr.js';
 
 const alwaysExists = (): boolean => true;
 const neverExists = (): boolean => false;
@@ -80,5 +83,96 @@ describe('resolveArgument', () => {
 			kind: 'unknown',
 			argument: 'nope.md',
 		});
+	});
+});
+
+describe('parseDiffArgument', () => {
+	it('裸 diff = 工作区差异', () => {
+		expect(parseDiffArgument('diff')).toEqual({
+			scope: { kind: 'worktree' },
+			gate: false,
+		});
+	});
+
+	it.each([
+		['diff staged', 'staged'],
+		['diff --staged', 'staged'],
+		['diff unstaged', 'unstaged'],
+		['diff pick', 'pick'],
+	])('%s → scope %s', (argument, kind) => {
+		expect(parseDiffArgument(argument)).toEqual({
+			scope: { kind },
+			gate: false,
+		});
+	});
+
+	it('base / commit 带值（可带 -- 前缀）', () => {
+		expect(parseDiffArgument('diff base dev')).toEqual({
+			scope: { kind: 'base', ref: 'dev' },
+			gate: false,
+		});
+		expect(parseDiffArgument('diff --commit 1a2b3c4')).toEqual({
+			scope: { kind: 'commit', sha: '1a2b3c4' },
+			gate: false,
+		});
+	});
+
+	it('--gate 可放在任意位置', () => {
+		expect(parseDiffArgument('diff --gate staged')).toEqual({
+			scope: { kind: 'staged' },
+			gate: true,
+		});
+		expect(parseDiffArgument('diff --base dev --gate')).toEqual({
+			scope: { kind: 'base', ref: 'dev' },
+			gate: true,
+		});
+	});
+
+	it('缺值与未知范围返回 null（不静默回落成 worktree）', () => {
+		expect(parseDiffArgument('diff base')).toBeNull();
+		expect(parseDiffArgument('diff nope')).toBeNull();
+		expect(parseDiffArgument('diff base dev extra')).toBeNull();
+		expect(parseDiffArgument('not-diff')).toBeNull();
+	});
+});
+
+describe('resolveArgument — diff', () => {
+	const cwd = '/repo';
+
+	it('diff 走 diff 分支，不再当路径解析', () => {
+		expect(resolveArgument('diff', cwd, neverExists)).toEqual({
+			kind: 'diff',
+			scope: { kind: 'worktree' },
+			gate: false,
+		});
+	});
+
+	it('diff pick --gate 透传', () => {
+		expect(resolveArgument('diff pick --gate', cwd, neverExists)).toEqual({
+			kind: 'diff',
+			scope: { kind: 'pick' },
+			gate: true,
+		});
+	});
+
+	it('形态不对的 diff 归为未知参数', () => {
+		expect(resolveArgument('diff nope', cwd, neverExists)).toEqual({
+			kind: 'unknown',
+			argument: 'diff nope',
+		});
+	});
+});
+
+describe('diffArgs（命令层到 argv 的映射）', () => {
+	const pane = 'w1:p2';
+
+	it('pick 直接开挑选器', () => {
+		expect(diffArgs(pane, { kind: 'pick' })).toEqual([
+			'herdr',
+			'review',
+			'--pick',
+			'--deliver-to',
+			pane,
+		]);
 	});
 });

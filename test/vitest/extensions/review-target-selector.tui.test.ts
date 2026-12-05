@@ -37,10 +37,10 @@ import {
 /**
  * 条目直接取自生产代码（`buildSelectorItems`），不再手抄一份镜像——
  * 手抄会漂移，而这一屏的价值恰恰是「用户真正看到的那几行」。
- * 7 档目标 + 2 个设置开关（自定义指令 / 循环修复）。
+ * 7 档目标 + 1 个「设置」入口（二级页承载三个开关，ADR-0146 D5）。
  */
 const codeReview = loadProfiles().find((p) => p.id === 'code-review')!;
-const ITEMS = buildSelectorItems(codeReview, { loopFixingMode: 'off' });
+const ITEMS = buildSelectorItems(codeReview);
 
 function mount(opts: { items?: typeof ITEMS; initial?: TargetSelectorView; width?: number } = {}): {
 	lines: () => string[];
