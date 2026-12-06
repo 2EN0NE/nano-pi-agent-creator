@@ -14,6 +14,10 @@ export default defineConfig({
 		// 使用 forks pool + 串行文件执行确保测试可靠。
 		pool: 'forks',
 		fileParallelism: false,
+		// 时区统一钉 UTC：本仓的日期/时间戳/指纹测试一律按 UTC 写基线，
+		// 否则「本地 UTC+8 绿、CI（UTC）红」这类时区炸弹会反复出现。
+		// npm 脚本里也加了 TZ=UTC，这里是「直接 npx vitest run」时的兜底。
+		env: { TZ: 'UTC' },
 		// CI 环境下额外输出 JUnit 格式
 		...(process.env.CI
 			? {

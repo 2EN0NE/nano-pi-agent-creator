@@ -319,7 +319,8 @@ describe('session-analytics 导出 — 元数据自述出处', () => {
 	it('七个出处字段齐全，与快照同源', async () => {
 		const data = await fixtureData();
 		const snap = buildExportSnapshot(data);
-		const at = new Date(2026, 10, 3, 13, 14, 15);
+		// 显式 UTC：本地时区构造会让同一断言在 UTC 机器上偏 8 小时（CI 就是这么红的）
+		const at = new Date(Date.UTC(2026, 10, 3, 13, 14, 15));
 		const meta = buildRunMeta(data, snap, {
 			exportedAt: at,
 			sessionsRoot: '/home/u/.pi/agent/sessions',
@@ -328,7 +329,7 @@ describe('session-analytics 导出 — 元数据自述出处', () => {
 			files: ['daily.csv', 'breakdown.csv', 'run-meta.json'],
 		});
 
-		expect(meta.exportedAt).toBe('2026-11-03T05:14:15.000Z');
+		expect(meta.exportedAt).toBe('2026-11-03T13:14:15.000Z');
 		// 数据时刻来自面板扫描（data.generatedAt），与按键时刻分开记录
 		expect(meta.scannedAt).toBe(data.generatedAt.toISOString());
 		expect(meta.source.sessionsRoot).toBe('/home/u/.pi/agent/sessions');

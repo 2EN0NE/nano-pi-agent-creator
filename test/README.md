@@ -226,6 +226,19 @@ test_it "loads without errors" <<'TEST'
 TEST
 ```
 
+## 测试时区固定为 UTC
+
+单元测试一律跑在 **`TZ=UTC`** 下：`npm test` / `test:watch` / `test:ci` 脚本都带 `TZ=UTC`，`vitest.config.ts` 的 `test.env` 再兜一层（直接 `npx vitest run` 也生效）。
+
+**为什么**：日期、时间戳、CSV/指纹基线一旦用**本地时区**构造（`new Date(2026, 10, 3, 13, 14, 15)`）又写死结果，就会在"本地 UTC+8 绿、CI（UTC）红"之间反复横跳 —— 实测 CI 的 `Vitest` job 曾因此红了两例（`pi-time-journal` 指纹基线、`session-analytics` 的 `exportedAt`）。
+
+**写测试的两条规矩**：
+
+1. 需要确定时刻时用显式 UTC：`new Date(Date.UTC(2026, 10, 3, 13, 14, 15))`，不要依赖运行机器时区。
+2. 断言里出现 ISO 时间串时，确认它来自上面的 UTC 构造；写死 `+08:00` 换算后的值是错的。
+
+> 若某条用例**故意**要验证本地时区行为（如按本地日分桶），在该用例内显式设 `process.env.TZ` 并在结束时还原，且断言要能在两种时区下都成立。
+
 ## Git Ident 注入约定
 
 测试沙箱里的 `git commit` / `rebase` / `merge` 需要明确的 user 身份。统一约定：**只用环境变量无条件覆盖**，禁止在测试里写 `git config user.name/email`（local 或 global）。
