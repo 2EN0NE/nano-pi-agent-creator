@@ -422,7 +422,10 @@ jobs:
     e2e-permission-gate-tui:
         name: E2E permission-gate (TUI)
         runs-on: ubuntu-latest
-        timeout-minutes: 25
+        # job 超时放宽容纳「CI 比本地慢数倍」；真正的诊断兜底在下面 step 级 45min——
+        # job 级 timeout 会把 job 标 cancelled，后续 if: always() 的 artifact 上传也不执行，
+        # 于是失败时看不到任何用例细节（2026-12-06 实测）。
+        timeout-minutes: 50
         steps:
             - uses: actions/checkout@v4
               with:
@@ -436,6 +439,9 @@ jobs:
             - name: Setup CI environment
               run: bash scripts/setup-ci.sh
             - name: Run permission-gate TUI e2e
+              # step 级超时：超时是**失败**（而不是 job cancelled），
+              # 后面的 `Upload test results`（if: always()）才拿得到 artifact。
+              timeout-minutes: 45
               env:
                   # 单目标串行执行，E2E_POOL_SIZE 在此 job 无效
                   E2E_BUDGET_STRICT: '1'
