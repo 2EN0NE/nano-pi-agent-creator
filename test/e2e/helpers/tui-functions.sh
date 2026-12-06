@@ -117,25 +117,14 @@ tui_copy_source_package() (
 		tar -C "$1" --exclude=node_modules --exclude=dist -cf - . | tar -C "$2" -xf -
 )
 
-# 目录型扩展的内部模块可能被单文件入口以相对路径引用（如 `preset/skills.ts` → `./command-help.js`）。
-# 只拷入口会让沙箱在加载期报 `Cannot find module './command-help.js'`（ADR-0137 的自包含目录里
-# 内部模块并不自包含）；而把兄弟模块放在扩展目录**顶层**又会被 pi 当成独立扩展加载
-# （`Extension does not export a valid factory function`）。故有同目录依赖时拷为目录型扩展。
+# 单文件入口的兄弟模块拷贝已收敛到 helpers/copy-extension-entry.sh（与 run-e2e.sh 共用一份；
+# 此前两份副本各修一次、各自漂移，导致 prompt-editor / selector 的 e2e 假红）。
+COPY_ENTRY_HELPERS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/copy-extension-entry.sh"
+# shellcheck disable=SC1090,SC1091
+source "$COPY_ENTRY_HELPERS"
+
 tui_copy_entry_with_siblings() {
-	local src="$1" dest_dir="$2" name="$3"
-	local refs
-	refs=$(sed -n "s/.*from '\.\/\([^']*\)\.js'.*/\1/p" "$src" | sort -u)
-	if [[ -z "$refs" ]]; then
-		cp "$src" "$dest_dir/$name.ts"
-		return 0
-	fi
-	mkdir -p "$dest_dir/$name"
-	cp "$src" "$dest_dir/$name/index.ts"
-	local ref
-	for ref in $refs; do
-		[[ -f "${src%/*}/$ref.ts" ]] && cp "${src%/*}/$ref.ts" "$dest_dir/$name/$ref.ts"
-	done
-	return 0
+	copy_extension_entry_with_siblings "$@"
 }
 
 # 复制依赖扩展到指定目录（pi 自动发现的位置）。

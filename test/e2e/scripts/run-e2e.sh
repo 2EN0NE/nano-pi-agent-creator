@@ -598,7 +598,7 @@ run_pi_and_check() {
 			if [[ -d "$ROOT_DIR/extensions/$dn" ]]; then
 				cp -r "$ROOT_DIR/extensions/$dn" "$test_home/.pi/extensions/$dn"
 			elif [[ -f "$ROOT_DIR/extensions/$dn.ts" ]]; then
-				cp "$ROOT_DIR/extensions/$dn.ts" "$test_home/.pi/extensions/$dn.ts"
+				copy_extension_entry_with_siblings "$ROOT_DIR/extensions/$dn.ts" "$test_home/.pi/extensions" "$dn"
 			elif [[ -f "$ROOT_DIR/test/e2e/helpers/$dn.ts" ]]; then
 				# test/e2e/helpers/ 扩展：如 mock-llm，拷贝为目录扩展
 				mkdir -p "$test_home/.pi/extensions/$dn"
@@ -618,7 +618,7 @@ run_pi_and_check() {
 					if [[ -d "$shallow" ]]; then
 						cp -r "$shallow" "$test_home/.pi/extensions/$dn"
 					else
-						cp "$shallow" "$test_home/.pi/extensions/$dn.ts"
+						copy_extension_entry_with_siblings "$shallow" "$test_home/.pi/extensions" "$dn"
 					fi
 					continue
 				fi
@@ -632,7 +632,7 @@ run_pi_and_check() {
 					if [[ -d "$found" ]]; then
 						cp -r "$found" "$test_home/.pi/extensions/$dn"
 					else
-						cp "$found" "$test_home/.pi/extensions/$dn.ts"
+						copy_extension_entry_with_siblings "$found" "$test_home/.pi/extensions" "$dn"
 					fi
 				else
 					echo "WARNING: dependency '$dn' not found in extensions/ (including subdirectories) or test/e2e/helpers/"
@@ -754,6 +754,13 @@ LAB_SANDBOX_HELPERS="$ROOT_DIR/test/e2e/helpers/lab-sandbox.sh"
 if [[ -f "$LAB_SANDBOX_HELPERS" ]]; then
 	# shellcheck disable=SC1090,SC1091
 	source "$LAB_SANDBOX_HELPERS"
+fi
+
+# ── 单文件扩展入口的拷贝（兄弟模块逻辑唯一实现，TUI 与非 TUI 沙箱共用） ──
+COPY_ENTRY_HELPERS="$ROOT_DIR/test/e2e/helpers/copy-extension-entry.sh"
+if [[ -f "$COPY_ENTRY_HELPERS" ]]; then
+	# shellcheck disable=SC1090,SC1091
+	source "$COPY_ENTRY_HELPERS"
 fi
 
 # ── @zenone/* 本地包链接（唯一清单，所有沙箱共用） ──

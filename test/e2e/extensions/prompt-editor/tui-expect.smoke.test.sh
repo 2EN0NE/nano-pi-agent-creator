@@ -52,7 +52,7 @@ TEST
 test_it "expect: /prompt 打开组装面板并列出组件" <<'TEST'
   tui_expect_test "pi-logger,prompt-editor" '
     send "/prompt\r"
-    wait_for {Prompt Assembly}
+    wait_for {preset · instructions}
     sleep 1
     send "\033"
     sleep 1
@@ -61,7 +61,7 @@ test_it "expect: /prompt 打开组装面板并列出组件" <<'TEST'
   if [[ "$TUI_EXIT_CODE" -ne 0 ]]; then
     echo "FAIL: TUI exited with code $TUI_EXIT_CODE"; exit 1
   fi
-  tui_assert_contains "Prompt Assembly" "面板标题" || exit 1
+  tui_assert_contains "preset · instructions" "面板标题（ADR-0139 的 插件名 · 面板名）" || exit 1
   # 组件列表非空：至少要渲染出「详情/预览」之外的已知组件名（AGENTS.md 恒在）
   tui_assert_contains "AGENTS" "组件列表应列出已加载组件" || exit 1
   echo "PASS: /prompt 面板渲染标题与组件列表，Esc 可退出"
