@@ -1,15 +1,20 @@
 #!/bin/sh
 # ──────────────────────────────────────────────────────────────────────────────
-# pre-push hook: 推送前类型检查 + 单元测试 + 变更模块的 e2e 测试
+# pre-push hook: 推送前类型检查 + 单元测试（+ 可选的本模块 e2e）
 # ──────────────────────────────────────────────────────────────────────────────
 # 策略：与 CI 对齐但降权耗时步骤。
 #   ✅ typecheck  — 有 .ts 变更时运行（CI 阻塞，此处也阻塞）
 #   ✅ test       — Vitest 单元测试（CI 阻塞，此处也阻塞）
-#   ✅ e2e 测试   — 仅变更模块（CI 阻塞，此处 blocking exit 1）
+#   ⏭  e2e 测试   — **默认交给 CI 分片矩阵**（ADR-0149）：本仓 66 个分发单元下，
+#                    一次大改动的 pre-push 要跑 37 个模块 ≈ 45~50 分钟；而 `git push`
+#                    是「先连远端、再跑 hook」，长 hook 期间 ssh 空闲后被 GitHub 断开，
+#                    hook 结束后 git 写死连接 → SIGPIPE(141)，推送失败且看不到 push 输出。
+#                    需要本地跑：`PI_PREPUSH_E2E=1 git push`。
 #   ❌ format:check — pre-commit 已跑，不重复
 #   ❌ semgrep     — 太慢，仅 CI 跑
 #
-# 通过 git diff --name-only 检测本次推送变更的模块，仅运行受影响模块的测试。
+# 通过 git diff --name-only 检测本次推送变更的模块，仅运行受影响模块的测试
+# （仅在 PI_PREPUSH_E2E=1 时）。
 # 如果变更覆盖多个模块，最坏情况跑全量测试（耗时可能较长）。
 
 # 切换到 git 根目录，确保相对路径在任何工作目录下都正确
@@ -73,6 +78,15 @@ if ! npm test; then
   echo "❌ Unit tests failed. Fix before pushing."
   exit 1
 fi
+
+# ── 受影响模块的 e2e：默认交给 CI（ADR-0149），本地只在显式要求时跑 ──
+if [ "${PI_PREPUSH_E2E:-0}" != "1" ]; then
+	echo "⏭  pre-push: 受影响模块的 e2e 已交给 CI 分片矩阵（ADR-0149）。"
+	echo "   需要在推送前本地跑：PI_PREPUSH_E2E=1 git push …"
+	exit 0
+fi
+
+echo "🔍 pre-push: e2e（PI_PREPUSH_E2E=1，按受影响模块）..."
 
 # 提取变更的扩展名和技能名
 EXTS=""

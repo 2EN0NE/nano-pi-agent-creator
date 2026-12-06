@@ -170,8 +170,9 @@ cat test/results/$LATEST/extensions/pi-logger/summary.md
 - **分片矩阵**：`ci.yml` 的 `e2e` job 跑 `--shard N/8 --exclude worktree,permission-gate,org`；分片按模块名**确定性 hash** 分桶（`run-e2e.sh` 的 `_shard_match`），
   新增模块必然落在某个 shard 上。被排除的三个模块各有专用 job
   （`e2e-worktree` / `e2e-permission-gate-smoke`+`e2e-permission-gate-tui` / `e2e-org`+`e2e-org-tui`），**改分片策略时不得引入硬编码模块清单**（否则新模块会静默无覆盖）。
-- **本地对齐**：pre-push 只跑变更模块；若变更的是 `test/e2e/scripts/*` 或 `test/e2e/helpers/*`（影响所有模块），
-  额外跑 `--shard 0/8` 当金丝雀（全量交给 CI）。
+- **本地对齐**：pre-push **默认不跑 e2e**（[ADR-0149](../docs/adr/0149-prepush-hook-e2e-to-ci.md)：`git push` 先建远端连接再跑 hook，长 hook 期间 ssh 空闲被断开 → 推送以 SIGPIPE(141) 静默失败）。
+  受影响模块的 e2e 由 CI 分片矩阵阻塞覆盖；需要本地跑时用 `PI_PREPUSH_E2E=1 git push`，此时按变更模块逐条跑，
+  若变更的是 `test/e2e/scripts/*` 或 `test/e2e/helpers/*`（影响所有模块）再额外跑 `--shard 0/8` 当金丝雀。
 
 ### 压缩/继续类集成链路必须用 TUI 模式验证
 
@@ -341,11 +342,11 @@ proc step_ok   {id name} { puts "STEP_OK   $id $name" }
 
 项目使用 husky v9 管理 git hooks，按分层策略组织：**CI 是绝对标准（全部阻塞），本地 hook 轻重分层对齐 CI，但跳过耗时步骤。**
 
-| 层             | 触发时机     | 耗时 | format:check | typecheck            | lint/eslint + config/ADR 门禁                 | test (vitest) | e2e                 | semgrep       |
-| -------------- | ------------ | ---- | ------------ | -------------------- | --------------------------------------------- | ------------- | ------------------- | ------------- |
-| **CI**         | `git push`   | 全量 | ✅ 阻塞      | ✅ 阻塞              | ✅ 阻塞（含 `lint:config:anchor`/`lint:adr`） | ✅ 阻塞       | ✅ 阻塞（分片矩阵） | ✅ ERROR 阻塞 |
-| **pre-push**   | `git push`   | 中   | —            | ✅ 有 .ts 变更时阻塞 | ✅ ADR 门禁（无条件）+ config 锚点（.ts）     | ✅ 阻塞       | ✅ 仅变更 + 金丝雀  | —             |
-| **pre-commit** | `git commit` | ~5s  | ✅ 阻塞      | —                    | ✅ auto-fix 仅 staged                         | ✅ 阻塞       | —                   | —             |
+| 层             | 触发时机     | 耗时 | format:check | typecheck            | lint/eslint + config/ADR 门禁                 | test (vitest) | e2e                         | semgrep       |
+| -------------- | ------------ | ---- | ------------ | -------------------- | --------------------------------------------- | ------------- | --------------------------- | ------------- |
+| **CI**         | `git push`   | 全量 | ✅ 阻塞      | ✅ 阻塞              | ✅ 阻塞（含 `lint:config:anchor`/`lint:adr`） | ✅ 阻塞       | ✅ 阻塞（分片矩阵）         | ✅ ERROR 阻塞 |
+| **pre-push**   | `git push`   | 中   | —            | ✅ 有 .ts 变更时阻塞 | ✅ ADR 门禁（无条件）+ config 锚点（.ts）     | ✅ 阻塞       | —（默认交 CI，见 ADR-0149） | —             |
+| **pre-commit** | `git commit` | ~5s  | ✅ 阻塞      | —                    | ✅ auto-fix 仅 staged                         | ✅ 阻塞       | —                           | —             |
 
 > CI `config-compliance` job 里 **`npm run lint:config:anchor` 是阻塞项**（仓库级配置必须显式锚仓库根，见
 > [`extensions/meta/pi-config/README.md`](../extensions/meta/pi-config/README.md)「项目级配置的解析锚点」）；历史欠账较多的 `lint:config`（规则 1/2）仍为 WARN。
@@ -371,14 +372,19 @@ npx husky run pre-commit
 2. **`typecheck`** — 仅当有 `.ts/.tsx` 变更时运行 `tsc --noEmit`（阻塞，对齐 CI）
 3. **`lint:config:anchor`** — 仅当有 `.ts/.tsx` 变更时运行（阻塞，对齐 CI `config-compliance` job）
 4. **`npm test`** — Vitest 单元测试（阻塞，对齐 CI `unit-tests` job）
-5. **e2e 测试** — 自动检测本次推送变更的扩展/技能，只运行受影响模块
-6. **e2e 金丝雀** — 当 `test/e2e/scripts/*` 或 `test/e2e/helpers/*`（运行器/助手）变更时，额外跑
-   `--shard 0/8` 代表分片：运行器变更影响**所有**模块，但逐个跑全量太慢，用一片当金丝雀抓
-   全局性回归（脚本语法、参数解析、分片选择、沙箱/expect 助手失效）。全量由 CI 分片矩阵覆盖。
+5. **e2e 测试** — **默认不跑**（[ADR-0149](../docs/adr/0149-prepush-hook-e2e-to-ci.md)）：`git push` 的执行顺序是「先建立远端连接、再跑 pre-push hook」，
+   本仓的模块数下逐模块 e2e 会让连接空闲到被 GitHub 断开，hook 退出后 git 写死连接 → **SIGPIPE，退出码 141，
+   且无任何 push 输出**（现象上很像权限/网络问题，极易误判）。受影响模块的 e2e 改由 CI 分片矩阵阻塞覆盖。
+   本地需要该信号时用 `PI_PREPUSH_E2E=1 git push`：此时自动检测本次推送变更的扩展/技能，只运行受影响模块；
+   若变更的是 `test/e2e/scripts/*` 或 `test/e2e/helpers/*`（运行器/助手，影响**所有**模块），额外跑 `--shard 0/8`
+   代表分片当金丝雀（脚本语法、参数解析、分片选择、沙箱/expect 助手失效这类全局回归），全量仍由 CI 覆盖。
+6. **ssh 保活**（[ADR-0149](../docs/adr/0149-prepush-hook-e2e-to-ci.md) D2）—— 仓库级 `core.sshCommand` 带 `ServerAliveInterval`，
+   防止任何「连接已建立但长时间无字节」的推送被对端按空闲断开。
 
 ```bash
-# 修改 extensions/auto/loop/index.ts → 推送前自动运行:
-bash test/e2e/scripts/run-e2e.sh --ext loop
+# 修改 extensions/auto/loop/index.ts → 推送前想本地跑该模块 e2e:
+PI_PREPUSH_E2E=1 git push            # hook 自动跑到 loop 模块
+bash test/e2e/scripts/run-e2e.sh --ext loop   # 或手动指定
 ```
 
 > pre-commit 是 `git commit` 时触发，pre-push 是 `git push` 时触发。若需要跳过 hook 使用 `--no-verify` 参数。

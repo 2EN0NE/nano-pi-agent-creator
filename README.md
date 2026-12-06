@@ -106,14 +106,14 @@ import {
 
 项目采用分层校验策略：**CI 是绝对标准（全部阻塞对齐），本地 hook 轻重分层。**
 
-| 检查项                       | CI（阻塞） | pre-push             | pre-commit            |
-| ---------------------------- | ---------- | -------------------- | --------------------- |
-| **format:check** (Prettier)  | ✅ 阻塞    | —                    | ✅ 阻塞（~2s）        |
-| **typecheck** (tsc --noEmit) | ✅ 阻塞    | ✅ 有 .ts 变更时阻塞 | —                     |
-| **lint** (ESLint)            | ✅ 阻塞    | —                    | ✅ auto-fix 仅 staged |
-| **test** (Vitest)            | ✅ 阻塞    | ✅ 阻塞              | ✅ 阻塞               |
-| **e2e** (bash 集成测试)      | ✅ 阻塞    | ✅ 仅变更模块        | —                     |
-| **semgrep** ERROR            | ✅ 阻塞    | —                    | —                     |
+| 检查项                       | CI（阻塞） | pre-push                    | pre-commit            |
+| ---------------------------- | ---------- | --------------------------- | --------------------- |
+| **format:check** (Prettier)  | ✅ 阻塞    | —                           | ✅ 阻塞（~2s）        |
+| **typecheck** (tsc --noEmit) | ✅ 阻塞    | ✅ 有 .ts 变更时阻塞        | —                     |
+| **lint** (ESLint)            | ✅ 阻塞    | —                           | ✅ auto-fix 仅 staged |
+| **test** (Vitest)            | ✅ 阻塞    | ✅ 阻塞                     | ✅ 阻塞               |
+| **e2e** (bash 集成测试)      | ✅ 阻塞    | —（默认交 CI，见 ADR-0149） | —                     |
+| **semgrep** ERROR            | ✅ 阻塞    | —                           | —                     |
 
 > `npm run check` 里含 `semgrep:ci`，需要**本机已安装 semgrep**（`brew install semgrep`），否则该步直接失败。
 
@@ -141,10 +141,10 @@ import {
 
 ### Git Hooks（husky v9）
 
-| Hook                              | 触发时机     | 耗时 | 检查内容                                          |
-| --------------------------------- | ------------ | ---- | ------------------------------------------------- |
-| [`pre-commit`](.husky/pre-commit) | `git commit` | ~5s  | lint-staged auto-fix + format:check + vitest      |
-| [`pre-push`](.husky/pre-push)     | `git push`   | 中   | typecheck（.ts 变更时）+ vitest + e2e（变更模块） |
+| Hook                              | 触发时机     | 耗时 | 检查内容                                                                                                                                |
+| --------------------------------- | ------------ | ---- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| [`pre-commit`](.husky/pre-commit) | `git commit` | ~5s  | lint-staged auto-fix + format:check + vitest                                                                                            |
+| [`pre-push`](.husky/pre-push)     | `git push`   | 中   | typecheck（.ts 变更时）+ vitest（e2e 默认交 CI，需本地跑用 `PI_PREPUSH_E2E=1`，见 [ADR-0149](docs/adr/0149-prepush-hook-e2e-to-ci.md)） |
 
 > **对 coding agent**：commit/sync/ci-watch 等工具已被约束不使用 `--no-verify` 跳过 hook。
 > 手动维护时，提交前确保 `npm run format:check && npm run typecheck` 通过。
