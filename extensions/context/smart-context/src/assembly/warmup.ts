@@ -8,6 +8,7 @@
  *   ③ 用户关掉开关 → 不注入、也不进预热实验统计（`lab.ts` 的安全阀先例）。
  */
 
+import type { Usage } from '@earendil-works/pi-ai';
 import { join } from 'node:path';
 import { guidanceRoot } from './paths.js';
 import { nodeMappingIO, type Mapping, type MappingIO } from './mapping.js';
@@ -62,7 +63,15 @@ export type CompleteLike = (
 		maxTokens?: number;
 		signal?: AbortSignal;
 	},
-) => Promise<{ content: Array<{ type: string; text?: string }> }>;
+) => Promise<{
+	content: Array<{ type: string; text?: string }>;
+	provider?: string;
+	model?: string;
+	usage?: Usage;
+}>;
+
+/** 一次生成式预热的用量（与 `pi.appendUsage()` 的入参同形，少 `kind`/`note`） */
+export type WarmupUsage = { provider?: string; model?: string; usage: Usage };
 
 /**
  * 生成式预热（实验臂）：把最近若干轮压成 3 行「交接摘要」。
@@ -76,6 +85,11 @@ export async function generateWarmup(input: {
 	headers?: Record<string, string>;
 	transcript: string;
 	deadlineMs?: number;
+	/**
+	 * 用量回调：生成式预热花的是真实 token，但不进会话消息。
+	 * 在**读完响应后立刻**回调（早于文本可用性判定）——空文本 / 超预算的调用同样产生费用。
+	 */
+	onUsage?: (usage: WarmupUsage) => void;
 }): Promise<WarmupResult> {
 	const controller = new AbortController();
 	const timer = setTimeout(() => controller.abort(), input.deadlineMs ?? 4000);
@@ -104,6 +118,9 @@ export async function generateWarmup(input: {
 				signal: controller.signal,
 			},
 		);
+		if (res?.usage) {
+			input.onUsage?.({ provider: res.provider, model: res.model, usage: res.usage });
+		}
 		const text = (res?.content ?? [])
 			.filter((c) => c.type === 'text' && c.text)
 			.map((c) => c.text as string)

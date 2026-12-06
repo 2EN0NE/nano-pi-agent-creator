@@ -185,6 +185,30 @@ export function is432LikeError(errorMessage: string | undefined): boolean {
 	);
 }
 
+export type AutoResume432Reason = 'disabled' | 'not-432' | 'deep-cooldown' | 'already-scheduled';
+
+/**
+ * 432 自动继续的准入判定（纯函数，便于单测）。
+ *
+ * pi 1.8.0 起 `after_provider_response` 对 4xx/5xx **和每一次重试**都触发，于是同一个请求的多次
+ * 432 会连续进来：没有这道门就会出现重复通知，并把续跑定时器一次次重排。
+ *
+ * `already-scheduled` 的语义是「本窗口已经处置过」——定时器未触发前，后续 432 一律只记 debug；
+ * 定时器触发后（`resumeScheduled` 变 false）新的 432 又会正常处置，所以不需要额外时间窗。
+ */
+export function decideAutoResumeOn432(input: {
+	enabled: boolean;
+	errorMessage: string | undefined;
+	inDeepCooldown: boolean;
+	resumeScheduled: boolean;
+}): { schedule: true } | { schedule: false; reason: AutoResume432Reason } {
+	if (!input.enabled) return { schedule: false, reason: 'disabled' };
+	if (!is432LikeError(input.errorMessage)) return { schedule: false, reason: 'not-432' };
+	if (input.inDeepCooldown) return { schedule: false, reason: 'deep-cooldown' };
+	if (input.resumeScheduled) return { schedule: false, reason: 'already-scheduled' };
+	return { schedule: true };
+}
+
 // ============================================================================
 // Window helpers
 // ============================================================================

@@ -13,10 +13,13 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import {
 	WARMUP_ENTRY,
+	generateWarmup,
 	readWarmup,
 	rebuildWarmupSeen,
 	warmupKey,
+	type WarmupUsage,
 } from '../../../extensions/context/smart-context/src/assembly/warmup.js';
+import type { Usage } from '@earendil-works/pi-ai';
 import {
 	ASSEMBLY_METRICS,
 	isContinueOnly,
@@ -161,5 +164,71 @@ describe('轮次度量', () => {
 			'decider_latency_ms',
 			'fork_count',
 		]);
+	});
+});
+
+describe('生成式预热的用量记账', () => {
+	const usage: Usage = {
+		input: 1200,
+		output: 40,
+		cacheRead: 0,
+		cacheWrite: 0,
+		totalTokens: 1240,
+		cost: { input: 0.0036, output: 0.0006, cacheRead: 0, cacheWrite: 0, total: 0.0042 },
+	};
+
+	it('把 complete() 的用量原样交给 onUsage（provider/model 一并带出）', async () => {
+		const seen: WarmupUsage[] = [];
+		const out = await generateWarmup({
+			complete: async () => ({
+				content: [{ type: 'text', text: '做到哪：X\n下一步：Y' }],
+				provider: 'anthropic',
+				model: 'claude-sonnet-4-5',
+				usage,
+			}),
+			model: {},
+			transcript: 'user: hi',
+			onUsage: (u) => seen.push(u),
+		});
+		expect(out.ok).toBe(true);
+		expect(seen).toEqual([{ provider: 'anthropic', model: 'claude-sonnet-4-5', usage }]);
+	});
+
+	it('空文本判失败也要记账（费用已经产生）', async () => {
+		const seen: WarmupUsage[] = [];
+		const out = await generateWarmup({
+			complete: async () => ({ content: [], provider: 'anthropic', model: 'm', usage }),
+			model: {},
+			transcript: 'x',
+			onUsage: (u) => seen.push(u),
+		});
+		expect(out.ok).toBe(false);
+		expect(seen.map((u) => u.usage)).toEqual([usage]);
+	});
+
+	it('响应没有 usage 时不回调（避免写一条零用量账）', async () => {
+		const seen: WarmupUsage[] = [];
+		const out = await generateWarmup({
+			complete: async () => ({ content: [{ type: 'text', text: 'ok' }] }),
+			model: {},
+			transcript: 'x',
+			onUsage: (u) => seen.push(u),
+		});
+		expect(out.ok).toBe(true);
+		expect(seen).toHaveLength(0);
+	});
+
+	it('complete() 抛错时无响应可记，不回调', async () => {
+		const seen: WarmupUsage[] = [];
+		const out = await generateWarmup({
+			complete: async () => {
+				throw new Error('boom');
+			},
+			model: {},
+			transcript: 'x',
+			onUsage: (u) => seen.push(u),
+		});
+		expect(out.ok).toBe(false);
+		expect(seen).toHaveLength(0);
 	});
 });

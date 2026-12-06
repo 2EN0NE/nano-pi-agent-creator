@@ -2,6 +2,18 @@
 
 All notable changes to nano-pi-agent-creator are documented here.
 
+## Unreleased
+
+### 修复
+
+- **`smart-context` 生成式预热的用量进账**：该预览图（`warmup.mode: generative`）走自己的一次 `modelRegistry.complete()`，
+  原先这笔 token 只出现在 provider 账单上，footer 成本 / `/session` 统计都少算。现按 `pi.appendUsage({kind:'warmup'})` 记账，
+  且**响应用量到手就记**——空文本、超预算这类“预热不算成功”的调用同样花钱，一样入账。日志新锚点：
+  `生成式预热用量已记账 \| <provider>/<model> in=… out=… cost=…`。
+- **`pi-rate-limiter` 432 自动继续在重试下的重复排程**：1.8.0 起 `after_provider_response` 对 4xx/5xx 与**每次重试**都触发，
+  同一请求的多次 432 会连续通知并把续跑定时器一次次重排。判定抽成纯函数 `decideAutoResumeOn432()`，
+  “本窗口已排过渡跑定时器”一律只记 debug（`reason=already-scheduled`），定时器触发后的新 432 照常处置。
+
 ## v0.4.0 (2026-12-05)
 
 ### 破坏性变更与语义调整
