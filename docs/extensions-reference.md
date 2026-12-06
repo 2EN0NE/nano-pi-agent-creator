@@ -201,6 +201,14 @@ CLI 桥接（用于 shell 脚本/后台任务）：
 
 - `/rewind` — 回退到之前的检查点
 
+### spin-guard
+
+路径: `extensions/auto/spin-guard/index.ts`
+
+**命令**
+
+- `/spin-guard` — 空转检测状态（只读）：三计数器当前值与最近一次拦截
+
 ## context/ — 上下文组装
 
 ### custom-compaction
@@ -209,8 +217,8 @@ CLI 桥接（用于 shell 脚本/后台任务）：
 
 **命令**
 
-- `/custom-compaction-setting` — 打开压缩设置；delete-method / delete-menu --scope user|project --id <方法>；resolve-option <展示> <编号>
-- `/custom-compact` — 手动触发压缩。用法：/custom-compact [方法名]。 不带方法名时，通过选择器挑选（Tab 可补充说明）。
+- `/custom-compaction-setting` — 打开压缩策略设置。
+- `/custom-compact` — 手动触发压缩；不指定方法时打开选择器。
 
 ### goal
 
@@ -404,7 +412,7 @@ CLI 桥接（用于 shell 脚本/后台任务）：
 
 **命令**
 
-- `/ui-decision` — 管理各插件的决策模型能力开关
+- `/ui-decision` — 管理各插件的决策模型能力开关。Space 切换；总控允许不等于模型接管。
 
 ### unattended
 
@@ -442,7 +450,7 @@ CLI 桥接（用于 shell 脚本/后台任务）：
 
 **命令**
 
-- `/session-analytics` — 交互式统计近 7/30/90 天的 ~/.pi 会话用量（会话/消息/token + 按模型成本；并按模型、目录、星期、时段、工具、技能分视图）
+- `/session-analytics` — 查看近期会话统计。方向键切换窗口和视图；e 导出当前扫描的完整统计。
 
 ## security/ — 审计与安全
 
@@ -505,7 +513,7 @@ CLI 桥接（用于 shell 脚本/后台任务）：
 
 **命令**
 
-- `/btw` — 打开一个 BTW 侧聊弹出窗口。`/btw <文本>` 立即提问，`/btw` 打开侧线程。
+- `/btw` — 打开侧聊；带问题直接发送侧聊。
 
 ### commands
 
@@ -553,8 +561,7 @@ CLI 桥接（用于 shell 脚本/后台任务）：
 
 **命令**
 
-- `/plannotator-tui` — 在 Herdr 面板里评审文档 / 文件夹 / 变更差异（含挑选范围与 `--gate`）/ agent 回复 / 终端输出（不会走网页）
-    - `diff [staged|unstaged|pick|--base <ref>|--commit <sha>] [--gate]` — 打开上游原生 diff 视图
+- `/plannotator-tui` — 在 Herdr 面板里评审文档 / 文件夹 / 变更文件 / agent 回复 / 终端输出（不会走网页）
 
 ### questionnaire
 

@@ -72,6 +72,19 @@ if echo "$CHANGED_FILES" | grep -q '\.tsx\?$'; then
   echo "⚠️  config 合规违规已列出（当前为 WARN，不阻塞推送）。请尽快将基础组件与独立插件解耦。"
 fi
 
+# ── 扩展参考文档生成物（对齐 CI config-compliance 的生成物过期检查）──
+# 命令/工具描述改了不同步生成器，文档会悄悄落后，只在 CI 才红。
+echo "🔍 pre-push: 扩展参考文档生成物（docs:extensions）..."
+if ! npm run docs:extensions >/dev/null 2>&1; then
+  echo "❌ docs:extensions 生成失败。"
+  exit 1
+fi
+if ! git diff --quiet -- docs/extensions-reference.md; then
+  echo "❌ docs/extensions-reference.md 已过期（与源码不一致）。"
+  echo "   跑 npm run docs:extensions 并把该文件一并提交后再推送。"
+  exit 1
+fi
+
 # ── 单元测试（对齐 CI unit-tests job）──
 echo "🔍 pre-push: vitest..."
 if ! npm test; then

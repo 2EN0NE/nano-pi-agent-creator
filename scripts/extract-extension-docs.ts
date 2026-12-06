@@ -17,7 +17,7 @@
  *   npx tsx scripts/extract-extension-docs.ts
  */
 
-import { readdirSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+import { readdirSync, readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
 import { join, relative, basename, extname } from 'node:path';
 import { transform } from 'esbuild';
 import { parse } from 'acorn';
@@ -116,6 +116,95 @@ function stringOf(node: any): string | null {
 	return null;
 }
 
+/**
+ * 收集 `export const X = [{ key: '值' }, …]` 形态的数组常量（供 staticStringOf 还原 `X[n].key`）。
+ */
+function collectConstants(
+	ast: any,
+	table: Map<string, Array<Record<string, string>>>,
+	objects: Map<string, Record<string, string>>,
+): void {
+	for (const statement of ast.body) {
+		const declaration =
+			statement.type === 'ExportNamedDeclaration' ? statement.declaration : statement;
+		if (declaration?.type !== 'VariableDeclaration') continue;
+		for (const { id, init } of declaration.declarations) {
+			if (id.type !== 'Identifier' || init?.type !== 'ArrayExpression') continue;
+			const items: Array<Record<string, string>> = [];
+			for (const element of init.elements) {
+				if (element?.type !== 'ObjectExpression') break;
+				const record: Record<string, string> = {};
+				for (const prop of element.properties) {
+					if (prop.type !== 'Property') continue;
+					const key = prop.key?.name ?? prop.key?.value;
+					const value = stringOf(prop.value);
+					if (typeof key === 'string' && value !== null) record[key] = value;
+				}
+				items.push(record);
+			}
+			if (items.length) table.set(id.name, items);
+		}
+	}
+	// 对象常量：`const COMMAND = { description: '…' }` → `COMMAND.description`
+	for (const statement of ast.body) {
+		const declaration =
+			statement.type === 'ExportNamedDeclaration' ? statement.declaration : statement;
+		if (declaration?.type !== 'VariableDeclaration') continue;
+		for (const { id, init } of declaration.declarations) {
+			if (id.type !== 'Identifier' || init?.type !== 'ObjectExpression') continue;
+			const record: Record<string, string> = {};
+			for (const prop of init.properties) {
+				if (prop.type !== 'Property') continue;
+				const key = prop.key?.name ?? prop.key?.value;
+				const value = stringOf(prop.value);
+				if (typeof key === 'string' && value !== null) record[key] = value;
+			}
+			if (Object.keys(record).length) objects.set(id.name, record);
+		}
+	}
+}
+
+/**
+ * 文本的静态解析：字面量 / 模板串之外，再支持 `<数组常量>[<下标>].<属性>`。
+ *
+ * 注册处常写成 `description: compactionCommands[0].description`（数组驱动、DRY）：
+ * `stringOf` 只能读字面量，解析不到就会在文档里退化成 `—`。表由当前文件的预扫描填充。
+ */
+let arrayConstants = new Map<string, Array<Record<string, string>>>();
+let objectConstants = new Map<string, Record<string, string>>();
+
+function staticStringOf(node: any): string | null {
+	const literal = stringOf(node);
+	if (literal !== null) return literal;
+	// `const COMMAND = { description: '…' }` → `COMMAND.description`
+	if (
+		node?.type === 'MemberExpression' &&
+		!node.computed &&
+		node.object?.type === 'Identifier' &&
+		node.property?.type === 'Identifier'
+	) {
+		const value = objectConstants.get(node.object.name)?.[node.property.name];
+		if (typeof value === 'string') return value;
+	}
+	const index = node?.object;
+	if (
+		node?.type === 'MemberExpression' &&
+		!node.computed &&
+		node.property?.type === 'Identifier' &&
+		index?.type === 'MemberExpression' &&
+		index.computed &&
+		index.object?.type === 'Identifier' &&
+		index.property?.type === 'Literal' &&
+		typeof index.property.value === 'number'
+	) {
+		const value = arrayConstants.get(index.object.name)?.[index.property.value]?.[
+			node.property.name
+		];
+		if (typeof value === 'string') return value;
+	}
+	return null;
+}
+
 /** Key 修饰符映射（pi-tui Key.xxx('y') → 'ctrl+shift+y' 等） */
 const KEY_MODIFIERS: Record<string, string> = {
 	ctrl: 'ctrl+',
@@ -156,7 +245,7 @@ function descriptionOf(obj: any): string | null {
 	for (const prop of obj.properties) {
 		if (prop.type !== 'Property') continue;
 		const key = prop.key?.name ?? prop.key?.value;
-		if (key === 'description') return stringOf(prop.value);
+		if (key === 'description') return staticStringOf(prop.value);
 	}
 	return null;
 }
@@ -281,6 +370,36 @@ export async function scanFile(filePath: string): Promise<ExtensionDoc | null> {
 	const toolDefinitions = new Map<string, ReturnType<typeof extractObject>>();
 	const isBashFactory = (node: any): boolean =>
 		node?.type === 'CallExpression' && bashFactories.has(node.callee?.name);
+	// 数组常量预扫描：`export const X = [{ description: '…', usage: '…' }, …]`
+	// 注册处写作 `description: X[0].description` 时靠它还原（见 staticStringOf）。
+	arrayConstants = new Map();
+	objectConstants = new Map();
+	collectConstants(ast, arrayConstants, objectConstants);
+	// 跨文件：`X` 常从同目录模块 import（如 custom-compaction 的 `./commands.js`），
+	// 只扫本文件拿不到那些数组，描述会退化成 `—`。
+	for (const statement of ast.body) {
+		if (statement.type !== 'ImportDeclaration') continue;
+		const source = statement.source?.value;
+		if (typeof source !== 'string' || !source.startsWith('.')) continue;
+		const target = `${filePath.slice(0, filePath.lastIndexOf('/') + 1)}${source.replace(/^\.\//, '').replace(/\.js$/, '.ts')}`;
+		if (!existsSync(target)) continue;
+		try {
+			const imported = (
+				await transform(readFileSync(target, 'utf8'), {
+					loader: 'ts',
+					format: 'esm',
+					target: 'es2022',
+				})
+			).code;
+			collectConstants(
+				parse(imported, { ecmaVersion: 'latest', sourceType: 'module' }),
+				arrayConstants,
+				objectConstants,
+			);
+		} catch {
+			// 辅助模块解析失败不阻断文档生成：描述退化为 `—`，但不影响其余条目。
+		}
+	}
 	walk(ast, (node) => {
 		if (
 			node.type !== 'VariableDeclarator' ||
