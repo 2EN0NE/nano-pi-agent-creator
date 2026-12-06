@@ -2185,6 +2185,13 @@ echo "View latest:"
 echo "  cat test/results/$(ls -1t "$RESULTS_DIR" 2>/dev/null | head -1)/summary.md"
 echo ""
 
+# ── results 保留策略（ADR-0118 D5：50 份 / 2GB）──
+# 每轮 e2e 都会新增一份快照，不收敛就会无限增长（实测累积到 656MB / 2529 份）。
+# 只在明显超过保留量时触发，避免每轮都跑一遍 health 全量检查。
+if [[ "$(ls -1 "$RESULTS_DIR" 2>/dev/null | wc -l | tr -d ' ')" -gt 60 ]]; then
+	node "$ROOT_DIR/scripts/health.mjs" --prune >/dev/null 2>&1 || true
+fi
+
 # REVIEW 用例是 advisory（待 AI 衡量）；FAIL 与预算/超时失败都阻塞
 if [[ $TOTAL_FAIL -gt 0 || ${BUDGET_FAIL:-0} -gt 0 || ${SENTINEL_FAIL:-0} -gt 0 ]]; then
 	exit 1
