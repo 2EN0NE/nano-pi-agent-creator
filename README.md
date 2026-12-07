@@ -366,7 +366,6 @@ flowchart LR
 | [`auto-stage-on-exit.ts`](extensions/auto/auto-stage-on-exit/index.ts) | 退出时自动暂存变更文件                                                 |        |
 | [`file-trigger.ts`](extensions/auto/file-trigger/index.ts)             | 文件触发器，外部系统可通过写入文件发消息                               |        |
 | [`pi-rewind/`](extensions/auto/pi-rewind/)                             | 自动 checkpoint + `/rewind`/`/checkpoint` 回滚与存储管理               |        |
-| [`go-to-bed.ts`](extensions/auto/go-to-bed/index.ts)                   | 深夜安全保护，超过午夜后要求显式确认                                   |        |
 | [`loop.ts`](extensions/auto/loop/index.ts)                             | 快速迭代编码的提示循环，支持可选自动继续                               |        |
 | [`no-sleep.ts`](extensions/auto/no-sleep/index.ts)                     | 防止 macOS 在 agent 运行时休眠                                         |        |
 | [`notify.ts`](extensions/auto/notify/index.ts)                         | 代理任务结束后发送桌面原生通知                                         |        |

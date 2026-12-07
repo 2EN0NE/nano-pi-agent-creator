@@ -422,10 +422,11 @@ jobs:
     e2e-permission-gate-tui:
         name: E2E permission-gate (TUI)
         runs-on: ubuntu-latest
-        # job 超时放宽容纳「CI 比本地慢数倍」；真正的诊断兜底在下面 step 级 45min——
-        # job 级 timeout 会把 job 标 cancelled，后续 if: always() 的 artifact 上传也不执行，
-        # 于是失败时看不到任何用例细节（2026-12-06 实测）。
-        timeout-minutes: 50
+        # ⚠️ 临时诊断配置（拿到挂死用例后调回 50/45）：job 25min、step 10min +
+        # 预算压到 480s，让 run-e2e.sh **自己**超预算并正常退出（FAIL），
+        # 这样 if: always() 的 artifact 上传才会执行 —— job 级 timeout 是 cancelled，
+        # 会直接杀掉 runner，什么产物都拿不到（2026-12-06/07 两次实测）。
+        timeout-minutes: 25
         steps:
             - uses: actions/checkout@v4
               with:
@@ -439,13 +440,15 @@ jobs:
             - name: Setup CI environment
               run: bash scripts/setup-ci.sh
             - name: Run permission-gate TUI e2e
-              # step 级超时：超时是**失败**（而不是 job cancelled），
-              # 后面的 `Upload test results`（if: always()）才拿得到 artifact。
-              timeout-minutes: 45
+              # 临时诊断：step 10min 保证一定先于 job 超时失败
+              timeout-minutes: 10
               env:
                   # 单目标串行执行，E2E_POOL_SIZE 在此 job 无效
                   E2E_BUDGET_STRICT: '1'
                   E2E_ENV_SENTINEL: 'strict'
+                  # 诊断用：把该模块预算压到 480s（正式值见 test/e2e/budget-overrides.conf=900），
+                  # 使「跑不完」变成一次可结算的 FAIL，而不是 runner 被 cancel。
+                  E2E_EXT_BUDGET_OVERRIDES: 'extensions/permission-gate=480'
               run: bash test/e2e/scripts/run-e2e.sh --ext permission-gate --tui
             - name: Upload test results
               if: always()

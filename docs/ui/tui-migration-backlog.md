@@ -255,12 +255,12 @@
 | `tui/session-tree-label`          | `notify` + `setStatus`                          | 给会话打标签的副作用，结果在 `/tree` 里看                    |
 | `tui/split-fork`                  | `notify`                                        | 分叉动作由 Pi 会话树承担，插件只报告结果                     |
 
-## 五、D 类：不迁移（非产品代码，18 个）
+## 五、D 类：不迁移（非产品代码，17 个）
 
 | 单元                                                                                                             | 理由                                            |
 | ---------------------------------------------------------------------------------------------------------------- | ----------------------------------------------- |
 | `accuracy/bash-timeout`、`accuracy/edit`、`accuracy/structured-output`、`accuracy/truncated-tool`、`accuracy/uv` | 工具层/参数层，无自有交互                       |
-| `auto/go-to-bed`、`auto/notify`、`auto/pi-tmux-status`                                                           | 定时/通知/状态栏，无面板                        |
+| `auto/notify`、`auto/pi-tmux-status`                                                                             | 定时/通知/状态栏，无面板                        |
 | `meta/pi-analytics-export`、`meta/pi-state`                                                                      | 纯库（无 `pi` 字段，被其它插件 import）         |
 | `meta/pi-config`                                                                                                 | 基础设施扩展：只提供 `/config` 文本检视，无面板 |
 | `security/trust-github-repos`、`tui/message-time`、`tui/quit`、`tui/whimsical`                                   | 极小工具或无面板扩展                            |

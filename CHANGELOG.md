@@ -4,6 +4,12 @@ All notable changes to nano-pi-agent-creator are documented here.
 
 ## Unreleased
 
+### 移除
+
+- **`go-to-bed` 扩展退役**：凌晨 00:00–05:59 硬阻断全部工具（含 bash）、只留一条确认口令，日常用不上；扩展目录、
+  e2e 用例与 README 条目一并删除，墓碑入 `scripts/sync-profiles.yaml` 的 `retiredAssets.extensions`
+  （下次 `project` profile 同步会剪掉目标残留副本）。
+
 ### 修复
 
 - **`smart-context` 生成式预热的用量进账**：该预览图（`warmup.mode: generative`）走自己的一次 `modelRegistry.complete()`，
