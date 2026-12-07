@@ -301,6 +301,35 @@ tui_setup_sandbox_home() {
 	fi
 }
 
+# ── expect 的外层硬超时 ──────────────────────────────────────────────────────
+# 为什么需要：expect 脚本若卡在某个没有 timeout 分支的 expect{} 里，pi 与 expect 都
+# 不会自己退出；run-e2e.sh 的预算 kill 依赖 worker 正常返回，于是整轮只能被 job 级
+# timeout 取消 —— 而 GitHub 上 cancelled 的 job **既不上传 artifact、也取不到日志**
+# （实测 BlobNotFound），失败细节彻底丢失。这个函数保证单例最多 limit 秒必返回。
+# 超时按 124（与 expect 自身的 timeout 语义一致）回报给调用方。
+run_expect_with_hard_limit() {
+	local exp_file="$1" output_file="$2" limit="$3"
+	if command -v timeout >/dev/null 2>&1; then
+		# CI Linux：GNU timeout，-k 到点后再等 10s 强杀
+		timeout -k 10 "$limit" expect "$exp_file" >"$output_file" 2>&1
+		local rc=$?
+		if [[ "$rc" -eq 124 || "$rc" -eq 137 ]]; then
+			echo "[tui-stage] hard-timeout: ${limit}s exceeded" >>"$output_file"
+		fi
+		return "$rc"
+	fi
+	# macOS（无 GNU timeout）：用 perl 的 alarm + exec 保持**前台**进程。
+	# ⚠️ 不能把 expect 放到后台：后台进程失去前台 pty，TUI 交互会直接挂住
+	# （实测整个 tui-expect 文件 300s 超时、用例数从 6 掉到 2）。exec 会替换成 expect，
+	# alarm 跨 exec 继续生效，到点 SIGALRM 终止它。
+	perl -e 'alarm shift; exec @ARGV' "$limit" expect "$exp_file" >"$output_file" 2>&1
+	local rc=$?
+	if [[ "$rc" -eq 142 || "$rc" -eq 124 || "$rc" -eq 137 ]]; then
+		echo "[tui-stage] hard-timeout: ${limit}s exceeded" >>"$output_file"
+	fi
+	return "$rc"
+}
+
 # 构建隔离环境并执行 pi 的 TUI 测试
 # 用法：tui_run_pi_test <extension_list> <input_script> <timeout_seconds>
 #   extension_list  - 逗号分隔的依赖扩展列表
@@ -407,7 +436,7 @@ tui_run_pi_test() {
 	cd "$test_home"
 	local pi_exit=0
 	set +e
-	expect "$exp_file" >"$output_file" 2>&1
+	run_expect_with_hard_limit "$exp_file" "$output_file" "$(( timeout_seconds * 3 + 120 ))"
 	pi_exit=$(cat "$ec_file" 2>/dev/null || echo 0)
 	set -e
 	cd "$ROOT_DIR"
@@ -816,9 +845,11 @@ tui_expect_test() {
 
 	chmod +x "$exp_file"
 
-	# ── 运行 expect ──
+	# ── 运行 expect（外层硬超时兜底，见 run_expect_with_hard_limit 注释）──
+	local hard_limit=$(( timeout_seconds * 3 + 120 ))
+	[[ "$hard_limit" -lt 300 ]] && hard_limit=300
 	set +e
-	expect "$exp_file" >"$output_file" 2>&1
+	run_expect_with_hard_limit "$exp_file" "$output_file" "$hard_limit"
 	local expect_exit=$?
 	set -e
 
