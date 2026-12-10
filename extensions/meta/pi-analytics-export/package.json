@@ -14,5 +14,9 @@
 		"url": "https://github.com/2EN0NE/nano-pi-agent-creator.git",
 		"directory": "extensions/meta/pi-analytics-export"
 	},
-	"license": "MIT"
+	"license": "MIT",
+	"piCopySafe": true,
+	"pi": {
+		"extensions": []
+	}
 }

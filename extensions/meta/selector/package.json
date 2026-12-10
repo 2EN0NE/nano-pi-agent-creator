@@ -22,5 +22,6 @@
 		"pi-extension",
 		"selector",
 		"dialog"
-	]
+	],
+	"piCopySafe": true
 }

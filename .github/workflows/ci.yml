@@ -141,6 +141,10 @@ jobs:
               run: npm run lint:readme
             - name: Check config anchor rule (blocking)
               run: npm run lint:config:anchor
+            # 插件安装设计契约（SPEC-0002 C15 / ADR-0137 D13）：新共享库漏写 piCopySafe
+            # 或跨目录相对 import 都必须在这里红，而不是等到某次同步才 hard fail。
+            - name: Plugin install design (blocking)
+              run: npm run lint:plugin
             - name: Check config compliance (warning, non-blocking)
               run: npm run lint:config
             # 生成物过期就红：该文档自称「自动生成」，

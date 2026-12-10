@@ -55,6 +55,7 @@ function makeRepo(): string {
 			name: '@zenone/pi-lib',
 			version: '0.3.0',
 			pi: { extensions: ['./index.ts'] },
+			piCopySafe: true,
 		}),
 	);
 	write('extensions/meta/pi-lib/index.ts', 'export const LIBN = 1;\n');
@@ -86,6 +87,23 @@ function targetIn(root: string): string {
 }
 
 describe('materialize（物化器）', () => {
+	it('共享库未声明 piCopySafe 时拒绝拷贝（ADR-0137 D13）', () => {
+		const repo = makeRepo();
+		const manifest = join(repo, 'extensions/meta/pi-lib/package.json');
+		const pkg = JSON.parse(readFileSync(manifest, 'utf8'));
+		delete pkg.piCopySafe;
+		writeFileSync(manifest, JSON.stringify(pkg));
+
+		expect(() =>
+			materialize({
+				repoRoot: repo,
+				targetRoot: targetIn(repo),
+				namespace: 'demo-repo',
+				allUnits: true,
+			}),
+		).toThrow(/piCopySafe/);
+	});
+
 	it('增量同步为保留包保留原来的来源', () => {
 		const repo = makeRepo();
 		try {

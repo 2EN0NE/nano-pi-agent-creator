@@ -199,7 +199,7 @@ function parseArgs(): CLIOptions {
 		inlinePrompts: [],
 		inlineTarget: null,
 		purge: false,
-		layout: 'flat',
+		layout: 'package',
 	};
 
 	for (let i = 0; i < args.length; i++) {
@@ -299,7 +299,7 @@ Options:
   --all              -a   Sync all defined profiles (default when no --profile)
   --dry-run          -n   Preview only, no writes
   --config <path>    -c   Path to YAML config (default: scripts/sync-profiles.yaml)
-  --layout <layout>  -l   flat (default) or package (offline packages; no --purge)
+  --layout <layout>  -l   package (default; self-contained) or flat (legacy; no --purge)
 
 Resource selection:
   --ext <name>            Extension name (repeatable)
@@ -1515,6 +1515,26 @@ async function processProfile(
 		!filterActive &&
 		!opts.inline &&
 		(profile.extensions !== undefined || profile.skills !== undefined);
+	// 反方向的同一冲突（ADR-0137 D3 / SPEC-0002 C12）：包布局写入前，平铺副本必须先撤离。
+	// pi 按**路径**去重，两种形态并存 = 同一插件加载两次（`/cmd:1`、`/cmd:2`）。
+	if (opts.layout === 'package' && selectedExtensions.length) {
+		const stale = selectedExtensions
+			.map(({ name }) => name)
+			.filter((name) => existsSync(join(targetDir, 'extensions', name)));
+		if (stale.length)
+			throw new Error(
+				`${targetDir} 仍有平铺副本与包布局同名，请先移除再迁移：${stale.join(', ')}`,
+			);
+	}
+	if (opts.layout === 'package' && selectedSkills.size) {
+		const stale = [...selectedSkills].filter((name) =>
+			existsSync(join(targetDir, 'skills', name)),
+		);
+		if (stale.length)
+			throw new Error(
+				`${targetDir} 仍有平铺技能副本与包布局同名，请先移除再迁移：${stale.join(', ')}`,
+			);
+	}
 	if (opts.layout === 'package' && (resources.length > 0 || managesPackages)) {
 		return await processProfilePackageLayout(
 			name,

@@ -40,13 +40,16 @@ const run = (script: string, ...args: string[]) => runIn(root, script, ...args);
 const verify = (target: string, flag = '--verify-catalog') =>
 	run('check-distribution.mjs', flag, '--target', target, '--error');
 
+// 默认布局已切到 package；本文件绝大多数用例验的是平铺语义（旧布局残留、剪枝、预检），
+// 所以在**唯一入口**显式钉住 `--layout flat`，需要包布局的用例自己传 `--layout package`。
 const sync = (target: string, ...args: string[]) => {
+	const effective = args.includes('--layout') ? args : [...args, '--layout', 'flat'];
 	const { status, stdout, stderr, error } = spawnSync(
 		join(root, 'node_modules/.bin/tsx'),
 		[
 			join(root, 'scripts/sync-to-local-pi.ts'),
 			...(target ? ['--target', target] : []),
-			...args,
+			...effective,
 		],
 		{ cwd: root, encoding: 'utf8' },
 	);
@@ -164,7 +167,8 @@ it('ui-decision 不随 --all 取件或默认项目同步，点名仍可安装', 
 	expect(
 		run('export-plugins.mjs', '--all', '--ext', 'ui-decision', '--dry-run', '-o', dir).output,
 	).toContain('/ui-decision');
-	const project = sync('', '--profile', 'project', '--dry-run');
+	// 该断言验的是「默认项目同步」的行为，默认布局已是 package，这里显式钉住 package。
+	const project = sync('', '--profile', 'project', '--layout', 'package', '--dry-run');
 	expect(project.status).toBe(0);
 	// A worktree can explicitly install the pilot for UAT; a dry-run may list it for removal.
 	expect(project.output).not.toMatch(
@@ -832,4 +836,22 @@ it('迁移只清除确认归属的旧依赖，不接管外部同名资产', () =
 	expect(lstatSync(join(links, 'pi-todos')).isSymbolicLink()).toBe(true);
 	expect(lstatSync(join(dir, 'extensions/todos')).isDirectory()).toBe(true);
 	expect(() => lstatSync(join(links, 'pi-edit'))).toThrow(/ENOENT/);
+});
+
+it('包布局写入前拒绝同名的平铺扩展副本（C12 双加载）', () => {
+	const dir = fixture();
+	expect(sync(dir, '--ext', 'pi-config').status).toBe(0);
+	const pkg = sync(dir, '--ext', 'pi-config', '--layout', 'package');
+	expect(pkg.status).not.toBe(0);
+	expect(pkg.output).toMatch(/仍有平铺副本/);
+	expect(pkg.output).toMatch(/pi-config/);
+});
+
+it('包布局写入前拒绝同名的平铺技能副本（C12 双加载）', () => {
+	const dir = fixture();
+	expect(sync(dir, '--skill', 'uv').status).toBe(0);
+	const pkg = sync(dir, '--skill', 'uv', '--layout', 'package');
+	expect(pkg.status).not.toBe(0);
+	expect(pkg.output).toMatch(/仍有平铺技能副本/);
+	expect(pkg.output).toMatch(/uv/);
 });

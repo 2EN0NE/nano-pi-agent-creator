@@ -15,6 +15,7 @@
  * 本模块不依赖 pi 扩展 API，可在任何 Node 环境下使用。
  */
 
+import { statSync } from 'node:fs';
 import { join } from 'node:path';
 import { createLogger } from '@zenone/pi-logger';
 import { deepMerge, readJsonFile, resolvePaths, writeJsonAtomic } from '@zenone/pi-state';
@@ -150,6 +151,12 @@ export function createConfigStore<T>(options: ConfigStoreOptions<T>): ConfigStor
 	let _sessionId: string | null = null;
 	let _cachedConfig: T | null = null;
 	let _activeSource: ConfigSource = 'default';
+	/**
+	 * 缓存指纹（ADR-0137 D13 可副本化）：副本化后同一份配置会被多个模块实例各缓存一份，
+	 * 一个实例写入、另一个实例看不到——症状是"改了配置有些插件还用旧值"，且不报错。
+	 * 这里用源文件的 mtime+size 做失效判定：每次 get() 花 2–3 次 statSync（微秒级）换正确性。
+	 */
+	let _cacheFingerprint: string | null = null;
 
 	// ── Internal helpers ──────────────────────────────────
 
@@ -157,6 +164,25 @@ export function createConfigStore<T>(options: ConfigStoreOptions<T>): ConfigStor
 		const raw = readJsonFile(filePath, { strict });
 		if (raw === null) return null;
 		return validate ? validate(raw) : (raw as Partial<T>);
+	}
+
+	function configFingerprint(): string {
+		const paths = resolveConfigPaths(pluginName, {
+			cwd: cwdOption,
+			homeDir: homeDirOption,
+		});
+		const parts = [paths.userFile, paths.projectFile];
+		if (sessionScoped && _sessionId) parts.push(join(paths.userDir, `${_sessionId}.json`));
+		return parts
+			.map((file) => {
+				try {
+					const s = statSync(file);
+					return `${s.mtimeMs}:${s.size}`;
+				} catch {
+					return '-';
+				}
+			})
+			.join('|');
 	}
 
 	function loadFromDisk(): T {
@@ -194,6 +220,7 @@ export function createConfigStore<T>(options: ConfigStoreOptions<T>): ConfigStor
 
 		_activeSource = source;
 		_cachedConfig = merged;
+		_cacheFingerprint = configFingerprint();
 		return merged;
 	}
 
@@ -201,12 +228,13 @@ export function createConfigStore<T>(options: ConfigStoreOptions<T>): ConfigStor
 
 	return {
 		get(): T {
-			if (_cachedConfig) return _cachedConfig;
+			if (_cachedConfig && _cacheFingerprint === configFingerprint()) return _cachedConfig;
 			return loadFromDisk();
 		},
 
 		reload(): T {
 			_cachedConfig = null;
+			_cacheFingerprint = null;
 			return loadFromDisk();
 		},
 
@@ -232,6 +260,7 @@ export function createConfigStore<T>(options: ConfigStoreOptions<T>): ConfigStor
 			try {
 				writeJsonAtomic(targetPath, config);
 				_cachedConfig = config;
+				_cacheFingerprint = configFingerprint();
 				return true;
 			} catch (err) {
 				log.error('failed to save config to %s: %s', targetPath, String(err));
@@ -243,6 +272,7 @@ export function createConfigStore<T>(options: ConfigStoreOptions<T>): ConfigStor
 			_sessionId = sessionId;
 			// Force re-merge on next get()
 			_cachedConfig = null;
+			_cacheFingerprint = null;
 		},
 
 		getActiveSource(): ConfigSource {

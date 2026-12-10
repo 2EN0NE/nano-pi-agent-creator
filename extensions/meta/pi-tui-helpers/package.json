@@ -20,5 +20,9 @@
 		"tui",
 		"helpers",
 		"select-panel"
-	]
+	],
+	"piCopySafe": true,
+	"pi": {
+		"extensions": []
+	}
 }

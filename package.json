@@ -92,7 +92,7 @@
 		"test:watch": "TZ=UTC vitest",
 		"test:ci": "TZ=UTC CI=true vitest run --pool forks --reporter default --reporter junit",
 		"e2e": "bash test/e2e/scripts/run-e2e.sh",
-		"check": "npm run format:check && npm run typecheck && npm run semgrep:ci && npm run lint && npm run lint:tui && npm run lint:adr && npm run lint:specs && npm run lint:version-sources && npm run lint:readme && npm run lint:config:anchor && npm run lint:config",
+		"check": "npm run format:check && npm run typecheck && npm run semgrep:ci && npm run lint && npm run lint:tui && npm run lint:adr && npm run lint:specs && npm run lint:version-sources && npm run lint:readme && npm run lint:config:anchor && npm run lint:config && npm run lint:plugin",
 		"lint:adr": "tsx scripts/check-adr-refs.ts --error && node scripts/gen-adr-index.mjs --check",
 		"lint:specs": "tsx scripts/check-specs.ts --error",
 		"lint:version-sources": "node scripts/check-version-sources.mjs --error",
@@ -104,7 +104,8 @@
 		"export:plugins": "node scripts/export-plugins.mjs",
 		"dist:verify": "node scripts/check-distribution.mjs --verify --verify-catalog --verify-deps --error",
 		"migrate:layout": "node scripts/migrate-to-package-layout.mjs",
-		"health": "node scripts/health.mjs"
+		"health": "node scripts/health.mjs",
+		"lint:plugin": "node scripts/check-plugin-design.mjs --error"
 	},
 	"lint-staged": {
 		"*.{js,mjs,cjs}": "eslint --fix",
