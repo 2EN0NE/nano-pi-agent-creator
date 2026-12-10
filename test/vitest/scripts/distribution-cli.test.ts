@@ -843,7 +843,7 @@ it('包布局写入前拒绝同名的平铺扩展副本（C12 双加载）', () 
 	expect(sync(dir, '--ext', 'pi-config').status).toBe(0);
 	const pkg = sync(dir, '--ext', 'pi-config', '--layout', 'package');
 	expect(pkg.status).not.toBe(0);
-	expect(pkg.output).toMatch(/仍有平铺副本/);
+	expect(pkg.output).toMatch(/同名旧布局扩展/);
 	expect(pkg.output).toMatch(/pi-config/);
 });
 
@@ -852,6 +852,6 @@ it('包布局写入前拒绝同名的平铺技能副本（C12 双加载）', () 
 	expect(sync(dir, '--skill', 'uv').status).toBe(0);
 	const pkg = sync(dir, '--skill', 'uv', '--layout', 'package');
 	expect(pkg.status).not.toBe(0);
-	expect(pkg.output).toMatch(/仍有平铺技能副本/);
+	expect(pkg.output).toMatch(/同名旧布局技能/);
 	expect(pkg.output).toMatch(/uv/);
 });

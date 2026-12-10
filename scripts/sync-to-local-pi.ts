@@ -1522,9 +1522,7 @@ async function processProfile(
 			.map(({ name }) => name)
 			.filter((name) => existsSync(join(targetDir, 'extensions', name)));
 		if (stale.length)
-			throw new Error(
-				`${targetDir} 仍有平铺副本与包布局同名，请先移除再迁移：${stale.join(', ')}`,
-			);
+			throw new Error(`${targetDir} 检测到同名旧布局扩展，先迁移再同步：${stale.join(', ')}`);
 	}
 	if (opts.layout === 'package' && selectedSkills.size) {
 		const stale = [...selectedSkills].filter((name) =>
@@ -1532,7 +1530,7 @@ async function processProfile(
 		);
 		if (stale.length)
 			throw new Error(
-				`${targetDir} 仍有平铺技能副本与包布局同名，请先移除再迁移：${stale.join(', ')}`,
+				`${targetDir} 检测到同名旧布局技能，请备份并移出 skills/ 后再同步：${stale.join(', ')}`,
 			);
 	}
 	if (opts.layout === 'package' && (resources.length > 0 || managesPackages)) {

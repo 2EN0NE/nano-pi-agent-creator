@@ -523,10 +523,8 @@ function agentsSkillDirs(target) {
 }
 
 /**
- * 技能名口径，与 `legacySkills()` 的 fallback 判定保持一致：
- * `<dir>/SKILL.md` → 目录名；agents 模式下的裸 `<name>.md` → 去后缀的文件名。
- * 注意 `basename(p, '/SKILL.md')` **不能**用：`basename` 的第二个参数是扩展名后缀，
- * 不是可以剥离的路径段，用它只会得到字面量 `SKILL.md`。
+ * 技能名口径：`<dir>/SKILL.md` → 目录名；agents 模式下的裸 `<name>.md` → 去后缀文件名。
+ * `basename(p, '/SKILL.md')` 不能用（第二个参数是扩展名后缀，不是路径段）。
  */
 function skillNameOf(path) {
 	const base = basename(path);
@@ -537,28 +535,34 @@ export function distributedLegacySkills(target, ids, root) {
 	if (!ids.length) return [];
 	const own = root && canonicalPath(resolve(root)) + sep;
 
-	// 目标自己提供的技能（平铺 `skills/` + `settings.packages` 里的包，含包布局的
-	// `<scope>/<namespace>/skill-<name>/skills/<name>/`）。必须复用与 return 分支同一批
-	// 收集器：只看 `<scope>/skills` 会让包布局下 `provided` 恒为空集，从而把 `.agents`
-	// 双加载检测静默关掉。
-	const fromScopes = distributionScopes(target).flatMap((scope) => {
-		const settings = readJson(join(scope, 'settings.json'), true) ?? {};
-		const explicit = localReferences(settings, scope, ['skills']).filter(
-			(path) => !own || !canonicalPath(path).startsWith(own),
-		);
-		const packaged = localPackages(settings, scope).flatMap((ref) => {
-			if (own && canonicalPath(ref.path).startsWith(own)) return [];
-			// 同扩展：包布局安装自带 catalog.json，不是旧布局。
-			if (stat(join(dirname(ref.path), CATALOG_FILE), true)?.isFile()) return [];
-			return localPackageSkills(ref, ids);
+	// 同一批收集器，两种口径不能混：
+	//  · provided（excludeLegacy=false）：目标自己装了同名技能就算「已提供」，包括本作用域
+	//    自己的包目录与包布局安装。否则 `.agents` 同名双加载检测会被静默关掉
+	//    （目标装了 uv、`~/.agents/skills` 也有 uv，pi 会加载两次，却不报）。
+	//  · 旧布局清单（excludeLegacy=true）：排除本作用域自己的包目录与带 catalog.json 的
+	//    包布局安装，否则跨作用域预检会把另一侧合法的包目录误判成 legacy 入口。
+	const collect = (excludeLegacy) =>
+		distributionScopes(target).flatMap((scope) => {
+			const settings = readJson(join(scope, 'settings.json'), true) ?? {};
+			const explicit = localReferences(settings, scope, ['skills']).filter(
+				(path) => !excludeLegacy || !own || !canonicalPath(path).startsWith(own),
+			);
+			const packaged = localPackages(settings, scope).flatMap((ref) => {
+				// 单文件入口（如 `./<ns>/feat/index.ts`）不是包目录，读不到 `package.json`。
+				if (!stat(ref.path)?.isDirectory()) return [];
+				if (excludeLegacy && own && canonicalPath(ref.path).startsWith(own)) return [];
+				if (excludeLegacy && stat(join(dirname(ref.path), CATALOG_FILE), true)?.isFile())
+					return [];
+				return localPackageSkills(ref, ids);
+			});
+			return [...legacySkills(scope, ids, explicit), ...packaged].map((path) =>
+				resolve(scope, path),
+			);
 		});
-		return [...legacySkills(scope, ids, explicit), ...packaged].map((path) =>
-			resolve(scope, path),
-		);
-	});
 
+	const fromScopes = collect(true);
 	// `~/.agents/skills` 由 pi 作为 agent-private 加载；只有同名技能**也**由目标提供时才双加载。
-	const provided = new Set(fromScopes.map(skillNameOf));
+	const provided = new Set(collect(false).map(skillNameOf));
 	const agentsSkills = agentsSkillDirs(target).flatMap((dir) =>
 		legacySkills(dir, ids, [dir], false, undefined, 'agents')
 			.map((file) => resolve(dir, file))
