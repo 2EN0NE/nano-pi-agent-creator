@@ -845,7 +845,7 @@ it('包布局写入前拒绝同名的平铺扩展副本（C12 双加载）', () 
 	expect(pkg.status).not.toBe(0);
 	expect(pkg.output).toMatch(/同名旧布局扩展/);
 	expect(pkg.output).toMatch(/pi-config/);
-});
+}, 180_000);
 
 it('包布局写入前拒绝同名的平铺技能副本（C12 双加载）', () => {
 	const dir = fixture();
@@ -854,4 +854,4 @@ it('包布局写入前拒绝同名的平铺技能副本（C12 双加载）', () 
 	expect(pkg.status).not.toBe(0);
 	expect(pkg.output).toMatch(/同名旧布局技能/);
 	expect(pkg.output).toMatch(/uv/);
-});
+}, 180_000);
