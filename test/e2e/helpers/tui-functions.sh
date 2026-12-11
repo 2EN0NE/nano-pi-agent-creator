@@ -197,6 +197,49 @@ tui_copy_extensions() {
 	done
 }
 
+# 给隔离 HOME 的 pi agent 目录种最小 settings.json：关掉 pi 内置「Pi to Radius」开场动画。
+#
+# 谁需要它：**任何**「隔离 HOME + 真启动 pi TUI」的沙箱都必须调用 ——
+#   ① 本文件的 tui_setup_sandbox_home（tui_run_pi_test / tui_expect_test）
+#   ② run-e2e.sh 的 run_exp_file（.test.exp 用例）
+#   ③ test/vitest/helpers/sandbox.ts（TuiRunner，node 侧等价实现）
+# 漏掉任何一处都会复现同一个故障：开场动画按 `radiusIntroShown` 只在**首次**启动播放，
+# 而 e2e 每轮都是全新 HOME → 每轮都播，且它会盖住 TUI 直到用户按 Esc
+# （抓屏是 "Radius extends your Pi / Memberships from $15 … escape to return"）。
+# 实测 2026-12-11：review 的 expect 用例连续两轮卡满 300s 硬超时，
+# `wait_for {代码审查}` 永远等不到画面。它只有这一个持久化开关，没有 env 可关。
+#
+# 参数：$1 = pi agent 目录（通常是 $HOME/.pi/agent）
+tui_seed_sandbox_settings() {
+	local agent_dir="$1"
+	if [[ -z "$agent_dir" ]]; then
+		echo "tui_seed_sandbox_settings: 缺少 agent 目录参数" >&2
+		return 1
+	fi
+	mkdir -p "$agent_dir"
+	local settings="$agent_dir/settings.json"
+	if [[ -f "$settings" ]]; then
+		# 已存在则合并键值。解析失败**大声失败**：静默退化成 {} 会把调用方已有的
+		# settings 整文件抹掉（run-e2e.sh 已 set -euo pipefail，这里 exit 1 会直接暴露路径）。
+		node -e '
+			const fs = require("fs");
+			const p = process.argv[1];
+			const raw = fs.readFileSync(p, "utf8");
+			let parsed;
+			try {
+				parsed = JSON.parse(raw);
+			} catch (e) {
+				console.error(`tui_seed_sandbox_settings: ${p} 不是合法 JSON，拒绝覆盖：${e.message}`);
+				process.exit(1);
+			}
+			parsed.radiusIntroShown = true;
+			fs.writeFileSync(p, JSON.stringify(parsed, null, 2) + "\n");
+		' "$settings"
+	else
+		printf '{ "radiusIntroShown": true }\n' >"$settings"
+	fi
+}
+
 # 搭建隔离 HOME 沙箱：pi-logger 配置、node_modules 本地包链接、HOME 隔离、
 # 用户级扩展复制（保证 pi 在沙箱外 cwd 启动时扩展可达）、模型配置、全局扩展配置复制。
 # 参数：$1 = test_home（沙箱根目录）
@@ -293,6 +336,9 @@ tui_setup_sandbox_home() {
 			cp "$real_home/.pi/agent/models.json" "$HOME/.pi/agent/"
 		fi
 	fi
+
+	# pi 内置的开场动画开关（见 tui_seed_sandbox_settings 的注释）
+	tui_seed_sandbox_settings "$HOME/.pi/agent"
 
 	# 全局 extension 配置（防止启动时缺少文件报错）
 	if [[ -d "$real_home/.pi/agent/extensions-data" ]]; then

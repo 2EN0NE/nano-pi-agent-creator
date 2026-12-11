@@ -4077,7 +4077,7 @@ export default function reviewExtension(pi: ExtensionAPI) {
 
 		endReviewInProgress = true;
 		try {
-			const choice = await selectPanel(ctx, '结束审查', [...END_REVIEW_OPTIONS]);
+			const choice = await selectPanel(ctx, 'review · 结束审查', [...END_REVIEW_OPTIONS]);
 
 			if (choice === undefined) {
 				ctx.ui.notify('已取消。如需重试请再次输入 /end-review', 'info');
@@ -4233,7 +4233,10 @@ export default function reviewExtension(pi: ExtensionAPI) {
 
 				let useFreshSession = messageCount === 0;
 				if (messageCount > 0) {
-					const choice = await selectPanel(ctx, '审查落点', ['新分支', '当前会话']);
+					const choice = await selectPanel(ctx, 'review · 审查落点', [
+						'新分支',
+						'当前会话',
+					]);
 					if (choice === undefined) {
 						if (fromSelector) {
 							target = null;

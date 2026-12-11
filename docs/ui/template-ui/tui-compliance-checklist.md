@@ -127,7 +127,7 @@
 | ② e2e 加载          | `tui-expect.smoke.test.sh`（PTY）                          | 扩展加载不崩、命令可触发、无方角/竖线残留 | `test/e2e/extensions/<name>/`          |
 | ③ 人工 UAT          | `[REVIEW]` 标记                                            | 边框/颜色/交互最终视觉                    | 用户统一执行                           |
 
-**门禁兜底**：`scripts/check-tui-compliance.ts`（emoji / 硬编码颜色 / `.length` 误用 / 方角边框）跑通即视为静态维度达标；但静态门禁**不能替代** ① ② 的渲染级验证。
+**门禁兜底**：`scripts/check-tui-compliance.ts`（emoji / 硬编码颜色 / `.length` 误用 / 方角边框 / **有底框无顶框**）跑通即视为静态维度达标；但静态门禁**不能替代** ① ② 的渲染级验证。
 
 ---
 
@@ -169,4 +169,4 @@ TUI 组件的渲染**禁止使用双宽 emoji 和 Unicode 图标字符**（如 �
 - `[x]`/`[ ]` 代替 `☑/☐`
 - `_` (下划线) 代替 `▊` 表示光标
 
-> 详见 ADR-0084（字符白名单 + 纯横线边框范式）。门禁脚本 `scripts/check-tui-compliance.ts` 强制检测双宽 emoji（含 `✓/✗`）、硬编码颜色、`.length` 对齐误用与方角边框（`┌┐└┘`，树形 connector 豁免）。
+> 详见 ADR-0084（字符白名单 + 纯横线边框范式）。门禁脚本 `scripts/check-tui-compliance.ts` 强制检测双宽 emoji（含 `✓/✗`）、硬编码颜色、`.length` 对齐误用与方角边框（`┌┐└┘`，树形 connector 豁免），以及**有底框无顶框**（2026-12-11 `selectPanel` 把 `TitleBar` 删掉、7 个插件 29 处面板一起缺上横线的回归）。

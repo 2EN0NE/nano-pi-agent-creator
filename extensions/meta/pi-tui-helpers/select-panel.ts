@@ -65,6 +65,8 @@ export async function selectPanel(
 		};
 
 		const container = new Container();
+		// 顶边框嵌名（ADR-0084 / ADR-0145 D3）：`── title ──…`，恢复于 b1b3cbe2 之后
+		container.addChild(new TitleBar(title, (s) => theme.fg('accent', theme.bold(s))));
 
 		const list = new SelectList(items, Math.min(items.length, MAX_VISIBLE), {
 			selectedPrefix: (t) => theme.fg('accent', t),

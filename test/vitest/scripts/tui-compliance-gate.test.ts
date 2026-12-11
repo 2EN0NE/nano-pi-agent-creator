@@ -294,3 +294,158 @@ describe('render-mutation（作用域边界）', () => {
 		}
 	});
 });
+
+/**
+ * 面板「有底框无顶框」（ADR-0084 顶边框嵌名 / ADR-0145 D3）。
+ *
+ * 为什么要测：`pi-tui-helpers/select-panel.ts` 在「统一页脚」重构里把 `TitleBar` 一并删了，
+ * 底框留着、顶框消失 —— 7 个插件的 29 处 `selectPanel` 面板一起少了上横线，
+ * 而当时的门禁（颜色/emoji/宽度/方角）全都不看「上下是否对称」，静默了两周。
+ * 这里钉住三件事：真缺口被抓、正确写法放行、**文档注释里写着 `── 标题 ──` 不算证据**
+ * （那条注释真实存在于 select-panel.ts，是这条规则一开始被自己的文档骗过去的原因）。
+ */
+describe('panel-missing-top-border', () => {
+	it('只有 DynamicBorder 底框、没有 TitleBar 顶框 → 抓', () => {
+		const dir = makeFixture(
+			[
+				"import { DynamicBorder } from '@earendil-works/pi-coding-agent';",
+				'export function panel(container: any, theme: any) {',
+				"\tcontainer.addChild(new DynamicBorder((s: string) => theme.fg('accent', s)));",
+				'\treturn container;',
+				'}',
+				'',
+			].join('\n'),
+		);
+		try {
+			const { code, out } = run(dir);
+			expect(code).toBe(1);
+			expect(out).toContain('[panel-missing-top-border]');
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	it('注释里写 `── 标题 ──` 不算有顶框（反例来自 select-panel.ts 的真实注释）', () => {
+		const dir = makeFixture(
+			[
+				'/** 顶边框 `── title ──` 嵌名（旧写法）。 */',
+				"import { DynamicBorder } from '@earendil-works/pi-coding-agent';",
+				'export function panel(container: any) {',
+				'\tcontainer.addChild(new DynamicBorder((s: string) => s));',
+				'\treturn container;',
+				'}',
+				'',
+			].join('\n'),
+		);
+		try {
+			const { code, out } = run(dir);
+			expect(code).toBe(1);
+			expect(out).toContain('[panel-missing-top-border]');
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	it('TitleBar / topBorder / 内联 `── 标题 ` 三种顶框写法都放行', () => {
+		const variants = [
+			"\tcontainer.addChild(new TitleBar('review · 结束审查', (s: string) => s));",
+			"\tcontainer.addChild({ render: () => [topBorder('── review ', 80)], invalidate() {} });",
+			"\tconst inner = '── review · 结束审查 ';",
+		];
+		for (const variant of variants) {
+			const dir = makeFixture(
+				[
+					"import { DynamicBorder } from '@earendil-works/pi-coding-agent';",
+					'export function panel(container: any) {',
+					variant,
+					'\tcontainer.addChild(new DynamicBorder((s: string) => s));',
+					'\treturn container;',
+					'}',
+					'',
+				].join('\n'),
+			);
+			try {
+				const { code, out } = run(dir);
+				expect(out).toContain('未发现违规');
+				expect(code).toBe(0);
+			} finally {
+				rmSync(dir, { recursive: true, force: true });
+			}
+		}
+	});
+});
+
+/**
+ * `stripComments` 必须引号感知（审查发现 P2）。
+ *
+ * 早先的实现用两条正则剥注释：字符串里的 `/<star>` 会被当成块注释起点，再一路吃到后面
+ * 第一个 `<star>/` —— 中间的真实代码（可能正是 `new TitleBar(...)`）整段消失，于是
+ * `lint:tui --error` 对合法文件误报 `panel-missing-top-border`（阻塞项）。
+ * 字符串里的 `//` 同理会截掉该行剩余内容。
+ */
+describe('panel-missing-top-border（注释剥离的引号感知）', () => {
+	it('字符串里的 /* 不吞掉后面的真实顶框', () => {
+		const dir = makeFixture(
+			[
+				"import { DynamicBorder } from '@earendil-works/pi-coding-agent';",
+				"const glob = 'src/**/*.ts';",
+				'export function panel(container: any, title: string) {',
+				'\tcontainer.addChild(new TitleBar(title, (s: string) => s));',
+				'\t/** 真正的块注释 */',
+				'\tcontainer.addChild(new DynamicBorder((s: string) => s));',
+				'\treturn container;',
+				'}',
+				'',
+			].join('\n'),
+		);
+		try {
+			const { code, out } = run(dir);
+			expect(out).toContain('未发现违规');
+			expect(code).toBe(0);
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	it('字符串里的 // 不截断该行剩余内容', () => {
+		const dir = makeFixture(
+			[
+				"import { DynamicBorder } from '@earendil-works/pi-coding-agent';",
+				"const share = '//server/share';",
+				'export function panel(container: any, title: string) {',
+				'\tcontainer.addChild(new TitleBar(title, (s: string) => s));',
+				'\tcontainer.addChild(new DynamicBorder((s: string) => s));',
+				'\treturn container;',
+				'}',
+				'',
+			].join('\n'),
+		);
+		try {
+			const { code, out } = run(dir);
+			expect(out).toContain('未发现违规');
+			expect(code).toBe(0);
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	it('只 import DynamicBorder、没有实例化：不算「有底框」，不要求顶框', () => {
+		const dir = makeFixture(
+			[
+				"import { DynamicBorder } from '@earendil-works/pi-coding-agent';",
+				'export function help(theme: any) {',
+				"\treturn theme.fg('dim', 'plain text');",
+				'\tvoid DynamicBorder;',
+				'}',
+				'',
+			].join('\n'),
+		);
+		try {
+			const { code, out } = run(dir);
+			expect(out).toContain('未发现违规');
+			expect(code).toBe(0);
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+});

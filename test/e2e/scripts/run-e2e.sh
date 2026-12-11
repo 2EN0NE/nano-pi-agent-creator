@@ -1147,6 +1147,10 @@ run_exp_file() {
 	mkdir -p "$test_home/home/.pi/agent"
 	export HOME="$test_home/home"
 	[[ -f "$test_home/.pi/pi-logger.json" ]] && cp "$test_home/.pi/pi-logger.json" "$HOME/.pi/agent/"
+	# pi 内置开场动画会盖住 TUI（同 tui_setup_sandbox_home，见 tui_seed_sandbox_settings）
+	if declare -F tui_seed_sandbox_settings >/dev/null; then
+		tui_seed_sandbox_settings "$HOME/.pi/agent"
+	fi
 
 	if [[ "${CI:-false}" == true ]]; then
 		cat >"$HOME/.pi/agent/models-store.json" <<-CIEOF

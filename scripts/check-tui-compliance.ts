@@ -12,6 +12,7 @@
  *   4. 就地改写 render() 返回值（链式 `.render(…).push(…)` 与「先赋值给变量再改」两种形态）
  *   5. handleInput 里用原始字节字面量判键（`data === '\x1b'`；应用 matchesKey）
  *   6. 方角/圆角边框（┌┐└┘╭╮╰╯；纯横线范式，改用 topBorder/bottomBorder 或 ─）
+ *   7. 面板有底框无顶框（DynamicBorder/bottomBorder 配不上 TitleBar/topBorder/`── ` 嵌名）
  *
  * 豁免（ADR-0084）：catch-the-fox（像素网格）、pi-tmux-status（tmux 状态栏）、
  * session-analytics / resources-tree（连续色阶热力图，theme 无对应 API）
@@ -83,6 +84,54 @@ const REASSIGN_RE = /^\s*([A-Za-z_$][\w$]*)\s*=\s*(.*)$/;
 // 4b 的命中形态：`<var>.push(…)` / `<var>[i] = …`
 const VAR_MUTATION_RE =
 	/\b([A-Za-z_$][\w$]*)\s*(?:\.\s*(?:push|pop|shift|unshift|splice|sort|reverse|fill|copyWithin)\s*\(|\[[^\]]*\]\s*=(?!=))/g;
+
+/**
+ * 去掉**注释**、保留字符串：用于「文件里到底有没有真代码用这个 API」这类文件级判据。
+ * 必须去注释的原因是反例：`select-panel.ts` 的文档头注释里就写着「顶边框 `── title ──`
+ * 嵌名」——把注释算作证据，删掉真代码也照样算「有顶框」。字符串要留着（内联
+ * `'── ' + title` 是真实用法）。
+ *
+ * 逐字符扫描（**引号感知**）：早先的实现在这里用两条正则，字符串里的 `/<star>`、`//`
+ * 会被当注释起点 —— `const glob = '**&#47;*.ts'` 之后紧跟一段 JSDoc 时，正则把
+ * 「`/<star>` … 后面第一个 `<star>/`」之间的真实代码整段吃掉，被吃掉的正好可能是 `new TitleBar(...)`，
+ * 于是阻塞门禁（`lint:tui --error`）误报。字符串里的 `//`（`'a//b'`、`'//server/share'`）
+ * 同理会把该行剩余内容截掉。
+ *
+ * 已知盲区：正则字面量（`/[//]/`）里的 `/` 会被当注释起点。本仓无此形态；真出现时
+ * 表现为「该文件被误判缺顶框」，是可见的误报而非静默漏检。
+ */
+function stripComments(src: string): string {
+	let out = '';
+	for (let i = 0; i < src.length; i++) {
+		const ch = src[i]!;
+		if (ch === '/' && src[i + 1] === '*') {
+			const end = src.indexOf('*/', i + 2);
+			if (end === -1) break;
+			i = end + 1;
+			continue;
+		}
+		if (ch === '/' && src[i + 1] === '/') {
+			const nl = src.indexOf('\n', i + 2);
+			if (nl === -1) break;
+			i = nl - 1; // 保留换行，行号与拼接都不受影响
+			continue;
+		}
+		if (ch === '"' || ch === "'" || ch === '`') {
+			out += ch;
+			for (i++; i < src.length; i++) {
+				out += src[i];
+				if (src[i] === '\\') {
+					if (i + 1 < src.length) out += src[++i];
+					continue;
+				}
+				if (src[i] === ch) break;
+			}
+			continue;
+		}
+		out += ch;
+	}
+	return out;
+}
 
 /** 剥离字符串内容与行尾注释，只留结构字符——让花括号计数不被文本噪声干扰。 */
 function stripLiterals(line: string): string {
@@ -363,7 +412,29 @@ function scanFile(file: string): Finding[] {
 	if (isExempt(rel)) return findings;
 
 	const content = readFileSync(file, 'utf8');
+	const code = stripComments(content);
 	const lines = content.split('\n');
+
+	// 检测 7（文件级）：有底框却没顶框 → 面板缺上横线（ADR-0084 / ADR-0145 D3）。
+	// 根因实例（2026-12-11）：`pi-tui-helpers/select-panel.ts` 在「统一页脚」重构里把 TitleBar
+	// 一并删了，底框留着、顶框消失——7 个插件 29 处 `selectPanel` 面板一起缺上横线，
+	// 当时的门禁（颜色/emoji/宽度/方角）全都不看「上下是否对称」，所以静默了两周。
+	// 顶框认四种形态：TitleBar 组件、topBorder()/titleBar() 手绘、内联 `── 标题 ` 字符串。
+	// 底框只认**构造“new DynamicBorder(”或底层调用**bottomBorder(”——裸标识符会把
+	// 「只 import 了 DynamicBorder」的文件也当成有底框（preset/command-help.ts 就 import 了它）。
+	// 盲区：把整个边框交给别的模块渲染的文件也会被报——本仓现存文件都自带顶框标记，
+	// 真遇上再往 EXEMPT_FILES 里写理由。
+	if (
+		/(?:new\s+DynamicBorder\s*\(|bottomBorder\s*\()/.test(code) &&
+		!/(?:new\s+TitleBar\s*\(|topBorder\s*\(|titleBar\s*\(|\u2500\u2500 )/.test(code)
+	) {
+		findings.push({
+			file: rel,
+			line: 1,
+			rule: 'panel-missing-top-border',
+			text: '有底框无顶框：面板首行应为 `── 标题 ──`（TitleBar/topBorder/ui.custom 面板不可省）',
+		});
+	}
 	// 检测 4b 的赋值表要跨行，先扫一遍全文件（见 collectAssignments 注释）
 	const scopes = computeScopes(lines);
 	const assignments = collectAssignments(lines);
@@ -489,6 +560,9 @@ function main(): void {
 	);
 	console.log(
 		'  box-corner: 方角/圆角边框（┌┐└┘╭╮╰╯），纯横线范式禁用（改用 topBorder/bottomBorder）',
+	);
+	console.log(
+		'  panel-missing-top-border: 有底框无顶框，面板顶边框必须嵌名（TitleBar / topBorder）',
 	);
 	console.log(
 		"  hardcoded-key-literal: 用 data/input === '\\x1b'/\\r 等原始字节判键，改用 matchesKey(data, Key.xxx)（终端编码不统一）",

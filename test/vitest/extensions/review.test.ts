@@ -58,8 +58,13 @@ function extractSelectPair(
 	const selectIdx = lines.findIndex((l) => l.includes(selectTitlePattern));
 	if (selectIdx < 0) return null;
 
-	const selectLine = lines[selectIdx];
-	const bracketMatch = selectLine.match(/\[([^\]]+)\]/);
+	// 选项数组可能被 prettier 折到下一行（标题变长就会超行宽），遇到没有 `]` 的
+	// 行要续读到括号闭合，否则「选项」会被读成空。
+	let buffer = lines[selectIdx]!;
+	for (let i = selectIdx; !/\[[^\]]*\]/.test(buffer) && i + 1 < lines.length; i++) {
+		buffer += lines[i + 1];
+	}
+	const bracketMatch = buffer.match(/\[([^\]]+)\]/);
 	if (!bracketMatch) return null;
 
 	const options = bracketMatch[1]
@@ -85,18 +90,20 @@ function extractSelectPair(
 describe('review/index.ts 模式选择', () => {
 	const source = readSource();
 
+	// 标题现在带插件名前缀（`'review · 审查落点'`，ADR-0139：顶框用「插件名 · 中文动作」），
+	// 因此只按动作名定位，不把引号与前缀写进 needle——否则改标题就得改测试。
 	it('找到了审查落点选择调用', () => {
-		const pair = extractSelectPair(source, "'审查落点'");
+		const pair = extractSelectPair(source, '审查落点');
 		expect(pair).not.toBeNull();
 	});
 
 	it('审查落点 select 选项为 ["新分支", "当前会话"]', () => {
-		const pair = extractSelectPair(source, "'审查落点'");
+		const pair = extractSelectPair(source, '审查落点');
 		expect(pair?.options).toEqual(['新分支', '当前会话']);
 	});
 
 	it('审查落点 comparisonValue 是 "新分支" (与 select 选项一致)', () => {
-		const pair = extractSelectPair(source, "'审查落点'");
+		const pair = extractSelectPair(source, '审查落点');
 		expect(pair?.comparisonValue).toBe('新分支');
 	});
 });

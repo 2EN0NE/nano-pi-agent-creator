@@ -528,6 +528,9 @@ bash test/e2e/scripts/run-e2e.sh --ext quit    # 同时跑 smoke + tui
 **注意事项：**
 
 - TUI 测试在隔离沙箱中运行，会自动创建 `node_modules/@zenone/pi-logger` 链接
+- **自建沙箱必须种 `radiusIntroShown`**：pi 内置的「Pi to Radius」开场动画只在首次启动播放，
+  全新 HOME 会让它每轮都盖住 TUI（等不到 `wait_for` 的画面，表现为 300s 硬超时）。用
+  `tui_seed_sandbox_settings "$HOME/.pi/agent"`（bash 侧）／`sandbox.ts` 已内置（node 侧）
 - **避免触发 LLM 调用**（不要发 `hi`/`hello`），直接发 `/command` 即可
 - `session_shutdown` 中的输出可能因 PTY 关闭而丢失
 - 退出码 124（timeout）在 LLM 未返回时是预期的
