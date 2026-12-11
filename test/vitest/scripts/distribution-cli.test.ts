@@ -688,7 +688,7 @@ it('迁移拒绝未知参数和无显式目标的 --yes，默认目录不变', (
 	const old = join(extensions, 'quit.ts');
 	copyFileSync(join(root, 'extensions/tui/quit/index.ts'), old);
 	for (const [args, message] of [
-		[['--targte', fixture(), '--yes'], '未知参数'],
+		[['--bogus', fixture(), '--yes'], '未知参数'],
 		[['--yes'], '必须显式指定 --target'],
 	] as const) {
 		const result = spawnSync(

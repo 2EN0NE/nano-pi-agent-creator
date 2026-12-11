@@ -241,10 +241,10 @@ cd ~/.pi/agent/extensions/sandbox && npm link @zenone/pi-logger
 
 ### 已知的本地依赖
 
-| 包名                  | 源路径                       | 说明                                                     |
-| --------------------- | ---------------------------- | -------------------------------------------------------- |
-| `@zenone/pi-logger`   | `extensions/meta/pi-logger/` | 统一日志系统，所有扩展必须接入                           |
-| `@zenone/pi-selector` | `extensions/meta/selector/`  | 共享选择器，confir m-destructive、permission-gate 等使用 |
+| 包名                  | 源路径                       | 说明                                                    |
+| --------------------- | ---------------------------- | ------------------------------------------------------- |
+| `@zenone/pi-logger`   | `extensions/meta/pi-logger/` | 统一日志系统，所有扩展必须接入                          |
+| `@zenone/pi-selector` | `extensions/meta/selector/`  | 共享选择器，confirm-destructive、permission-gate 等使用 |
 
 ## 排除项 / 资源变更（stale 处理）
 
