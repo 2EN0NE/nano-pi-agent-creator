@@ -3,6 +3,7 @@
 - 状态：proposed
 - 日期：2026-11-26
 - 关系：延伸 ADR-0022（内嵌技能随扩展分发）、ADR-0069（离线包）；部分取代 GLOSSARY「本地包」条目中「仅经 `file:` 依赖解析」的单一形态定义
+- ⚠️ **部分被修订**（2026-12-11，[ADR-0151](0151-windows-portability-baseline.md) `D1`）：**修订记录**里「`DEMO:<name>` 保留为命令行选择名」作废——冒号是 NTFS 保留字符，源目录带冒号会让整个仓库在 Windows 上无法 `git checkout`。选择名与落盘名现已统一为 `demo-<name>`，`DEMO:` 只作剪除旧目标副本的迁移垫片保留（`materialize.mjs` 的 `extensionInstallId()`、`sync-profiles.yaml` 的 `retiredAssets.extensions`）。「落盘 ID 不得含冒号」这条结论不变，被修订的只是"源目录可以带冒号"。
 - 涉及路径：`extensions/`（manifest）、`skills/`（frontmatter）、`scripts/sync-to-local-pi.ts`、`scripts/offline/`、`scripts/lib/`、根 `package.json`
 
 ## 背景
@@ -147,3 +148,4 @@ D1 的真实代价是「同一个库在同一进程里可能有多份实例」�
 - D1 修订（2026-12）：原文字只要求自带 `@zenone/*` 副本，与实现不符——`materialize.mjs` 的 vendor 逻辑已把非 peer 的 registry 三方依赖一并拷入并在缺失时抛错。按**实现**修文字（反过来会把 permission-gate 一类离线必炸的单元判为合规），闭包定义扩为「`@zenone` 库闭包 ∪ 非 peer 三方依赖」，peer 一律不 vendor。
 - D5 修订（2026-12）：**版本号不再承担新鲜度职责**。副本化后「共享库改一行 → N 个宿主副本过期」若靠 bump 下游版本号发现，实际必然退化为不 bump。版本号只服务对外发布白名单；新鲜度唯一真相是 catalog 目录级 sha256，源侧改动由 `--verify-catalog` 报 drift、由同步整体重新物化消解。
 - D13 新增（2026-12）：可副本化（`piCopySafe`）成为共享库准入性质，未声明者物化器拒绝拷贝，验收方式是双实例用例。理由是 D1 的代价（多实例）在今天扁平安装下不存在、切换后必现，且表现为静默错值而非报错。
+- **D3/D4 补充（2026-12，被 [ADR-0151](0151-windows-portability-baseline.md) `D1` 修订）**：上一条「`DEMO:<name>` 保留为命令行选择名」作废——冒号是 NTFS 保留字符，源目录含冒号会让整个仓库在 Windows 上无法 `git checkout`。选择名与落盘名已统一为 `demo-<name>`；`DEMO:` 仅作为剪掉旧目标副本的迁移垫片存在（`materialize.mjs` 的 `extensionInstallId()`、`sync-profiles.yaml` 的 `retiredAssets.extensions`）。「落盘不用冒号」这条结论本身不变，被修订的是"源目录可以带冒号"。

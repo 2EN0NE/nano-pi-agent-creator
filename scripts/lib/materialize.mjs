@@ -181,6 +181,14 @@ export const discoverUnits = (repoRoot) => [
 	...discoverSkillUnits(repoRoot),
 ];
 const unitKey = ({ kind, id }) => `${kind}:${id}`;
+/**
+ * 分发单元 id → 落盘安装名。
+ *
+ * `DEMO:` 前缀是**历史遗留垫片**（ADR-0151）：旧版本用冒号作演示标记，而冒号是
+ * NTFS 保留字符（克隆/检出即失败），源目录已统一改为 `demo-*`。保留该归一化是为了
+ * 让旧目标目录（`<target>/extensions/DEMO:*`）与旧 profile 条目仍能被识别，否则它们
+ * 会被当成第三方资产永久保留，并与新副本双装。
+ */
 export const extensionInstallId = (id) => id.replace(/^DEMO:/, 'demo-');
 const installId = (unit) =>
 	unit.kind === 'skill' ? `skill-${unit.id}` : extensionInstallId(unit.id);
@@ -198,7 +206,7 @@ const LEGACY_PACKAGE_NAMES = {
 	worktree: 'pi-worktree',
 	'custom-compaction': '@zenone/custom-compaction',
 	'custom-rename': '@zenone/custom-rename',
-	'DEMO:catch-the-fox': '@zenone/pi-catch-the-fox',
+	'demo-catch-the-fox': '@zenone/pi-catch-the-fox',
 };
 
 export function extensionPackageNames({ id, sourceName }) {

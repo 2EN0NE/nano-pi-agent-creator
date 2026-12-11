@@ -1,4 +1,4 @@
-# DEMO:prompt-customizer 演示插件：自定义系统提示的组装过程
+# demo-prompt-customizer 演示插件：自定义系统提示的组装过程
 
 **一句话**：演示插件：自定义系统提示的组装过程。
 **解决什么**：想学 `before_agent_start` 里怎么改 `systemPromptOptions` 时缺样本。

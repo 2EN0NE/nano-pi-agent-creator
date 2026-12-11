@@ -5,10 +5,11 @@
  * 越界判定用真实路径，故这里用真实临时目录建软链来验证「cwd 内软链指到外面」。
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { warmBashParser } from '../../../extensions/security/permission-gate/bash-parser';
+import { symlinkDir } from '../helpers/symlink-dir';
 import { getDefaultConfig } from '../../../extensions/security/permission-gate/config';
 import { assessTier, type TierHit } from '../../../extensions/security/permission-gate/tiering';
 import { judgeUnattended } from '../../../extensions/security/permission-gate/unattended-exempt';
@@ -42,8 +43,8 @@ beforeAll(async () => {
 	mkdirSync(realProj);
 	mkdirSync(realOutside);
 	mkdirSync(join(realProj, 'real'));
-	symlinkSync('../outside', join(realProj, 'link-out'));
-	symlinkSync('./real', join(realProj, 'link-in'));
+	symlinkDir('../outside', join(realProj, 'link-out'));
+	symlinkDir('./real', join(realProj, 'link-in'));
 });
 
 afterAll(() => {
@@ -389,7 +390,7 @@ describe('judgeUnattended — 目标子树里的 .git / .pi（删父目录与直
 		// 子树里的软链不跟随：链接目标（含 .git）不算「目标子树内」
 		mkdirSync(join(root, 'outside-repo/.git'), { recursive: true });
 		mkdirSync(join(root, 'repo-link/withlink'), { recursive: true });
-		symlinkSync('../../outside-repo', join(root, 'repo-link/withlink/repo'));
+		symlinkDir('../../outside-repo', join(root, 'repo-link/withlink/repo'));
 	});
 
 	afterAll(() => {

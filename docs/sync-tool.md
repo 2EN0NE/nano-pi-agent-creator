@@ -173,7 +173,7 @@ profiles:
         extensions: '*'
         # npmBuild 是可选的显式声明，仅用于文档目的。
         # 脚本会自动检测所有 npm 包风格扩展，无需手动列出。
-        npmBuild: ['_widget-wrangler', 'DEMO:catch-the-fox']
+        npmBuild: ['_widget-wrangler', 'demo-catch-the-fox']
 ```
 
 > **注意**：桥接文件指向 `src/index.ts` 而非编译后的 `dist/index.js`，
@@ -218,6 +218,10 @@ profiles:
 mkdir -p ~/.pi/agent/extensions/sandbox/node_modules
 ln -s /path/to/project/extensions/pi-logger ~/.pi/agent/extensions/sandbox/node_modules/@zenone/pi-logger
 ```
+
+> **Windows 注意（[ADR-0151](adr/0151-windows-portability-baseline.md) `D4`）**：`ln -s` 在 Windows 上需要 Developer Mode 或管理员权限，普通账户会 `EPERM`。
+> 脚本自身在 `win32` 上改用 **junction**（目录联接，`fs.symlinkSync(target, path, 'junction')`），无需任何特权；
+> 手工修链接时同理——用 `mklink /J`（cmd）或 `New-Item -ItemType Junction`（PowerShell），不要用 `mklink /D`（那仍是符号链接）。
 
 **全局 npm link**：如果依赖在多个扩展间共享，也可以通过 `npm link` 注册到全局：
 

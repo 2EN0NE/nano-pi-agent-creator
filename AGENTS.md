@@ -53,6 +53,7 @@ pi-rewind 只 checkpoint **会话 cwd 内、未被排除**的文件；cwd 外（
 | 配置读取（用户级/项目级、锚点）                   | `extensions/meta/pi-config/README.md`                                                                                                |
 | 离线打包与离线机安装                              | `docs/offline-deployment.md`                                                                                                         |
 | 本地同步 / profile / 退役清单                     | `docs/sync-tool.md`                                                                                                                  |
+| Windows 能不能跑、哪些用例要特权 / POSIX shell    | `docs/platform-support.md`（边界表 + 例外清单；决策见 `docs/adr/0151-*.md` `D6`）                                                    |
 | 这个决定以前做过吗                                | `docs/adr/INDEX.md`（一次 grep 拿编号+状态）                                                                                         |
 | 现在必须为真的验收标准                            | `docs/specs/`（`governed-by` 指回 ADR）                                                                                              |
 | 写 ADR（编号、模板、墓碑）                        | `docs/adr/TEMPLATE.md`、`npm run adr:new`                                                                                            |

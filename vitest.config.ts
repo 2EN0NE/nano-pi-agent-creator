@@ -16,16 +16,16 @@ export default defineConfig({
 		fileParallelism: false,
 		// 时区统一钉 UTC：本仓的日期/时间戳/指纹测试一律按 UTC 写基线，
 		// 否则「本地 UTC+8 绿、CI（UTC）红」这类时区炸弹会反复出现。
-		// npm 脚本里也加了 TZ=UTC，这里是「直接 npx vitest run」时的兜底。
+		// 这里是**唯一**注入点：npm 脚本不再用 `TZ=UTC` 前缀（那是 POSIX shell 语法，
+		// Windows 的 cmd/PowerShell 下 `npm test` 会直接报错，ADR-0151），
+		// 所以无论 `npm test` 还是 `npx vitest run` 都由这一行生效。
 		env: { TZ: 'UTC' },
+		// JUnit 落点与 CI 判定解耦：`npm run test:ci` 在本地跑时也带 `--reporter junit`，
+		// 若 outputFile 只挂在 CI 分支上，本地会退化成一整份 XML 打到 stdout（ADR-0151）。
+		outputFile: {
+			junit: 'test/results/vitest-junit.xml',
+		},
 		// CI 环境下额外输出 JUnit 格式
-		...(process.env.CI
-			? {
-					reporter: ['default', 'junit'],
-					outputFile: {
-						junit: 'test/results/vitest-junit.xml',
-					},
-				}
-			: {}),
+		...(process.env.CI ? { reporter: ['default', 'junit'] } : {}),
 	},
 });

@@ -125,7 +125,7 @@ profiles:
     # 排除已放 user-install 的全局插件（避免 flag/tool 重复注册），
     # 以及日常不用或本项目独有的插件。
     # 剩余的是：项目特定/低成熟度/实验阶段的插件（edit、loop、claude-rules、
-    # smart-context 等）与演示插件（DEMO:*）。
+    # smart-context 等）与演示插件（demo-*）。
     #
     # 技能按分类同步：
     #   - development/ + tooling/ → project profile（开发流程 + 工具链）
@@ -211,8 +211,8 @@ profiles:
                 # 以下插件为不常用或待观察
                 - control # 已放 user-install（agent 组织，ADR-0038）
                 - org # 已放 user-install（agent 组织，ADR-0038）
-                - DEMO:prompt-customizer # 演示性质
-                - DEMO:catch-the-fox # 演示性质、趣味
+                - demo-prompt-customizer # 演示性质
+                - demo-catch-the-fox # 演示性质、趣味
                 - split-fork # 目前仅支持Ghostty，按需介入
                 # smart-context 仍走 project '*' 同步
                 # （compression-aggression 压缩实验，pi-lab 接入）
@@ -244,7 +244,14 @@ retiredAssets:
         - git-merge-and-resolve
         # 2026-12 退役：凌晨 00:00-05:59 硬阻断全部工具，日常用不上（判定是否需要干活另有其道）
         - go-to-bed
-        # 已改名 DEMO:input-transform-streaming（旧名副本会按第三方资产保留）
+        # 冒号改名退役（ADR-0151）：`DEMO:` 是 NTFS 保留字符，会让仓库在 Windows 上
+        # 无法检出。源目录已统一为 `demo-*`；旧目标里的 `DEMO:*` 副本必须剪掉，否则与
+        # 新副本双装（各自注册同名命令/工具）。
+        - DEMO:input-transform-streaming
+        - DEMO:prompt-customizer
+        - DEMO:catch-the-fox
+        # 最早的无前缀名（重命名为 `DEMO:input-transform-streaming` 之前的形态）：
+        # 留在目标里会与改名后的新副本双装，故一并列入剪枝。
         - input-transform-streaming
     # 曾由本仓维护的中文翻译副本，2026-11 单源化改走 ~/.agents/skills（Matt Pocock 技能包，英文上游）。
     # 代价：新机器 / 未装上游技能包的环境没有这些技能；中文 reading 变为英文。

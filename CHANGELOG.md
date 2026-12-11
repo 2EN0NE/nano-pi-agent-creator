@@ -4,6 +4,24 @@ All notable changes to nano-pi-agent-creator are documented here.
 
 ## Unreleased
 
+### 破坏性变更与语义调整
+
+- **演示插件源目录改名 `DEMO:*` → `demo-*`（ADR-0151）**：`:` 是 NTFS 保留字符，含冒号的路径让
+  `git clone` / `checkout` 在 Windows 上直接失败（工作区根本建不起来）。`export-plugins.mjs --ext`
+  的选择名同步改为 `demo-<name>`，旧 `DEMO:<name>` 仅作归一化垫片保留（`extensionInstallId()`）；
+  三个旧目标副本写入 `retiredAssets.extensions`，下次 `sync` 剪掉，避免与改名后的新副本双装。
+- **Windows 最小可用线（ADR-0151）**：新增 `.gitattributes`（`* text=auto eol=lf`）把行尾钉在仓库里；
+  `npm test*` 去掉 `TZ=UTC` 前缀（POSIX shell 语法，cmd/PowerShell 下 `npm test` 直接报错），时区改由
+  `vitest.config.ts` 的 `test.env` 唯一注入（JUnit 落点与 `CI` 判定解耦，本地跑 `npm run test:ci`
+  仍写 `test/results/vitest-junit.xml`，不再把整份 XML 打到 stdout）；`test:ci` 改由 `scripts/vitest-ci.mjs`
+  拉起，在两种 shell 下都恢复 `CI=true`（vitest 的 CI 模式与 `test/vitest/helpers/sandbox.ts` 的 mock-llm
+  默认值都靠它，不能因为换语法就静默丢掉）；`node_modules/@zenone/*` 在 win32 改用 junction（目录联接，
+  无需 Developer Mode）；`/files` 的打开/揭示与 `/worktree shell` 的 Warp 开标签补齐 win32 命令
+  （`rundll32 url.dll,FileProtocolHandler` / `explorer /select,"<path>"`——引号只包路径且必须以
+  `windowsVerbatimArguments: true` 下发（`pi.exec` 不暴露该选项，Node 会二次加引号并转义内部引号，
+  含空格路径就到不了 shell32）；后者成功也返回 1 故不判退出码，但 spawn 失败仍报错、非 0 留 `log.warn`）。
+  平台承诺边界（含「哪些 vitest 用例需 POSIX shell / 符号链接特权」的例外清单）见 `docs/platform-support.md` 与 ADR-0151 `D6`。
+
 ### 移除
 
 - **`go-to-bed` 扩展退役**：凌晨 00:00–05:59 硬阻断全部工具（含 bash）、只留一条确认口令，日常用不上；扩展目录、

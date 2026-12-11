@@ -23,7 +23,7 @@ import { join, relative } from 'node:path';
 
 const SCAN_DIRS = ['extensions']; // 共享 TUI 辅助已迁入 extensions/meta/pi-tui-helpers（ADR-0074）
 const EXEMPT_FILES = new Set([
-	'extensions/tui/DEMO:catch-the-fox', // 像素网格渲染，直接输出 ANSI 转义
+	'extensions/tui/demo-catch-the-fox', // 像素网格渲染，直接输出 ANSI 转义
 	'extensions/auto/pi-tmux-status', // tmux 状态栏 emoji，非 Pi TUI 渲染路径
 	'extensions/meta/pi-logger', // 日志基础设施，给终端日志着色（ADR-0084：日志文本不受限）
 	'extensions/observability/session-analytics', // 日历热力图：模型颜色加权 RGB + 亮度，连续色阶

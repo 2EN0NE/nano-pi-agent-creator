@@ -24,6 +24,15 @@ const log = createLogger('files:actions');
 
 const MAX_EDIT_BYTES = 40 * 1024 * 1024;
 
+/**
+ * win32 揭示的同步 spawn 上界（ADR-0151 D5）。
+ *
+ * 这里是同步调用（需要 `windowsVerbatimArguments` + spawn 失败判定），没有上界就等于把
+ * TUI 事件循环交给 explorer——目标在不可达的 UNC / 网络路径上时它会长时间不返回。
+ * 超时后 spawnSync 会杀掉子进程、`status` 为 null，走下方的 warn 分支（不打扰用户）。
+ */
+const REVEAL_SPAWN_TIMEOUT_MS = 10_000;
+
 // ── Edit Check ─────────────────────────────────────────────────────────────
 
 export const getEditableContent = (target: FileEntry): EditCheckResult => {
@@ -61,8 +70,17 @@ export const openPath = async (
 		return;
 	}
 
-	const command = process.platform === 'darwin' ? 'open' : 'xdg-open';
-	const result = await pi.exec(command, [target.resolvedPath]);
+	// 平台 opener（ADR-0151）：Windows 没有 `xdg-open`，旧写法在 win32 上必然
+	// 失败（用户只会看到一条「无法打开」）。Windows 用
+	// `rundll32 url.dll,FileProtocolHandler`——pi 自身的 openBrowser 也走这条，
+	// 且不经过 shell，避免路径里的元字符被 cmd.exe 二次解析。
+	const [command, openArgs]: [string, string[]] =
+		process.platform === 'darwin'
+			? ['open', [target.resolvedPath]]
+			: process.platform === 'win32'
+				? ['rundll32', ['url.dll,FileProtocolHandler', target.resolvedPath]]
+				: ['xdg-open', [target.resolvedPath]];
+	const result = await pi.exec(command, openArgs);
 	if (result.code !== 0) {
 		const errorMessage = result.stderr?.trim() || `无法打开 ${target.displayPath}`;
 		log.error('openPath 执行失败', {
@@ -165,11 +183,21 @@ export const revealPath = async (
 	}
 
 	const isDir = target.isDirectory || statSync(target.resolvedPath).isDirectory();
+	const isWindows = process.platform === 'win32';
 	let command = 'open';
 	let args: string[] = [];
 
 	if (process.platform === 'darwin') {
 		args = isDir ? [target.resolvedPath] : ['-R', target.resolvedPath];
+	} else if (isWindows) {
+		// ADR-0151：Windows 没有「在文件管理器中揭示」的等价物，
+		// `explorer /select,<path>` 是唯一能选中目标的调用。两处硬约束：
+		//   ① 引号必须只包住路径本身（`/select,"<path>"`），否则含空格路径会打开「文档」；
+		//   ② 必须 verbatim 下发——`pi.exec` 不暴露 `windowsVerbatimArguments`，Node 会给含
+		//      空格/引号的参数整体加引号、并把内部引号转义成 `\"`，shell32 不做反斜杠转义，
+		//      于是 `/select,"<path>"` 到不了 explorer。
+		command = 'explorer';
+		args = [`/select,"${target.resolvedPath}"`];
 	} else {
 		command = 'xdg-open';
 		args = [isDir ? target.resolvedPath : path.dirname(target.resolvedPath)];
@@ -180,6 +208,38 @@ export const revealPath = async (
 		命令: command,
 		参数: args,
 	});
+
+	if (isWindows) {
+		// explorer.exe **成功也返回 1**，故只把 spawn 失败（ENOENT 等）当失败报给用户；
+		// 退出码非 0 仅留痕（否则每次揭示都报假失败，或真失败连日志都没有）。
+		const result = spawnSync(command, args, {
+			windowsVerbatimArguments: true,
+			timeout: REVEAL_SPAWN_TIMEOUT_MS,
+		});
+		// 超时也会回填 `error`（code=ETIMEDOUT），那是「放弃等待」而非「没起来」：前者
+		// 只留痕，ENOENT/EACCES 这类真失败才报给用户。
+		const timedOut = (result.error as NodeJS.ErrnoException | undefined)?.code === 'ETIMEDOUT';
+		if (result.error && !timedOut) {
+			log.error('revealPath 启动失败', {
+				路径: target.displayPath,
+				错误: String(result.error),
+			});
+			ctx.ui.notify(`Failed to reveal ${target.displayPath}`, 'error');
+			return;
+		}
+		if (result.status !== 0) {
+			log.warn(
+				'revealPath 未正常退出（explorer 成功也可能返回 1；status=null 表示超时被终止）',
+				{
+					路径: target.displayPath,
+					退出码: result.status,
+					超时: timedOut,
+				},
+			);
+		}
+		return;
+	}
+
 	const result = await pi.exec(command, args);
 	if (result.code !== 0) {
 		const errorMessage = result.stderr?.trim() || `Failed to reveal ${target.displayPath}`;

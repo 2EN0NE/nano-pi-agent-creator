@@ -1,4 +1,4 @@
-# DEMO:input-transform-streaming 演示插件：在流式输出过程中变换用户输入
+# demo-input-transform-streaming 演示插件：在流式输出过程中变换用户输入
 
 **一句话**：演示插件：在流式输出过程中变换用户输入。
 **解决什么**：想学“输入变换在流式场景怎么接”时缺一个能跑的样本。

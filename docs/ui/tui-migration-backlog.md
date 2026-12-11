@@ -217,7 +217,7 @@
 | ~~**`auto/git-merge-and-resolve`**~~       | **2026-12 退役**（不在 66 个单元内）：独有能力只有「`agent_end` 自动 fetch+rebase」，被 `/worktree rebase\|rebase-ff`（ADR-0018）与 `git pull --rebase` 完整覆盖；39 份日志 339 行全是 `enabled=false`；无确认改写历史。墓碑见 `scripts/sync-profiles.yaml` 的 `retiredAssets` | —（已删）                                                                                               |
 | **`security/permission-gate` 的确认树**    | 已有 ADR-0125 的倒计时与「到期不继续」语义，且是硬拦截的一部分，不能为统一外观重造                                                                                                                                                                                             | 已在 C8 中完成外壳与接管标签；确认树内部交互**保持不变**                                                |
 | **`context/custom-compaction` 的模型开关** | 本批只迁删除方法；开启判定模型属该插件后续批次                                                                                                                                                                                                                                 | 已在 C8/C3 范围外，单独立项                                                                             |
-| **`tui/DEMO:*`、`context/DEMO:*`**         | 演示用，随时可删                                                                                                                                                                                                                                                               | 不为它们写迁移项                                                                                        |
+| **`tui/demo-*`、`context/demo-*`**         | 演示用，随时可删                                                                                                                                                                                                                                                               | 不为它们写迁移项                                                                                        |
 
 > 表内标粗的前 3 行是单元，**不进全量迁移**；其余 3 行是范围内但不动结构的说明，不单独计单元。划掉的 `auto/git-merge-and-resolve` 是退役记录，不计入账目。
 
@@ -264,7 +264,7 @@
 | `meta/pi-analytics-export`、`meta/pi-state`                                                                      | 纯库（无 `pi` 字段，被其它插件 import）         |
 | `meta/pi-config`                                                                                                 | 基础设施扩展：只提供 `/config` 文本检视，无面板 |
 | `security/trust-github-repos`、`tui/message-time`、`tui/quit`、`tui/whimsical`                                   | 极小工具或无面板扩展                            |
-| `context/DEMO:input-transform-streaming`、`context/DEMO:prompt-customizer`、`tui/DEMO:catch-the-fox`             | 演示                                            |
+| `context/demo-input-transform-streaming`、`context/demo-prompt-customizer`、`tui/demo-catch-the-fox`             | 演示                                            |
 
 ---
 

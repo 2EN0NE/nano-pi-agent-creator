@@ -415,12 +415,15 @@ it('体检拒绝与包内容不符的入口、加载标记和技能元数据', (
 	for (const key of ['entry', 'loaded', 'skills']) expect(result.output).toContain(key);
 });
 
-it('DEMO 选择名不变，但导出目录可移植', () => {
-	const dir = fixture();
-	expect(run('export-plugins.mjs', '--ext', 'DEMO:catch-the-fox', '-o', dir).status).toBe(0);
-	expect(lstatSync(join(dir, namespace, 'demo-catch-the-fox')).isDirectory()).toBe(true);
-	expect(verify(dir).status).toBe(0);
-});
+it.each(['demo-catch-the-fox', 'DEMO:catch-the-fox'])(
+	'选择名 %s 导出到 demo-catch-the-fox（冒号已退役，ADR-0151；旧名靠垫片）',
+	(selected) => {
+		const dir = fixture();
+		expect(run('export-plugins.mjs', '--ext', selected, '-o', dir).status).toBe(0);
+		expect(lstatSync(join(dir, namespace, 'demo-catch-the-fox')).isDirectory()).toBe(true);
+		expect(verify(dir).status).toBe(0);
+	},
+);
 
 it('导出拒绝非 semver 版本', () => {
 	const dir = fixture();

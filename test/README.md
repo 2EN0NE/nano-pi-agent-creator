@@ -109,6 +109,10 @@ npm run test:watch       # 监听模式
 npm run test:ci          # CI 模式（JUnit XML）
 ```
 
+`test:ci` 由 `scripts/vitest-ci.mjs` 拉起：环境变量前缀（`CI=true`）在 cmd.exe / PowerShell 下不合法
+（ADR-0151 `D3`），改由 Node 注入后再跑 vitest。它仍等价于 CI 环境（`CI=true`）——`test/vitest/helpers/sandbox.ts`
+的 `useMockLLM` 默认值依赖这一点。需要定点跑时把用例路径追加在后面：`npm run test:ci -- test/vitest/scripts/materialize.test.ts`。
+
 > ⚠️ **worktree 系 vitest 用例**（`test/vitest/extensions/worktree*.test.ts`）会执行真实 git 操作
 > （worktree/merge/rebase），与 `git commit` 环境冲突：pre-commit 的 `npm test` 会排除它们，
 > 但 **pre-push / CI 必须全量跑**（CI `e2e-worktree` job 跑 `worktree*.test.ts` 全 glob）。
@@ -228,7 +232,7 @@ TEST
 
 ## 测试时区固定为 UTC
 
-单元测试一律跑在 **`TZ=UTC`** 下：`npm test` / `test:watch` / `test:ci` 脚本都带 `TZ=UTC`，`vitest.config.ts` 的 `test.env` 再兜一层（直接 `npx vitest run` 也生效）。
+单元测试一律跑在 **`TZ=UTC`** 下：`TZ` 的**唯一注入点**是 `vitest.config.ts` 的 `test.env`，`npm test` / `test:watch` / `test:ci` 与直接 `npx vitest run` 一律生效。npm 脚本里**不得**再加 `TZ=UTC` 前缀——那是 POSIX shell 语法，`cmd.exe` / PowerShell 下 `npm test` 会直接报错（[ADR-0151](adr/0151-windows-portability-baseline.md) `D3`）。
 
 **为什么**：日期、时间戳、CSV/指纹基线一旦用**本地时区**构造（`new Date(2026, 10, 3, 13, 14, 15)`）又写死结果，就会在"本地 UTC+8 绿、CI（UTC）红"之间反复横跳 —— 实测 CI 的 `Vitest` job 曾因此红了两例（`pi-time-journal` 指纹基线、`session-analytics` 的 `exportedAt`）。
 

@@ -531,9 +531,9 @@ CLI 桥接（用于 shell 脚本/后台任务）：
 
 - `/auto-rename` — 自动重命名设置（TUI 面板：开关 / 模型 / 标题长度 / thinking）
 
-### DEMO:catch-the-fox
+### demo-catch-the-fox
 
-路径: `extensions/tui/DEMO:catch-the-fox/src/index.ts`
+路径: `extensions/tui/demo-catch-the-fox/src/index.ts`
 
 **命令**
 
