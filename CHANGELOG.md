@@ -59,6 +59,12 @@ All notable changes to nano-pi-agent-creator are documented here.
   两层恢复同版本。1.7.0 的 Breaking Changes 只有移除安装遥测（`/api/report-install`、`enableInstallTelemetry`、
   `PI_TELEMETRY`），本仓零引用；`@earendil-works/pi-telemetry` 仍随 1.7.0 发布。
 
+### 基座与兼容（pi 1.7.0）
+
+- **基座提升 1.6.0 → 1.7.0**（ADR-0063 / ADR-0126 修订）：类型基座（家族四包 devDependency）与运行基座同批抬升，
+  两层恢复同版本。1.7.0 的 Breaking Changes 只有移除安装遥测（`/api/report-install`、`enableInstallTelemetry`、
+  `PI_TELEMETRY`），本仓零引用；`@earendil-works/pi-telemetry` 仍随 1.7.0 发布。
+
 ### 基座与兼容（pi 1.5.0）
 
 - **基座提升 1.4.0 → 1.5.0**（ADR-0075）：类型基座与运行基座同批抬升；工具参数校验改由 `@earendil-works/pi-schema`
