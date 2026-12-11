@@ -31,7 +31,29 @@
 
 ## 配置
 
-本插件不读 `extensions-data` 配置。
+本插件不读 `extensions-data` 配置；唯一的设置项「评审面板打开位置」直接读写
+`plannotator-tui` 自己的 `~/.config/plannotator-tui/config.toml`（`PLANNOTATOR_TUI_CONFIG` /
+`XDG_CONFIG_HOME` 优先，与上游同序）：
+
+| 菜单选项     | 写入                                                | herdr TUI            | herdr app                      |
+| ------------ | --------------------------------------------------- | -------------------- | ------------------------------ |
+| 当前面板展开 | `placement = "overlay"`                             | 真 pane 放大罩住 tab | `terminal.peek`（浮在 tab 上） |
+| 右侧新面板   | `placement = "split"` + `split_direction = "right"` | 右侧新 pane          | `terminal.keep --place right`  |
+| 下侧新面板   | `placement = "split"` + `split_direction = "down"`  | 下侧新 pane          | `terminal.keep --place down`   |
+
+**为什么不是插件自己的配置**：上游没有 `--direction`（0.18 ~ 0.21 均无），方向只读这份 TOML，
+且 `hc` 读的是**同一个 `[herdr]` 段**。插件另存一份就会让手敲 `plannotator-tui herdr open`
+与 `/plannotator-tui` 走成两个位置。写文件只改 `placement` / `split_direction` 两行，其余段与
+注释原样保留（上游对未知键是报错，多写一个键会让人下次启动失败）。
+
+## 两个宿主
+
+| 宿主      | 判据（官方文档）                | 子命令族                             | 反馈回话              |
+| --------- | ------------------------------- | ------------------------------------ | --------------------- |
+| herdr TUI | `HERDR_ENV=1` + `HERDR_PANE_ID` | `herdr open\|last\|terminal\|review` | `--deliver-to <pane>` |
+| herdr app | `HC_TERMINAL_ID`                | `hc open\|last\|review`              | `--terminal <t>`      |
+
+两者同时存在时按 herdr TUI（TUI 里的子进程可能继承 `HC_*`，反向不会）。
 
 ## 可观测性
 
@@ -39,11 +61,14 @@
 | ---------- | ------------------------------------------- |
 | 关键动作   | `~/.pi/logs/plannotator-tui_<YYYYMMDD>.log` |
 
-日志里每次差异评审会记录 `scope`、`gate` 与二进制来源（`env` / `path` / `herdr-plugin`）。
+日志里每次评审都会记 `host=`（`herdr` / `hc`）与完整 argv；差异评审另记 `scope`、`gate`
+与二进制来源（`env` / `path` / `herdr-plugin`）；设置项记写入路径与前后值。
 
 ## 已知边界
 
 - 需要本机有 plannotator 可用；没有时降级为打印路径。
+- **herdr app 侧没有「本 pane 终端输出」**：上游 hc 家族只有 `open | last | review`（0.11 ~ 0.21
+  一致）。菜单里选了会给出提示，不会拼一条必然失败的 argv。
 - **差异评审要求 `plannotator-tui` ≥ 0.11**（提供 `herdr review`），**挑选器要求 ≥ 0.11.7**（`--pick`）。
   Herdr 的 annotate 插件自带的二进制可能更旧：插件按**能力**在 `PLANNOTATOR_TUI_BIN` → PATH →
   Herdr 插件目录里挑第一个支持的；都不支持时通知里直接给出升级命令。

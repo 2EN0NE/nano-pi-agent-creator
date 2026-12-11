@@ -41,7 +41,7 @@ vi.mock('@zenone/pi-logger', () => {
 	};
 });
 
-import ext from '../../../extensions/tui/plannotator-tui/index.js';
+import ext, { menuItems } from '../../../extensions/tui/plannotator-tui/index.js';
 
 type Handler = (args: string, ctx: any) => Promise<void>;
 
@@ -173,6 +173,17 @@ function tuiCalls(): string[] {
 function useHerdrEnv(overrides: Record<string, string> = {}): void {
 	vi.stubEnv('HERDR_ENV', '1');
 	vi.stubEnv('HERDR_PANE_ID', PANE_ID);
+	vi.stubEnv('HC_TERMINAL_ID', ''); // 跑测试的机器本身就在 herdr app 里，必须隔离
+	for (const [key, value] of Object.entries(overrides)) vi.stubEnv(key, value);
+}
+
+const HC_TERMINAL = 't3';
+
+/** herdr app：没有 HERDR_*，只有 herdr-core 给的终端地址。 */
+function useHcEnv(overrides: Record<string, string> = {}): void {
+	vi.stubEnv('HERDR_ENV', '');
+	vi.stubEnv('HERDR_PANE_ID', '');
+	vi.stubEnv('HC_TERMINAL_ID', HC_TERMINAL);
 	for (const [key, value] of Object.entries(overrides)) vi.stubEnv(key, value);
 }
 
@@ -181,6 +192,12 @@ beforeEach(() => {
 	tuiLog = join(tmp, 'tui-calls.log');
 	loggerCalls.length = 0;
 	vi.stubEnv('PLANNOTATOR_TUI_BIN', '');
+	// 菜单里的「打开位置」读 plannotator-tui 的 config.toml：指到临时目录，不能看真实用户配置。
+	vi.stubEnv('PLANNOTATOR_TUI_CONFIG', join(tmp, 'config.toml'));
+	// 宿主判定的两个变量默认清空：跑测试的机器本身就可能在 herdr app / herdr TUI 里。
+	vi.stubEnv('HERDR_ENV', '');
+	vi.stubEnv('HERDR_PANE_ID', '');
+	vi.stubEnv('HC_TERMINAL_ID', '');
 	piState.exec = noRepo;
 });
 
@@ -350,7 +367,7 @@ describe('plannotator-tui — 差异评审', () => {
 
 	it('diff → herdr review，cwd 是仓库根', async () => {
 		useHerdrEnv({ PLANNOTATOR_TUI_BIN: fakeTuiWithUsage(USAGE_WITH_REVIEW) });
-		piState.exec = inRepoAt(tmp, gitOk);
+		piState.exec = repoAt(tmp);
 		const { ctx, notes } = makeCtx([], tmp);
 
 		await handler('diff', ctx);
@@ -531,5 +548,126 @@ describe('plannotator-tui — 顶层菜单', () => {
 		expect(notes.join('\n')).toContain('没有未提交的变更');
 		expect(notes.join('\n')).not.toContain('无法读取');
 		expect(tuiCalls()).toHaveLength(0);
+	});
+});
+
+/** 仓库在 `root`：`rev-parse` 成功，其余命令成功但无输出。 */
+const repoAt =
+	(root: string): ExecLike =>
+	async (_command, args) =>
+		args[0] === 'rev-parse'
+			? { code: 0, stdout: `${root}\n`, stderr: '', killed: false }
+			: { code: 0, stdout: '', stderr: '', killed: false };
+
+describe('plannotator-tui — herdr app（hc）', () => {
+	it('HC_TERMINAL_ID 就算在 Herdr 里：走 hc 子命令族并点名终端', async () => {
+		useHcEnv({ PLANNOTATOR_TUI_BIN: fakeTui() });
+		const { ctx, notes } = makeCtx(['agent 最新回复']);
+
+		await handler('', ctx);
+
+		expect(tuiCalls()[0]).toBe(`hc last --newest --terminal ${HC_TERMINAL}`);
+		expect(notes.join('\n')).toContain('已在 herdr app 面板打开：newest');
+	});
+
+	it('文件路径 → hc open <绝对路径> --terminal', async () => {
+		useHcEnv({ PLANNOTATOR_TUI_BIN: fakeTui() });
+		const doc = join(tmp, 'note.md');
+		writeFileSync(doc, '# hi\n');
+		const { ctx } = makeCtx();
+
+		await handler(doc, ctx);
+
+		expect(tuiCalls()[0]).toBe(`hc open ${doc} --terminal ${HC_TERMINAL}`);
+	});
+
+	it('差异评审要求 hc review：只有 herdr review 的二进制被拒', async () => {
+		useHcEnv({ PLANNOTATOR_TUI_BIN: fakeTuiWithUsage(USAGE_WITH_REVIEW) });
+		piState.exec = repoAt(tmp);
+		const { ctx, notes } = makeCtx([], tmp);
+
+		await handler('diff', ctx);
+
+		expect(notes.join('\n')).toContain('hc review');
+		expect(tuiCalls()).toHaveLength(0);
+	});
+
+	it('「本 pane 终端输出」在 app 侧提示不可用，不调用二进制', async () => {
+		useHcEnv({ PLANNOTATOR_TUI_BIN: fakeTui() });
+		const { ctx, notes } = makeCtx();
+
+		await handler('terminal', ctx);
+
+		expect(notes.join('\n')).toContain('herdr app 下没有「本 pane 终端输出」');
+		expect(notes.join('\n')).toContain('notify[warning]');
+		expect(tuiCalls()).toHaveLength(0);
+	});
+
+	it('同时具备两个变量时按 herdr TUI（TUI 里也会继承 HC_*）', async () => {
+		useHerdrEnv({ HC_TERMINAL_ID: HC_TERMINAL, PLANNOTATOR_TUI_BIN: fakeTui() });
+		const { ctx } = makeCtx();
+
+		await handler('last', ctx);
+
+		expect(tuiCalls()[0]).toBe(`herdr last --deliver-to ${PANE_ID}`);
+	});
+
+	it('两个宿主变量都没有时告警里同时点名两条判据', async () => {
+		vi.stubEnv('HERDR_ENV', '');
+		vi.stubEnv('HERDR_PANE_ID', '');
+		vi.stubEnv('HC_TERMINAL_ID', '');
+		const { ctx, notes } = makeCtx();
+
+		await handler('last', ctx);
+
+		expect(notes.join('\n')).toContain('HERDR_ENV=1');
+		expect(notes.join('\n')).toContain('HC_TERMINAL_ID');
+		expect(tuiCalls()).toHaveLength(0);
+	});
+});
+
+describe('plannotator-tui — 打开位置设置', () => {
+	const placementItem = (): string =>
+		menuItems().find((item) => item.value === 'placement')!.label;
+
+	it('菜单项自带当前值', async () => {
+		useHerdrEnv({ PLANNOTATOR_TUI_BIN: fakeTui() });
+		const { ctx } = makeCtx([undefined]);
+
+		await handler('', ctx);
+
+		expect(placementItem()).toContain('当前面板展开');
+	});
+
+	it('选「下侧新面板」写进 plannotator-tui 的 config.toml', async () => {
+		useHerdrEnv({ PLANNOTATOR_TUI_BIN: fakeTui() });
+		const { ctx, notes } = makeCtx([placementItem(), '下侧新面板（split down）']);
+
+		await handler('', ctx);
+
+		const written = readFileSync(process.env.PLANNOTATOR_TUI_CONFIG!, 'utf8');
+		expect(written).toContain('[herdr]');
+		expect(written).toContain('placement = "split"');
+		expect(written).toContain('split_direction = "down"');
+		expect(notes.join('\n')).toContain('打开位置已设为');
+		expect(tuiCalls()).toHaveLength(0);
+	});
+
+	it('选当前已生效的那一档 → 提示未改动且不写文件', async () => {
+		useHerdrEnv({ PLANNOTATOR_TUI_BIN: fakeTui() });
+		const { ctx, notes } = makeCtx([placementItem(), '当前面板展开（overlay） · 当前']);
+
+		await handler('', ctx);
+
+		expect(notes.join('\n')).toContain('打开位置未改动');
+		expect(existsSync(process.env.PLANNOTATOR_TUI_CONFIG!)).toBe(false);
+	});
+
+	it('落盘后菜单项显示新的当前值', async () => {
+		useHerdrEnv({ PLANNOTATOR_TUI_BIN: fakeTui() });
+		const first = makeCtx([placementItem(), '右侧新面板（split right）']);
+		await handler('', first.ctx);
+
+		expect(placementItem()).toContain('右侧新面板');
 	});
 });

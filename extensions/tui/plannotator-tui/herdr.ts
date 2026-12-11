@@ -1,14 +1,20 @@
 /**
- * plannotator-tui / herdr — 与 Herdr 的边界：会话判定、二进制定位、参数拼装、进程调用。
+ * plannotator-tui / host — 与 Herdr 的边界：宿主判定、二进制定位、参数拼装、进程调用。
  *
- * 面板由 herdr 侧打开，这里只发起：
- * - `plannotator-tui herdr open|last|terminal --deliver-to <pane>`（文档/回复/终端输出）
- * - `plannotator-tui herdr review [scope] [--gate] --deliver-to <pane>`（差异评审）
+ * 两个宿主，两套子命令族，插件自己不发面板（面板由宿主侧打开）：
+ * - herdr TUI：`plannotator-tui herdr open|last|terminal --deliver-to <pane>`
+ * - herdr app：`plannotator-tui hc open|last --terminal <t>`（`hc` 家族没有 terminal）
+ * 差异评审分别是 `herdr review` / `hc review`，scope flags 共用。
  *
- * 二进制路径从 herdr 的 plugins.json 读，插件重装换目录也能跟上，也不要求它在 PATH 上。
+ * 宿主判定见 `reviewHost`：TUI 看 `HERDR_ENV=1`+`HERDR_PANE_ID`，app 看 `HC_TERMINAL_ID`。
+ * 打开位置（overlay / split right / split down）不在这里——上游只认 config.toml 的
+ * `[herdr]` 段，见 `placement.ts`。
  *
- * 差异评审是 **0.11 才有**的能力（`herdr review`，0.11.7 才有 `--pick`），而 Herdr 的
- * annotate 插件自带的二进制可能更旧——所以差异评审走**候选链 + 能力探测**（见
+ * 二进制路径：TUI 从 herdr 的 plugins.json 读（插件重装换目录也能跟上，也不要求它在
+ * PATH 上）；app 那份走 `PLANNOTATOR_TUI_BIN` → PATH。
+ *
+ * 差异评审是 **0.11 才有**的能力（`herdr review` / `hc review`，0.11.7 才有 `--pick`），而
+ * Herdr 的 annotate 插件自带的二进制可能更旧——所以差异评审走**候选链 + 能力探测**（见
  * `resolveDiffBinary`），按「支持所需子命令」选，不按版本号猜。文档/回复/终端输出三条
  * 老路保持原有解析顺序，不因升级而改变行为。
  */
@@ -42,16 +48,34 @@ export type DiffScope =
 	| { kind: 'base'; ref: string }
 	| { kind: 'commit'; sha: string };
 
-export interface HerdrSession {
-	paneId: string;
+export interface ReviewHostBase {
 	cwd: string;
 }
 
-/** 只有在 herdr 的 pane 里才能打开面板；否则提前给出可读提示。 */
-export function herdrSession(cwd: string): HerdrSession | null {
-	const paneId = process.env.HERDR_PANE_ID;
-	if (process.env.HERDR_ENV !== '1' || !paneId) return null;
-	return { paneId, cwd };
+/**
+ * 当前进程跑在哪种 Herdr 里。
+ *
+ * - herdr TUI：`HERDR_ENV=1` + `HERDR_PANE_ID`（every process in a Herdr pane inherits them）。
+ * - herdr app：`HC_TERMINAL_ID`，即 herdr-core 里「你所在的终端地址」（`herdr-app --skill`）。
+ *
+ * 同时具备时按 TUI：TUI 里跑的子进程也可能继承 `HC_*`，反过来不会。
+ */
+export type ReviewHost =
+	| (ReviewHostBase & { kind: 'herdr'; paneId: string })
+	| (ReviewHostBase & { kind: 'hc'; terminalId: string });
+
+/** 只有在 Herdr 的 pane / 终端里才能打开面板；否则提前给出可读提示。 */
+export function reviewHost(cwd: string, env: NodeJS.ProcessEnv = process.env): ReviewHost | null {
+	const paneId = env.HERDR_PANE_ID;
+	if (env.HERDR_ENV === '1' && paneId) return { kind: 'herdr', paneId, cwd };
+	const terminalId = env.HC_TERMINAL_ID;
+	if (terminalId) return { kind: 'hc', terminalId, cwd };
+	return null;
+}
+
+/** 通知/日志里指代宿主。 */
+export function hostLabel(host: ReviewHost): string {
+	return host.kind === 'herdr' ? 'Herdr' : 'herdr app';
 }
 
 /** herdr annotate 插件自带的那份二进制（`PLANNOTATOR_TUI_BIN` 之外的最后回落）。 */
@@ -91,44 +115,93 @@ export function tuiBinary(): { binary: string } | { problem: string } {
 	return herdrPluginBinary();
 }
 
-/** 四种评审目标对应的 argv（不含可执行文件本身）。 */
-export function tuiArgs(kind: ReviewKind, paneId: string, target: string): string[] {
-	switch (kind) {
-		case 'file':
-			return ['herdr', 'open', target, '--deliver-to', paneId];
-		case 'last':
-			return ['herdr', 'last', '--deliver-to', paneId];
-		case 'newest':
-			return ['herdr', 'last', '--newest', '--deliver-to', paneId];
-		case 'terminal':
-			return ['herdr', 'terminal', '--deliver-to', paneId];
+/** herdr app 侧用的二进制：覆盖变量 → PATH。
+ *
+ * 不看 herdr 插件目录：那里是 TUI 的 annotate 插件，herdr app 环境不装它。
+ */
+export function hcBinary(): { binary: string } | { problem: string } {
+	const override = process.env.PLANNOTATOR_TUI_BIN;
+	if (override) {
+		return existsSync(override)
+			? { binary: override }
+			: { problem: `PLANNOTATOR_TUI_BIN 指向的文件不存在：${override}` };
+	}
+	const onPath = lookupPath('plannotator-tui', existsSync);
+	return onPath
+		? { binary: onPath }
+		: { problem: '找不到 plannotator-tui：PATH 上没有，也没有设置 PLANNOTATOR_TUI_BIN' };
+}
+
+/** 打开面板用的二进制，按宿主分两套解析。 */
+export function reviewBinary(host: ReviewHost): { binary: string } | { problem: string } {
+	return host.kind === 'herdr' ? tuiBinary() : hcBinary();
+}
+
+/** 子命令族：`herdr open` 还是 `hc open`。 */
+function hostCommand(host: ReviewHost, subcommand: string): string[] {
+	return host.kind === 'herdr' ? ['herdr', subcommand] : ['hc', subcommand];
+}
+
+/** 反馈回到哪里：TUI 点名 pane，app 点名 herdr-core 的终端。 */
+function addressArgs(host: ReviewHost): string[] {
+	return host.kind === 'herdr' ? ['--deliver-to', host.paneId] : ['--terminal', host.terminalId];
+}
+
+export type ReviewArgs = { args: string[] } | { problem: string };
+
+/** 评审目标 → 子命令（`newest` 是 `last --newest` 的简称）。 */
+const SUBCOMMANDS: Record<ReviewKind, string> = {
+	file: 'open',
+	last: 'last',
+	newest: 'last',
+	terminal: 'terminal',
+};
+
+/**
+ * 四种评审目标对应的 argv（含二进制子命令族）。
+ *
+ * `terminal` 只有 herdr TUI 有：上游 hc 家族是 `hc open|last|review`，没有终端输出这一档
+ * （0.11 ~ 0.21 一致），所以返回可读原因，而不是拼一条必然失败的 argv。
+ */
+export function reviewArgs(kind: ReviewKind, host: ReviewHost, target: string): ReviewArgs {
+	if (kind === 'terminal' && host.kind === 'hc') {
+		return {
+			problem:
+				'herdr app 下没有「本 pane 终端输出」：上游 hc 只有 open | last | review。' +
+				'可以改用「agent 最近回复」，或把要评审的内容写成文件再打开。',
+		};
+	}
+	const args = hostCommand(host, SUBCOMMANDS[kind]);
+	if (kind === 'newest') args.push('--newest');
+	if (kind === 'file') args.push(target);
+	args.push(...addressArgs(host));
+	return { args };
+}
+
+/** 差异评审的范围 flags：`herdr review` 与 `hc review` 共用同一套。 */
+function scopeFlags(scope: DiffScope): string[] {
+	switch (scope.kind) {
+		case 'worktree':
+			return [];
+		case 'staged':
+			return ['--staged'];
+		case 'unstaged':
+			return ['--unstaged'];
+		case 'pick':
+			return ['--pick'];
+		case 'base':
+			return ['--base', scope.ref];
+		case 'commit':
+			return ['--commit', scope.sha];
 	}
 }
 
-/** 差异评审的 argv：`herdr review [scope] [--gate] --deliver-to <pane>`。 */
-export function diffArgs(paneId: string, scope: DiffScope, gate = false): string[] {
-	const args = ['herdr', 'review'];
-	switch (scope.kind) {
-		case 'worktree':
-			break;
-		case 'staged':
-			args.push('--staged');
-			break;
-		case 'unstaged':
-			args.push('--unstaged');
-			break;
-		case 'pick':
-			args.push('--pick');
-			break;
-		case 'base':
-			args.push('--base', scope.ref);
-			break;
-		case 'commit':
-			args.push('--commit', scope.sha);
-			break;
-	}
+/** 差异评审的 argv。 */
+export function reviewDiffArgs(host: ReviewHost, scope: DiffScope, gate = false): string[] {
+	const args = hostCommand(host, 'review');
+	args.push(...scopeFlags(scope));
 	if (gate) args.push('--gate');
-	args.push('--deliver-to', paneId);
+	args.push(...addressArgs(host));
 	return args;
 }
 
@@ -140,10 +213,17 @@ export function diffArgs(paneId: string, scope: DiffScope, gate = false): string
  */
 export type DiffCapability = 'diff' | 'pick';
 
-const HERDR_REVIEW_LINE = /^\s*plannotator-tui\s+herdr\s+review\b/m;
+const REVIEW_LINES: Record<ReviewHost['kind'], RegExp> = {
+	herdr: /^\s*plannotator-tui\s+herdr\s+review\b/m,
+	hc: /^\s*plannotator-tui\s+hc\s+review\b/m,
+};
 
-export function usageSupports(usage: string, capability: DiffCapability): boolean {
-	if (!HERDR_REVIEW_LINE.test(usage)) return false;
+export function usageSupports(
+	usage: string,
+	capability: DiffCapability,
+	host: ReviewHost['kind'] = 'herdr',
+): boolean {
+	if (!REVIEW_LINES[host].test(usage)) return false;
 	return capability === 'diff' ? true : usage.includes('--pick');
 }
 
@@ -167,6 +247,8 @@ const usageCache = new Map<string, Promise<string>>();
 export interface DiffBinaryDeps {
 	env?: NodeJS.ProcessEnv;
 	exists?: (path: string) => boolean;
+	/** 探测哪套子命令：`herdr review` 还是 `hc review` */
+	host?: ReviewHost['kind'];
 	/** PATH 上的同名二进制；返回 null 表示没找到 */
 	pathLookup?: (name: string) => string | null;
 	/** 读 usage 文本（注入以便单测，不真的 spawn） */
@@ -213,16 +295,17 @@ export async function resolveDiffBinary(
 		});
 
 	const override = env.PLANNOTATOR_TUI_BIN;
+	const host = deps.host ?? 'herdr';
 	if (override) {
 		if (!exists(override)) {
 			return { problem: `PLANNOTATOR_TUI_BIN 指向的文件不存在：${override}` };
 		}
 		const text = await usage(override);
-		return usageSupports(text, capability)
+		return usageSupports(text, capability, host)
 			? { binary: override, source: 'env' }
 			: {
 					problem: `PLANNOTATOR_TUI_BIN 指向的二进制不支持差异评审（需要 ${
-						capability === 'pick' ? '--pick，≥0.11.7' : 'herdr review，≥0.11'
+						capability === 'pick' ? '--pick，≥0.11.7' : `${host} review，≥0.11`
 					}）：${override}\n${PROBE_UPGRADE_HINT}`,
 				};
 	}
@@ -244,11 +327,11 @@ export async function resolveDiffBinary(
 	const tried: string[] = [];
 	for (const candidate of candidates) {
 		const text = await usage(candidate.binary);
-		if (usageSupports(text, capability)) return candidate;
+		if (usageSupports(text, capability, host)) return candidate;
 		tried.push(candidate.binary);
 	}
 
-	const need = capability === 'pick' ? '--pick（≥0.11.7）' : 'herdr review（≥0.11）';
+	const need = capability === 'pick' ? '--pick（≥0.11.7）' : `${host} review（≥0.11）`;
 	log.warn(`没有支持差异评审的二进制：${tried.join(', ')}`);
 	return {
 		problem: `差异评审需要 plannotator-tui 提供 ${need}，现有二进制都不支持：\n${tried
@@ -277,7 +360,7 @@ function failure(ctx: ExtensionCommandContext, error: unknown): void {
 /** 打开评审面板。`file` 目标既可以是文件也可以是文件夹（plannotator-tui 原生两档模式）。 */
 export async function openReview(
 	ctx: ExtensionCommandContext,
-	session: HerdrSession,
+	host: ReviewHost,
 	kind: ReviewKind,
 	target: string,
 ): Promise<void> {
@@ -286,19 +369,28 @@ export async function openReview(
 		ctx.ui.notify(`找不到路径：${target}`, 'warning');
 		return;
 	}
-	const lookup = tuiBinary();
+	const built = reviewArgs(kind, host, target);
+	if ('problem' in built) {
+		log.warn(built.problem);
+		ctx.ui.notify(built.problem, 'warning');
+		return;
+	}
+	const lookup = reviewBinary(host);
 	if ('problem' in lookup) {
 		log.warn(lookup.problem);
 		ctx.ui.notify(lookup.problem, 'error');
 		return;
 	}
 	try {
-		await run(lookup.binary, tuiArgs(kind, session.paneId, target), {
-			cwd: session.cwd,
+		await run(lookup.binary, built.args, {
+			cwd: host.cwd,
 			timeout: EXEC_TIMEOUT_MS,
 		});
-		log.info(`已打开评审面板：${kind}${target ? ` ${target}` : ''}`);
-		ctx.ui.notify(`已在 Herdr 面板打开：${kind === 'file' ? target : kind}`, 'info');
+		log.info(`已打开评审面板：host=${host.kind} ${built.args.join(' ')}`);
+		ctx.ui.notify(
+			`已在 ${hostLabel(host)} 面板打开：${kind === 'file' ? target : kind}`,
+			'info',
+		);
 	} catch (error) {
 		failure(ctx, error);
 	}
@@ -307,24 +399,26 @@ export async function openReview(
 /** 打开差异评审面板；`cwd` 用仓库根，避免在子目录里评到半个仓库。 */
 export async function openDiffReview(
 	ctx: ExtensionCommandContext,
-	session: HerdrSession,
+	host: ReviewHost,
 	repoRoot: string,
 	scope: DiffScope,
 	gate: boolean,
 ): Promise<void> {
 	const capability: DiffCapability = scope.kind === 'pick' ? 'pick' : 'diff';
-	const lookup = await resolveDiffBinary(capability);
+	const lookup = await resolveDiffBinary(capability, { host: host.kind });
 	if ('problem' in lookup) {
 		log.warn(lookup.problem);
 		ctx.ui.notify(lookup.problem, 'error');
 		return;
 	}
-	const args = diffArgs(session.paneId, scope, gate);
+	const args = reviewDiffArgs(host, scope, gate);
 	try {
 		await run(lookup.binary, args, { cwd: repoRoot, timeout: EXEC_TIMEOUT_MS });
 		const label = gate ? `${scope.kind}（含批准）` : scope.kind;
-		log.info(`已打开差异评审面板：scope=${scope.kind}, gate=${gate}, source=${lookup.source}`);
-		ctx.ui.notify(`已在 Herdr 面板打开差异评审：${label}`, 'info');
+		log.info(
+			`已打开差异评审面板：host=${host.kind}, scope=${scope.kind}, source=${lookup.source}`,
+		);
+		ctx.ui.notify(`已在 ${hostLabel(host)} 面板打开差异评审：${label}`, 'info');
 	} catch (error) {
 		failure(ctx, error);
 	}
