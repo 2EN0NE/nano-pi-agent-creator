@@ -31,7 +31,8 @@ function view(overrides: Partial<PricingView> = {}): PricingView {
 		local: '2026-12-11 20:15 Fri (Asia/Shanghai)',
 		verdict: '折后 ×0.5',
 		detail: 'deepseek-time-of-day · outside-window',
-		counters: { rewritten: 9, missed: 37 },
+		counters: { rewritten: 9, missed: 37, crossed: 2 },
+		lastCross: '11:58 ×1 → 12:30 ×0.5',
 		rules: [
 			{
 				id: 'deepseek-time-of-day',
@@ -91,7 +92,9 @@ describe('/pricing 面板 — 渲染', () => {
 		const text = render().join('\n');
 		expect(text).toContain('折后 ×0.5');
 		expect(text).toContain('deepseek-time-of-day · outside-window');
-		expect(text).toContain('改写 9 / 未命中 37');
+		expect(text).toContain('改写 9 / 未命中 37 / 跨时段 2');
+		// 跨时段提醒要能查到最近一条的摘要（ADR-0150 D13），不只看计数
+		expect(text).toContain('11:58 ×1 → 12:30 ×0.5');
 		expect(text).toContain('[内置] deepseek-time-of-day');
 		expect(text).toContain('[自定义] my-promo');
 		expect(text).toContain('已停用');

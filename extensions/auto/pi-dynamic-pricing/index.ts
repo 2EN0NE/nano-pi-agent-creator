@@ -21,7 +21,7 @@ import { showConfirmDestructive } from '@zenone/pi-selector';
 import { withPluginHelp, type HelpCommand } from '@zenone/pi-tui-helpers';
 import { addRule, deleteRule, editRule, toggleRule, type DialogUI } from './actions.js';
 import { compileFromConfig, createPricingStore, disabledByEnv } from './config.js';
-import { judge, localStamp, zoneStamp, type Verdict } from './judge.js';
+import { crossWindow, judge, localStamp, zoneStamp, type Verdict } from './judge.js';
 import {
 	PricingPanel,
 	ruleStateLabel,
@@ -66,6 +66,8 @@ interface AssistantLike {
 	provider?: string;
 	responseId?: string;
 	timestamp?: number;
+	/** 请求从开始到结束的毫秒数；legacy / deferred 消息可能缺失（ADR-0150 D13 不据此猜测） */
+	durationMs?: number;
 	usage?: { totalTokens?: number; cost?: CostFields; [key: string]: unknown };
 }
 
@@ -73,7 +75,8 @@ const PART_KEYS = ['input', 'output', 'cacheRead', 'cacheWrite'] as const;
 
 export default function (pi: ExtensionAPI) {
 	const store = createPricingStore();
-	const counters: PricingCounters = { rewritten: 0, missed: 0 };
+	const counters: PricingCounters = { rewritten: 0, missed: 0, crossed: 0 };
+	let lastCross: string | null = null;
 	const handled = new Set<string>();
 	const warned = new Set<string>();
 	let lastSubject: { model: string; provider?: string } | null = null;
@@ -160,6 +163,7 @@ export default function (pi: ExtensionAPI) {
 			verdict: label,
 			detail,
 			counters: { ...counters },
+			lastCross: lastCross ?? undefined,
 			rules: rowsOf(config, problems),
 			configPath: store.getPaths().userFile,
 		};
@@ -171,7 +175,7 @@ export default function (pi: ExtensionAPI) {
 			`开关: ${enabled() ? '启用' : disabledByEnv() ? '已关闭 (PI_DYNAMIC_PRICING)' : '已关闭 (配置 enabled=false)'}`,
 			`当前: ${current.local}`,
 			`判定: ${current.verdict}${current.detail ? ` — ${current.detail}` : ''}`,
-			`计数: 改写 ${current.counters.rewritten} / 未命中 ${current.counters.missed}`,
+			`计数: 改写 ${current.counters.rewritten} / 未命中 ${current.counters.missed} / 跨时段 ${current.counters.crossed}${current.lastCross ? ` · 跨时段 ${current.lastCross}（按开始时刻计）` : ''}`,
 			'',
 			'规则:',
 			...(current.rules.length === 0
@@ -187,7 +191,7 @@ export default function (pi: ExtensionAPI) {
 		return lines.join('\n');
 	}
 
-	pi.on('message_end', async (event) => {
+	pi.on('message_end', async (event, ctx) => {
 		if (!enabled()) return;
 		// SAFETY: pi 的 AssistantMessage 在类型层把 model/usage 声明为可选的具体类型；
 		// 这里只读 `role/model/provider/responseId/timestamp/usage.cost`，缺失时各分支自行返回。
@@ -223,7 +227,20 @@ export default function (pi: ExtensionAPI) {
 
 		// 判定时点 = 请求发出时刻（message.timestamp）；缺失才回落到当前时刻
 		const startedAt = typeof message.timestamp === 'number' ? message.timestamp : Date.now();
-		const verdict = judge(startedAt, { model, provider }, compiledRules().rules);
+		const rules = compiledRules().rules;
+		const verdict = judge(startedAt, { model, provider }, rules);
+
+		// 跨时段（ADR-0150 D13）：同一条规则表在起止两端各判一次，两端 factor 不同才提醒。
+		// 状态行不累积：跨时段就写，其余消息一律清掉。「不判定」（durationMs 缺失）≠「不清除」——
+		// 清除不需要判定，留着上一条的摘要把别人的计价解释挂在最新一条消息上。
+		const cross = crossWindow(startedAt, message.durationMs, { model, provider }, rules);
+		if (cross) {
+			counters.crossed += 1;
+			lastCross = cross.summary;
+			ctx.ui?.setStatus('pi-dynamic-pricing', `| 跨时段 ${cross.summary}（按开始时刻计）`);
+		} else {
+			ctx.ui?.setStatus('pi-dynamic-pricing', undefined);
+		}
 
 		// 高峰（factor=1）按 D3/D9 属**未命中**：不落盘，只计内存（否则每一条高峰消息都刷一行）。
 		// 零价目（目录里没有价格的模型、faux provider）×factor 前后都是 0：那不是改写，
@@ -240,7 +257,7 @@ export default function (pi: ExtensionAPI) {
 			(key) => `${key}=${String(cost[key])}->${String(scaled[key])}`,
 		).join(' ');
 		logger.info(
-			`rule=${verdict.ruleId} kind=${verdict.kind} factor=${verdict.factor} reason=${verdict.reason} at=${verdict.local} model=${model} provider=${provider ?? '-'} ${parts} total=${cost.total}->${String(scaled.total)}`,
+			`rule=${verdict.ruleId} kind=${verdict.kind} factor=${verdict.factor} reason=${verdict.reason} at=${verdict.local} model=${model} provider=${provider ?? '-'}${cross ? ' cross=1' : ''} ${parts} total=${cost.total}->${String(scaled.total)}`,
 		);
 
 		return { message: { ...message, usage: { ...usage, cost: scaled } } as never };

@@ -16,7 +16,11 @@ import {
 	compileRules,
 	type RuleSpec,
 } from '../../../extensions/auto/pi-dynamic-pricing/rules.js';
-import { judge, zoneStamp } from '../../../extensions/auto/pi-dynamic-pricing/judge.js';
+import {
+	crossWindow,
+	judge,
+	zoneStamp,
+} from '../../../extensions/auto/pi-dynamic-pricing/judge.js';
 import { scaleCost } from '../../../extensions/auto/pi-dynamic-pricing/scale.js';
 import { createPricingStore } from '../../../extensions/auto/pi-dynamic-pricing/config.js';
 import {
@@ -798,7 +802,19 @@ describe('message_end 处理 — 高峰不落日志、去重与 cost 缺失（D7
 	const logs = mockLogs;
 
 	let home: string;
-	let handler: (event: unknown) => Promise<unknown>;
+	let handler: (event: unknown, ctx: unknown) => Promise<unknown>;
+	let command: (args: string, ctx: unknown) => Promise<void>;
+	/** 状态行记录：跨时段提醒必须能落到 footer（ADR-0150 D13） */
+	const statuses: Array<{ key: string; text: string | undefined }> = [];
+	const runCtx = {
+		mode: 'tui',
+		hasUI: true,
+		ui: {
+			setStatus: (key: string, text?: string) => statuses.push({ key, text }),
+		},
+	};
+	/** 处理器统一入口：需要 ctx 才能观察状态行 */
+	const run = (event: unknown) => handler(event, runCtx);
 
 	const originalHome = process.env.HOME;
 
@@ -808,14 +824,23 @@ describe('message_end 处理 — 高峰不落日志、去重与 cost 缺失（D7
 		mkdirSync(dir, { recursive: true });
 		writeFileSync(join(dir, 'config.json'), JSON.stringify(config), 'utf8');
 		process.env.HOME = home;
-		const handlers = new Map<string, (event: unknown) => Promise<unknown>>();
+		const handlers = new Map<string, (event: unknown, ctx: unknown) => Promise<unknown>>();
+		let pricing: ((args: string, ctx: unknown) => Promise<void>) | null = null;
 		dynamicPricing({
-			on: (name: string, fn: (event: unknown) => Promise<unknown>) => handlers.set(name, fn),
-			registerCommand: () => {},
+			on: (name: string, fn: (event: unknown, ctx: unknown) => Promise<unknown>) =>
+				handlers.set(name, fn),
+			registerCommand: (
+				_name: string,
+				options: { handler: (args: string, ctx: unknown) => Promise<void> },
+			) => {
+				pricing = options.handler;
+			},
 		} as unknown as Parameters<typeof dynamicPricing>[0]);
 		const registered = handlers.get('message_end');
 		if (!registered) throw new Error('message_end 未注册');
+		if (!pricing) throw new Error('/pricing 未注册');
 		handler = registered;
+		command = pricing;
 	}
 
 	const cost = () => ({
@@ -841,6 +866,7 @@ describe('message_end 处理 — 高峰不落日志、去重与 cost 缺失（D7
 	beforeEach(() => {
 		logs.info.length = 0;
 		logs.warn.length = 0;
+		statuses.length = 0;
 	});
 
 	afterEach(() => {
@@ -851,7 +877,7 @@ describe('message_end 处理 — 高峰不落日志、去重与 cost 缺失（D7
 
 	it('空闲时段（20:00 北京）改写 cost 并落一行 rule=', async () => {
 		boot({});
-		const out = (await handler(message(beijing(2026, 12, 9, 20, 0)))) as {
+		const out = (await run(message(beijing(2026, 12, 9, 20, 0)))) as {
 			message: { usage: { cost: { total: number } } };
 		};
 		expect(out.message.usage.cost.total).toBeCloseTo(0.00035, 12);
@@ -862,7 +888,7 @@ describe('message_end 处理 — 高峰不落日志、去重与 cost 缺失（D7
 
 	it('高峰（11:00 北京）返回 undefined 且不落任何日志', async () => {
 		boot({});
-		expect(await handler(message(beijing(2026, 12, 9, 11, 0)))).toBeUndefined();
+		expect(await run(message(beijing(2026, 12, 9, 11, 0)))).toBeUndefined();
 		expect(logs.info).toEqual([]);
 		expect(logs.warn).toEqual([]);
 	});
@@ -870,8 +896,8 @@ describe('message_end 处理 — 高峰不落日志、去重与 cost 缺失（D7
 	it('同一响应重复触发 message_end 只折一次（D7 去重）', async () => {
 		boot({});
 		const event = message(beijing(2026, 12, 9, 20, 0));
-		await handler(event);
-		expect(await handler(event)).toBeUndefined();
+		await run(event);
+		expect(await run(event)).toBeUndefined();
 		expect(logs.info).toHaveLength(1);
 	});
 
@@ -880,8 +906,8 @@ describe('message_end 处理 — 高峰不落日志、去重与 cost 缺失（D7
 		const noCost = (ts: number) => ({
 			message: { ...message(ts).message, usage: { totalTokens: 5 } },
 		});
-		await handler(noCost(beijing(2026, 12, 9, 20, 0)));
-		await handler(noCost(beijing(2026, 12, 9, 20, 1)));
+		await run(noCost(beijing(2026, 12, 9, 20, 0)));
+		await run(noCost(beijing(2026, 12, 9, 20, 1)));
 		expect(logs.warn).toHaveLength(1);
 		expect(logs.warn[0]).toContain('usage.cost');
 	});
@@ -903,7 +929,7 @@ describe('message_end 处理 — 高峰不落日志、去重与 cost 缺失（D7
 		// 三条坏规则若有效本会折价（非内置模型，避开 deepseek 内置规则）：编译期全被摘掉，
 		// 于是按「未命中」放过原价，消息照常落盘
 		await expect(
-			handler(message(beijing(2026, 12, 9, 20, 0), { model: 'gpt-x' })),
+			run(message(beijing(2026, 12, 9, 20, 0), { model: 'gpt-x' })),
 		).resolves.toBeUndefined();
 		expect(logs.warn.filter((line) => line.includes('规则被跳过'))).toHaveLength(3);
 		expect(logs.info).toEqual([]);
@@ -920,8 +946,140 @@ describe('message_end 处理 — 高峰不落日志、去重与 cost 缺失（D7
 				},
 			},
 		});
-		expect(await handler(zero(beijing(2026, 12, 9, 20, 0)))).toBeUndefined();
+		expect(await run(zero(beijing(2026, 12, 9, 20, 0)))).toBeUndefined();
 		expect(logs.info).toEqual([]);
+	});
+	it('跨时段：起峰 11:58 → 止谷 12:30，状态行提醒且计未命中（D13）', async () => {
+		boot({});
+		const event = message(beijing(2026, 12, 9, 11, 58), { durationMs: 32 * 60_000 });
+		// 开始时刻是高峰（原价）→ 不改写；但这条消息实际跨了边界，必须被看见
+		expect(await run(event)).toBeUndefined();
+		expect(statuses).toHaveLength(1);
+		expect(statuses[0]?.key).toBe('pi-dynamic-pricing');
+		expect(statuses[0]?.text).toContain('跨时段');
+		expect(statuses[0]?.text).toContain('11:58 ×1 → 12:30 ×0.5');
+	});
+
+	it('跨时段且改写：起谷 12:30 → 止峰 14:10，日志行带 cross=1', async () => {
+		boot({});
+		const out = await run(message(beijing(2026, 12, 9, 12, 30), { durationMs: 100 * 60_000 }));
+		expect(out).not.toBeUndefined();
+		expect(logs.info).toHaveLength(1);
+		expect(logs.info[0]).toContain('cross=1');
+		expect(statuses[0]?.text).toContain('12:30 ×0.5 → 14:10 ×1');
+	});
+
+	it('不跨时段的消息把上一条的状态行清掉（常驻但不累积）', async () => {
+		boot({});
+		await run(message(beijing(2026, 12, 9, 11, 58), { durationMs: 32 * 60_000 }));
+		await run(
+			message(beijing(2026, 12, 9, 20, 0), { durationMs: 10 * 60_000, responseId: 'r2' }),
+		);
+		expect(statuses).toHaveLength(2);
+		expect(statuses[1]?.text).toBeUndefined();
+	});
+
+	it('durationMs 缺失：不判定，但照常清掉上一条的状态行（不判定≠不清除）', async () => {
+		boot({});
+		await run(message(beijing(2026, 12, 9, 11, 58), { durationMs: 32 * 60_000 }));
+		await run(message(beijing(2026, 12, 9, 20, 0), { responseId: 'r2' }));
+		// 缺 durationMs 只是不判定（不造跨时段摘要），状态行由这条消息照常清掉
+		expect(statuses).toHaveLength(2);
+		expect(statuses[1]?.text).toBeUndefined();
+	});
+
+	it('跨时段计数与最近摘要能在 /pricing 文本回显里查到（D13 留痕，面板与回显同口径）', async () => {
+		boot({});
+		await run(message(beijing(2026, 12, 9, 11, 58), { durationMs: 32 * 60_000 }));
+		await run(
+			message(beijing(2026, 12, 9, 12, 30), { durationMs: 100 * 60_000, responseId: 'r2' }),
+		);
+		// 再来一条不跨时段的：计数不涨，摘要保留「最近一条跨时段」而不是被清空
+		await run(
+			message(beijing(2026, 12, 9, 20, 0), { durationMs: 10 * 60_000, responseId: 'r3' }),
+		);
+
+		const notices: string[] = [];
+		await command('', {
+			mode: 'print',
+			hasUI: false,
+			ui: { notify: (text: string) => notices.push(text) },
+		});
+		expect(notices).toHaveLength(1);
+		expect(notices[0]).toContain('跨时段 2');
+		expect(notices[0]).toContain('12:30 ×0.5 → 14:10 ×1');
+	});
+});
+
+describe('crossWindow — 跨时段判据（ADR-0150 D13）', () => {
+	const MIN = 60_000;
+	const at = (h: number, mi: number) => beijing(2026, 12, 9, h, mi);
+
+	it('起峰止谷 / 起谷止峰都算跨时段，摘要给出两端 factor', () => {
+		const rules = compile().rules;
+		const down = crossWindow(at(11, 58), 32 * MIN, subject, rules);
+		expect(down?.summary).toBe('11:58 ×1 → 12:30 ×0.5');
+		const up = crossWindow(at(12, 30), 100 * MIN, subject, rules);
+		expect(up?.summary).toBe('12:30 ×0.5 → 14:10 ×1');
+	});
+
+	it('两端同一段（峰→峰 / 谷→谷 / 同日跨日）不提示', () => {
+		const rules = compile().rules;
+		expect(crossWindow(at(10, 0), 60 * MIN, subject, rules)).toBeNull();
+		expect(crossWindow(at(20, 0), 60 * MIN, subject, rules)).toBeNull();
+		// 周五 18:30 → 周六 01:00：两端都 ×0.5，跨了「工作日→周末」但 factor 没变
+		expect(crossWindow(at(18, 30), 390 * MIN, subject, rules)).toBeNull();
+	});
+
+	it('一端命中促销区间、另一端未命中 → 跨时段（未命中按 factor 1 比）', () => {
+		const { rules } = compile({
+			builtin: [],
+			custom: [
+				{
+					id: 'promo',
+					kind: 'date-range',
+					match: { model: 'gpt' },
+					factor: 0.3,
+					from: '2026-12-09 11:00',
+					to: '2026-12-09 12:00',
+				},
+			],
+		});
+		const cross = crossWindow(at(11, 30), 60 * MIN, { model: 'gpt-5' }, rules);
+		expect(cross?.summary).toBe('11:30 ×0.3 → 12:30 ×1');
+	});
+
+	it('起点未命中时摘要按终点规则的时区渲染（不回落默认时区）', () => {
+		// UTC 12:00-13:00 的促销：北京 19:58 发出（=11:58Z 未命中）、20:28 结束（=12:28Z 命中 ×0.3）。
+		// 两端时刻必须按终点规则的 UTC 口径渲染，否则摘要里的时钟与规则边界对不上。
+		const { rules } = compile({
+			builtin: [],
+			custom: [
+				{
+					id: 'promo-utc',
+					kind: 'date-range',
+					match: { model: 'gpt' },
+					factor: 0.3,
+					from: '2026-12-09 12:00',
+					to: '2026-12-09 13:00',
+					timeZone: 'UTC',
+				},
+			],
+		});
+		const cross = crossWindow(
+			Date.UTC(2026, 11, 9, 11, 58),
+			30 * MIN,
+			{ model: 'gpt-5' },
+			rules,
+		);
+		expect(cross?.summary).toBe('11:58 ×1 → 12:28 ×0.3');
+	});
+
+	it('durationMs 缺失 / 0 / 负数一律返回 null', () => {
+		const rules = compile().rules;
+		expect(crossWindow(at(11, 58), undefined, subject, rules)).toBeNull();
+		expect(crossWindow(at(11, 58), 0, subject, rules)).toBeNull();
+		expect(crossWindow(at(11, 58), -5, subject, rules)).toBeNull();
 	});
 });
 

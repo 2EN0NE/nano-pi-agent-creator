@@ -28,9 +28,11 @@ export interface RuleRow {
 }
 
 export interface PricingCounters {
-	/** 实际改写了 `usage.cost` 的次数（高峰不在这里，见 ADR-0150 D9） */
+	/** 实际改写了 `usage.cost` 的次数（高峰与零价目不在这里，见 ADR-0150 D9） */
 	rewritten: number;
 	missed: number;
+	/** 起止两端生效 factor 不同、已在状态行提醒过的消息数（ADR-0150 D13） */
+	crossed: number;
 }
 
 /**
@@ -56,6 +58,8 @@ export interface PricingView {
 	/** 判定依据，如 `deepseek-time-of-day · outside-window` */
 	detail: string;
 	counters: PricingCounters;
+	/** 最近一条跨时段消息的摘要（`11:58 ×1 → 12:30 ×0.5`）；不单占一行，接在计数行尾 */
+	lastCross?: string;
 	rules: RuleRow[];
 	configPath: string;
 }
@@ -126,7 +130,12 @@ export class PricingPanel implements Component {
 		lines.push(
 			`  判定 ${styler.accent(view.verdict)}${view.detail ? ` · ${styler.dim(view.detail)}` : ''}`,
 		);
-		lines.push(`  计数 改写 ${view.counters.rewritten} / 未命中 ${view.counters.missed}`);
+		const crossNote = view.lastCross
+			? ` ${styler.dim(`· 跨时段 ${view.lastCross}（按开始时刻计）`)}`
+			: '';
+		lines.push(
+			`  计数 改写 ${view.counters.rewritten} / 未命中 ${view.counters.missed} / 跨时段 ${view.counters.crossed}${crossNote}`,
+		);
 		lines.push('');
 		lines.push(`  ${styler.bold('规则')}`);
 

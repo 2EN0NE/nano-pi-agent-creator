@@ -28,6 +28,7 @@
 | C8  | `npm run check` 全绿（typecheck / lint / lint:tui / lint:config / lint:readme / lint:adr / lint:specs）                                                                      | `npm run check`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | C9  | 仓库内不存在第二个 `message_end` 成本改写者；旧全局扩展文件已删除并登记退役                                                                                                  | `npx vitest run test/vitest/extensions/dynamic-pricing.test.ts` 的两条用例：①「不变量 — 仓库内只有一个成本改写者」扫描 `extensions/` 的**一组** cost 写入形态（`{ ...usage, cost }` / `usage` 字面量里的 `cost` 属性 / `{ ...cost }` / 原地赋值 `.usage.cost =`、`.cost.<分项> =`）并断言命中者只落在本插件目录，同时断言退役清单登记；②「门禁自身有效」用 6 种改写写法反证门禁不只会认一种字面量。**该门禁是启发式**（证明不了「不存在第二个改写者」，例如经变量中转后再写），口径以 ① 的形态清单为准；手工等价命令 `grep -rn "usage: { ...usage, cost" extensions/` 只是其中一种形态（其余扩展只**读** `usage.cost`，读不算改写） |
 | C10 | `/pricing` 面板每行宽度不超过终端宽度；键位与状态词符合 ADR-0084 纯横线范式                                                                                                  | `npx vitest run test/vitest/extensions/dynamic-pricing.tui.test.ts` + `npm run lint:tui`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| C11 | 跨时段消息（起止两端生效 `factor` 不同）在 footer 状态行与 `/pricing` 计数里可见；`durationMs` 缺失时不判定但照常清状态行                                                    | `npx vitest run test/vitest/extensions/dynamic-pricing.test.ts`：起峰→止谷 / 起谷→止峰 / 命中↔未命中触发，峰→峰、谷→谷与缺 `durationMs` 不触发；处理器级用例断言 `ctx.ui.setStatus` 收到「跨时段」行、下一条不跨的消息把它清成 `undefined`，且 `/pricing` 文本回显里「跨时段 K」涨到 2 + 保留最近一条摘要（相邻不跨时段的条不涨也不清摘要）                                                                                                                                                                                                                                                                                         |
 
 ## 未达成项
 
@@ -69,3 +70,10 @@
   用例用 6 种写法反证；C9 同时标明该门禁是**启发式**而非完备证明。
 - 2026-12-11 评审修订五：C3 的「`total` 等于四分项之和」在**分项缺失**的手写/非目录 cost 上原先不成立
   （旧实现回落到 `total × factor`）。现缺失分项按 0 计入求和，`total` 恒等于四分项之和，C3 无条件为真。
+- 2026-12-11 评审修订六：新增 C11 与 ADR-0150 D13——跨时段消息可见性。验收只做单元（真实
+  `durationMs` 由实际耗时决定，e2e 的 mock LLM 无法构造「一条消息跨两个窗口」，硬造只能改
+  `timestamp` 伪造、那又不会走真实计费链），此限制在此写明，避免验收与用例再次脱节。
+- 2026-12-11 评审修订七：C11 的「`/pricing` 的『跨时段 K』涨 1」原先没有用例（只有手搓 `view()` 桩数据，
+  与 `counters.crossed += 1` 无连接）。现补处理器级用例经 `/pricing` 文本回显断言计数与最近摘要；
+  同时对齐两处口径：文本回显与面板同样展示「跨时段 K + 摘要」，`durationMs` 缺失只「不判定」、
+  不再连带不清状态行（ADR-0150 D13 同步修订）。
