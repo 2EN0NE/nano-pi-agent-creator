@@ -184,6 +184,14 @@ CLI 桥接（用于 shell 脚本/后台任务）：
 - `org_report` — —
 - `org_review` — —
 
+### pi-dynamic-pricing
+
+路径: `extensions/auto/pi-dynamic-pricing/index.ts`
+
+**命令**
+
+- `/pricing` — 查看动态定价规则与当前判定（TUI 面板内可编辑）
+
 ### pi-rate-limiter
 
 路径: `extensions/auto/pi-rate-limiter/index.ts`

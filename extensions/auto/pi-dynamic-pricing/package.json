@@ -1,0 +1,26 @@
+{
+	"name": "@zenone/pi-dynamic-pricing",
+	"version": "0.1.0",
+	"description": "PI extension: cost adjustment by editable pricing rules (time-of-day peak/off-peak, promo windows, standing discounts)",
+	"type": "module",
+	"main": "./index.ts",
+	"pi": {
+		"extensions": [
+			"./index.ts"
+		]
+	},
+	"repository": {
+		"type": "git",
+		"url": "https://github.com/2EN0NE/nano-pi-agent-creator.git",
+		"directory": "extensions/auto/pi-dynamic-pricing"
+	},
+	"keywords": [
+		"pi-package",
+		"pi",
+		"extension",
+		"auto",
+		"pricing",
+		"cost"
+	],
+	"license": "MIT"
+}

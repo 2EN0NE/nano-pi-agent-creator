@@ -71,6 +71,8 @@ profiles:
             - org # 目录绑定 agent 组织：join/派发/可指认/注意力/健康（多 agent 场景按需加载）
             # ── 验证/评估 ──
             - review # /review 代码审查 / 测试覆盖分析（profile 驱动）
+            # ── 自动化（auto/，非 observability：不背四件套导出义务，ADR-0150 D11）──
+            - pi-dynamic-pricing # 动态定价：按规则修正会话成本
             # ── 可观测性 ──
             - session-analytics # 会话分析面板（7/30/90 天用量日历）
             # 注：pi-time-journal 目前只在 project profile（extensions: '*' 自动覆盖），
@@ -190,6 +192,7 @@ profiles:
                 - questionnaire
                 - files
                 - session-analytics
+                - pi-dynamic-pricing
                 - recap
                 - btw
                 - answer
@@ -236,6 +239,7 @@ retiredAssets:
         - git-checkpoint # ADR-0094：由 pi-rewind 取代
         - pi-eventlog # ADR-0116 改名 pi-journal（旧目录残留会双装）
         - qna # 由 questionnaire 取代
+        - deepseek-peak-pricing # ADR-0150：由 pi-dynamic-pricing 取代，两者同装会双折
         # 2026-12 退役：自动 fetch+rebase 无确认、与 /worktree rebase 重叠、0 启用记录
         - git-merge-and-resolve
         # 2026-12 退役：凌晨 00:00-05:59 硬阻断全部工具，日常用不上（判定是否需要干活另有其道）

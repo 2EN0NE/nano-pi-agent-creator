@@ -115,7 +115,8 @@ import {
 | **e2e** (bash 集成测试)      | ✅ 阻塞    | —（默认交 CI，见 ADR-0149） | —                     |
 | **semgrep** ERROR            | ✅ 阻塞    | —                           | —                     |
 
-> `npm run check` 里含 `semgrep:ci`，需要**本机已安装 semgrep**（`brew install semgrep`），否则该步直接失败。
+> `npm run check` 里含 `semgrep:ci`，需要**本机已安装 semgrep**（`brew install semgrep`，或 `uv tool install semgrep`），否则该步直接失败。
+> `semgrep:ci` 只阻塞 **ERROR** 级（与 CI 的阻塞 job 一致）；WARNING 级用 `npm run semgrep:report` 看，不阻塞。
 
 ### CI Pipeline
 

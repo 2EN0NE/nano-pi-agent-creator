@@ -468,11 +468,17 @@ HOME="$test_home/home" pi -a --no-session -p "hi"
 
 **环境变量（可叠加）：**
 
-| 变量                        | 作用                                                                       |
-| --------------------------- | -------------------------------------------------------------------------- |
-| `MOCK_LLM_REPEAT=N`         | 补足 N 个相同响应，构造多条消息的稳定长树（>20 节点触发滚动路径）          |
-| `MOCK_LLM_TOOL_CALLS=N`     | 前 N 轮返回 bash 工具调用（echo），让 agent 执行产生多轮 entry             |
-| `MOCK_LLM_RECORD_CONTEXT=1` | 记录每次请求的 provider 序列化 context 到 stdout，供断言「LLM 收到零文本」 |
+| 变量                                                                     | 作用                                                                               |
+| ------------------------------------------------------------------------ | ---------------------------------------------------------------------------------- |
+| `MOCK_LLM_REPEAT=N`                                                      | 补足 N 个相同响应，构造多条消息的稳定长树（>20 节点触发滚动路径）                  |
+| `MOCK_LLM_TOOL_CALLS=N`                                                  | 前 N 轮返回 bash 工具调用（echo），让 agent 执行产生多轮 entry                     |
+| `MOCK_LLM_RECORD_CONTEXT=1`                                              | 记录每次请求的 provider 序列化 context 到 stdout，供断言「LLM 收到零文本」         |
+| `MOCK_LLM_COST='{"input":3,"output":15,"cacheRead":0.3,"cacheWrite":3}'` | 按 USD/1M tokens 给 mock 消息算出 `usage.cost`，供「读/改 `usage.cost`」的插件断言 |
+
+> `MOCK_LLM_COST` 存在的原因：faux provider 在流里把 `usage.cost` 显式写成 0，pi 核心不会替它重算，
+> 于是「按倍数折算成本」这类扩展拿到的永远是 0，断言无从下手。该 handler 必须排在**被测扩展之前**
+> （`run-e2e.sh` 把 `mock-llm` 排在扩展列表首位），否则被测扩展看到的是 0 而不是价目。
+> 用法参考 `test/e2e/extensions/pi-dynamic-pricing/tui-expect.smoke.test.sh`。字段缺失会直接抛错（不静默按 0 处理）。
 
 **压缩/继续类集成链路必须用 TUI 模式验证。** 两个关键事实：
 

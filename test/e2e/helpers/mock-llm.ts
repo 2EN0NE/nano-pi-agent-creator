@@ -197,11 +197,69 @@ function readCwdScriptFile(): string | undefined {
 	}
 }
 
+/** 解析 `MOCK_LLM_COST`：非法 JSON 直接炸（配置错了要立刻可见，不要静默全 0） */
+function parseMockCost(
+	raw: string | undefined,
+): { input: number; output: number; cacheRead: number; cacheWrite: number } | undefined {
+	if (!raw) return undefined;
+	const parsed: unknown = JSON.parse(raw);
+	const record = parsed as Record<string, unknown>;
+	for (const key of ['input', 'output', 'cacheRead', 'cacheWrite']) {
+		if (typeof record[key] !== 'number') {
+			throw new Error(`MOCK_LLM_COST 缺少数字字段 ${key}：${raw}`);
+		}
+	}
+	return record as { input: number; output: number; cacheRead: number; cacheWrite: number };
+}
+
 export default function (pi: ExtensionAPI) {
+	// MOCK_LLM_COST='{"input":3,"output":15,"cacheRead":0.3,"cacheWrite":3}'：给 mock 的用量配上价目
+	// （USD per 1M tokens），并在 message_end 里按 token 数算出 `usage.cost`。
+	// 为什么不用模型目录的 `cost` 字段：faux provider 在流里把 `usage.cost` 显式写成 0，
+	// pi 核心不会替它重算，于是「折半」类扩展拿到的永远是 0，断言无从下手。
+	const mockCost = parseMockCost(process.env.MOCK_LLM_COST);
+
 	const faux = registerFauxProvider({
 		provider: MOCK_PROVIDER,
 		models: [{ id: MOCK_MODEL_ID, name: 'Mock Model' }],
 	});
+
+	// 真 provider 在响应里自带 cost；mock 在这里补齐同一件事，且本扩展先于被测扩展加载
+	// （run-e2e 把 mock-llm 排在扩展列表首位）→ 被测扩展看到的是"已计价"的消息。
+	if (mockCost) {
+		pi.on('message_end', (event) => {
+			const message = event.message as unknown as {
+				role: string;
+				usage?: {
+					input?: number;
+					output?: number;
+					cacheRead?: number;
+					cacheWrite?: number;
+					cost?: Record<string, number>;
+				};
+			};
+			const usage = message.usage;
+			if (message.role !== 'assistant' || !usage) return;
+			const cost = {
+				input: ((usage.input ?? 0) * mockCost.input) / 1e6,
+				output: ((usage.output ?? 0) * mockCost.output) / 1e6,
+				cacheRead: ((usage.cacheRead ?? 0) * mockCost.cacheRead) / 1e6,
+				cacheWrite: ((usage.cacheWrite ?? 0) * mockCost.cacheWrite) / 1e6,
+			};
+			return {
+				message: {
+					...message,
+					usage: {
+						...usage,
+						cost: {
+							...cost,
+							total: cost.input + cost.output + cost.cacheRead + cost.cacheWrite,
+						},
+					},
+				} as never,
+			};
+		});
+	}
 
 	// MOCK_LLM_TOOL_CALLS=N：注入 N 个 bash 工具调用（长命令路径），
 	// 使 chat 区渲染超长工具行（>91 列 → wrap），复现窄终端行定位错位。
