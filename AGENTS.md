@@ -283,8 +283,9 @@ worktree(特性分支)  --squash-->  dev(集成主干)  --merge-->  main(发布�
 > `clean -fd` / 自动 stash / 擅自 `npm install`，删除前用 `status --ignored` 列出会静默丢失的 `.pi`、`.env*`。
 > 另：每个 worktree 的 `.pi` 是独立真目录，dev 变动后需在该 worktree 内 `sync --profile project`。
 
-**不可协商的两条**：`worktree → dev` 用 `git merge --squash`（1 特性 1 提交）；`dev → main` 用 `git merge --no-ff`，**禁止 squash dev → main**（会丢历史导致分叉）。
-其余（复用铁律、组操作）见技能 `worktree`。
+**不可协商的三条**：`worktree → dev` 用 `git merge --squash`（1 特性 1 提交）；`dev → main` 用 `git merge --no-ff`，**禁止 squash dev → main**（会丢历史导致分叉）；squash 合入的**当轮**就把该 worktree 分支对齐回 dev（`git -C <wt> switch -C <branch> dev`，不要等下次复用时才做）。
+对齐这条不是洁癖：squash **不记祖先**，不对齐的话分支会带着「已合并的旧版本」继续漂移，下次合并变成「假分叉 + 真冲突」——冲突全在 ADR 编号、index/表格这类文本上，`rev-list --count` 的「领先 N 个提交」也全是假象（实测出现过「领先 24 提交 / 独有 250 文件」，实际 squash 结果为空）。
+其余（组操作、判别法）见技能 `worktree`。
 
 ### ADR：编号与写作
 
