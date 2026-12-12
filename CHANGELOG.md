@@ -22,6 +22,16 @@ All notable changes to nano-pi-agent-creator are documented here.
   含空格路径就到不了 shell32）；后者成功也返回 1 故不判退出码，但 spawn 失败仍报错、非 0 留 `log.warn`）。
   平台承诺边界（含「哪些 vitest 用例需 POSIX shell / 符号链接特权」的例外清单）见 `docs/platform-support.md` 与 ADR-0151 `D6`。
 
+### 新增
+
+- **`project-subpath-context` 双段上下文规则（ADR-0152）**：后代段（cwd → 被访问文件）改为有序规则列表
+  `descendantFiles`（默认 `["AGENTS.md"]`，支持 `*` / `**`，拒绝 `!`），同目录多份按规则序拼接；新增祖先段
+  `ancestorFiles`（默认空），沿 git 仓库根 → cwd 加 `~/.pi/agent` 扫描并写进 system prompt 的
+  `project_context`，与 pi 原生已加载的 `AGENTS.md` 按 realpath 去重。读不出的文件保留旧正文并标 `stale`
+  （`too-large` / `invalid-utf8` / `unreadable`），文件删除才移除；配了却没命中的规则进「落空规则」，
+  `/subpath` 按段列出。`/subpath` 在 TUI 下改为 master-detail 面板（四分区、`l` 切 user/project 层、
+  可就地增删改规则并写回当前层），非 TUI 回退文本；新增 `/subpath reload`。
+
 ### 移除
 
 - **`go-to-bed` 扩展退役**：凌晨 00:00–05:59 硬阻断全部工具（含 bash）、只留一条确认口令，日常用不上；扩展目录、

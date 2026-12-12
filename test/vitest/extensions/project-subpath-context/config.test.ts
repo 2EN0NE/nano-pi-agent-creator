@@ -25,8 +25,14 @@ import {
 } from '../../../../extensions/context/project-subpath-context/config';
 
 describe('DEFAULTS', () => {
-	it('默认只对 read 触发、后缀技能受 preset 管辖、大小上限 64 KiB', () => {
-		expect(DEFAULTS).toEqual({ enabled: true, tools: ['read'], maxFileSizeBytes: 65536 });
+	it('默认只对 read 触发、只认 AGENTS.md、大小上限 64 KiB', () => {
+		expect(DEFAULTS).toEqual({
+			enabled: true,
+			tools: ['read'],
+			maxFileSizeBytes: 65536,
+			descendantFiles: ['AGENTS.md'],
+			ancestorFiles: [],
+		});
 	});
 });
 
@@ -56,5 +62,22 @@ describe('sanitizeConfig', () => {
 
 	it('忽略未知键', () => {
 		expect(sanitizeConfig({ boundary: 'any', enabled: true })).toEqual({ enabled: true });
+	});
+
+	it('保留后代段规则顺序', () => {
+		expect(
+			sanitizeConfig({ descendantFiles: ['README.md', 'docs/*.md'] })?.descendantFiles,
+		).toEqual(['README.md', 'docs/*.md']);
+	});
+
+	it('拒绝 `!` 排除规则与越界规则，其余规则照常保留', () => {
+		expect(
+			sanitizeConfig({ descendantFiles: ['!README.md', '../x.md', '/abs.md', 'AGENTS.md'] })
+				?.descendantFiles,
+		).toEqual(['AGENTS.md']);
+	});
+
+	it('descendantFiles 非数组时 fail-closed 到空集合并告警', () => {
+		expect(sanitizeConfig({ descendantFiles: 'AGENTS.md' })?.descendantFiles).toEqual([]);
 	});
 });

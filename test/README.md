@@ -264,6 +264,12 @@ TEST
 
 所有 TUI e2e 测试统一使用 **expect** 作为 PTY 后端。
 
+> **TUI 用例卡在 `Radius extends your Pi / enter to sign up`**（300s 预算被打爆，看起来像用例挂起）＝ pi 1.9.x
+> 在全新 HOME 里首次启动会播「Pi → Radius」一次性登场动画，应用界面根本没渲染，`wait_for` 永远等不到。
+> 修法已在 `test/e2e/helpers/tui-functions.sh` 的 `tui_setup_sandbox_home` 里：往沙箱
+> `<HOME>/.pi/agent/settings.json` 合并写 `"radiusIntroShown": true`（pi 1.10.0 起默认不播，但 e2e 要跑在 1.9.x 上）。
+> 自建沙箱的 print-mode 用例也要照抄这一行，否则同一台机器上 `--tui` 与自有沙箱的行为会不一致。
+>
 > **本地排障：`posix_spawnp failed`**（vitest TUI 用例全红，连 `/bin/echo` 都 spawn 不了）＝ `node-pty` 的
 > `prebuilds/<platform>-<arch>/spawn-helper` 丢了可执行位（`npm ci` / `npm i` 解包后常见）。修复：
 > `chmod +x node_modules/node-pty/prebuilds/$(node -p "process.platform+'-'+process.arch")/spawn-helper`，

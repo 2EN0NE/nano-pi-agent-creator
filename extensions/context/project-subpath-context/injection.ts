@@ -63,9 +63,10 @@ export function reminder(
 		.sort((a, b) => {
 			const left = projectPath(registry.root, a.directory);
 			const right = projectPath(registry.root, b.directory);
+			// 目录深度 → 规则序号 → 路径（ADR-0152 D3）
 			return (
 				left.split('/').length - right.split('/').length ||
-				left.localeCompare(right) ||
+				(a.ruleIndex ?? 0) - (b.ruleIndex ?? 0) ||
 				a.path.localeCompare(b.path)
 			);
 		});

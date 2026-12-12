@@ -1,3 +1,5 @@
+import type { MissedRule } from './rules.js';
+
 /**
  * 一条已加载的后代上下文文件。
  *
@@ -13,7 +15,14 @@ export interface Instruction {
 	content: string;
 	mtimeMs: number;
 	size: number;
+	/** 命中的规则序号（决定同目录内的拼接顺序；缺省视作 0） */
+	ruleIndex?: number;
+	/** 读不出但保留了旧正文（ADR-0152 D5）；正常态不带此字段 */
+	stale?: StaleReason;
 }
+
+/** 读不出的固定原因码（ADR-0152 D5）：只落码，不落路径与正文。 */
+export type StaleReason = 'too-large' | 'invalid-utf8' | 'unreadable';
 
 /**
  * 后代技能的最小投影。
@@ -36,6 +45,10 @@ export interface Discovery {
 	directories: string[];
 	instructions: Instruction[];
 	skills: Map<string, LazySkill[]>;
+	/** 本次读不出的文件（绝对路径 → 原因码）；缺省 = 没有读不出项 */
+	stale?: Map<string, StaleReason>;
+	/** 本次一条都没命中的规则；缺省 = 没有落空 */
+	misses?: MissedRule[];
 }
 
 /**
@@ -53,13 +66,22 @@ export class Registry {
 	apply(discovery: Discovery): void {
 		this.root = discovery.root;
 		const directories = new Set(discovery.directories);
+		// 先把这些目录的旧条目摘出来：读不出的条目要用旧正文回填（ADR-0152 D5）。
+		const previous = new Map<string, Instruction>();
 		for (const [path, instruction] of this.instructions) {
-			if (directories.has(instruction.directory)) this.instructions.delete(path);
+			if (!directories.has(instruction.directory)) continue;
+			previous.set(path, instruction);
+			this.instructions.delete(path);
 		}
 		for (const directory of directories) this.skills.delete(directory);
 		for (const [directory, skills] of discovery.skills) this.skills.set(directory, skills);
 		for (const instruction of discovery.instructions) {
 			this.instructions.set(instruction.path, instruction);
+		}
+		// 只有在“曾经读到过”时保留：首次就失败不该产生幽灵条目。
+		for (const [path, reason] of discovery.stale ?? []) {
+			const kept = previous.get(path);
+			if (kept) this.instructions.set(path, { ...kept, stale: reason });
 		}
 		this.visitedFiles.add(discovery.file);
 	}

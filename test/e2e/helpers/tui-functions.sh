@@ -262,6 +262,25 @@ tui_setup_sandbox_home() {
 	export HOME="$test_home/home"
 	[[ -f "$test_home/.pi/pi-logger.json" ]] && cp "$test_home/.pi/pi-logger.json" "$HOME/.pi/agent/"
 
+	# 关掉 Pi→Radius 的一次性登场动画：pi 1.9.x 在全新 HOME 里首次启动会播它
+	# （`radiusIntroShown` 未置位），画面停在「Radius extends your Pi / enter to sign up」，
+	# 用例的 `wait_for` 永远等不到应用界面，整模块在 300s 预算处被拖死。
+	# 该键的 schema 原文：「The Pi to Radius startup animation has played; remove to play it again.」
+	# pi 1.10.0 起默认不播，但 e2e 要跑在 1.9.x 上，所以显式置位（合并写，不覆盖既有设置）。
+	node -e '
+		const fs = require("node:fs");
+		const file = process.argv[1];
+		let current = {};
+		try { current = JSON.parse(fs.readFileSync(file, "utf8")); } catch {}
+		if (current && typeof current === "object" && !Array.isArray(current)) {
+			if (current.radiusIntroShown !== true) {
+				current.radiusIntroShown = true;
+				fs.mkdirSync(require("node:path").dirname(file), { recursive: true });
+				fs.writeFileSync(file, JSON.stringify(current, null, 2) + "\n");
+			}
+		}
+	' "$HOME/.pi/agent/settings.json"
+
 	# 共享 TUI 辅助：@zenone/pi-tui-helpers 本地包（ADR-0074）。
 	# 扩展用包名 import，由下面 $HOME/node_modules/@zenone 链接解析，不再需要 src/tui 复制。
 

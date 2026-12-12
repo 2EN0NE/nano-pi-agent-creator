@@ -1,13 +1,15 @@
 /**
- * 配置面（ADR-0115 D1/D3）：只有三个键可配，其余是常量。
+ * 配置面（ADR-0115 D1/D3、ADR-0152 D2）：四个键可配，其余是常量。
  *
  * 边界 `cwd`、注入载体、`refreshOnAccess` 一律钉死——它们是安全/正确性约束，
- * 不是口味（见 ADR-0115「钉死为常量」）。
+ * 不是口味（见 ADR-0115 D1、ADR-0152 D4）。
  */
 
 import { createConfigStore } from '@zenone/pi-config';
 import type { ConfigStore } from '@zenone/pi-config';
 import { createLogger } from '@zenone/pi-logger';
+import { DEFAULT_DESCENDANT_RULES, normalizeRules } from './rules.js';
+import type { RejectReason } from './rules.js';
 
 const log = createLogger('project-subpath-context');
 
@@ -18,12 +20,28 @@ export interface SubpathContextConfig {
 	tools: string[];
 	/** 单个上下文文件的大小上限（字节）。超限跳过，原因是固定码 `too-large`。 */
 	maxFileSizeBytes: number;
+	/** 后代段的有序规则（ADR-0152 D2）：目录内相对路径，顺序即优先级。 */
+	descendantFiles: string[];
+	/** 祖先段的有序规则（ADR-0152 D1/D4）：相对每个祖先目录，默认空（不重复 pi 的原生加载）。 */
+	ancestorFiles: string[];
 }
 
 export const DEFAULTS: SubpathContextConfig = {
 	enabled: true,
 	tools: ['read'],
 	maxFileSizeBytes: 65536,
+	descendantFiles: [...DEFAULT_DESCENDANT_RULES],
+	ancestorFiles: [],
+};
+
+/** 被忽略的规则原因 → 固定日志码（不含规则正文，避免把用户路径写进日志）。 */
+const RULE_REJECT_MESSAGE: Record<RejectReason, string> = {
+	'not-an-array': '忽略非法规则配置（expected-string-array）',
+	'not-a-string': '忽略非法规则（not-a-string）',
+	empty: '忽略空规则（empty）',
+	absolute: '忽略绝对路径规则（absolute）',
+	'escapes-directory': '忽略越界规则（escapes-directory）',
+	negation: '忽略排除规则（negation：`!` 会破坏先命中者胜，ADR-0152 D2）',
 };
 
 /** 插件认识的全部触发工具；其余工具名一律不触发。 */
@@ -41,7 +59,10 @@ export function sanitizeConfig(raw: unknown): Partial<SubpathContextConfig> | nu
 		return null;
 	}
 	const out: Partial<SubpathContextConfig> = {};
-	const { enabled, tools, maxFileSizeBytes } = raw as Record<string, unknown>;
+	const { enabled, tools, maxFileSizeBytes, descendantFiles, ancestorFiles } = raw as Record<
+		string,
+		unknown
+	>;
 
 	if (enabled !== undefined) {
 		if (typeof enabled === 'boolean') out.enabled = enabled;
@@ -75,8 +96,23 @@ export function sanitizeConfig(raw: unknown): Partial<SubpathContextConfig> | nu
 		}
 	}
 
+	if (descendantFiles !== undefined) {
+		out.descendantFiles = normalizeRules(descendantFiles, (reason) =>
+			log.warn(RULE_REJECT_MESSAGE[reason]),
+		);
+	}
+	if (ancestorFiles !== undefined) {
+		out.ancestorFiles = normalizeRules(ancestorFiles, (reason) =>
+			log.warn(RULE_REJECT_MESSAGE[reason]),
+		);
+	}
+
 	for (const key of Object.keys(raw)) {
-		if (!['enabled', 'tools', 'maxFileSizeBytes'].includes(key)) {
+		if (
+			!['enabled', 'tools', 'maxFileSizeBytes', 'descendantFiles', 'ancestorFiles'].includes(
+				key,
+			)
+		) {
 			log.warn(`忽略未知配置键（unknown-key: ${key}）`);
 		}
 	}

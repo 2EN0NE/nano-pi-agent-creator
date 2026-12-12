@@ -47,7 +47,9 @@ setup_sandbox() {
 
   # 项目信任：后代技能只在受信任项目里加载。用例显式选择 always，
   # 避免把「信任流程」混进本插件的断言。
-  echo '{"defaultProjectTrust":"always"}' >"$test_home/home/.pi/agent/settings.json"
+  # radiusIntroShown：pi 1.9.x 全新 HOME 首启会播 Radius 登场动画，置位后不再播（与 TUI 用例同因）
+  echo '{"defaultProjectTrust":"always","radiusIntroShown":true}' \
+    >"$test_home/home/.pi/agent/settings.json"
 }
 
 # 在沙箱里跑一次 pi（print 模式；工具调用由 MOCK_LLM_TOOL_SCRIPT 驱动）
@@ -150,6 +152,133 @@ test_it "read of a descendant file injects its AGENTS.md exactly once" <<'TEST'
   fi
 
   echo "PASS: 后代 AGENTS.md 进入请求一次，带相对路径与作用域"
+  rm -rf "$test_home"
+  exit 0
+TEST
+
+# ====================================================================
+# 场景 5（ADR-0152 D1）：祖先段命中 → 写进 system prompt 的 project_context
+# ====================================================================
+test_it "ancestor rule injects into project_context" <<'TEST'
+  set +o pipefail
+  local test_home="$ROOT_DIR/.pi/tmp/e2e-subctx-s5-$$"
+  setup_sandbox "$test_home"
+
+  printf 'CANARY-ANCESTOR-RULE: project wide convention\n' >"$test_home/README.md"
+  mkdir -p "$test_home/.pi/extensions-data/project-subpath-context"
+  printf '{"ancestorFiles":["README.md"]}\n' \
+    >"$test_home/.pi/extensions-data/project-subpath-context/config.json"
+
+  local payload="$test_home/payload.jsonl"
+  export MOCK_LLM_TOOL_SCRIPT='[{"text":"done"}]'
+  export MOCK_LLM_DUMP_PAYLOAD="$payload"
+  run_pi "$test_home" "go"
+  unset MOCK_LLM_TOOL_SCRIPT MOCK_LLM_DUMP_PAYLOAD
+
+  if [[ ! -s "$payload" ]]; then
+    echo "FAIL: mock-llm 没有导出请求 payload"
+    dump_logs "$test_home"
+    exit 1
+  fi
+  if ! grep -qF 'CANARY-ANCESTOR-RULE' "$payload"; then
+    echo "FAIL: 祖先段命中的 README.md 没有进入请求"
+    dump_logs "$test_home"
+    exit 1
+  fi
+  # 载体判据：project_context 段存在，且**没有**走工具结果的 directory-instructions 载体
+  # （payload 是 JSONL，引号已被转义，所以只能断言不带引号的标记词）
+  if ! grep -qF 'project_instructions' "$payload"; then
+    echo "FAIL: 请求里没有 project_context 段"
+    exit 1
+  fi
+  if grep -qF 'directory-instructions' "$payload"; then
+    echo "FAIL: 祖先段内容走了工具结果载体，预期走 system prompt"
+    exit 1
+  fi
+  local count
+  count=$(grep -cF 'CANARY-ANCESTOR-RULE' "$payload")
+  if [[ "$count" -ne 1 ]]; then
+    echo "FAIL: 祖先段正文出现 $count 次，预期恰好 1 次"
+    exit 1
+  fi
+
+  echo "PASS: 祖先段进入 project_context 且只出现一次"
+  rm -rf "$test_home"
+  exit 0
+TEST
+
+# ====================================================================
+# 场景 6（ADR-0152 D4）：ancestorFiles 写 AGENTS.md 时不与 pi 原生重复
+# ====================================================================
+test_it "ancestor AGENTS.md is not duplicated with pi native loading" <<'TEST'
+  set +o pipefail
+  local test_home="$ROOT_DIR/.pi/tmp/e2e-subctx-s6-$$"
+  setup_sandbox "$test_home"
+
+  printf 'CANARY-ROOT-RULE: root applies\n' >"$test_home/AGENTS.md"
+  mkdir -p "$test_home/.pi/extensions-data/project-subpath-context"
+  printf '{"ancestorFiles":["AGENTS.md"]}\n' \
+    >"$test_home/.pi/extensions-data/project-subpath-context/config.json"
+
+  local payload="$test_home/payload.jsonl"
+  export MOCK_LLM_TOOL_SCRIPT='[{"text":"done"}]'
+  export MOCK_LLM_DUMP_PAYLOAD="$payload"
+  run_pi "$test_home" "go"
+  unset MOCK_LLM_TOOL_SCRIPT MOCK_LLM_DUMP_PAYLOAD
+
+  local count
+  count=$(grep -cF 'CANARY-ROOT-RULE' "$payload" || true)
+  if [[ "$count" -ne 1 ]]; then
+    echo "FAIL: 祖先段把 pi 已加载的 AGENTS.md 又注入了一次（出现 $count 次）"
+    dump_logs "$test_home"
+    exit 1
+  fi
+
+  echo "PASS: 祖先段与 pi 原生加载去重（只出现一次）"
+  rm -rf "$test_home"
+  exit 0
+TEST
+
+# ====================================================================
+# 场景 7（ADR-0152 D2/D3）：后代段多份规则按序拼接
+# ====================================================================
+test_it "descendant rules inject multiple files in rule order" <<'TEST'
+  set +o pipefail
+  local test_home="$ROOT_DIR/.pi/tmp/e2e-subctx-s7-$$"
+  setup_sandbox "$test_home"
+
+  mkdir -p "$test_home/sub" "$test_home/.pi/extensions-data/project-subpath-context"
+  printf 'CANARY-AGENTS-RULE: agents\n' >"$test_home/sub/AGENTS.md"
+  printf 'CANARY-README-RULE: readme\n' >"$test_home/sub/README.md"
+  printf 'x\n' >"$test_home/sub/a.ts"
+  printf '{"descendantFiles":["AGENTS.md","README.md"]}\n' \
+    >"$test_home/.pi/extensions-data/project-subpath-context/config.json"
+
+  local payload="$test_home/payload.jsonl"
+  export MOCK_LLM_TOOL_SCRIPT='[{"tool":"read","args":{"path":"sub/a.ts"}},{"text":"done"}]'
+  export MOCK_LLM_DUMP_PAYLOAD="$payload"
+  run_pi "$test_home" "go"
+  unset MOCK_LLM_TOOL_SCRIPT MOCK_LLM_DUMP_PAYLOAD
+
+  for canary in CANARY-AGENTS-RULE CANARY-README-RULE; do
+    if ! grep -qF "$canary" "$payload"; then
+      echo "FAIL: 后代段规则命中的 $canary 没有进入请求"
+      dump_logs "$test_home"
+      exit 1
+    fi
+  done
+
+  # 规则序：AGENTS.md 的块必须在 README.md 之前。payload 每行是一条请求，
+  # 行号比不出顺序，必须比**同一行内的字节偏移**（grep -b）。
+  local agents_at readme_at
+  agents_at=$(grep -boF 'CANARY-AGENTS-RULE' "$payload" | head -1 | cut -d: -f1)
+  readme_at=$(grep -boF 'CANARY-README-RULE' "$payload" | head -1 | cut -d: -f1)
+  if [[ "$agents_at" -ge "$readme_at" ]]; then
+    echo "FAIL: 同目录多份未按规则顺序拼接 agents=$agents_at readme=$readme_at"
+    exit 1
+  fi
+
+  echo "PASS: 后代段多份按规则顺序注入"
   rm -rf "$test_home"
   exit 0
 TEST
