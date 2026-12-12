@@ -281,3 +281,20 @@ whimsical 与 project-subpath-context 的 vitest / e2e 共 12 个测试文件。
 | 0142   | 0143   | 无人值守救援入口迁移                         |
 | 0143   | 0144   | preset 面板呈现边界                          |
 | 0144   | 0145   | List / Confirm 的归属与场景分工              |
+
+## 第三批（2026-12-12，`wt/observability` → `dev` 合并前）
+
+`wt/observability` 取号 `0150` / `0151`（whimsical 命令对象动词化、分支会话标签状态栏），与 `dev` 上并行的
+`0150`（dynamic-pricing 计价规则）与 `0151`（Windows 可移植性基线）撞号。按「后合入侧让号」，分支侧两份整体
+顺延到当时最大号之后：`0150` → `0154`、`0151` → `0155`，同步替换全仓 `ADR-01XX` 文本引用与 markdown 链接。
+
+> 撞号不是无害的：合并后 `ADR-0150 D3` 这类引用会被解析到**另一份** ADR（门禁报 49 处
+> `adr-ref-unanchored`），`GLOSSARY.md` 里 dynamic-pricing 的 `ADR-0150` 引用首当其冲。故本批只改
+> `wt/observability` 侧文件，**不碰** dynamic-pricing / windows-portability 的 `ADR-0150` / `ADR-0151` 引用。
+
+| 旧编号 | 新编号 | 主题                                  | 文件                                                   |
+| ------ | ------ | ------------------------------------- | ------------------------------------------------------ |
+| 0150   | 0154   | whimsical 命令对象改为动词 + 子命令词 | `0154-whimsical-command-object-verb-and-subcommand.md` |
+| 0151   | 0155   | whimsical 分支标签状态栏              | `0155-whimsical-branch-session-label-status-bar.md`    |
+
+合并完成后 `0150` / `0151` 由 `dev` 侧现有 ADR 占用，编号无空洞，故 `RETIRED.md` 不登记墓碑。
