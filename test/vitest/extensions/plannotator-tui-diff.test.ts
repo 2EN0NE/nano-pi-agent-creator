@@ -7,10 +7,11 @@
  */
 import { describe, expect, it } from 'vitest';
 import {
-	diffArgs,
+	reviewDiffArgs,
 	resolveDiffBinary,
 	usageSupports,
 	type DiffBinaryDeps,
+	type ReviewHost,
 } from '../../../extensions/tui/plannotator-tui/herdr.js';
 
 /** 0.9.4（Herdr annotate 插件自带）：只有 open / last / terminal。 */
@@ -56,11 +57,21 @@ describe('usageSupports', () => {
 		expect(usageSupports('', 'diff')).toBe(false);
 		expect(usageSupports('plannotator-tui review --pick', 'diff')).toBe(false);
 	});
+
+	it('按宿主挑子命令族：有 herdr review 不等于有 hc review', () => {
+		expect(usageSupports(USAGE_018, 'diff', 'herdr')).toBe(true);
+		expect(usageSupports(USAGE_018, 'diff', 'hc')).toBe(false);
+		expect(usageSupports(USAGE_018.replace('herdr review', 'hc review'), 'pick', 'hc')).toBe(
+			true,
+		);
+	});
 });
 
-describe('diffArgs', () => {
+const HERDR: ReviewHost = { kind: 'herdr', paneId: PANE, cwd: '/repo' };
+
+describe('reviewDiffArgs（herdr）', () => {
 	it('工作区差异（裸 review）', () => {
-		expect(diffArgs(PANE, { kind: 'worktree' })).toEqual([
+		expect(reviewDiffArgs(HERDR, { kind: 'worktree' })).toEqual([
 			'herdr',
 			'review',
 			'--deliver-to',
@@ -69,13 +80,13 @@ describe('diffArgs', () => {
 	});
 
 	it('三种 scope flag', () => {
-		expect(diffArgs(PANE, { kind: 'staged' })).toContain('--staged');
-		expect(diffArgs(PANE, { kind: 'unstaged' })).toContain('--unstaged');
-		expect(diffArgs(PANE, { kind: 'pick' })).toContain('--pick');
+		expect(reviewDiffArgs(HERDR, { kind: 'staged' })).toContain('--staged');
+		expect(reviewDiffArgs(HERDR, { kind: 'unstaged' })).toContain('--unstaged');
+		expect(reviewDiffArgs(HERDR, { kind: 'pick' })).toContain('--pick');
 	});
 
 	it('base / commit 带值，顺序稳定', () => {
-		expect(diffArgs(PANE, { kind: 'base', ref: 'dev' })).toEqual([
+		expect(reviewDiffArgs(HERDR, { kind: 'base', ref: 'dev' })).toEqual([
 			'herdr',
 			'review',
 			'--base',
@@ -83,7 +94,7 @@ describe('diffArgs', () => {
 			'--deliver-to',
 			PANE,
 		]);
-		expect(diffArgs(PANE, { kind: 'commit', sha: '1a2b3c4' })).toEqual([
+		expect(reviewDiffArgs(HERDR, { kind: 'commit', sha: '1a2b3c4' })).toEqual([
 			'herdr',
 			'review',
 			'--commit',
@@ -93,8 +104,20 @@ describe('diffArgs', () => {
 		]);
 	});
 
+	it('herdr app：同 scope，换成 hc review 与 --terminal', () => {
+		const hc: ReviewHost = { kind: 'hc', terminalId: 't3', cwd: '/repo' };
+		expect(reviewDiffArgs(hc, { kind: 'staged' }, true)).toEqual([
+			'hc',
+			'review',
+			'--staged',
+			'--gate',
+			'--terminal',
+			't3',
+		]);
+	});
+
 	it('--gate 在 scope 之后、--deliver-to 之前', () => {
-		expect(diffArgs(PANE, { kind: 'staged' }, true)).toEqual([
+		expect(reviewDiffArgs(HERDR, { kind: 'staged' }, true)).toEqual([
 			'herdr',
 			'review',
 			'--staged',
@@ -204,5 +227,15 @@ describe('resolveDiffBinary', () => {
 			deps({ plugin: { problem: 'Herdr 的 annotate 插件未安装' } }),
 		);
 		expect('problem' in result && result.problem).toContain('annotate 插件未安装');
+	});
+
+	it('host=hc 时只认 hc review：有 herdr review 的旧二进制被拒并点名 hc', async () => {
+		const result = await resolveDiffBinary('diff', {
+			...deps({ onPath: '/path/018', usage: { '/path/018': USAGE_018 } }),
+			host: 'hc',
+		});
+		const problem = 'problem' in result ? result.problem : '';
+		expect(problem).toContain('/path/018');
+		expect(problem).toContain('hc review');
 	});
 });

@@ -123,9 +123,12 @@ test_it "expect: 自定义方法 ID 保留引号内的连续空格" <<'TEST'
     puts "STEP_OK 1"
     puts "STEP_BEGIN 2 执行解析所得命令，确认目标后取消"
     send "$command\r"
+    # 确认框描述里嵌着沙箱路径（loaded.file），路径长度不同会让换行点不同：
+    # 长子串跨行就匹配不上（实测 CI 的 /home/runner/work/... 比本地长，第三段被拆断）。
+    # 故只匹配行内短片段；完整文案（labal/id/规则数）由 settings-panel 的 vitest 钉住。
     wait_for {删除被引用的方法}
-    wait_for {删除 快速摘要（llm\.v2}
-    wait_for {test）；1 条规则的引用将失效}
+    wait_for {快速摘要}
+    wait_for {引用将失效}
     send "\033"
     sleep 0.5
     drain_pty 20

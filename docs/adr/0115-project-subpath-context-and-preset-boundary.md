@@ -1,7 +1,8 @@
 # ADR-0115: 项目子路径上下文按需注入，且后代技能服从 preset 的 skills 策略
 
-- 状态：accepted
+- 状态：superseded by ADR-0152（部分：D1 的边界取值、D2 的文件名与每目录份数；其余 D2–D5 仍然有效——ADR-0152 转 accepted 前本条继续约束实现）
 - 日期：2026-11-15
+- ⚠️ **部分被修订**（2026-12-12，ADR-0152）：D1 的**边界取值**（原「cwd 之下」→ 祖先段覆盖 git 仓库根 → cwd；下方 D1 正文「cwd 自身的与祖先的仍由 pi 原生加载，插件刻意跳过」一句作废，后代段仍严格在 cwd 之下）与 D2 的「每目录一份 + 仅 AGENTS.md」被取代；D1 的「边界不进配置」、D2 的 tool_result 载体与同版本只发一次、D3 触发面、D4 后代技能的 preset 判定、D5 不写事实仍然有效。
 - 关系：延伸 ADR-0049（preset 是 skills 维度的唯一策略声明者）、ADR-0107（埋点普查表 D4 的「不重记 journal 已有痕迹」）
 - 涉及路径：`extensions/context/project-subpath-context/`、`extensions/meta/preset/skills.ts`
 
@@ -129,3 +130,9 @@ cwd 自身的与祖先的仍由 pi 原生加载，插件刻意跳过（避免重
 - 2026-11-22 更正：撤回以上两条对重发成本和失效前提的修正。Pi 1.5.0 在 **section 之间**做 diff，不在 section 内按文件做 diff。
   选项 B 向 `contextFiles` 加入后代文件会改变整个 `project_context`，实测补丁仍含根 `AGENTS.md`；单独修改
   `model_guidance` 才不会连带重发根文件（ADR-0129 D4）。D2 不变。
+- 2026-12-12 部分取代（ADR-0152）：文件名与「每目录一份」不再钉死——新增 `ancestorFiles` / `descendantFiles`
+  两段有序规则（D2）、同目录可多份按序拼接（D3）、读不出时保留 `stale` 条目（D5）；祖先段另起一条载体
+  （写进 `systemPromptOptions.contextFiles`，ADR-0152 D1），本 ADR 的 D2「后代段走 tool_result」原样保留。
+  D1 的「边界不进配置」不变，但**边界取值被改**：祖先段读 git 仓库根 → cwd（含 cwd 之上的祖先目录，
+  `ancestorFiles` 只补 pi 认不出的非候选名），原 D1「祖先的仍由 pi 原生加载、插件刻意跳过」不再适用于祖先段；
+  不外扩到 `/`，见 ADR-0152 D1（边界）与 D4（与 pi 去重）。后代段仍严格在 cwd 之下。

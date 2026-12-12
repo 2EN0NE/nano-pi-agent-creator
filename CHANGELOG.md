@@ -2,6 +2,62 @@
 
 All notable changes to nano-pi-agent-creator are documented here.
 
+## v0.4.1 (2026-12-13)
+
+### 破坏性变更与语义调整
+
+- **`/review` 的循环修复默认模式改为「分支修复」，`Space` 次序改为 不开 → 分支修复 → 主线修复**（ADR-0153）。
+  未记录过模式的会话默认分支修复：修复落在审查旁支，主分支上下文不再背修复过程的工具输出；历史记录里的
+  `loopFixingEnabled: false` 仍读成「不开」，认不出的模式值仍 fail-safe 到「不开」。设置入口行现在自带
+  当前模式与上限（原先被 `SelectList` 的 30 列主列截成「设置 · 循环修复 / 轮次上限 /」），`Esc` 回到列表即时刷新。
+  「审查某个提交」这档在循环开启时本就不可用（修复不改已提交的历史）：现在**只有显式选过模式**的会话才拦，
+  只是默认值时本次按不循环审查并提示，设置原样保留（ADR-0153 D4 修订）。
+- **演示插件源目录改名 `DEMO:*` → `demo-*`（ADR-0151）**：`:` 是 NTFS 保留字符，含冒号的路径让
+  `git clone` / `checkout` 在 Windows 上直接失败（工作区根本建不起来）。`export-plugins.mjs --ext`
+  的选择名同步改为 `demo-<name>`，旧 `DEMO:<name>` 仅作归一化垫片保留（`extensionInstallId()`）；
+  三个旧目标副本写入 `retiredAssets.extensions`，下次 `sync` 剪掉，避免与改名后的新副本双装。
+- **Windows 最小可用线（ADR-0151）**：新增 `.gitattributes`（`* text=auto eol=lf`）把行尾钉在仓库里；
+  `npm test*` 去掉 `TZ=UTC` 前缀（POSIX shell 语法，cmd/PowerShell 下 `npm test` 直接报错），时区改由
+  `vitest.config.ts` 的 `test.env` 唯一注入（JUnit 落点与 `CI` 判定解耦，本地跑 `npm run test:ci`
+  仍写 `test/results/vitest-junit.xml`，不再把整份 XML 打到 stdout）；`test:ci` 改由 `scripts/vitest-ci.mjs`
+  拉起，在两种 shell 下都恢复 `CI=true`（vitest 的 CI 模式与 `test/vitest/helpers/sandbox.ts` 的 mock-llm
+  默认值都靠它，不能因为换语法就静默丢掉）；`node_modules/@zenone/*` 在 win32 改用 junction（目录联接，
+  无需 Developer Mode）；`/files` 的打开/揭示与 `/worktree shell` 的 Warp 开标签补齐 win32 命令
+  （`rundll32 url.dll,FileProtocolHandler` / `explorer /select,"<path>"`——引号只包路径且必须以
+  `windowsVerbatimArguments: true` 下发（`pi.exec` 不暴露该选项，Node 会二次加引号并转义内部引号，
+  含空格路径就到不了 shell32）；后者成功也返回 1 故不判退出码，但 spawn 失败仍报错、非 0 留 `log.warn`）。
+  平台承诺边界（含「哪些 vitest 用例需 POSIX shell / 符号链接特权」的例外清单）见 `docs/platform-support.md` 与 ADR-0151 `D6`。
+
+### 新增
+
+- **ADR 评审（`adr-review`）接入循环修复**（ADR-0153）：`## fix` 段从写下起就不可达的问题解决，「评审 → 返工 → 再审」
+  闭环可用。判定规则按 ADR 报告自己的词汇——结论取「整批结论」的 `可收工` / `需返工` / `阻塞`，发现段是
+  `逐条` 与 `集合发现` **两段并列**（引擎侧改为同级发现标题继续扫描，集合发现里的 `[P0]` 不再被漏数、计数与结论不再互相否定）。
+  同时补上真实的「某提交之后」目标：锚点之后新增/改动的 ADR 与未跟踪 ADR 文件都会进入评审范围。
+- **`project-subpath-context` 双段上下文规则（ADR-0152）**：后代段（cwd → 被访问文件）改为有序规则列表
+  `descendantFiles`（默认 `["AGENTS.md"]`，支持 `*` / `**`，拒绝 `!`），同目录多份按规则序拼接；新增祖先段
+  `ancestorFiles`（默认空），沿 git 仓库根 → cwd 加 `~/.pi/agent` 扫描并写进 system prompt 的
+  `project_context`，与 pi 原生已加载的 `AGENTS.md` 按 realpath 去重。读不出的文件保留旧正文并标 `stale`
+  （`too-large` / `invalid-utf8` / `unreadable`），文件删除才移除；配了却没命中的规则进「落空规则」，
+  `/subpath` 按段列出。`/subpath` 在 TUI 下改为 master-detail 面板（四分区、`l` 切 user/project 层、
+  可就地增删改规则并写回当前层），非 TUI 回退文本；新增 `/subpath reload`。
+
+### 移除
+
+- **`go-to-bed` 扩展退役**：凌晨 00:00–05:59 硬阻断全部工具（含 bash）、只留一条确认口令，日常用不上；扩展目录、
+  e2e 用例与 README 条目一并删除，墓碑入 `scripts/sync-profiles.yaml` 的 `retiredAssets.extensions`
+  （下次 `project` profile 同步会剪掉目标残留副本）。
+
+### 修复
+
+- **`smart-context` 生成式预热的用量进账**：该预览图（`warmup.mode: generative`）走自己的一次 `modelRegistry.complete()`，
+  原先这笔 token 只出现在 provider 账单上，footer 成本 / `/session` 统计都少算。现按 `pi.appendUsage({kind:'warmup'})` 记账，
+  且**响应用量到手就记**——空文本、超预算这类“预热不算成功”的调用同样花钱，一样入账。日志新锚点：
+  `生成式预热用量已记账 \| <provider>/<model> in=… out=… cost=…`。
+- **`pi-rate-limiter` 432 自动继续在重试下的重复排程**：1.8.0 起 `after_provider_response` 对 4xx/5xx 与**每次重试**都触发，
+  同一请求的多次 432 会连续通知并把续跑定时器一次次重排。判定抽成纯函数 `decideAutoResumeOn432()`，
+  “本窗口已排过渡跑定时器”一律只记 debug（`reason=already-scheduled`），定时器触发后的新 432 照常处置。
+
 ## v0.4.0 (2026-12-05)
 
 ### 破坏性变更与语义调整
@@ -34,6 +90,12 @@ All notable changes to nano-pi-agent-creator are documented here.
   `openrouter-chat-images`——仓内零引用。
 - **新增可选能力 `pi.appendUsage()`**：把不进入 LLM 上下文的用量（如子会话、缓存保温）计入 footer 成本与会话统计。
   `session-analytics` 已按会话条目的 `usage` 类型通用归桶（读 `kind`），无需改导出层；本仓补记账属后续可选工作。
+
+### 基座与兼容（pi 1.7.0）
+
+- **基座提升 1.6.0 → 1.7.0**（ADR-0063 / ADR-0126 修订）：类型基座（家族四包 devDependency）与运行基座同批抬升，
+  两层恢复同版本。1.7.0 的 Breaking Changes 只有移除安装遥测（`/api/report-install`、`enableInstallTelemetry`、
+  `PI_TELEMETRY`），本仓零引用；`@earendil-works/pi-telemetry` 仍随 1.7.0 发布。
 
 ### 基座与兼容（pi 1.7.0）
 

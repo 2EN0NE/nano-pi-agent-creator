@@ -238,6 +238,16 @@ export function createSandbox(options: SandboxOptions = {}): string {
 	const homeAgent = resolve(isolatedHome, '.pi/agent');
 	mkdirSync(homeAgent, { recursive: true });
 
+	// pi 内置「Pi to Radius」开场动画会盖住整个 TUI 直到按 Esc（见 bash 侧
+	// `tui_seed_sandbox_settings` 的同一段注释：`radiusIntroShown` 只在首次启动播放，
+	// 而沙箱每次都是全新 HOME）。只有这一个持久化开关、没有 env 可关。
+	const settingsPath = resolve(homeAgent, 'settings.json');
+	const seeded = existsSync(settingsPath)
+		? (JSON.parse(readFileSync(settingsPath, 'utf8')) as Record<string, unknown>) // 解析失败就抛：静默吞掉会抹掉已有 settings
+		: {};
+	seeded.radiusIntroShown = true;
+	writeFileSync(settingsPath, `${JSON.stringify(seeded, null, 2)}\n`);
+
 	// 模型配置：仅 useMock || CI 时写入 mock 配置；否则复制用户真实配置
 	if (useMock || ciMode) {
 		writeFileSync(

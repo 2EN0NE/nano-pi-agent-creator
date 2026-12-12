@@ -8,5 +8,8 @@ package-lock.json
 *.jsonl
 **/config.json.example
 
+# prettier 没有 .gitattributes 的解析器（非代码格式文件，属 git 语义配置）
+.gitattributes
+
 # 其他 worktree 分支的 checkout 不属于主仓库格式检查范围
 wt/

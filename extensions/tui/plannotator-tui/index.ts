@@ -1,5 +1,6 @@
 /**
- * plannotator-tui: 在 Herdr 面板里评审文档 / 文件夹 / 变更文件 / agent 回复 / 终端输出。
+ * plannotator-tui: 在 Herdr 面板（herdr TUI / herdr app）里评审文档 / 文件夹 / 变更文件 /
+ * agent 回复 / 终端输出。
  *
  * 与 @plannotator/pi-extension 注册的 /plannotator-* 命令互不影响：那些固定走浏览器
  * （网页侧有 diff / PR / 代码评审），tui 用不了那些形态。
@@ -8,9 +9,10 @@
  *   变更类（未提交 / 某次提交）只是**候选集的一层过滤**，选中后打开源文件本身；
  *   全部文件 / 文件夹走同一台可搜索选择器，差别只在候选集；
  *   agent 回复 / 终端输出直接转交 plannotator-tui 自己的 picker。
+ *   最后一项是设置：评审面板开在哪（写 plannotator-tui 的 config.toml）。
  *
- * 不经过模型。终端批注（send / paste）已移除——herdr 自带键位覆盖同一场景，
- * 本插件只负责「打开评审面板」。
+ * 宿主判定与两套子命令族在 herdr.ts；不经过模型。终端批注（send / paste）已移除——
+ * herdr 自带键位覆盖同一场景，本插件只负责「打开评审面板」。
  */
 
 import { existsSync } from 'node:fs';
@@ -29,20 +31,29 @@ import {
 	type CandidateSet,
 } from './git.js';
 import {
-	herdrSession,
 	openDiffReview,
 	openReview,
+	reviewHost,
 	type DiffScope,
-	type HerdrSession,
+	type ReviewHost,
 	type ReviewKind,
 } from './herdr.js';
+import { PLACEMENT_CHOICES, loadPlacement, placementLabel, savePlacement } from './placement.js';
 import { pickCandidate } from './picker.js';
 import { renderPlannotatorHelpText } from './commands.js';
 
 const log = createLogger('plannotator-tui');
 
 type MenuValue =
-	'diff' | 'changed' | 'commit' | 'files' | 'folders' | 'last' | 'newest' | 'terminal';
+	| 'diff'
+	| 'changed'
+	| 'commit'
+	| 'files'
+	| 'folders'
+	| 'last'
+	| 'newest'
+	| 'terminal'
+	| 'placement';
 
 const MENU: { label: string; value: MenuValue }[] = [
 	// 差异评审是 0.11 才有的原生能力（`herdr review --pick`）；「未提交的文件」是
@@ -55,6 +66,8 @@ const MENU: { label: string; value: MenuValue }[] = [
 	{ label: 'agent 最近回复（可挑选）', value: 'last' },
 	{ label: 'agent 最新回复', value: 'newest' },
 	{ label: '本 pane 最近终端输出', value: 'terminal' },
+	// 设置项：写 plannotator-tui 的 config.toml（见 placement.ts），不改本插件状态。
+	{ label: '评审面板打开位置', value: 'placement' },
 ];
 
 const MENU_TITLE = 'Plannotator';
@@ -157,7 +170,7 @@ const OPEN_SOURCE_LABEL = '打开源文件全文';
  */
 async function pickAndOpen(
 	ctx: ExtensionCommandContext,
-	session: HerdrSession,
+	host: ReviewHost,
 	title: string,
 	set: CandidateSet,
 	emptyHint: string,
@@ -168,33 +181,33 @@ async function pickAndOpen(
 	if (!picked) return;
 
 	if (!diff) {
-		await openReview(ctx, session, 'file', picked.path);
+		await openReview(ctx, host, 'file', picked.path);
 		return;
 	}
 
 	const choice = await selectPanel(ctx, '打开方式', [diff.label, OPEN_SOURCE_LABEL]);
 	if (!choice) return;
 	if (choice === diff.label) {
-		await openDiffReview(ctx, session, diff.root, diff.scope, false);
+		await openDiffReview(ctx, host, diff.root, diff.scope, false);
 		ctx.ui.notify(
 			`差异评审是整仓范围：面板里按 / 输入 "${picked.display}" 可过滤到该文件`,
 			'info',
 		);
 		return;
 	}
-	await openReview(ctx, session, 'file', picked.path);
+	await openReview(ctx, host, 'file', picked.path);
 }
 
 /** 仓库根；不在 git 仓库里时给一条可读提示并返回 null。 */
 async function requireRepo(
 	pi: ExtensionAPI,
 	ctx: ExtensionCommandContext,
-	session: HerdrSession,
+	host: ReviewHost,
 	action: string,
 ): Promise<string | null> {
-	const { root, isRepo } = await repoRoot(pi, session.cwd);
+	const { root, isRepo } = await repoRoot(pi, host.cwd);
 	if (isRepo) return root;
-	log.warn(`不在 git 仓库里，无法${action}：${session.cwd}`);
+	log.warn(`不在 git 仓库里，无法${action}：${host.cwd}`);
 	ctx.ui.notify(`当前目录不在 git 仓库里，无法${action}`, 'warning');
 	return null;
 }
@@ -202,9 +215,9 @@ async function requireRepo(
 async function chooseCommit(
 	pi: ExtensionAPI,
 	ctx: ExtensionCommandContext,
-	session: HerdrSession,
+	host: ReviewHost,
 ): Promise<void> {
-	const root = await requireRepo(pi, ctx, session, '读取提交记录');
+	const root = await requireRepo(pi, ctx, host, '读取提交记录');
 	if (!root) return;
 
 	const commits = await listRecentCommits(pi, root, COMMIT_LIMIT);
@@ -230,7 +243,7 @@ async function chooseCommit(
 	const files = await listCommitFiles(pi, root, commit.sha);
 	await pickAndOpen(
 		ctx,
-		session,
+		host,
 		'提交的文件',
 		files,
 		`提交 ${shortSha(commit.sha)} 没有可打开的文件`,
@@ -245,10 +258,10 @@ async function chooseCommit(
 async function chooseRepositoryFiles(
 	pi: ExtensionAPI,
 	ctx: ExtensionCommandContext,
-	session: HerdrSession,
+	host: ReviewHost,
 	directoriesOnly: boolean,
 ): Promise<void> {
-	const root = await requireRepo(pi, ctx, session, '列出仓库文件');
+	const root = await requireRepo(pi, ctx, host, '列出仓库文件');
 	if (!root) return;
 
 	const files = await listRepositoryFiles(pi, root);
@@ -262,7 +275,7 @@ async function chooseRepositoryFiles(
 		: files;
 	await pickAndOpen(
 		ctx,
-		session,
+		host,
 		directoriesOnly ? '文件夹' : '全部文件',
 		candidates,
 		directoriesOnly ? '仓库里没有可打开的文件夹' : '仓库里没有可打开的文件',
@@ -272,13 +285,13 @@ async function chooseRepositoryFiles(
 async function chooseChanged(
 	pi: ExtensionAPI,
 	ctx: ExtensionCommandContext,
-	session: HerdrSession,
+	host: ReviewHost,
 ): Promise<void> {
-	const root = await requireRepo(pi, ctx, session, '列出变更');
+	const root = await requireRepo(pi, ctx, host, '列出变更');
 	if (!root) return;
 
 	const changed = await listChangedFiles(pi, root);
-	await pickAndOpen(ctx, session, '未提交的变更', changed, '没有未提交的变更', {
+	await pickAndOpen(ctx, host, '未提交的变更', changed, '没有未提交的变更', {
 		root,
 		scope: { kind: 'worktree' },
 		label: `${OPEN_DIFF_LABEL}（未提交改动，整仓）`,
@@ -292,26 +305,64 @@ async function chooseChanged(
 async function chooseDiff(
 	pi: ExtensionAPI,
 	ctx: ExtensionCommandContext,
-	session: HerdrSession,
+	host: ReviewHost,
 	scope: DiffScope,
 	gate: boolean,
 ): Promise<void> {
-	const root = await requireRepo(pi, ctx, session, '评审变更差异');
+	const root = await requireRepo(pi, ctx, host, '评审变更差异');
 	if (!root) return;
-	await openDiffReview(ctx, session, root, scope, gate);
+	await openDiffReview(ctx, host, root, scope, gate);
+}
+
+/** 菜单里的「打开位置」标签带上当前值：设置项自己不自证，得看得出现在是哪一档。 */
+export function menuItems(): { label: string; value: MenuValue }[] {
+	const current = loadPlacement();
+	return MENU.map((item) =>
+		item.value === 'placement'
+			? { label: `${item.label} · ${placementLabel(current)}`, value: item.value }
+			: item,
+	);
+}
+
+/**
+ * 「打开位置」设置：写 plannotator-tui 的 config.toml（见 placement.ts）。
+ * 不存本插件自己的配置——手敲 `plannotator-tui herdr open` 走的也是这份文件，两处不能分家。
+ */
+async function choosePlacement(ctx: ExtensionCommandContext): Promise<void> {
+	const current = loadPlacement();
+	const labels = PLACEMENT_CHOICES.map((choice) =>
+		choice.value === current ? `${choice.label} · 当前` : choice.label,
+	);
+	const answer = await selectPanel(ctx, '评审面板打开位置', labels);
+	if (!answer) return;
+	const picked = PLACEMENT_CHOICES.find((choice) => answer.startsWith(choice.label));
+	if (!picked) return;
+	if (picked.value === current) {
+		ctx.ui.notify(`打开位置未改动：${placementLabel(current)}`, 'info');
+		return;
+	}
+	try {
+		const { path } = savePlacement(picked.value);
+		ctx.ui.notify(`打开位置已设为「${picked.label}」\n下次打开生效：${path}`, 'info');
+	} catch (error) {
+		const message = error instanceof Error ? error.message : String(error);
+		log.error(`写入打开位置失败：${message}`);
+		ctx.ui.notify(`写入打开位置失败：${message}`, 'error');
+	}
 }
 
 export default function (pi: ExtensionAPI) {
 	pi.registerCommand('plannotator-tui', {
 		description:
-			'在 Herdr 面板里评审文档 / 文件夹 / 变更文件 / agent 回复 / 终端输出（不会走网页）',
+			'在 Herdr 面板（herdr TUI / herdr app）里评审文档 / 文件夹 / 变更文件 / agent 回复 / 终端输出（不会走网页）',
 		handler: async (args, ctx) => {
-			const session = herdrSession(ctx.cwd);
-			if (!session) {
-				log.warn('当前不在 Herdr 会话里（HERDR_ENV != 1），无法打开面板');
+			const host = reviewHost(ctx.cwd);
+			if (!host) {
+				const reason =
+					'当前不在 Herdr 会话里（herdr TUI 需 HERDR_ENV=1；herdr app 需 HC_TERMINAL_ID），无法打开面板';
+				log.warn(reason);
 				// 原因 + 与面板同源的文本帮助合成一条：两条 notify 会互相覆盖，告警会被顶掉（ADR-0139 D6）。
 				// 不能提到 Herdr 判定之前——Herdr 会话下 hasUI 可能为 false，面板仍要打开。
-				const reason = '当前不在 Herdr 会话里（HERDR_ENV != 1），无法打开面板';
 				ctx.ui.notify(
 					ctx.hasUI ? reason : `${reason}\n\n${renderPlannotatorHelpText()}`,
 					'warning',
@@ -321,13 +372,13 @@ export default function (pi: ExtensionAPI) {
 
 			const argument = args.trim();
 			if (argument) {
-				const invocation = resolveArgument(argument, session.cwd, existsSync);
+				const invocation = resolveArgument(argument, host.cwd, existsSync);
 				switch (invocation.kind) {
 					case 'review':
-						await openReview(ctx, session, invocation.reviewKind, invocation.target);
+						await openReview(ctx, host, invocation.reviewKind, invocation.target);
 						return;
 					case 'diff':
-						await chooseDiff(pi, ctx, session, invocation.scope, invocation.gate);
+						await chooseDiff(pi, ctx, host, invocation.scope, invocation.gate);
 						return;
 					case 'removed':
 						log.warn(`终端批注能力已移除，忽略参数：${invocation.argument}`);
@@ -346,35 +397,41 @@ export default function (pi: ExtensionAPI) {
 				}
 			}
 
+			const items = menuItems();
 			const choice = await selectPanel(
 				ctx,
 				MENU_TITLE,
-				MENU.map((item) => item.label),
+				items.map((item) => item.label),
 			);
 			if (!choice) return;
-			const target = MENU.find((item) => item.label === choice);
+			const target = items.find((item) => item.label === choice);
 			if (!target) return;
 
 			switch (target.value) {
 				case 'diff':
 					// 裸 `herdr review`：有未提交改动就直接进 diff；没有时上游自己会弹挑选器。
 					// 想主动挑范围用 `/plannotator-tui diff pick`。
-					await chooseDiff(pi, ctx, session, { kind: 'worktree' }, false);
+					await chooseDiff(pi, ctx, host, { kind: 'worktree' }, false);
 					return;
 				case 'changed':
-					await chooseChanged(pi, ctx, session);
+					await chooseChanged(pi, ctx, host);
 					return;
 				case 'commit':
-					await chooseCommit(pi, ctx, session);
+					await chooseCommit(pi, ctx, host);
 					return;
 				case 'files':
-					await chooseRepositoryFiles(pi, ctx, session, false);
+					await chooseRepositoryFiles(pi, ctx, host, false);
 					return;
 				case 'folders':
-					await chooseRepositoryFiles(pi, ctx, session, true);
+					await chooseRepositoryFiles(pi, ctx, host, true);
 					return;
-				default:
-					await openReview(ctx, session, target.value, '');
+				case 'placement':
+					await choosePlacement(ctx);
+					return;
+				case 'last':
+				case 'newest':
+				case 'terminal':
+					await openReview(ctx, host, target.value, '');
 			}
 		},
 	});

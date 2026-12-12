@@ -64,6 +64,8 @@ import * as path from 'node:path';
 import { factDetails, makeFact } from '@zenone/pi-journal';
 import { createLogger } from '@zenone/pi-logger';
 import {
+	CONTROL_ENABLE_REQUEST_CHANNEL,
+	type ControlEnableRequest,
 	type ControlOverride,
 	CONTROL_SOCKET_CHANNEL,
 	type ControlSocketEvent,
@@ -84,6 +86,16 @@ const CONTROL_SEND_WAIT_FLAG = 'send-session-wait';
 const CONTROL_SEND_INCLUDE_SENDER_FLAG = 'send-session-include-sender-info';
 const CONTROL_DIR = path.join(os.homedir(), '.pi', 'session-control');
 const SOCKET_SUFFIX = '.sock';
+/**
+ * socket 归属文件后缀（内容 = pid）。
+ *
+ * 为什么要它：socket 文件名里只有 sessionId，没有 pid。会话替换后若旧实例没把 socket 关掉，
+ * 目录里就留下一个"能连上但 ctx 已 stale"的幽灵，而别的成员探活会把它算成在岗。
+ * 有了 pid 才能在下一次 `session_start` 里确定性地判断"这个 socket 是我自己的、且不是当前会话的"。
+ */
+const OWNER_SUFFIX = '.owner';
+/** 无人认领的死 socket 保留时长（ms）：跨重装/崩溃残留的清理阈值 */
+const STALE_SOCKET_MS = 7 * 24 * 60 * 60 * 1000;
 const SESSION_MESSAGE_TYPE = 'session-message';
 
 // ============================================================================
@@ -256,8 +268,91 @@ async function ensureControlDir(): Promise<void> {
 	await fs.mkdir(CONTROL_DIR, { recursive: true });
 }
 
+/**
+ * 扫掉"本进程自己名下但不是当前会话"的 socket，以及无人认领且超过阈值的死 socket。
+ *
+ * 三条硬约束：
+ *  ① **绝不动当前 socket**（`keep`）；
+ *  ② 活着的 socket 默认不碰（它不是本进程的，可能正被别的会话/进程使用；判活失败的瞬时
+ *     状态叫"不知道"，不叫"可删"）；
+ *  ③ 唯一例外是 **owner 文件写着本 pid** 的 socket：control 的寻址单位是会话，同一进程
+ *     同一时刻只服务一个会话，故"本 pid 名下但活着的旧会话 socket"必然是本进程遗留的幽灵
+ *     （ADR-0156 背景 3 描述的正是这种"能连上但 ctx 已 stale"的形态）——它必须被删，
+ *     否则 `/new` 后旧 socket 会一直被别的成员算成在岗。
+ *
+ * 导出是为了单测能直接喂一个临时目录（生产调用见 `sweepSockets`）。
+ */
+export async function sweepStaleSockets(input: {
+	dir: string;
+	/** 当前会话的 socket（绝不删除）；null = 本实例还没有 socket */
+	keep: string | null;
+	/** 本进程 pid（owner 文件的内容） */
+	pid: number;
+	/** 现在时刻（测试注入） */
+	now?: number;
+}): Promise<string[]> {
+	const now = input.now ?? Date.now();
+	const removed: string[] = [];
+	let names: string[];
+	try {
+		names = await fs.readdir(input.dir);
+	} catch {
+		return removed;
+	}
+	for (const name of names) {
+		if (!name.endsWith(SOCKET_SUFFIX)) continue;
+		const socketPath = path.join(input.dir, name);
+		if (input.keep && path.resolve(socketPath) === path.resolve(input.keep)) continue;
+		let ownedByMe = false;
+		try {
+			ownedByMe =
+				(await fs.readFile(`${socketPath}${OWNER_SUFFIX}`, 'utf8')).trim() ===
+				String(input.pid);
+		} catch {
+			ownedByMe = false;
+		}
+		// owner 检查**先于**判活：本 pid 名下的幽灵恰恰是"还能连上"的那一种（约束③）
+		if (!ownedByMe) {
+			if (await isSocketAlive(socketPath).catch(() => true)) continue;
+			const st = await fs.stat(socketPath).catch(() => null);
+			if (!st || now - st.mtimeMs < STALE_SOCKET_MS) continue;
+		}
+		try {
+			await fs.unlink(`${socketPath}${OWNER_SUFFIX}`);
+		} catch {
+			// owner 文件可能不存在（旧版本 socket）
+		}
+		try {
+			await fs.unlink(socketPath);
+		} catch {
+			continue;
+		}
+		removed.push(socketPath);
+	}
+	return removed;
+}
+
+/** 生产入口：扫本机的 `~/.pi/session-control/`（契约见 `sweepStaleSockets`） */
+async function sweepSockets(keep: string | null): Promise<string[]> {
+	return sweepStaleSockets({ dir: CONTROL_DIR, keep, pid: process.pid });
+}
+
+/** 写下 socket 的归属 pid（供下一次会话的 sweepSockets 判断"这是我自己的"） */
+async function writeSocketOwner(socketPath: string): Promise<void> {
+	try {
+		await fs.writeFile(`${socketPath}${OWNER_SUFFIX}`, String(process.pid), 'utf8');
+	} catch {
+		// owner 文件只是清理用的辅助信息，写不进去不影响 socket 本身
+	}
+}
+
 async function removeSocket(socketPath: string | null): Promise<void> {
 	if (!socketPath) return;
+	try {
+		await fs.unlink(`${socketPath}${OWNER_SUFFIX}`);
+	} catch {
+		// owner 文件可能不存在（旧版本的 socket）
+	}
 	try {
 		await fs.unlink(socketPath);
 	} catch (error) {
@@ -996,6 +1091,7 @@ async function startControlServer(
 	state.context = ctx;
 	state.socketPath = socketPath;
 	state.server = await createServer(pi, state, socketPath);
+	await writeSocketOwner(socketPath);
 	state.alias = null;
 	await syncAlias(state, ctx);
 }
@@ -1100,6 +1196,22 @@ export default function (pi: ExtensionAPI) {
 	// 运行时开关（ADR-0043 D1）：pi 没有 setFlag，只有 getFlag，故用进程内 override
 	// 让已开着的 pi 能热切换 socket；优先级高于启动 flag。
 	let runtimeOverride: ControlOverride = null;
+	/**
+	 * 最近一次 socket 启用的**请求来源**（ADR-0156 D4）。
+	 *
+	 * 只用于把 `origin` 报成 `'persisted'`，不改变是否建 socket 的判定
+	 * ——那是 `resolveControlEnabled`（flag / 人工 override）的职责。
+	 */
+	let persistedRequestId: string | null = null;
+	/**
+	 * 会话就绪前到达的启用请求（ADR-0156 D4）。
+	 *
+	 * 为什么需要排队：`session_start` 的 handler 跨扩展是**按加载顺序**串行跑的，org 若排在
+	 * control 之前（项目级 `.pi/extensions` 先于全局目录加载），它的请求会先到、此时本扩展
+	 * 还没有 `ctx`。丢掉它＝让「按持久意愿取回 socket」在那种目录布局下永远静默失效
+	 * （AGENTS.md「跨包交接别赌 handler 顺序」）。故缓存最后一次请求，`session_start` 里重放。
+	 */
+	let pendingEnableRequest: ControlEnableRequest | null = null;
 	const isEnabled = (): boolean =>
 		resolveControlEnabled({ flagValue: pi.getFlag(CONTROL_FLAG), override: runtimeOverride });
 
@@ -1107,8 +1219,14 @@ export default function (pi: ExtensionAPI) {
 
 	const refreshServer = async (ctx: ExtensionContext) => {
 		const enabled = isEnabled();
-		// 来源如实上报（ADR-0046 D4/B5）：null = 跟随启动 flag；否则为运行中人工切换
-		const origin = socketOrigin(runtimeOverride);
+		// 来源如实上报（ADR-0046 D4/B5）：null = 跟随启动 flag；否则为运行中人工切换。
+		// `persistedRequestId` **取走即清空**：它只属于这一次答复。留着会让此后每一次
+		// `refreshServer`（含人工 `/control off` → `/control on`）都自称 `persisted`，
+		// 而 org 的判据是「persisted ∧ 意愿 on ⇒ 自动上岗」——人工切换就会被误当持久意愿
+		// 而自动上岗，直接违反 ADR-0156 D4「runtime 来源一律不触发自动上岗」。
+		const requestId = persistedRequestId;
+		persistedRequestId = null;
+		const origin = socketOrigin(runtimeOverride, requestId !== null);
 		if (!enabled) {
 			if (state.aliasTimer) {
 				clearInterval(state.aliasTimer);
@@ -1122,6 +1240,7 @@ export default function (pi: ExtensionAPI) {
 				enabled: false,
 				socketPath: null,
 				origin,
+				...(requestId ? { requestId } : {}),
 			} satisfies ControlSocketEvent);
 			return;
 		}
@@ -1138,6 +1257,8 @@ export default function (pi: ExtensionAPI) {
 			enabled: true,
 			socketPath: state.socketPath,
 			origin,
+			// 成功分支同样回带 requestId：请求-答复要能配对（switch.ts `ControlEnableRequest`）
+			...(requestId ? { requestId } : {}),
 		} satisfies ControlSocketEvent);
 	};
 
@@ -1168,9 +1289,83 @@ export default function (pi: ExtensionAPI) {
 		},
 	});
 
+	/**
+	 * 执行一次启用请求（校验目标会话后真的把 socket 建起来）。
+	 *
+	 * 建好后 `refreshServer` 会以 `origin: 'persisted'` + 原 `requestId` 广播作为答复；
+	 * `persistedRequestId` 在那一处取走即清空，不复用到后续的人工切换。
+	 */
+	async function applyEnableRequest(
+		req: ControlEnableRequest,
+		ctx: ExtensionContext,
+	): Promise<void> {
+		// 目标不是本会话 → 不归我管（同一进程只服务自己的会话）
+		const mySession = ctx.sessionManager.getSessionId();
+		if (req.sessionId && req.sessionId !== mySession) return;
+		persistedRequestId = req.requestId;
+		runtimeOverride = 'on';
+		log.info('收到控制 socket 请求（按持久意愿开）', {
+			requester: req.requester,
+			requestId: req.requestId,
+		});
+		await refreshServer(ctx);
+	}
+
+	/**
+	 * 入站请求（ADR-0156 D4）：别的扩展按**自己的**持久意愿要求为本会话建 socket。
+	 *
+	 * control **不知道 org 是什么**：它只看到 `{ requestId, requester }`，建好后用现有的
+	 * `control:socket` 事件回带 `origin: 'persisted'` 与 requestId。不维护消费者白名单
+	 * ——白名单才是耦合。
+	 */
+	pi.events.on(CONTROL_ENABLE_REQUEST_CHANNEL, (data: unknown) => {
+		const req = data as Partial<ControlEnableRequest> | undefined;
+		if (!req || typeof req.requestId !== 'string' || typeof req.requester !== 'string') {
+			log.warn('控制 socket 请求载荷非法，已忽略');
+			return;
+		}
+		const ctx = state.context;
+		if (!ctx) {
+			// 会话尚未 start：排队，等本扩展的 session_start 就绪后重放（不丢请求）
+			pendingEnableRequest = req as ControlEnableRequest;
+			log.info('控制 socket 请求早于会话就绪，已排队待重放', { requester: req.requester });
+			return;
+		}
+		void applyEnableRequest(req as ControlEnableRequest, ctx).catch((e: unknown) => {
+			log.error('控制 socket 请求处理失败', {
+				requester: req.requester,
+				requestId: req.requestId,
+				err: e instanceof Error ? e.message : String(e),
+			});
+		});
+	});
+
 	pi.on('session_start', async (_event, ctx) => {
 		log.debug('event: session_start');
+		// 会话替换后请求来源归零：新会话的 socket 该按当前意愿重新判定
+		persistedRequestId = null;
+		// **无条件**记下 ctx：`state.context` 原先只在「真的要建 socket」时才赋值，于是
+		// disabled 分支（裸 `pi`，正是 ADR-0156 背景 3 的事故现场）里入站请求永远判成
+		// 「会话未就绪」而丢弃——D4 的恢复路径在它唯一有意义的场景下 100% 失效。
+		state.context = ctx;
 		await refreshServer(ctx);
+		// 早到的启用请求：此时已能确定目标会话，重放（org 可能排在 control 之前加载）
+		const queued = pendingEnableRequest;
+		pendingEnableRequest = null;
+		if (queued) {
+			const mySession = ctx.sessionManager.getSessionId();
+			if (!queued.sessionId || queued.sessionId === mySession) {
+				await applyEnableRequest(queued, ctx).catch((e: unknown) => {
+					log.error('排队中的控制 socket 请求处理失败', {
+						requester: queued.requester,
+						err: e instanceof Error ? e.message : String(e),
+					});
+				});
+			}
+		}
+		// 幽灵 socket 清理：会话替换后旧 socket 若没被关掉，别的成员探活会把它当在岗
+		const swept = await sweepSockets(state.socketPath).catch(() => [] as string[]);
+		if (swept.length > 0) log.info('清理残留控制 socket', { count: swept.length });
 		if (!cliSendHandled) {
 			cliSendHandled = true;
 			await maybeHandleStartupControlSend(pi, ctx);
@@ -1186,6 +1381,8 @@ export default function (pi: ExtensionAPI) {
 		updateStatus(state.context, false);
 		updateSessionEnv(state.context, false);
 		await stopControlServer(state);
+		// 旧 ctx 在 shutdown 后已失效：留着会让 shutdown 之后到达的请求拿到一个死 ctx
+		state.context = null;
 	});
 
 	// Fire turn_end events to subscribers

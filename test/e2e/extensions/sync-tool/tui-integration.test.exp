@@ -39,7 +39,8 @@ puts $fh "    extensions:"
 puts $fh "      - quit"
 close $fh
 
-spawn "$TSX" "$SYNC_SCRIPT" --config "$cfg" --profile reset-test
+# 默认布局已切 package；本用例验的是平铺资产的剪枝多选弹窗，必须显式钉住 flat。
+spawn "$TSX" "$SYNC_SCRIPT" --layout flat --config "$cfg" --profile reset-test
 
 # 等待多选提示
 expect {

@@ -567,6 +567,29 @@ export function registerAssembly(pi: ExtensionAPI): void {
 								)
 							: undefined,
 						transcript,
+						// 生成式预热的用量不进会话消息，但钱是真花的：交给 pi 记入 footer 成本与会话统计
+						// （未记账时这段成本只在 provider 账单上看得见，见 ADR-0104 的口径一致性要求）
+						onUsage: (u) => {
+							try {
+								pi.appendUsage({
+									kind: 'warmup',
+									provider: u.provider ?? model.provider,
+									model: u.model ?? model.id,
+									usage: u.usage,
+									note: 'smart-context generative warmup',
+								});
+								log.info(
+									'生成式预热用量已记账 | %s/%s in=%d out=%d cost=%s',
+									u.provider ?? model.provider,
+									u.model ?? model.id,
+									u.usage.input,
+									u.usage.output,
+									u.usage.cost?.total,
+								);
+							} catch (err) {
+								log.warn('生成式预热用量记账失败（不影响预热） | %s', String(err));
+							}
+						},
 					});
 					if (generated.ok) warm = generated;
 				}

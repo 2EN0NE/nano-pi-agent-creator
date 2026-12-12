@@ -53,6 +53,7 @@ import { deepMerge, resolveConfigPaths } from '@zenone/pi-config';
 import {
 	CUSTOM_TYPE,
 	DEFAULT_CONFIG,
+	decideAutoResumeOn432,
 	detectModelFromPayload,
 	estimateTokensFromPayload,
 	getEffectiveLimits,
@@ -464,10 +465,20 @@ export default function rateLimiterExtension(pi: ExtensionAPI) {
 	}
 
 	function maybeHandle432(errorMessage: string | undefined, ctx: ExtensionContext) {
-		if (!config.autoResumeOn432) return;
-		if (!is432LikeError(errorMessage)) return;
-		if (inDeepCooldown) {
-			logger.debug('maybeHandle432: in deep cooldown, skipping auto-resume');
+		const verdict = decideAutoResumeOn432({
+			enabled: config.autoResumeOn432,
+			errorMessage,
+			inDeepCooldown,
+			resumeScheduled: pendingResumeTimer !== undefined,
+		});
+		if (!verdict.schedule) {
+			// disabled / not-432 是正常分支不刷日志；后两种是「本该处置但被拦下」的实情，留痕便于审计
+			if (verdict.reason === 'deep-cooldown' || verdict.reason === 'already-scheduled') {
+				logger.debug('maybeHandle432: skipping auto-resume', {
+					reason: verdict.reason,
+					errorMessage,
+				});
+			}
 			return;
 		}
 

@@ -117,25 +117,14 @@ tui_copy_source_package() (
 		tar -C "$1" --exclude=node_modules --exclude=dist -cf - . | tar -C "$2" -xf -
 )
 
-# 目录型扩展的内部模块可能被单文件入口以相对路径引用（如 `preset/skills.ts` → `./command-help.js`）。
-# 只拷入口会让沙箱在加载期报 `Cannot find module './command-help.js'`（ADR-0137 的自包含目录里
-# 内部模块并不自包含）；而把兄弟模块放在扩展目录**顶层**又会被 pi 当成独立扩展加载
-# （`Extension does not export a valid factory function`）。故有同目录依赖时拷为目录型扩展。
+# 单文件入口的兄弟模块拷贝已收敛到 helpers/copy-extension-entry.sh（与 run-e2e.sh 共用一份；
+# 此前两份副本各修一次、各自漂移，导致 prompt-editor / selector 的 e2e 假红）。
+COPY_ENTRY_HELPERS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/copy-extension-entry.sh"
+# shellcheck disable=SC1090,SC1091
+source "$COPY_ENTRY_HELPERS"
+
 tui_copy_entry_with_siblings() {
-	local src="$1" dest_dir="$2" name="$3"
-	local refs
-	refs=$(sed -n "s/.*from '\.\/\([^']*\)\.js'.*/\1/p" "$src" | sort -u)
-	if [[ -z "$refs" ]]; then
-		cp "$src" "$dest_dir/$name.ts"
-		return 0
-	fi
-	mkdir -p "$dest_dir/$name"
-	cp "$src" "$dest_dir/$name/index.ts"
-	local ref
-	for ref in $refs; do
-		[[ -f "${src%/*}/$ref.ts" ]] && cp "${src%/*}/$ref.ts" "$dest_dir/$name/$ref.ts"
-	done
-	return 0
+	copy_extension_entry_with_siblings "$@"
 }
 
 # 复制依赖扩展到指定目录（pi 自动发现的位置）。
@@ -208,6 +197,49 @@ tui_copy_extensions() {
 	done
 }
 
+# 给隔离 HOME 的 pi agent 目录种最小 settings.json：关掉 pi 内置「Pi to Radius」开场动画。
+#
+# 谁需要它：**任何**「隔离 HOME + 真启动 pi TUI」的沙箱都必须调用 ——
+#   ① 本文件的 tui_setup_sandbox_home（tui_run_pi_test / tui_expect_test）
+#   ② run-e2e.sh 的 run_exp_file（.test.exp 用例）
+#   ③ test/vitest/helpers/sandbox.ts（TuiRunner，node 侧等价实现）
+# 漏掉任何一处都会复现同一个故障：开场动画按 `radiusIntroShown` 只在**首次**启动播放，
+# 而 e2e 每轮都是全新 HOME → 每轮都播，且它会盖住 TUI 直到用户按 Esc
+# （抓屏是 "Radius extends your Pi / Memberships from $15 … escape to return"）。
+# 实测 2026-12-11：review 的 expect 用例连续两轮卡满 300s 硬超时，
+# `wait_for {代码审查}` 永远等不到画面。它只有这一个持久化开关，没有 env 可关。
+#
+# 参数：$1 = pi agent 目录（通常是 $HOME/.pi/agent）
+tui_seed_sandbox_settings() {
+	local agent_dir="$1"
+	if [[ -z "$agent_dir" ]]; then
+		echo "tui_seed_sandbox_settings: 缺少 agent 目录参数" >&2
+		return 1
+	fi
+	mkdir -p "$agent_dir"
+	local settings="$agent_dir/settings.json"
+	if [[ -f "$settings" ]]; then
+		# 已存在则合并键值。解析失败**大声失败**：静默退化成 {} 会把调用方已有的
+		# settings 整文件抹掉（run-e2e.sh 已 set -euo pipefail，这里 exit 1 会直接暴露路径）。
+		node -e '
+			const fs = require("fs");
+			const p = process.argv[1];
+			const raw = fs.readFileSync(p, "utf8");
+			let parsed;
+			try {
+				parsed = JSON.parse(raw);
+			} catch (e) {
+				console.error(`tui_seed_sandbox_settings: ${p} 不是合法 JSON，拒绝覆盖：${e.message}`);
+				process.exit(1);
+			}
+			parsed.radiusIntroShown = true;
+			fs.writeFileSync(p, JSON.stringify(parsed, null, 2) + "\n");
+		' "$settings"
+	else
+		printf '{ "radiusIntroShown": true }\n' >"$settings"
+	fi
+}
+
 # 搭建隔离 HOME 沙箱：pi-logger 配置、node_modules 本地包链接、HOME 隔离、
 # 用户级扩展复制（保证 pi 在沙箱外 cwd 启动时扩展可达）、模型配置、全局扩展配置复制。
 # 参数：$1 = test_home（沙箱根目录）
@@ -229,6 +261,25 @@ tui_setup_sandbox_home() {
 	mkdir -p "$test_home/home/.pi/agent"
 	export HOME="$test_home/home"
 	[[ -f "$test_home/.pi/pi-logger.json" ]] && cp "$test_home/.pi/pi-logger.json" "$HOME/.pi/agent/"
+
+	# 关掉 Pi→Radius 的一次性登场动画：pi 1.9.x 在全新 HOME 里首次启动会播它
+	# （`radiusIntroShown` 未置位），画面停在「Radius extends your Pi / enter to sign up」，
+	# 用例的 `wait_for` 永远等不到应用界面，整模块在 300s 预算处被拖死。
+	# 该键的 schema 原文：「The Pi to Radius startup animation has played; remove to play it again.」
+	# pi 1.10.0 起默认不播，但 e2e 要跑在 1.9.x 上，所以显式置位（合并写，不覆盖既有设置）。
+	node -e '
+		const fs = require("node:fs");
+		const file = process.argv[1];
+		let current = {};
+		try { current = JSON.parse(fs.readFileSync(file, "utf8")); } catch {}
+		if (current && typeof current === "object" && !Array.isArray(current)) {
+			if (current.radiusIntroShown !== true) {
+				current.radiusIntroShown = true;
+				fs.mkdirSync(require("node:path").dirname(file), { recursive: true });
+				fs.writeFileSync(file, JSON.stringify(current, null, 2) + "\n");
+			}
+		}
+	' "$HOME/.pi/agent/settings.json"
 
 	# 共享 TUI 辅助：@zenone/pi-tui-helpers 本地包（ADR-0074）。
 	# 扩展用包名 import，由下面 $HOME/node_modules/@zenone 链接解析，不再需要 src/tui 复制。
@@ -305,11 +356,43 @@ tui_setup_sandbox_home() {
 		fi
 	fi
 
+	# pi 内置的开场动画开关（见 tui_seed_sandbox_settings 的注释）
+	tui_seed_sandbox_settings "$HOME/.pi/agent"
+
 	# 全局 extension 配置（防止启动时缺少文件报错）
 	if [[ -d "$real_home/.pi/agent/extensions-data" ]]; then
 		mkdir -p "$HOME/.pi/agent/extensions-data"
 		cp -r "$real_home/.pi/agent/extensions-data/"* "$HOME/.pi/agent/extensions-data/" 2>/dev/null || true
 	fi
+}
+
+# ── expect 的外层硬超时 ──────────────────────────────────────────────────────
+# 为什么需要：expect 脚本若卡在某个没有 timeout 分支的 expect{} 里，pi 与 expect 都
+# 不会自己退出；run-e2e.sh 的预算 kill 依赖 worker 正常返回，于是整轮只能被 job 级
+# timeout 取消 —— 而 GitHub 上 cancelled 的 job **既不上传 artifact、也取不到日志**
+# （实测 BlobNotFound），失败细节彻底丢失。这个函数保证单例最多 limit 秒必返回。
+# 超时按 124（与 expect 自身的 timeout 语义一致）回报给调用方。
+run_expect_with_hard_limit() {
+	local exp_file="$1" output_file="$2" limit="$3"
+	if command -v timeout >/dev/null 2>&1; then
+		# CI Linux：GNU timeout，-k 到点后再等 10s 强杀
+		timeout -k 10 "$limit" expect "$exp_file" >"$output_file" 2>&1
+		local rc=$?
+		if [[ "$rc" -eq 124 || "$rc" -eq 137 ]]; then
+			echo "[tui-stage] hard-timeout: ${limit}s exceeded" >>"$output_file"
+		fi
+		return "$rc"
+	fi
+	# macOS（无 GNU timeout）：用 perl 的 alarm + exec 保持**前台**进程。
+	# ⚠️ 不能把 expect 放到后台：后台进程失去前台 pty，TUI 交互会直接挂住
+	# （实测整个 tui-expect 文件 300s 超时、用例数从 6 掉到 2）。exec 会替换成 expect，
+	# alarm 跨 exec 继续生效，到点 SIGALRM 终止它。
+	perl -e 'alarm shift; exec @ARGV' "$limit" expect "$exp_file" >"$output_file" 2>&1
+	local rc=$?
+	if [[ "$rc" -eq 142 || "$rc" -eq 124 || "$rc" -eq 137 ]]; then
+		echo "[tui-stage] hard-timeout: ${limit}s exceeded" >>"$output_file"
+	fi
+	return "$rc"
 }
 
 # 构建隔离环境并执行 pi 的 TUI 测试
@@ -418,7 +501,7 @@ tui_run_pi_test() {
 	cd "$test_home"
 	local pi_exit=0
 	set +e
-	expect "$exp_file" >"$output_file" 2>&1
+	run_expect_with_hard_limit "$exp_file" "$output_file" "$(( timeout_seconds * 3 + 120 ))"
 	pi_exit=$(cat "$ec_file" 2>/dev/null || echo 0)
 	set -e
 	cd "$ROOT_DIR"
@@ -827,9 +910,11 @@ tui_expect_test() {
 
 	chmod +x "$exp_file"
 
-	# ── 运行 expect ──
+	# ── 运行 expect（外层硬超时兜底，见 run_expect_with_hard_limit 注释）──
+	local hard_limit=$(( timeout_seconds * 3 + 120 ))
+	[[ "$hard_limit" -lt 300 ]] && hard_limit=300
 	set +e
-	expect "$exp_file" >"$output_file" 2>&1
+	run_expect_with_hard_limit "$exp_file" "$output_file" "$hard_limit"
 	local expect_exit=$?
 	set -e
 

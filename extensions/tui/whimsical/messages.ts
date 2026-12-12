@@ -61,7 +61,7 @@ export const MESSAGES: Record<PhaseKey, readonly string[]> = {
 	// 工具调用已发出、尚未开始执行
 	ready: ['准备动 {obj}', '要动手了：{obj}', '下一手是 {obj}', '{obj} 就位，动手'],
 
-	// 执行期按工具族细分（ADR-0114 D2：对象只取命令首 token）
+	// 执行期按工具族细分（ADR-0154 D1：对象是动词或动词 + 子命令词）
 	'tool.bash': ['正在跑 {obj}', '{obj} 跑起来了', '跑了条 {obj}', '{obj}，等结果'],
 	'tool.read': ['正在读 {obj}', '翻一翻 {obj}', '看下 {obj}', '{obj} 过一遍'],
 	'tool.edit': ['正在改 {obj}', '动刀 {obj}', '{obj} 里补几行', '改改 {obj}'],

@@ -109,6 +109,10 @@ npm run test:watch       # 监听模式
 npm run test:ci          # CI 模式（JUnit XML）
 ```
 
+`test:ci` 由 `scripts/vitest-ci.mjs` 拉起：环境变量前缀（`CI=true`）在 cmd.exe / PowerShell 下不合法
+（ADR-0151 `D3`），改由 Node 注入后再跑 vitest。它仍等价于 CI 环境（`CI=true`）——`test/vitest/helpers/sandbox.ts`
+的 `useMockLLM` 默认值依赖这一点。需要定点跑时把用例路径追加在后面：`npm run test:ci -- test/vitest/scripts/materialize.test.ts`。
+
 > ⚠️ **worktree 系 vitest 用例**（`test/vitest/extensions/worktree*.test.ts`）会执行真实 git 操作
 > （worktree/merge/rebase），与 `git commit` 环境冲突：pre-commit 的 `npm test` 会排除它们，
 > 但 **pre-push / CI 必须全量跑**（CI `e2e-worktree` job 跑 `worktree*.test.ts` 全 glob）。
@@ -170,8 +174,9 @@ cat test/results/$LATEST/extensions/pi-logger/summary.md
 - **分片矩阵**：`ci.yml` 的 `e2e` job 跑 `--shard N/8 --exclude worktree,permission-gate,org`；分片按模块名**确定性 hash** 分桶（`run-e2e.sh` 的 `_shard_match`），
   新增模块必然落在某个 shard 上。被排除的三个模块各有专用 job
   （`e2e-worktree` / `e2e-permission-gate-smoke`+`e2e-permission-gate-tui` / `e2e-org`+`e2e-org-tui`），**改分片策略时不得引入硬编码模块清单**（否则新模块会静默无覆盖）。
-- **本地对齐**：pre-push 只跑变更模块；若变更的是 `test/e2e/scripts/*` 或 `test/e2e/helpers/*`（影响所有模块），
-  额外跑 `--shard 0/8` 当金丝雀（全量交给 CI）。
+- **本地对齐**：pre-push **默认不跑 e2e**（[ADR-0149](../docs/adr/0149-prepush-hook-e2e-to-ci.md)：`git push` 先建远端连接再跑 hook，长 hook 期间 ssh 空闲被断开 → 推送以 SIGPIPE(141) 静默失败）。
+  受影响模块的 e2e 由 CI 分片矩阵阻塞覆盖；需要本地跑时用 `PI_PREPUSH_E2E=1 git push`，此时按变更模块逐条跑，
+  若变更的是 `test/e2e/scripts/*` 或 `test/e2e/helpers/*`（影响所有模块）再额外跑 `--shard 0/8` 当金丝雀。
 
 ### 压缩/继续类集成链路必须用 TUI 模式验证
 
@@ -225,6 +230,19 @@ test_it "loads without errors" <<'TEST'
 TEST
 ```
 
+## 测试时区固定为 UTC
+
+单元测试一律跑在 **`TZ=UTC`** 下：`TZ` 的**唯一注入点**是 `vitest.config.ts` 的 `test.env`，`npm test` / `test:watch` / `test:ci` 与直接 `npx vitest run` 一律生效。npm 脚本里**不得**再加 `TZ=UTC` 前缀——那是 POSIX shell 语法，`cmd.exe` / PowerShell 下 `npm test` 会直接报错（[ADR-0151](adr/0151-windows-portability-baseline.md) `D3`）。
+
+**为什么**：日期、时间戳、CSV/指纹基线一旦用**本地时区**构造（`new Date(2026, 10, 3, 13, 14, 15)`）又写死结果，就会在"本地 UTC+8 绿、CI（UTC）红"之间反复横跳 —— 实测 CI 的 `Vitest` job 曾因此红了两例（`pi-time-journal` 指纹基线、`session-analytics` 的 `exportedAt`）。
+
+**写测试的两条规矩**：
+
+1. 需要确定时刻时用显式 UTC：`new Date(Date.UTC(2026, 10, 3, 13, 14, 15))`，不要依赖运行机器时区。
+2. 断言里出现 ISO 时间串时，确认它来自上面的 UTC 构造；写死 `+08:00` 换算后的值是错的。
+
+> 若某条用例**故意**要验证本地时区行为（如按本地日分桶），在该用例内显式设 `process.env.TZ` 并在结束时还原，且断言要能在两种时区下都成立。
+
 ## Git Ident 注入约定
 
 测试沙箱里的 `git commit` / `rebase` / `merge` 需要明确的 user 身份。统一约定：**只用环境变量无条件覆盖**，禁止在测试里写 `git config user.name/email`（local 或 global）。
@@ -246,6 +264,12 @@ TEST
 
 所有 TUI e2e 测试统一使用 **expect** 作为 PTY 后端。
 
+> **TUI 用例卡在 `Radius extends your Pi / enter to sign up`**（300s 预算被打爆，看起来像用例挂起）＝ pi 1.9.x
+> 在全新 HOME 里首次启动会播「Pi → Radius」一次性登场动画，应用界面根本没渲染，`wait_for` 永远等不到。
+> 修法已在 `test/e2e/helpers/tui-functions.sh` 的 `tui_setup_sandbox_home` 里：往沙箱
+> `<HOME>/.pi/agent/settings.json` 合并写 `"radiusIntroShown": true`（pi 1.10.0 起默认不播，但 e2e 要跑在 1.9.x 上）。
+> 自建沙箱的 print-mode 用例也要照抄这一行，否则同一台机器上 `--tui` 与自有沙箱的行为会不一致。
+>
 > **本地排障：`posix_spawnp failed`**（vitest TUI 用例全红，连 `/bin/echo` 都 spawn 不了）＝ `node-pty` 的
 > `prebuilds/<platform>-<arch>/spawn-helper` 丢了可执行位（`npm ci` / `npm i` 解包后常见）。修复：
 > `chmod +x node_modules/node-pty/prebuilds/$(node -p "process.platform+'-'+process.arch")/spawn-helper`，
@@ -341,11 +365,11 @@ proc step_ok   {id name} { puts "STEP_OK   $id $name" }
 
 项目使用 husky v9 管理 git hooks，按分层策略组织：**CI 是绝对标准（全部阻塞），本地 hook 轻重分层对齐 CI，但跳过耗时步骤。**
 
-| 层             | 触发时机     | 耗时 | format:check | typecheck            | lint/eslint + config/ADR 门禁                 | test (vitest) | e2e                 | semgrep       |
-| -------------- | ------------ | ---- | ------------ | -------------------- | --------------------------------------------- | ------------- | ------------------- | ------------- |
-| **CI**         | `git push`   | 全量 | ✅ 阻塞      | ✅ 阻塞              | ✅ 阻塞（含 `lint:config:anchor`/`lint:adr`） | ✅ 阻塞       | ✅ 阻塞（分片矩阵） | ✅ ERROR 阻塞 |
-| **pre-push**   | `git push`   | 中   | —            | ✅ 有 .ts 变更时阻塞 | ✅ ADR 门禁（无条件）+ config 锚点（.ts）     | ✅ 阻塞       | ✅ 仅变更 + 金丝雀  | —             |
-| **pre-commit** | `git commit` | ~5s  | ✅ 阻塞      | —                    | ✅ auto-fix 仅 staged                         | ✅ 阻塞       | —                   | —             |
+| 层             | 触发时机     | 耗时 | format:check | typecheck            | lint/eslint + config/ADR 门禁                 | test (vitest) | e2e                         | semgrep       |
+| -------------- | ------------ | ---- | ------------ | -------------------- | --------------------------------------------- | ------------- | --------------------------- | ------------- |
+| **CI**         | `git push`   | 全量 | ✅ 阻塞      | ✅ 阻塞              | ✅ 阻塞（含 `lint:config:anchor`/`lint:adr`） | ✅ 阻塞       | ✅ 阻塞（分片矩阵）         | ✅ ERROR 阻塞 |
+| **pre-push**   | `git push`   | 中   | —            | ✅ 有 .ts 变更时阻塞 | ✅ ADR 门禁（无条件）+ config 锚点（.ts）     | ✅ 阻塞       | —（默认交 CI，见 ADR-0149） | —             |
+| **pre-commit** | `git commit` | ~5s  | ✅ 阻塞      | —                    | ✅ auto-fix 仅 staged                         | ✅ 阻塞       | —                           | —             |
 
 > CI `config-compliance` job 里 **`npm run lint:config:anchor` 是阻塞项**（仓库级配置必须显式锚仓库根，见
 > [`extensions/meta/pi-config/README.md`](../extensions/meta/pi-config/README.md)「项目级配置的解析锚点」）；历史欠账较多的 `lint:config`（规则 1/2）仍为 WARN。
@@ -371,14 +395,19 @@ npx husky run pre-commit
 2. **`typecheck`** — 仅当有 `.ts/.tsx` 变更时运行 `tsc --noEmit`（阻塞，对齐 CI）
 3. **`lint:config:anchor`** — 仅当有 `.ts/.tsx` 变更时运行（阻塞，对齐 CI `config-compliance` job）
 4. **`npm test`** — Vitest 单元测试（阻塞，对齐 CI `unit-tests` job）
-5. **e2e 测试** — 自动检测本次推送变更的扩展/技能，只运行受影响模块
-6. **e2e 金丝雀** — 当 `test/e2e/scripts/*` 或 `test/e2e/helpers/*`（运行器/助手）变更时，额外跑
-   `--shard 0/8` 代表分片：运行器变更影响**所有**模块，但逐个跑全量太慢，用一片当金丝雀抓
-   全局性回归（脚本语法、参数解析、分片选择、沙箱/expect 助手失效）。全量由 CI 分片矩阵覆盖。
+5. **e2e 测试** — **默认不跑**（[ADR-0149](../docs/adr/0149-prepush-hook-e2e-to-ci.md)）：`git push` 的执行顺序是「先建立远端连接、再跑 pre-push hook」，
+   本仓的模块数下逐模块 e2e 会让连接空闲到被 GitHub 断开，hook 退出后 git 写死连接 → **SIGPIPE，退出码 141，
+   且无任何 push 输出**（现象上很像权限/网络问题，极易误判）。受影响模块的 e2e 改由 CI 分片矩阵阻塞覆盖。
+   本地需要该信号时用 `PI_PREPUSH_E2E=1 git push`：此时自动检测本次推送变更的扩展/技能，只运行受影响模块；
+   若变更的是 `test/e2e/scripts/*` 或 `test/e2e/helpers/*`（运行器/助手，影响**所有**模块），额外跑 `--shard 0/8`
+   代表分片当金丝雀（脚本语法、参数解析、分片选择、沙箱/expect 助手失效这类全局回归），全量仍由 CI 覆盖。
+6. **ssh 保活**（[ADR-0149](../docs/adr/0149-prepush-hook-e2e-to-ci.md) D2）—— 仓库级 `core.sshCommand` 带 `ServerAliveInterval`，
+   防止任何「连接已建立但长时间无字节」的推送被对端按空闲断开。
 
 ```bash
-# 修改 extensions/auto/loop/index.ts → 推送前自动运行:
-bash test/e2e/scripts/run-e2e.sh --ext loop
+# 修改 extensions/auto/loop/index.ts → 推送前想本地跑该模块 e2e:
+PI_PREPUSH_E2E=1 git push            # hook 自动跑到 loop 模块
+bash test/e2e/scripts/run-e2e.sh --ext loop   # 或手动指定
 ```
 
 > pre-commit 是 `git commit` 时触发，pre-push 是 `git push` 时触发。若需要跳过 hook 使用 `--no-verify` 参数。
@@ -449,11 +478,17 @@ HOME="$test_home/home" pi -a --no-session -p "hi"
 
 **环境变量（可叠加）：**
 
-| 变量                        | 作用                                                                       |
-| --------------------------- | -------------------------------------------------------------------------- |
-| `MOCK_LLM_REPEAT=N`         | 补足 N 个相同响应，构造多条消息的稳定长树（>20 节点触发滚动路径）          |
-| `MOCK_LLM_TOOL_CALLS=N`     | 前 N 轮返回 bash 工具调用（echo），让 agent 执行产生多轮 entry             |
-| `MOCK_LLM_RECORD_CONTEXT=1` | 记录每次请求的 provider 序列化 context 到 stdout，供断言「LLM 收到零文本」 |
+| 变量                                                                     | 作用                                                                               |
+| ------------------------------------------------------------------------ | ---------------------------------------------------------------------------------- |
+| `MOCK_LLM_REPEAT=N`                                                      | 补足 N 个相同响应，构造多条消息的稳定长树（>20 节点触发滚动路径）                  |
+| `MOCK_LLM_TOOL_CALLS=N`                                                  | 前 N 轮返回 bash 工具调用（echo），让 agent 执行产生多轮 entry                     |
+| `MOCK_LLM_RECORD_CONTEXT=1`                                              | 记录每次请求的 provider 序列化 context 到 stdout，供断言「LLM 收到零文本」         |
+| `MOCK_LLM_COST='{"input":3,"output":15,"cacheRead":0.3,"cacheWrite":3}'` | 按 USD/1M tokens 给 mock 消息算出 `usage.cost`，供「读/改 `usage.cost`」的插件断言 |
+
+> `MOCK_LLM_COST` 存在的原因：faux provider 在流里把 `usage.cost` 显式写成 0，pi 核心不会替它重算，
+> 于是「按倍数折算成本」这类扩展拿到的永远是 0，断言无从下手。该 handler 必须排在**被测扩展之前**
+> （`run-e2e.sh` 把 `mock-llm` 排在扩展列表首位），否则被测扩展看到的是 0 而不是价目。
+> 用法参考 `test/e2e/extensions/pi-dynamic-pricing/tui-expect.smoke.test.sh`。字段缺失会直接抛错（不静默按 0 处理）。
 
 **压缩/继续类集成链路必须用 TUI 模式验证。** 两个关键事实：
 
@@ -509,6 +544,9 @@ bash test/e2e/scripts/run-e2e.sh --ext quit    # 同时跑 smoke + tui
 **注意事项：**
 
 - TUI 测试在隔离沙箱中运行，会自动创建 `node_modules/@zenone/pi-logger` 链接
+- **自建沙箱必须种 `radiusIntroShown`**：pi 内置的「Pi to Radius」开场动画只在首次启动播放，
+  全新 HOME 会让它每轮都盖住 TUI（等不到 `wait_for` 的画面，表现为 300s 硬超时）。用
+  `tui_seed_sandbox_settings "$HOME/.pi/agent"`（bash 侧）／`sandbox.ts` 已内置（node 侧）
 - **避免触发 LLM 调用**（不要发 `hi`/`hello`），直接发 `/command` 即可
 - `session_shutdown` 中的输出可能因 PTY 关闭而丢失
 - 退出码 124（timeout）在 LLM 未返回时是预期的

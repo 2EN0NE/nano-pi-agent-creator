@@ -417,7 +417,12 @@ export class PackageManager {
 		if (!this.dryRun) {
 			mkdirSync(zenoneDir, { recursive: true });
 			if (isLink) rmSync(linkPath, { force: true });
-			symlinkSync(relative(zenoneDir, expectedTarget), linkPath, 'dir');
+			// Windows 上 `'dir'` 建的是真符号链接，需要 Developer Mode /
+			// SeCreateSymbolicLinkPrivilege，否则 EPERM——而 sync 每次都会修链接漂移，
+			// 等于 Windows 用户完全跑不通 sync（ADR-0151）。改用 `'junction'`（目录
+			// 联接）：无需特权，require/import 解析行为一致，代价是目标必须绝对路径。
+			if (process.platform === 'win32') symlinkSync(expectedTarget, linkPath, 'junction');
+			else symlinkSync(relative(zenoneDir, expectedTarget), linkPath, 'dir');
 		}
 		return 'repaired';
 	}

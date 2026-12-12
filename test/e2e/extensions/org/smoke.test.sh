@@ -584,9 +584,12 @@ EOF
 	if ! assert_surface "$SB/off.jsonl" '!r.skillNames.some(n=>n.startsWith("org-"))'; then
 		echo "FAIL: 未在岗却看到 org 技能"; node -e 'const fs=require("fs");const r=JSON.parse(fs.readFileSync(process.argv[1],"utf8").trim().split("\n")[0]);console.log("  skillNames=",JSON.stringify(r.skillNames))' "$SB/off.jsonl"; exit 1
 	fi
-	# 简报也不该出现：静态块不在系统提示、动态块不在用户轮次
+	# 简报也不该出现：静态块不在系统提示，动态块（归属层/现状层）不在用户轮次。
+	# 唯一例外 = ADR-0156 `D7` 的「未上岗」那一行（微信端没有状态栏，降级必须可见）——
+	# 它**只能**是那一行，且系统提示仍不得有任何 org 内容（ADR-0131 D1）。
 	assert_surface "$SB/off.jsonl" '!r.systemPrompt.includes("[org")' || { echo "FAIL: 未在岗却往系统提示写了 org 内容"; exit 1; }
-	assert_surface "$SB/off.jsonl" '!r.prompt.includes("[org]")' || { echo "FAIL: 未在岗却有动态简报"; exit 1; }
+	assert_surface "$SB/off.jsonl" 'r.prompt.includes("[org] 本会话未上岗")' || { echo "FAIL: 未在岗时缺「本会话未上岗」告知行（ADR-0156 D7）"; exit 1; }
+	assert_surface "$SB/off.jsonl" '!r.prompt.includes("未结：我派") && !r.prompt.includes("来源约定")' || { echo "FAIL: 未在岗却注入了在岗简报（归属层/现状层）"; exit 1; }
 
 	# ② 带 flag：写在岗注册、payload 中 org 工具可见
 	(cd "$SB/worker" && LLM_SURFACE_DUMP_FILE="$SB/on.jsonl" HOME="$SB/home" ORG_ROOT="$SB/orgdata" \
@@ -632,9 +635,11 @@ TEST
 
 # ── 用例 9：告知通道（ADR-0047 D1/D2 → 保护 ADR-0046 D5）───────────────────
 # 曾经的 `org-off-duty` 卡片会被 pi 的 convertToLlm 转成 role:"user"，此后**每一轮**
-# 都带着这条系统告知进上下文。现在改为状态栏常驻告知：模型上下文里**不应再有**它。
+# 都带着这条系统告知进上下文。ADR-0156 `D7` 改成「未在岗时**只在人类消息尾部拼一行**」
+# （远端没有状态栏，降级必须可见），故口径从「上下文里不许有」改为「只允许那一行存在」：
+# 自定义消息不得复活，非成员目录仍完全静默。
 # 人类可见面（状态栏三态文案）由 tui-expect.smoke.test.sh 覆盖（print 模式无 UI）。
-test_it "未在岗 / 非成员的告知不进 LLM 上下文（只走状态栏）" <<'TEST'
+test_it "未在岗只拼一行告知（不回退成自定义消息）/ 非成员静默（ADR-0156 D7）" <<'TEST'
 	set -euo pipefail
 	SB="$(setup_org_sandbox)"
 	R="$ROOT_DIR"
@@ -660,12 +665,12 @@ EOF
 		echo "FAIL: seed 组织失败"; cat "$SB/seed.log"; exit 1
 	fi
 
-	# ① 成员目录但未在岗：探针必须抓到上下文（脚本有效），且其中**没有**未在岗告知
+	# ① 成员目录但未在岗：正好那一行「本会话未上岗」（ADR-0156 D7），且自定义消息不得复活
 	(cd "$SB/worker" && LLM_SURFACE_DUMP_FILE="$SB/member.jsonl" HOME="$SB/home" ORG_ROOT="$SB/orgdata" \
 		pi -a --no-session -p "hi") >"$SB/member.log" 2>&1 || true
 	[[ -s "$SB/member.jsonl" ]] || { echo "FAIL: 探针未抓到上下文（成员目录）"; tail -10 "$SB/member.log"; exit 1; }
-	if context_contains "$SB/member.jsonl" "未在岗"; then
-		echo "FAIL: 未在岗告知污染了 LLM 上下文（应只走状态栏，ADR-0047）"; exit 1
+	if ! context_contains "$SB/member.jsonl" "本会话未上岗"; then
+		echo "FAIL: 未在岗时缺告知行（ADR-0156 D7：远端没有状态栏，降级必须可见）"; exit 1
 	fi
 	if grep -q 'org-off-duty' "$SB/member.jsonl"; then
 		echo "FAIL: 上下文里仍有 org-off-duty 自定义消息"; exit 1
@@ -679,7 +684,7 @@ EOF
 		echo "FAIL: 非成员告知污染了 LLM 上下文（应只走状态栏，ADR-0047）"; exit 1
 	fi
 
-	echo "PASS: 告知通道（未在岗 / 非成员都不进上下文）"
+	echo "PASS: 告知通道（未在岗只拼一行 / 非成员完全静默）"
 	exit 0
 TEST
 

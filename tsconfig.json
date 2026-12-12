@@ -39,7 +39,7 @@
 		".pi",
 		"extensions/*/node_modules",
 		"extensions/tui/recap",
-		"extensions/tui/DEMO:catch-the-fox",
+		"extensions/tui/demo-catch-the-fox",
 		"extensions/meta/_widget-wrangler",
 		"extensions/security/secret-firewall",
 		"extensions/verification/ci-watch",

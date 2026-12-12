@@ -24,7 +24,8 @@ import { readSlot } from './slot.js';
 import { orgConfigStore, resolveMemberQueueCap } from './config.js';
 import { orgDir, readOrg } from './orgstore.js';
 import { inspectMembers, PRESENCE_WORDS, type MemberPresence } from './presence.js';
-import type { AgentRole, Task } from './types.js';
+import { renderHealthLine, type HealthFinding } from './health.js';
+import type { AgentRole, OrgMember, Task } from './types.js';
 
 /** 技能指路（按角色，只给名字与适用时机；路径与是否已加载由调用方补齐） */
 export const SKILL_HINT: Record<AgentRole, string> = {
@@ -67,6 +68,28 @@ function capField(text: string, max = STATIC_FIELD_MAX_COLS): string {
 	const marker = '…（已截断）';
 	const room = Math.max(8, max - visibleWidth(marker));
 	return truncateToWidth(text, room, '') + marker;
+}
+
+/** 自动起草的简介必须自己声明是草稿，否则没人知道该去确认它（ticket 01） */
+export const DRAFT_MARK = '（草稿，未确认）';
+
+function draftMark(isDraft: boolean | undefined): string {
+	return isDraft === true ? ` ${DRAFT_MARK}` : '';
+}
+
+/** 在岗行里同级成员的简介展示列上限：一行一个成员，不能把简报撑成一段散文 */
+const PEER_DESC_MAX_COLS = 24;
+
+/**
+ * 在岗行的成员后缀：` · <简介截断>`；无简介则空串（不伪造占位）。
+ *
+ * 草稿同样带 `DRAFT_MARK`：只给「我的职责」标草稿、同级不标的话，负责人看到的就是
+ * 「别人的简介是定论、自己的还得去确认」，而标记的存在理由恰恰是「没人知道该去确认它」。
+ */
+function peerBrief(m: OrgMember): string {
+	const desc = (m.manifest?.description ?? '').trim();
+	if (!desc) return '';
+	return ` · ${truncateToWidth(desc, PEER_DESC_MAX_COLS, '…')}${draftMark(m.manifest?.draft)}`;
 }
 
 /**
@@ -219,6 +242,24 @@ export interface DynamicBriefingOptions {
 	 * ①在岗注册 ②看板 `r` 时回写，会话中途改简介时两者会短暂不同。缺省 = 回落到快照。
 	 */
 	selfDescription?: string;
+	/**
+	 * 我的实时简介是否仍是**自动起草的草稿**（`pi.agent.json` 的 `draft: true`）。
+	 * 缺省 = 回落到 `org.json` 快照里的 `manifest.draft`。
+	 */
+	selfDraft?: boolean;
+	/**
+	 * 配置自愈的告知项（ADR-0158 D2）：非空时**多一行**「配置不足：…」。
+	 * 空数组/缺省 = 不渲染——「补全后同一行必须消失」是本机制的验收判据。
+	 *
+	 * 传的是**原始 findings**，不是预先拼好的文案：`listOnly` 项的通道规则（ADR-0158 D2 ⑦
+	 * 只进 `/org health`）由 `health.renderHealthLine` 独家收口，调用方不得自己拼字符串。
+	 */
+	health?: readonly HealthFinding[];
+	/**
+	 * 独立成行的事实（不属于「配置缺失」）：目前只有领地越界（ADR-0157 D2 事实层）。
+	 * 每条单独一行——把越界塞进「配置不足」那一行等于把两件事说成一件。
+	 */
+	extraLines?: readonly string[];
 	/** 现在时刻（测试注入用；缺省 `Date.now()`） */
 	now?: number;
 }
@@ -264,7 +305,10 @@ export async function buildDynamicBriefing(
 		// runtime 在、socket 不通 → 可能是真死了，也可能是探测失败；同一个块里必须说清
 		if (p?.runtime && p.state === 'sleeping') uncertain = true;
 		if (!p || p.state === 'sleeping') continue;
-		onDuty.push(`${m.name} ${PRESENCE_WORDS[p.state]}${m.name === memberName ? '（我）' : ''}`);
+		// 同级成员的简介：派活前要知道「谁管什么」，否则只能凭记忆猜（ticket 01）
+		onDuty.push(
+			`${m.name} ${PRESENCE_WORDS[p.state]}${m.name === memberName ? '（我）' : ''}${peerBrief(m)}`,
+		);
 	}
 	const me = org.members.find((m) => m.name === memberName);
 	const roleWord = me?.role === 'chief' ? '负责人' : '成员';
@@ -274,10 +318,15 @@ export async function buildDynamicBriefing(
 	// ── 归属层（ADR-0131 D1/D2/D3）：每轮现算，不存快照 ────────────────
 	const lines = [
 		`[org] ${orgName} · 我：${roleWord} ${memberName}`,
-		`职责：${capField(orUnfilled(opts.selfDescription ?? me?.manifest.description))}`,
+		`职责：${capField(orUnfilled(opts.selfDescription ?? me?.manifest.description))}${draftMark(
+			opts.selfDraft ?? me?.manifest.draft,
+		)}`,
 	];
 	const background = (org.background ?? '').trim();
 	if (background) lines.push(`组织背景：${capField(background)}`);
+	// 组织策略（自由文本，org 只渲染不解释；ADR-0158 D1）
+	const policy = (org.settings?.chiefPolicy ?? '').trim();
+	if (policy) lines.push(`派活策略：${capField(policy)}`);
 	if (opts.skill) {
 		// 两态（ADR-0131 D3）：「已加载」是零 I/O 可判的；「可见」在本时机判不了（见 `SkillPointer`
 		// 的注释），所以只报告已加载并请 agent 自己核对 `<skills>`——绝不声称「已在本会话技能列表里」。
@@ -300,6 +349,12 @@ export async function buildDynamicBriefing(
 	// 能力受限紧跟在岗行：它解释了「明明有人可派却派不了」，位置靠前才不会被忽略（D1）
 	const limited = capabilityLine(opts.unavailableTools ?? []);
 	if (limited) lines.push(limited);
+	// 配置自愈（ADR-0158 D2）：紧跟在「能力受限」之后，同属"你现在的处境不如你以为的"这一类事实
+	// 通道规则（含 `listOnly` 的排除）由 `renderHealthLine` 收口
+	const healthLine = renderHealthLine(opts.health ?? []);
+	if (healthLine) lines.push(healthLine);
+	// 独立事实行（ADR-0157 D2 的领地越界）：**单独一行**，不并入上面那条「配置不足」
+	for (const extra of opts.extraLines ?? []) lines.push(extra);
 	lines.push(
 		`未结：我派 ${counts.dispatched} · 我接 ${counts.received} · 待我验收 ${counts.awaitingMe} · inbox ${queued.length}`,
 	);

@@ -209,10 +209,11 @@ export default function widgetWranglerExtension(pi: ExtensionAPI) {
 			key: string,
 			text: string | undefined,
 		) => {
-			if (registry.has(key)) {
-				originalSetStatus?.(key, text);
-				return;
-			}
+			// ⚠️ 不得因为 `registry`（**widget** 表）里有同名 key 就跳过登记：widget 与 status
+			// 是 pi 的两张独立表，同名完全合法（review 的 `review` 就是两者都用）。
+			// 曾有此旁路（只看 widget 表就直通），后果是 status 登记永不更新也永不删除：
+			// 第一次写入的值（如 `review:1/10`）会一直留在 statusRegistry，随后每次
+			// `session_tree` 重放都把状态栏打回旧值（branch 循环每轮导航必现）。
 			if (text === undefined) {
 				statusRegistry.delete(key);
 				originalSetStatus?.(key, undefined);

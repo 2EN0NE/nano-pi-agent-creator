@@ -5,7 +5,7 @@
  * "判定结束条件"不同。差异抽成 **审查方案（profile）**，每个 profile 绑定：
  *   - prompt.md    — 提示词（rubric + 各 target prompt + summary/fix），按 `## <section>` 分节
  *   - verdict.json — 判定结束条件（结论词 / 发现章节标题 / 发现行识别规则），
- *                    **只有 `supportsLoopFixing` 的方案才有**
+ *                    **只有 `supportsLoopFixing` 的方案才有**（三个方案现都有，ADR-0153 D1）
  *
  * 现有方案：code-review（代码审查）/ test-analysis（测试覆盖分析）/ adr-review（ADR 评审）。
  *
@@ -62,6 +62,7 @@ import {
 	tallyBlocking,
 } from './config.js';
 import {
+	DEFAULT_LOOP_FIXING_MODE,
 	OPEN_SETTINGS_VALUE,
 	REVIEW_COMMANDS,
 	configSourceLabel,
@@ -548,7 +549,7 @@ let lastProfileId: string = DEFAULT_PROFILE.id;
 export type LoopFixingMode = 'off' | 'main' | 'branch';
 
 /** 三档模式的**唯一**声明在 `settings.ts`（命令解析共用），此处再导出供既有调用方 */
-export { LOOP_FIXING_MODES } from './settings.js';
+export { DEFAULT_LOOP_FIXING_MODE, LOOP_FIXING_MODES } from './settings.js';
 
 /** 选择器里的一行文案（值 → 中文名） */
 export const LOOP_FIXING_MODE_LABELS: Record<LoopFixingMode, string> = {
@@ -572,7 +573,13 @@ export function migrateLoopFixingMode(s: {
 	const mode = s.loopFixingMode;
 	if (mode === 'off' || mode === 'main' || mode === 'branch') return mode;
 	if (s.loopFixingEnabled === true) return 'main';
-	return 'off';
+	// 显式关过（`loopFixingEnabled: false`）保持关；旧字段是任何非布尔值（条目损坏）也 fail-safe，
+	// 不能落到下面的默认值上——那等于「条目坏了反而把循环打开」
+	if (s.loopFixingEnabled !== undefined) return 'off';
+	// `loopFixingMode` 有值但认不出（版本回退 / 条目损坏）→ fail-safe 到 off，不猜成任何一条分支
+	if (mode !== undefined) return 'off';
+	// **什么都没记录**才是新用户，取默认值（ADR-0153 D4：默认分支修复）
+	return DEFAULT_LOOP_FIXING_MODE;
 }
 
 /** 按 profile 隔离的设置 */
@@ -581,13 +588,28 @@ const profileSettings = new Map<
 	{ loopFixingMode: LoopFixingMode; customInstructions?: string }
 >();
 
+/**
+ * 用户**显式选过**循环模式的方案（会话级）。
+ *
+ * 默认值不算用户的选择：`getProfileSettings()` 对未记录过的方案一律给
+ * `DEFAULT_LOOP_FIXING_MODE`，若把默认值当选择看，「审查某个提交」这一档在开箱状态就被拦死
+ * （循环不适用于单条提交）。两者的处置不同：显式开着 → 拦并给恢复路径；只是默认值 → 本次按
+ * 不循环审查，设置原样保留（ADR-0153 D4 修订）。
+ */
+const explicitLoopModes = new Set<string>();
+
+/** 该方案的循环模式是否由用户显式选择（`/review setting mode` 或面板 `Space`） */
+export function isLoopModeExplicit(profileId: string): boolean {
+	return explicitLoopModes.has(profileId);
+}
+
 function getProfileSettings(profileId: string): {
 	loopFixingMode: LoopFixingMode;
 	customInstructions?: string;
 } {
 	return (
 		profileSettings.get(profileId) ?? {
-			loopFixingMode: 'off',
+			loopFixingMode: DEFAULT_LOOP_FIXING_MODE,
 			customInstructions: undefined,
 		}
 	);
@@ -598,15 +620,28 @@ let lastPersistedSettingsJson: string | undefined;
 
 function buildSettingsPayload(): {
 	lastProfileId: string;
-	profiles: Record<string, { loopFixingMode?: LoopFixingMode; customInstructions?: string }>;
+	profiles: Record<
+		string,
+		{
+			loopFixingMode?: LoopFixingMode;
+			loopFixingModeExplicit?: boolean;
+			customInstructions?: string;
+		}
+	>;
 } {
 	const profiles: Record<
 		string,
-		{ loopFixingMode?: LoopFixingMode; customInstructions?: string }
+		{
+			loopFixingMode?: LoopFixingMode;
+			loopFixingModeExplicit?: boolean;
+			customInstructions?: string;
+		}
 	> = {};
 	for (const [id, s] of profileSettings.entries()) {
 		profiles[id] = {
 			loopFixingMode: s.loopFixingMode,
+			// 只是默认值时写 undefined（JSON 里不出现该键），否则重放会把默认值当成用户的选择
+			loopFixingModeExplicit: explicitLoopModes.has(id) || undefined,
 			customInstructions: s.customInstructions,
 		};
 	}
@@ -624,6 +659,7 @@ function persistReviewSettings(pi: ExtensionAPI) {
 function setProfileLoopFixingMode(pi: ExtensionAPI, profileId: string, mode: LoopFixingMode) {
 	const cur = getProfileSettings(profileId);
 	profileSettings.set(profileId, { ...cur, loopFixingMode: mode });
+	explicitLoopModes.add(profileId);
 	persistReviewSettings(pi);
 }
 
@@ -663,6 +699,13 @@ type ReviewSettingsState = {
 		string,
 		{
 			loopFixingMode?: LoopFixingMode;
+			/**
+			 * 该条目的模式是否由用户显式选择（缺省 / 缺失 = 只是默认值）。
+			 *
+			 * 「审查某个提交」这档在循环开启时会阻塞（修复不改历史，循环不收敛）。这条区别决定
+			 * 阻塞还是降级：默认值不算用户的选择，按不循环审查即可（ADR-0153 D4 修订）。
+			 */
+			loopFixingModeExplicit?: boolean;
 			/** 旧字段：读取时经 `migrateLoopFixingMode` 迁移，不再写入（ADR-0136 D6） */
 			loopFixingEnabled?: boolean;
 			customInstructions?: string;
@@ -676,6 +719,15 @@ type ReviewSettingsState = {
  */
 const STATUS_BAR_WIDTH_BUDGET = 60;
 const STATUS_BAR_OTHER_ITEMS_RESERVE = 16;
+
+/**
+ * 状态栏项的 key（与 widget key `review` **故意不同名**）。
+ *
+ * widget-wrangler 面板按 key 列项并分别记录开关：两者同名时面板里会出现两行同名项，
+ * 且读者无法判断哪一行管的是状态栏。状态栏文案仍以 `review:` 开头（给人看的前缀）——
+ * key 只用于注册，两者不必一致。
+ */
+const REVIEW_STATUS_KEY = 'review-loop';
 
 /**
  * 循环进度的状态栏文案（ADR-0146 D9）。
@@ -746,7 +798,7 @@ function setLoopStatus(
 	},
 ): void {
 	if (!ctx.hasUI) return;
-	ctx.ui.setStatus('review', loopStatusText(profile.id, state, STATUS_BAR_WIDTH_BUDGET));
+	ctx.ui.setStatus(REVIEW_STATUS_KEY, loopStatusText(profile.id, state, STATUS_BAR_WIDTH_BUDGET));
 }
 
 function setReviewWidget(ctx: ExtensionContext, active: boolean, profile: ReviewProfile) {
@@ -838,14 +890,20 @@ function getReviewSettingsState(ctx: ExtensionContext): ReviewSettingsState | un
 
 function applyReviewSettings(ctx: ExtensionContext) {
 	profileSettings.clear();
+	explicitLoopModes.clear();
 	const state = getReviewSettingsState(ctx);
 	if (state?.lastProfileId) {
 		lastProfileId = state.lastProfileId;
 	}
 	if (state?.profiles) {
 		for (const [id, s] of Object.entries(state.profiles)) {
+			// 旧字段 loopFixingEnabled 就地迁移（true → 'main'），不写回历史条目。
+			// 写过它的会话视为「用户当时选过」（旧版每次写设置都会带这个字段，宁可当显式）；
+			// 但只认布尔值——损坏的条目不该换来「显式」这个更强的语义（会硬拦单条提交档）。
+			if (s.loopFixingModeExplicit === true || typeof s.loopFixingEnabled === 'boolean') {
+				explicitLoopModes.add(id);
+			}
 			profileSettings.set(id, {
-				// 旧字段 loopFixingEnabled 就地迁移（true → 'main'），不写回历史条目
 				loopFixingMode: migrateLoopFixingMode(s),
 				customInstructions: s.customInstructions?.trim() || undefined,
 			});
@@ -863,6 +921,10 @@ function applyReviewSettings(ctx: ExtensionContext) {
 				log.warn(
 					'Detected legacy test-analysis-settings state, migrating to test-analysis profile',
 				);
+				// 那个旧字段只会在用户动过开关时才有值（旧版每次都写），按显式处理
+				if (typeof legacy.loopFixingEnabled === 'boolean') {
+					explicitLoopModes.add('test-analysis');
+				}
 				profileSettings.set('test-analysis', {
 					loopFixingMode: migrateLoopFixingMode(legacy),
 					customInstructions: legacy.customInstructions?.trim() || undefined,
@@ -928,6 +990,10 @@ function getFindingsSectionBounds(
 				break;
 			}
 			if (/\[P[0-3]\]/i.test(heading.title)) continue;
+			// 兄弟级发现章节不结束扫描：一个方案可以有**多个**并列的发现章节
+			// （adr-review 的「逐条」与「集合发现」同级，后者装 S1–S7 集合发现，
+			// 其中 S1 矛盾是 P0——把它排除在计数外会让报告计数与结论互相否定；见 ADR-0153 D2）。
+			if (headingTitleRe.test(normalizedTitle)) continue;
 			if (findingsHeadingLevel !== null && heading.level <= findingsHeadingLevel) {
 				end = i;
 				break;
@@ -1142,7 +1208,7 @@ export function analyzeBlocking(
 	options?: { blockingLevels?: readonly string[] },
 ): BlockingAnalysis {
 	const blockingLevels = options?.blockingLevels ?? DEFAULT_BLOCKING_LEVELS;
-	// 只有提供循环修复的方案才有判定结束条件（adr-review 这类不循环的方案 → 永不阻塞）。
+	// 只有提供循环修复的方案才有判定结束条件（不循环的方案 → 永不阻塞）。
 	if (!profile.supportsLoopFixing) return emptyAnalysis('none');
 	// 循环方案的规则由 loadProfile 的 assertLoopRules 在加载期校验，此处缺规则属内部错误：
 	// 宁可炸掉，也不能静默返回 false 让循环「第一轮就宣告无阻塞问题」。
@@ -1243,6 +1309,16 @@ export function buildFixHandoffMessage(
 }
 
 /**
+ * 「单条提交 × 循环修复」冲突的两句文案：**唯一**声明处。
+ *
+ * 选择器（提前反馈）与命令入口（兜底）是两条路径，但说的是同一条限制——两处各写一份文案
+ * 必然漂移成两个说法，用户会以为是两种不同的错误（ADR-0153 D4 修订）。
+ */
+const SINGLE_COMMIT_LOOP_WHY = '单条提交不能循环修复（修复不会改变已提交的历史）';
+/** 恢复路径必须给出：循环模式仍然开着，用户不说清楚就只能靠试错去找设置项 */
+const SINGLE_COMMIT_LOOP_HINT = '请在「设置」里关闭循环修复，或改选「某提交之后」';
+
+/**
  * 哪些目标适合循环修复：工件必须会因修复而改变。
  *
  * 单条提交档排除在外——它审的是历史，修复落在工作区而历史不变，第二轮看到的内容与第一轮相同。
@@ -1255,9 +1331,11 @@ export function isLoopCompatibleTarget(target: ReviewTarget): boolean {
 /**
  * 目标是否属于该方案的可用档位（ADR-0121 D6）。
  *
- * `sinceCommit` 只在提供循环修复的方案下有定义：`adr-review` 的同名段是「本方案不提供该目标」的
- * 占位文案，放行等于把这段自述当审查指令发给模型。选择器列表只是 UI 层，命令入口（`/review since`）
- * 能绕开它——两处都必须判同一个谓词，否则「闸门」只是列表里的一个 if。
+ * `sinceCommit` 只在提供循环修复的方案下有定义：该档的价值就是「审 → 修 → 再审」的收敛回路，
+ * 不循环的方案里的同名段只是占位文案，放行等于把这段自述当审查指令发给模型。
+ * 三个现有方案都提供循环修复（ADR-0153 D1），故当前没有方案被拦；闸门留给将来新增的方案。
+ * 选择器列表只是 UI 层，命令入口（`/review since`）能绕开它——两处都必须判同一个谓词，
+ * 否则「闸门」只是列表里的一个 if。
  */
 export function isTargetSupportedByProfile(
 	profile: Pick<ReviewProfile, 'supportsLoopFixing'>,
@@ -1719,8 +1797,8 @@ function targetPresetItems(profile: ReviewProfile): SelectItem[] {
 		},
 		{ value: 'commit', label: `${verb}某个提交的${object}`, description: '(单条提交)' },
 	];
-	// 「某提交之后」的价值在循环收敛（审 → 修 → 再审）；不提供循环修复的方案不列它，
-	// 否则会拿面向文稿的准则去审代码（ADR-0121 D6）。
+	// 「某提交之后」的价值在循环收敛（审 → 修 → 再审）；不提供循环修复的方案不列它
+	// （该方案的同名提示词段只是占位文案，ADR-0121 D6）。
 	if (profile.supportsLoopFixing) {
 		items.push({
 			value: 'sinceCommit',
@@ -1750,9 +1828,9 @@ function targetPresetItems(profile: ReviewProfile): SelectItem[] {
 /**
  * 设置页的快照（每次渲染重取，切换后立刻反映）。
  *
- * `supportsLoopFixing` 决定「循环修复 / 轮次上限」两行是否出现：不提供循环修复的方案
- * （如 `adr-review`）只保留自定义审查指令——它仍然要能改，把整页对这类方案藏起来会让
- * 这个既往可用的开关变得不可达。
+ * `supportsLoopFixing` 决定「循环修复 / 轮次上限 / 收敛判定等级」三行是否出现：不提供循环修复的方案
+ * 只保留自定义审查指令——它仍然要能改，把整页对这类方案藏起来会让这个既往可用的开关变得不可达。
+ * （三个现有方案都提供循环修复，见 ADR-0153 D1；这条分支留给将来新增的不循环方案。）
  */
 export interface SelectorSettingsSnapshot {
 	supportsLoopFixing: boolean;
@@ -1767,22 +1845,47 @@ export interface SelectorSettingsSnapshot {
 }
 
 /**
+ * 设置入口那一行的文案：**当前策略写在行内**，不必进入二级页就能读到（ADR-0153 D5）。
+ *
+ * label 是「一眼可见」的那一列（`SelectList` 主列宽 30 列，`DEFAULT_PRIMARY_COLUMN_WIDTH 32` 减
+ * `PRIMARY_COLUMN_GAP 2`），所以只放模式；上限与判定等级进说明列——宽度不足 47 列时
+ * `SelectList` 会丢掉说明列（`width > 40` 且剩余列 `> MIN_DESCRIPTION_WIDTH 10`），
+ * 但那时也读不下三四个字段，优先保模式。
+ */
+export function describeSettingsEntry(snapshot: {
+	supportsLoopFixing: boolean;
+	loopFixingMode: LoopFixingMode;
+	maxPasses: number;
+	blockingLevels: readonly string[];
+}): { label: string; description: string } {
+	if (!snapshot.supportsLoopFixing) {
+		// 不提供循环修复的方案：这一行只有自定义审查指令可改，不显示循环状态
+		return { label: '设置 · 自定义审查指令', description: '(Enter 进入；Esc 逐级返回)' };
+	}
+	return {
+		label: `设置 · 循环修复：${LOOP_FIXING_MODE_LABELS[snapshot.loopFixingMode]}`,
+		description: `(上限 ${snapshot.maxPasses} 轮 · 判定 ${snapshot.blockingLevels.join('/')} · Enter 进入)`,
+	};
+}
+
+/**
  * 目标选择器的完整条目（目标 + 设置入口）。
  *
  * 设置不再是两行独立开关，而是一行入口——进入后是**同一面板内的二级视图**（ADR-0146 D5）。
  * 理由不只是「少两行」：开关散在目标列表里时，用户会把它读成又一个审查目标。
  *
- * `supportsLoopFixing: false` 的方案（`adr-review`）仍保留这个入口——自定义审查指令对它
- * 可用；只是入口文案不再提循环，二级页也不会出现循环那三行。
+ * 入口文案是**中性文案**（不带状态）：状态由组件 `rebuild()` 里的 `refreshSettingsEntry()`
+ * 用实时快照就地覆盖，构造期与之后每一帧都读到真值，不必在这里接受第二份可选快照
+ * （两条文案路径只会让人分不清哪份是真的）。
+ *
+ * `supportsLoopFixing: false` 的方案仍保留这个入口——自定义审查指令对它可用；
+ * 只是入口文案不再提循环，二级页也不会出现循环那三行。
  */
 export function buildSelectorItems(profile: ReviewProfile): SelectItem[] {
 	const items = targetPresetItems(profile);
 	items.push({
 		value: OPEN_SETTINGS_VALUE,
-		// 「设置 · 」前缀是唯一可用的层级信号：SelectList 不支持不可选的分隔行。
-		label: profile.supportsLoopFixing
-			? '设置 · 循环修复 / 轮次上限 / 自定义审查指令'
-			: '设置 · 自定义审查指令',
+		label: profile.supportsLoopFixing ? '设置 · 循环修复' : '设置 · 自定义审查指令',
 		description: '(Enter 进入；Esc 逐级返回)',
 	});
 	return items;
@@ -2022,6 +2125,19 @@ export function createTargetSelectorComponent(opts: {
 		return rows;
 	}
 
+	/**
+	 * 设置入口那一行的实时文案（ADR-0153 D5）。
+	 *
+	 * `SelectList` 每帧按 `items` 里的对象引用渲染，所以**就地改 label** 就够：不必重建列表
+	 * （重建会丢掉筛选文本与光标），也不必让每次按键都多读一遍配置——只有回到列表视图时才刷新。
+	 */
+	function refreshSettingsEntry(): void {
+		if (!settings) return;
+		const item = items.find((candidate) => candidate.value === OPEN_SETTINGS_VALUE);
+		if (!item) return;
+		Object.assign(item, describeSettingsEntry(settings.get()));
+	}
+
 	function rebuild(): void {
 		container.clear();
 		// 顶框带插件名（ADR-0139 D2）：一眼能看出这是哪个插件的面板
@@ -2034,6 +2150,8 @@ export function createTargetSelectorComponent(opts: {
 		container.addChild(new TitleBar(heading, (str) => theme.fg('accent', theme.bold(str))));
 
 		if (mode === 'list') {
+			// 状态写在入口行里：改完设置在 `rebuild()` 时就地刷新，不必关掉重开（ADR-0153 D5）
+			refreshSettingsEntry();
 			container.addChild(selectList);
 			// 动作标记 accent 且排在导航键之前（ADR-0139 D2/D6）
 			container.addChild(new Text(selectorHint(theme)));
@@ -2299,12 +2417,11 @@ export async function showTargetSelector(
 				break;
 			}
 			case 'commit': {
-				if (loopRequested()) {
-					// 报错必须给出恢复路径：循环模式仍然开着，用户不说清楚就只能靠试错去找设置项。
-					ctx.ui.notify(
-						'循环模式不适用于单条提交：请在「设置」里关闭循环修复，或改选「某提交之后」',
-						'error',
-					);
+				// 只有**用户显式**开着循环才拦（他要的是循环，不能默默不循环）；只是默认值时放行，
+				// 由外层统一降级为不循环并告知——否则开箱状态下这一档直接变成死胡同（ADR-0153 D4 修订）。
+				if (loopRequested() && isLoopModeExplicit(profile.id)) {
+					// 文案与命令入口同源（SINGLE_COMMIT_LOOP_*）：两处说同一句话，不各写一份
+					ctx.ui.notify(`${SINGLE_COMMIT_LOOP_WHY}：${SINGLE_COMMIT_LOOP_HINT}`, 'error');
 					break;
 				}
 				const target = await showCommitSelector(pi, ctx);
@@ -3614,7 +3731,7 @@ export default function reviewExtension(pi: ExtensionAPI) {
 				failureDetail,
 			});
 
-			ctx.ui.setStatus('review', undefined);
+			ctx.ui.setStatus(REVIEW_STATUS_KEY, undefined);
 			reviewLoopInProgress = false;
 			setReviewWidget(ctx, Boolean(reviewOriginId), profile);
 
@@ -3976,7 +4093,7 @@ export default function reviewExtension(pi: ExtensionAPI) {
 		const parsed = parseSettingArgs(tokens);
 		if (!parsed.ok) {
 			ctx.ui.notify(
-				`${parsed.error}\n用法：/review setting [max-passes <1–50> [--scope user|project] | blocking-levels <P0,P1,…> [--scope user|project] | mode <off|main|branch> | instructions <文本|--clear>]`,
+				`${parsed.error}\n用法：/review setting [max-passes <1–50> [--scope user|project] | blocking-levels <P0,P1,…> [--scope user|project] | mode <off|branch|main> | instructions <文本|--clear>]`,
 				'error',
 			);
 			return;
@@ -4045,13 +4162,14 @@ export default function reviewExtension(pi: ExtensionAPI) {
 		ctx.ui.notify(
 			[
 				'[review] 循环策略',
-				`  模式：${LOOP_FIXING_MODE_LABELS[getProfileSettings(profile.id).loopFixingMode]}（本会话，方案 ${profile.id}）`,
+				// 「默认值」与「显式设置」必须可区分：它决定「审查某个提交」是拦还是降级（ADR-0153 D4 修订）
+				`  模式：${LOOP_FIXING_MODE_LABELS[getProfileSettings(profile.id).loopFixingMode]}（本会话，方案 ${profile.id}${isLoopModeExplicit(profile.id) ? '，已显式设置' : '，默认值'}）`,
 				`  轮次上限：${policy.maxPasses}（来源 ${configSourceLabel(policy.maxPassesSource)}）`,
 				`  收敛判定等级：${policy.blockingLevels.join('/')}（来源 ${configSourceLabel(policy.blockingLevelsSource)}）`,
 				`  自定义审查指令：${custom ? `${custom.length} 字（本会话，方案 ${profile.id}）` : '未设置'}`,
 				`  用户级：${paths.userFile}`,
 				`  项目级：${paths.projectFile}`,
-				'  改：/review setting max-passes <1–50> [--scope user|project] · /review setting blocking-levels <P0,P1,…> [--scope user|project] · /review setting mode <off|main|branch> · /review setting instructions <文本|--clear>',
+				'  改：/review setting max-passes <1–50> [--scope user|project] · /review setting blocking-levels <P0,P1,…> [--scope user|project] · /review setting mode <off|branch|main> · /review setting instructions <文本|--clear>',
 			].join('\n'),
 			'info',
 		);
@@ -4077,7 +4195,7 @@ export default function reviewExtension(pi: ExtensionAPI) {
 
 		endReviewInProgress = true;
 		try {
-			const choice = await selectPanel(ctx, '结束审查', [...END_REVIEW_OPTIONS]);
+			const choice = await selectPanel(ctx, 'review · 结束审查', [...END_REVIEW_OPTIONS]);
 
 			if (choice === undefined) {
 				ctx.ui.notify('已取消。如需重试请再次输入 /end-review', 'info');
@@ -4176,10 +4294,10 @@ export default function reviewExtension(pi: ExtensionAPI) {
 					return;
 				}
 
-				// 「某提交之后」只在提供循环修复的方案下有定义（ADR-0121 D6）：`adr-review` 的
-				// `## sinceCommit` 段是「本方案不提供该目标」的占位文案，放行等于把这段自述当
-				// 审查指令发给模型。选择器里不出现在列表只是 UI 层，命令入口（`/review since`）
-				// 必须在这里拦——它是唯一能绕开列表的路径。
+				// 「某提交之后」只在提供循环修复的方案下有定义（ADR-0121 D6）：不循环的方案里
+				// `## sinceCommit` 只是占位文案，放行等于把这段自述当审查指令发给模型。
+				// 选择器里不出现在列表只是 UI 层，命令入口（`/review since`）必须在这里拦
+				// ——它是唯一能绕开列表的路径。
 				if (!isTargetSupportedByProfile(profile, target)) {
 					log.info(
 						'target %s 不适用于 profile=%s（supportsLoopFixing=false），已拒绝',
@@ -4207,20 +4325,34 @@ export default function reviewExtension(pi: ExtensionAPI) {
 						profile.id,
 					);
 				}
-				const loopMode: LoopFixingMode = profile.supportsLoopFixing
+				let loopMode: LoopFixingMode = profile.supportsLoopFixing
 					? settings.loopFixingMode
 					: 'off';
 
 				if (loopMode !== 'off' && !isLoopCompatibleTarget(target)) {
-					ctx.ui.notify(
-						'循环模式不适用于单条提交：请先在「设置」里关闭循环修复，或改选「某提交之后」',
-						'error',
-					);
-					if (fromSelector) {
-						target = null;
-						continue;
+					// 单条提交审的是历史，修复落在工作区不改它 → 第二轮看到的内容与第一轮相同，循环无法收敛。
+					if (isLoopModeExplicit(profile.id)) {
+						ctx.ui.notify(
+							`${SINGLE_COMMIT_LOOP_WHY}：${SINGLE_COMMIT_LOOP_HINT}`,
+							'error',
+						);
+						if (fromSelector) {
+							target = null;
+							continue;
+						}
+						return;
 					}
-					return;
+					// 默认值不是用户的选择：本次按不循环走，且**不改**设置（改选其他目标时它仍生效）
+					log.info(
+						'Loop mode %s degraded to off for target=%s（未显式设置，ADR-0153 D4 修订）',
+						loopMode,
+						target.type,
+					);
+					ctx.ui.notify(
+						`${SINGLE_COMMIT_LOOP_WHY}，本次按不循环${profile.verb}；循环模式仍是「${LOOP_FIXING_MODE_LABELS[loopMode]}」，改选其他目标时继续生效`,
+						'info',
+					);
+					loopMode = 'off';
 				}
 
 				if (loopMode !== 'off') {
@@ -4233,7 +4365,10 @@ export default function reviewExtension(pi: ExtensionAPI) {
 
 				let useFreshSession = messageCount === 0;
 				if (messageCount > 0) {
-					const choice = await selectPanel(ctx, '审查落点', ['新分支', '当前会话']);
+					const choice = await selectPanel(ctx, 'review · 审查落点', [
+						'新分支',
+						'当前会话',
+					]);
 					if (choice === undefined) {
 						if (fromSelector) {
 							target = null;

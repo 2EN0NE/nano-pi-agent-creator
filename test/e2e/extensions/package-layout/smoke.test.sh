@@ -466,7 +466,8 @@ test_it "flat sync rejects package paths with or without dot prefix and hosted s
   dir=$(mktemp -d)
   trap 'rm -rf "$dir"' EXIT
   cd "$ROOT_DIR"
-  sync() { ./node_modules/.bin/tsx scripts/sync-to-local-pi.ts --target "$dir" "$@"; }
+  # 本用例验 flat 语义（旧默认即 flat），默认布局切 package 后必须显式钉住。
+  sync() { ./node_modules/.bin/tsx scripts/sync-to-local-pi.ts --layout flat --target "$dir" "$@"; }
   sync --layout package --ext quit --ext pi-logger --skill e2e-test
   printf '{"packages":["nano-pi-agent-creator/quit","%s/nano-pi-agent-creator/pi-logger","nano-pi-agent-creator/skill-e2e-test"]}' "$dir" > "$dir/settings.json"
   if sync --ext quit >"$dir/error" 2>&1; then exit 1; fi
@@ -502,7 +503,13 @@ test_it "flat sync refuses an extension already installed as a project package" 
   export HOME="$dir" PI_CODING_AGENT_DIR="$dir/agent"
   mkdir -p "$dir/project/.pi" "$dir/agent"
   cd "$dir/project"
-  sync() { "$ROOT_DIR/node_modules/.bin/tsx" "$ROOT_DIR/scripts/sync-to-local-pi.ts" "$@" --ext pi-config; }
+  # 同 case 019：第二次调用靠旧默认值取 flat，现显式钉住。
+  # 明确传了 --layout 就用调用方的；没传则按本用例语义取 flat（默认已切 package）。
+  sync() {
+    local args=("$@")
+    case " ${args[*]} " in *" --layout "*) ;; *) args+=(--layout flat) ;; esac
+    "$ROOT_DIR/node_modules/.bin/tsx" "$ROOT_DIR/scripts/sync-to-local-pi.ts" "${args[@]}" --ext pi-config
+  }
   sync --layout package --target "$dir/project/.pi"
   if sync --target "$dir/agent" > "$dir/error" 2>&1; then exit 1; fi
   grep -q '同名 package 布局扩展.*pi-config' "$dir/error"

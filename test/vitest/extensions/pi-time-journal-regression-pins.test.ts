@@ -43,7 +43,8 @@ const group = {
 	noisePatterns: ['/tmp/'],
 	repoRootOf: createRepoRootResolver((cwd) => (cwd.startsWith('/repo') ? '/repo' : null)),
 };
-const scannedAt = new Date(2026, 10, 15, 18, 0, 0).getTime();
+// 显式 UTC：本地时区构造会让指纹基线随机器时区漂（CI 是 UTC，本地是 UTC+8）
+const scannedAt = new Date(Date.UTC(2026, 10, 15, 18, 0, 0)).getTime();
 
 function fixture(): RawRecord[] {
 	const out: RawRecord[] = [];
@@ -104,10 +105,10 @@ describe('序列化回归钉（票 11 / 票 12–18 之后的口径）', () => {
 		// ↓ 若这三个值变了：先确认是「有意的口径/格式变更」，再更新基线并在票里记一笔
 		// （基线含 view=period 的 projects metric 与按 horizon 导出的周期片数）
 		expect(fingerprintSnapshot(snap)).toBe(
-			'a9e549dac74aff709edae8b9ad8b425c730d316eb028ad23538817120e4aaea9',
+			'a0fff03cfcb5dd966462b3fc3fe1b95d24b53cc9092f79a6b77d58facdd591d2',
 		);
 		expect(sha(csv.daily)).toBe('9598bd89822df5b0');
-		expect(sha(csv.breakdown)).toBe('3ae319f276671b4a');
+		expect(sha(csv.breakdown)).toBe('611e257bd92dd03e');
 	});
 
 	it('daily.csv 仍是 13 列、127 行（不因日历档扩张）', () => {

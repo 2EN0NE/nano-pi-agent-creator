@@ -5,7 +5,8 @@
  * 不读任何磁盘历史、不看会话累计量、不算相对历史均值。
  *
  * 两个必须守住的边界（ADR-0114 D2 / D4）：
- * 1. 对象只允许四种收敛形式——命令首 token、文件 basename、workflow 模式名、秒数。
+ * 1. 对象只允许四种收敛形式——命令对象（动词 + 子命令词）、文件 basename、
+ *    workflow 模式名、秒数。
  *    绝不整条命令（参数里可能有凭证）、绝不绝对路径（working 行尾部会被裁掉，
  *    信息必须前置）。
  * 2. 不为「说不了」的状态编相：compaction / 自动重试期间 pi 自己的 indicator
@@ -71,19 +72,165 @@ export function baseName(path: string): string {
 }
 
 /**
- * 取命令第一个 token。跳过 `VAR=value` 前缀——本仓常见 `CI=true bash ...`，
- * 若不过滤会把 `CI=true` 当成"在跑什么"。
+ * 命令对象的子命令词宽度上限（ADR-0154 D1 新增常量）。
+ *
+ * 与 `OBJECT_MAX_WIDTH` 分开：整对象上限管的是「工作线一共能放多少」，
+ * 这个只管「第二个词值不值得占位」——`whimsical-probe` 这种长 token 宁可丢掉。
  */
-export function firstCommandToken(command: string): string | null {
-	const tokens = command
-		.trim()
-		.split(/\s+/)
-		.filter((t) => t !== '');
-	for (const token of tokens) {
-		if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(token)) continue;
-		return token;
+export const SUBCOMMAND_MAX_WIDTH = 12;
+
+/**
+ * 段首命中即**整段跳过**的词（ADR-0154 D1 第 1 类）。
+ *
+ * 名字别读成「目录切换类」：`export` / `set` / `unset` 不改 cwd。它们的共同点是
+ * **不决定这条命令做什么**——`cd /x` 这一整段对「在跑什么」零信息，连它的参数一起丢。
+ */
+const SKIP_SEGMENT = new Set(['cd', 'pushd', 'popd', 'export', 'set', 'unset']);
+
+/**
+ * 包装器 → **带值短选项**登记表（ADR-0154「裁决注记」的登记表，逐字对应）。
+ *
+ * 为什么必须按包装器而不是按字母：同一个字母在不同包装器上含义不同——
+ * `sudo -n`（non-interactive，无值）与 `nice -n 10`（有值）。一张全局表表达不了，
+ * 这也是 D1 第 3 条当初被挂起待裁决的原因。未登记的字母一律**只跳自身**（保守：
+ * 宁可让参数顶到动词位被形状规则挡掉，也不要吞掉真正的动词）。
+ *
+ * 登记表是对象字面量，**成员判定必须用 `Object.hasOwn`**：`WRAPPER_VALUE_SHORT[token]`
+ * 会把原型链上的 `constructor` / `toString` / `valueOf` 读成「已登记的包装器」。
+ */
+const WRAPPER_VALUE_SHORT: Record<string, ReadonlySet<string>> = {
+	sudo: new Set(['u', 'g', 'p', 'C', 'D', 'h', 'r', 't', 'U', 'a']),
+	nice: new Set(['n']),
+	timeout: new Set(['s', 'k']),
+	xargs: new Set(['n', 'I', 'd', 'P', 'L', 's', 'E']),
+	env: new Set(['u', 'C', 'P']),
+	exec: new Set(['a']),
+	nohup: new Set(),
+	command: new Set(),
+	time: new Set(),
+};
+
+/** `VAR=value` 前缀（不决定命令做什么，段内直接跳过）。 */
+const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/;
+
+/**
+ * 动词的禁用字符（ADR-0154 D1 判据「对象里永不出现」的那批）。
+ *
+ * 大写也算禁用：`RUN` / `Makefile` 这类 token 多半是参数或变量值顶到了动词位，
+ * 与其猜，不如让对象为空只说相。
+ *
+ * `(` `)` `{` `}` 是**分组残符**（`(cd /x && npm test)` 的段首是 `(cd`）：它们不是命令，
+ * 留着只会让对象比 `<cd` 更没有信息量，故一并 fail-closed（ADR-0154 修订记录 · 实施期勘误）。
+ */
+const VERB_BANNED = /[A-Z=/:?@"'`\\$(){}\s]/;
+
+/** 子命令词形状：小写短标识符。带 `/` `=` 或大写的 token 一律不合格。 */
+const SUBCOMMAND_SHAPE = /^[a-z][a-z0-9-]*$/;
+
+/** 按命令分隔符分段（`&&` / `||` / `;` / 管道 / 换行），保留顺序。 */
+function splitSegments(command: string): string[] {
+	return command
+		.split(/\n|&&|\|\||;|(?<!\|)\|(?!\|)/)
+		.map((segment) => segment.trim())
+		.filter((segment) => segment !== '');
+}
+
+function tokenizeSegment(segment: string): string[] {
+	return segment.split(/\s+/).filter((token) => token !== '');
+}
+
+/**
+ * 包装器自己的参数区：跳过「值」直到遇到真正的命令词。
+ *
+ * 三条规则见 ADR-0154「裁决注记」：长选项只跳自身；短选项按登记表决定是否连带跳一个取值；
+ * 纯数字直接跳过（`timeout 30` / `xargs -n 3` 的取值口径不同，但都不该顶到动词位）。
+ *
+ * 取值**粘在同一个 token** 里（`-n10` / `-uroot` / `-n3`）时只跳自身：那种写法没有
+ * 「紧随的取值」，把下一个 token 当取值会吞掉真动词（`nice -n10 npm test` → `test`）。
+ */
+function skipWrapperArgs(tokens: string[], start: number, valueShort: ReadonlySet<string>): number {
+	let i = start;
+	while (i < tokens.length) {
+		const token = tokens[i]!;
+		if (/^\d+$/.test(token)) {
+			i++;
+			continue;
+		}
+		if (token === '--') return i + 1; // 选项结束，下一个就是命令
+		if (token.startsWith('--')) {
+			i++;
+			continue;
+		}
+		if (token.startsWith('-') && token.length > 1) {
+			// length === 2 才是「选项 + 独立取值」形态；更长说明取值已粘连在本 token 内
+			const attached = token.length > 2;
+			const takesValue = !attached && valueShort.has(token[1]!);
+			i++;
+			if (takesValue && i < tokens.length) i++;
+			continue;
+		}
+		break;
 	}
-	return tokens[0] ?? null;
+	return i;
+}
+
+/** 子命令词：形状与宽度都合格才拼上，否则只有动词。 */
+function subcommandOf(token: string | undefined): string | null {
+	if (!token) return null;
+	if (!SUBCOMMAND_SHAPE.test(token)) return null;
+	if (token.length > SUBCOMMAND_MAX_WIDTH) return null;
+	return token;
+}
+
+/** 单段的动词（跳过赋值前缀、整段跳过的词、包装器及其参数）。 */
+function segmentVerb(tokens: string[]): { verb: string; sub: string | null } | null {
+	let i = 0;
+	while (i < tokens.length && ASSIGNMENT.test(tokens[i]!)) i++;
+	if (i >= tokens.length) return null;
+	if (SKIP_SEGMENT.has(baseName(tokens[i]!))) return null;
+
+	while (i < tokens.length) {
+		const token = tokens[i]!;
+		if (ASSIGNMENT.test(token)) {
+			i++;
+			continue;
+		}
+		// 判定用 `baseName`——与上面的整段跳过同口径：`/usr/bin/env npm test` 若按原文
+		// 查表就不算包装器，`/usr/bin/env` 会顶到动词位、命中 `VERB_BANNED` 里的 `/`
+		// 进而把整个对象作废（`null`），真命令 `npm test` 完全不参与。
+		const name = baseName(token);
+		// `Object.hasOwn` 而不是 `WRAPPER_VALUE_SHORT[name] !== undefined`：后者会顺着
+		// 原型链把 `constructor` / `toString` / `valueOf` 读成「已登记的包装器」，
+		// 紧随的短选项再让 `valueShort.has()` 抛 TypeError（命令名恰好是原型成员时）。
+		if (!Object.hasOwn(WRAPPER_VALUE_SHORT, name)) break;
+		i = skipWrapperArgs(tokens, i + 1, WRAPPER_VALUE_SHORT[name]!);
+	}
+
+	if (i >= tokens.length) return null;
+	return { verb: tokens[i]!, sub: subcommandOf(tokens[i + 1]) };
+}
+
+/**
+ * 命令文本 → 命令对象（ADR-0154 D1）。
+ *
+ * 逐段推进：整段跳过的词（`cd` 等）看下一段；遇到第一个有动词的段就定案。
+ * 动词形状不合格时**返回 null 而不是回退**到下一个 token——回退等于把参数摆上信息位，
+ * 那正是本次修订要消灭的现象。
+ *
+ * 两词对象超 `OBJECT_MAX_WIDTH` 时**退回单词**，不做跨词裁剪：`SUBCOMMAND_MAX_WIDTH`
+ * 与 `OBJECT_MAX_WIDTH` 同为 12，跨词裁剪会把 `docker compose` 切成 `docker compo`
+ * ——词中切断比少一个词更没信息量（ADR-0154 修订记录 · 实施期勘误）。
+ */
+export function commandObject(command: string): string | null {
+	for (const segment of splitSegments(command)) {
+		const found = segmentVerb(tokenizeSegment(segment));
+		if (!found) continue;
+		if (found.verb.startsWith('-') || VERB_BANNED.test(found.verb)) return null;
+		if (!found.sub) return clipObject(found.verb);
+		const pair = `${found.verb} ${found.sub}`;
+		return visibleWidth(pair) > OBJECT_MAX_WIDTH ? clipObject(found.verb) : pair;
+	}
+	return null;
 }
 
 /**
@@ -106,7 +253,7 @@ export function clipObject(raw: string | null): string | null {
 function bashObject(args: unknown): string | null {
 	const record = (args ?? {}) as Record<string, unknown>;
 	const command = asNonEmptyString(record['command']);
-	return command ? clipObject(firstCommandToken(command)) : null;
+	return command ? commandObject(command) : null;
 }
 
 function pathObject(args: unknown): string | null {

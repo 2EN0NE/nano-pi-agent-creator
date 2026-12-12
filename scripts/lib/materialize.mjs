@@ -181,6 +181,14 @@ export const discoverUnits = (repoRoot) => [
 	...discoverSkillUnits(repoRoot),
 ];
 const unitKey = ({ kind, id }) => `${kind}:${id}`;
+/**
+ * 分发单元 id → 落盘安装名。
+ *
+ * `DEMO:` 前缀是**历史遗留垫片**（ADR-0151）：旧版本用冒号作演示标记，而冒号是
+ * NTFS 保留字符（克隆/检出即失败），源目录已统一改为 `demo-*`。保留该归一化是为了
+ * 让旧目标目录（`<target>/extensions/DEMO:*`）与旧 profile 条目仍能被识别，否则它们
+ * 会被当成第三方资产永久保留，并与新副本双装。
+ */
 export const extensionInstallId = (id) => id.replace(/^DEMO:/, 'demo-');
 const installId = (unit) =>
 	unit.kind === 'skill' ? `skill-${unit.id}` : extensionInstallId(unit.id);
@@ -198,7 +206,7 @@ const LEGACY_PACKAGE_NAMES = {
 	worktree: 'pi-worktree',
 	'custom-compaction': '@zenone/custom-compaction',
 	'custom-rename': '@zenone/custom-rename',
-	'DEMO:catch-the-fox': '@zenone/pi-catch-the-fox',
+	'demo-catch-the-fox': '@zenone/pi-catch-the-fox',
 };
 
 export function extensionPackageNames({ id, sourceName }) {
@@ -522,30 +530,54 @@ function agentsSkillDirs(target) {
 	return [...dirs];
 }
 
+/**
+ * 技能名口径：`<dir>/SKILL.md` → 目录名；agents 模式下的裸 `<name>.md` → 去后缀文件名。
+ * `basename(p, '/SKILL.md')` 不能用（第二个参数是扩展名后缀，不是路径段）。
+ */
+function skillNameOf(path) {
+	const base = basename(path);
+	return base === 'SKILL.md' ? basename(dirname(path)) : base.replace(/\.md$/, '');
+}
+
 export function distributedLegacySkills(target, ids, root) {
 	if (!ids.length) return [];
 	const own = root && canonicalPath(resolve(root)) + sep;
+
+	// 同一批收集器，两种口径不能混：
+	//  · provided（excludeLegacy=false）：目标自己装了同名技能就算「已提供」，包括本作用域
+	//    自己的包目录与包布局安装。否则 `.agents` 同名双加载检测会被静默关掉
+	//    （目标装了 uv、`~/.agents/skills` 也有 uv，pi 会加载两次，却不报）。
+	//  · 旧布局清单（excludeLegacy=true）：排除本作用域自己的包目录与带 catalog.json 的
+	//    包布局安装，否则跨作用域预检会把另一侧合法的包目录误判成 legacy 入口。
+	const collect = (excludeLegacy) =>
+		distributionScopes(target).flatMap((scope) => {
+			const settings = readJson(join(scope, 'settings.json'), true) ?? {};
+			const explicit = localReferences(settings, scope, ['skills']).filter(
+				(path) => !excludeLegacy || !own || !canonicalPath(path).startsWith(own),
+			);
+			const packaged = localPackages(settings, scope).flatMap((ref) => {
+				// 单文件入口（如 `./<ns>/feat/index.ts`）不是包目录，读不到 `package.json`。
+				if (!stat(ref.path)?.isDirectory()) return [];
+				if (excludeLegacy && own && canonicalPath(ref.path).startsWith(own)) return [];
+				if (excludeLegacy && stat(join(dirname(ref.path), CATALOG_FILE), true)?.isFile())
+					return [];
+				return localPackageSkills(ref, ids);
+			});
+			return [...legacySkills(scope, ids, explicit), ...packaged].map((path) =>
+				resolve(scope, path),
+			);
+		});
+
+	const fromScopes = collect(true);
+	// `~/.agents/skills` 由 pi 作为 agent-private 加载；只有同名技能**也**由目标提供时才双加载。
+	const provided = new Set(collect(false).map(skillNameOf));
 	const agentsSkills = agentsSkillDirs(target).flatMap((dir) =>
-		legacySkills(dir, ids, [dir], false, undefined, 'agents').map((file) => resolve(dir, file)),
+		legacySkills(dir, ids, [dir], false, undefined, 'agents')
+			.map((file) => resolve(dir, file))
+			.filter((path) => provided.has(skillNameOf(path))),
 	);
-	return [
-		...new Set([
-			...agentsSkills,
-			...distributionScopes(target).flatMap((scope) => {
-				const settings = readJson(join(scope, 'settings.json'), true) ?? {};
-				const explicit = localReferences(settings, scope, ['skills']).filter(
-					(path) => !own || !canonicalPath(path).startsWith(own),
-				);
-				const packaged = localPackages(settings, scope).flatMap((ref) => {
-					if (own && canonicalPath(ref.path).startsWith(own)) return [];
-					return localPackageSkills(ref, ids);
-				});
-				return [...legacySkills(scope, ids, explicit), ...packaged].map((path) =>
-					resolve(scope, path),
-				);
-			}),
-		]),
-	];
+
+	return [...new Set([...agentsSkills, ...fromScopes])];
 }
 
 export function distributionScopes(target) {
@@ -1154,6 +1186,12 @@ function stageUnit(unit, all, stage, source) {
 			const manifest = join(output, 'package.json');
 			const pkg = readJson(manifest);
 			if (!isVersion(pkg.version)) throw new Error(`${manifest}: version 缺失或非 semver`);
+			// ADR-0137 D13：副本会与其它宿主的副本在同一进程并存，库必须显式声明可副本化
+			// （无进程级可变单例 / 不长期持句柄 / 不独占 globalThis）。未声明 = 拒绝拷贝。
+			if (pkg.piCopySafe !== true)
+				throw new Error(
+					`${name}: 未声明 piCopySafe: true，拒绝作为副本拷入 ${id}（ADR-0137 D13）`,
+				);
 			delete pkg.pi;
 			writeFileSync(manifest, JSON.stringify(pkg, null, '\t') + '\n');
 			libraries[name] = lib.version;
@@ -1302,9 +1340,12 @@ export function distributedLegacyExtensions(target, root, items, units, includeA
 						...localReferences(settings, scope, ['extensions']).filter(
 							(path) => !own.has(canonicalPath(path)),
 						),
-						...localPackages(settings, scope).filter(
-							({ path }) => !own.has(canonicalPath(path)),
-						),
+						...localPackages(settings, scope).filter(({ path }) => {
+							if (own.has(canonicalPath(path))) return false;
+							// 包布局安装（同命名空间下带 catalog.json）不是「旧布局」：跨作用域预检会把
+							// 另一个作用域（如 ~/.pi/agent）的包目录误判成 legacy 入口。
+							return !stat(join(dirname(path), CATALOG_FILE), true)?.isFile();
+						}),
 					],
 				).map((path) => resolve(scope, 'extensions', path));
 			}),

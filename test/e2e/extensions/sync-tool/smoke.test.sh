@@ -11,6 +11,11 @@ test_describe "sync-to-local-pi tool"
 
 SYNC_SCRIPT="$ROOT_DIR/scripts/sync-to-local-pi.ts"
 
+# 默认布局已切 package（.pi 下自包含包 + catalog.json）。本模块验的是**平铺**语义
+# （inline 直投 extensions/*.ts、--purge、prune、日志行格式），所以统一从这一入口
+# 显式钉住 flat；要验包布局请另开用例并显式传 --layout package。
+sync_flat() { npx tsx "$SYNC_SCRIPT" --layout flat "$@"; }
+
 # 清理测试目录
 clean_test_dir() {
   rm -rf "$ROOT_DIR/.pi/test"
@@ -22,7 +27,7 @@ clean_test_dir() {
 
 # ── 用例 1：--help 输出包含两种模式说明 ──
 test_it "--help shows both profile and inline modes" <<'TEST'
-  output=$(npx tsx "$SYNC_SCRIPT" --help 2>&1)
+  output=$(sync_flat --help 2>&1)
   [[ "$output" == *"Profile mode"* ]] || { echo "Missing 'Profile mode'"; exit 1; }
   [[ "$output" == *"Inline mode"* ]] || { echo "Missing 'Inline mode'"; exit 1; }
   [[ "$output" == *"--ext"* ]] || { echo "Missing '--ext'"; exit 1; }
@@ -32,7 +37,7 @@ TEST
 # ── 用例 2：dry-run 内联模式同步单个扩展 ──
 test_it "dry-run inline mode syncs pi-logger extension" <<'TEST'
   clean_test_dir
-  output=$(npx tsx "$SYNC_SCRIPT" --dry-run --ext pi-logger --target ./.pi/test 2>&1)
+  output=$(sync_flat --dry-run --ext pi-logger --target ./.pi/test 2>&1)
   [[ "$output" == *"DRY RUN"* ]] || { echo "Missing dry run indicator"; exit 1; }
   [[ "$output" == *"pi-logger"* ]] || { echo "Missing pi-logger in output"; exit 1; }
   # dry-run 不应创建文件
@@ -43,7 +48,7 @@ TEST
 # ── 用例 3：内联模式实际同步扩展到 .pi/test ──
 test_it "inline mode actually syncs extension to .pi/test" <<'TEST'
   clean_test_dir
-  npx tsx "$SYNC_SCRIPT" --ext pi-logger --target ./.pi/test 2>&1
+  sync_flat --ext pi-logger --target ./.pi/test 2>&1
   # pi-logger 是目录扩展（有 index.ts）
   [[ -f "$ROOT_DIR/.pi/test/extensions/pi-logger/index.ts" ]] || { echo "pi-logger/index.ts not found"; exit 1; }
   [[ -f "$ROOT_DIR/.pi/test/extensions/pi-logger/package.json" ]] || { echo "pi-logger/package.json not found"; exit 1; }
@@ -54,7 +59,7 @@ TEST
 # ── 用例 4：内联模式同步目录包装的扩展 ──
 test_it "inline mode syncs a directory-wrapped extension" <<'TEST'
   clean_test_dir
-  npx tsx "$SYNC_SCRIPT" --ext quit --target ./.pi/test 2>&1
+  sync_flat --ext quit --target ./.pi/test 2>&1
   [[ -f "$ROOT_DIR/.pi/test/extensions/quit/index.ts" ]] || { echo "quit/index.ts not found"; exit 1; }
   echo "Verified: quit/index.ts synced correctly"
   clean_test_dir
@@ -63,7 +68,7 @@ TEST
 # ── 用例 5：内联模式同步主题 ──
 test_it "inline mode syncs theme" <<'TEST'
   clean_test_dir
-  npx tsx "$SYNC_SCRIPT" --theme nightowl --target ./.pi/test 2>&1
+  sync_flat --theme nightowl --target ./.pi/test 2>&1
   [[ -f "$ROOT_DIR/.pi/test/themes/nightowl.json" ]] || { echo "nightowl.json not found"; exit 1; }
   echo "Verified: nightowl.json synced correctly"
   clean_test_dir
@@ -71,8 +76,22 @@ TEST
 
 # ── 用例 6：Profile 模式同步（project dry-run） ──
 test_it "profile mode project dry-run lists resources" <<'TEST'
-  output=$(npx tsx "$SYNC_SCRIPT" --dry-run --profile project 2>&1)
-  [[ "$output" == *"extensions/"* ]] || { echo "Missing extensions listing"; exit 1; }
+  # 不再依赖仓库自身 .pi：它已迁成包布局，flat 预检会（正确地）拒绝。用隔离 target 验列表面。
+  tmp=$(mktemp -d)
+  trap 'rm -rf "$tmp"' EXIT
+  mkdir -p "$tmp/home"
+  export HOME="$tmp/home"
+  cfg="$tmp/profiles.yaml"
+  cat >"$cfg" <<YAML
+profiles:
+  project:
+    target: '$tmp/.pi'
+    extensions: ['*']
+    skills: ['*']
+    themes: ['*']
+YAML
+  output=$(npx tsx "$SYNC_SCRIPT" --layout flat --config "$cfg" --profile project --dry-run 2>&1)
+  [[ "$output" == *"extensions/"* ]] || { echo "Missing extensions listing: $output"; exit 1; }
   [[ "$output" == *"skills/"* ]] || { echo "Missing skills listing"; exit 1; }
   [[ "$output" == *"themes/"* ]] || { echo "Missing themes listing"; exit 1; }
 TEST
@@ -80,7 +99,7 @@ TEST
 # ── 用例 7：内联模式多资源同步 ──
 test_it "inline mode syncs multiple extensions" <<'TEST'
   clean_test_dir
-  npx tsx "$SYNC_SCRIPT" --ext pi-logger --ext quit --theme nightowl --target ./.pi/test 2>&1
+  sync_flat --ext pi-logger --ext quit --theme nightowl --target ./.pi/test 2>&1
   [[ -d "$ROOT_DIR/.pi/test/extensions/pi-logger" ]] || { echo "pi-logger missing"; exit 1; }
   [[ -f "$ROOT_DIR/.pi/test/extensions/quit/index.ts" ]] || { echo "quit/index.ts missing"; exit 1; }
   [[ -f "$ROOT_DIR/.pi/test/themes/nightowl.json" ]] || { echo "nightowl.json missing"; exit 1; }
@@ -90,20 +109,20 @@ TEST
 
 # ── 用例 8：内联模式 missing --target 应报错 ──
 test_it "inline mode without --target reports error" <<'TEST'
-  output=$(npx tsx "$SYNC_SCRIPT" --dry-run --ext pi-logger 2>&1)
+  output=$(sync_flat --dry-run --ext pi-logger 2>&1)
   [[ "$output" == *"Error:"* && "$output" == *"--target"* ]] || { echo "Missing --target error"; exit 1; }
 TEST
 
 # ── 用例 9：内联模式 missing resource args 应报错 ──
 test_it "inline mode without --ext/--skill/--theme/--prompt reports error" <<'TEST'
-  output=$(npx tsx "$SYNC_SCRIPT" --dry-run --target ./.pi/test 2>&1)
+  output=$(sync_flat --dry-run --target ./.pi/test 2>&1)
   [[ "$output" == *"Error:"* ]] || { echo "Missing error for empty resources"; exit 1; }
 TEST
 
 # ── 用例 10：日志文件生成 ──
 test_it "sync generates log file" <<'TEST'
   clean_test_dir
-  npx tsx "$SYNC_SCRIPT" --ext pi-logger --target ./.pi/test 2>&1
+  sync_flat --ext pi-logger --target ./.pi/test 2>&1
   [[ -f "$ROOT_DIR/scripts/sync-to-local-pi.log" ]] || { echo "Log file not found"; exit 1; }
   # 日志必须带「动作标记 + 目标路径」，这是排查"同步到底做了什么"的唯一依据。
   # 标记只有三种：`[NEW]`（目标不存在）/`[UPDATE]`（源更新）/`SKIP`（不写日志）。
@@ -124,7 +143,7 @@ test_it "sync generates log file" <<'TEST'
   find .pi/test/extensions/pi-logger -exec touch -t 200001010000 {} +
   local before
   before=$(wc -l <"$ROOT_DIR/scripts/sync-to-local-pi.log")
-  npx tsx "$SYNC_SCRIPT" --ext pi-logger --target ./.pi/test 2>&1
+  sync_flat --ext pi-logger --target ./.pi/test 2>&1
   if ! tail -n +$((before + 1)) "$ROOT_DIR/scripts/sync-to-local-pi.log" | grep -qE '\[UPDATE\] extensions:pi-logger → '; then
     echo "FAIL: 目标已存在且更旧时未记录 [UPDATE] extensions:pi-logger → <目标路径>"
     tail -n +$((before + 1)) "$ROOT_DIR/scripts/sync-to-local-pi.log" | grep "pi-logger" | tail -5
@@ -137,15 +156,30 @@ TEST
 
 # ── 用例 11：profile 模式 --all 列出所有 profile ──
 test_it "profile mode --all lists all profiles" <<'TEST'
-  output=$(npx tsx "$SYNC_SCRIPT" --dry-run --all 2>&1)
-  [[ "$output" == *"ALL ("* ]] || { echo "Missing ALL indicator"; exit 1; }
+  # 同上：真实 profile 的 target 都已迁成包布局，--all 的列表语义用隔离配置验。
+  tmp=$(mktemp -d)
+  trap 'rm -rf "$tmp"' EXIT
+  mkdir -p "$tmp/home"
+  export HOME="$tmp/home"
+  cfg="$tmp/profiles.yaml"
+  cat >"$cfg" <<YAML
+profiles:
+  user-install:
+    target: '$tmp/agent'
+    extensions: ['pi-logger']
+  project:
+    target: '$tmp/.pi'
+    extensions: ['quit']
+YAML
+  output=$(npx tsx "$SYNC_SCRIPT" --layout flat --config "$cfg" --all --dry-run 2>&1)
+  [[ "$output" == *"ALL ("* ]] || { echo "Missing ALL indicator: $output"; exit 1; }
   [[ "$output" == *"user-install"* ]] || { echo "Missing user-install"; exit 1; }
   [[ "$output" == *"project"* ]] || { echo "Missing project"; exit 1; }
 TEST
 
 # ── 用例 12：默认 Profile 为 full-project ──
 test_it "default profile is user-install" <<'TEST'
-  output=$(npx tsx "$SYNC_SCRIPT" --dry-run 2>&1)
+  output=$(sync_flat --dry-run 2>&1)
   # 使用 bash 字符串匹配代替 echo|grep -q 管道，避免 pipefail 下 SIGPIPE 导致 141 退出码
   [[ "$output" == *"user-install"* ]] || { echo "Default profile not user-install"; exit 1; }
   [[ "$output" == *".pi/agent"* ]] || { echo "Default target not .pi/agent"; exit 1; }
@@ -153,18 +187,30 @@ TEST
 
 # ── 用例 13：内联模式 --exclude 未对外暴露（需通过 profile 使用） ──
 test_it "profile mode exclude excludes specified resource" <<'TEST'
-  # user-install 排除了 sandbox
-  output=$(npx tsx "$SYNC_SCRIPT" --dry-run --profile user-install 2>&1)
-  [[ "$output" == *"extensions/ ("* ]] || { echo "Missing extensions count"; exit 1; }
-  # sandbox 不应出现在 user-install 中
-  [[ "$output" == *"sandbox"* ]] && { echo "sandbox should be excluded from user-install"; exit 1; }
+  # 排除语义用隔离配置验（真实 profile 的 target 已迁成包布局）。
+  tmp=$(mktemp -d)
+  trap 'rm -rf "$tmp"' EXIT
+  mkdir -p "$tmp/home"
+  export HOME="$tmp/home"
+  cfg="$tmp/profiles.yaml"
+  cat >"$cfg" <<YAML
+profiles:
+  project:
+    target: '$tmp/.pi'
+    extensions: ['*']
+    exclude:
+      extensions: ['sandbox']
+YAML
+  output=$(npx tsx "$SYNC_SCRIPT" --layout flat --config "$cfg" --profile project --dry-run 2>&1)
+  [[ "$output" == *"extensions/ ("* ]] || { echo "Missing extensions count: $output"; exit 1; }
+  [[ "$output" == *"sandbox"* ]] && { echo "sandbox should be excluded"; exit 1; }
   echo "Verified: sandbox excluded"
 TEST
 
 # ── 用例 14：内嵌技能随扩展同步（ADR-0022） ──
 test_it "inline syncs embedded skill declared via pi.skills" <<'TEST'
   clean_test_dir
-  npx tsx "$SYNC_SCRIPT" --ext pi-logger --target ./.pi/test 2>&1
+  sync_flat --ext pi-logger --target ./.pi/test 2>&1
   # pi-logger 的 package.json 声明 pi.skills: ["./skills"]，其下 skills/pi-logger/SKILL.md
   # 应随扩展一起同步到目标 skills/ 目录，无需在 sync-profiles.yaml 中再列一遍
   [[ -f "$ROOT_DIR/.pi/test/skills/pi-logger/SKILL.md" ]] || { echo "pi-logger embedded skill not synced"; exit 1; }
@@ -178,7 +224,7 @@ test_it "default sync keeps stale files (no --purge)" <<'TEST'
   # 预置一个不在本次同步范围内的 stale 扩展目录
   mkdir -p "$ROOT_DIR/.pi/test/extensions/stale-ext"
   echo 'stale' > "$ROOT_DIR/.pi/test/extensions/stale-ext/index.ts"
-  npx tsx "$SYNC_SCRIPT" --ext pi-logger --target ./.pi/test 2>&1
+  sync_flat --ext pi-logger --target ./.pi/test 2>&1
   [[ -f "$ROOT_DIR/.pi/test/extensions/stale-ext/index.ts" ]] || { echo "stale file was deleted without --purge"; exit 1; }
   [[ -f "$ROOT_DIR/.pi/test/extensions/pi-logger/index.ts" ]] || { echo "synced resource missing"; exit 1; }
   echo "Verified: stale kept by default"
@@ -190,7 +236,7 @@ test_it "--purge deletes stale files not in sync set" <<'TEST'
   clean_test_dir
   mkdir -p "$ROOT_DIR/.pi/test/extensions/stale-ext"
   echo 'stale' > "$ROOT_DIR/.pi/test/extensions/stale-ext/index.ts"
-  npx tsx "$SYNC_SCRIPT" --ext pi-logger --target ./.pi/test --purge 2>&1
+  sync_flat --ext pi-logger --target ./.pi/test --purge 2>&1
   [[ ! -e "$ROOT_DIR/.pi/test/extensions/stale-ext" ]] || { echo "stale file survived --purge"; exit 1; }
   [[ -f "$ROOT_DIR/.pi/test/extensions/pi-logger/index.ts" ]] || { echo "synced resource missing after purge"; exit 1; }
   echo "Verified: --purge removed stale, kept synced"
@@ -202,7 +248,7 @@ test_it "--dry-run --purge does not delete stale files" <<'TEST'
   clean_test_dir
   mkdir -p "$ROOT_DIR/.pi/test/extensions/stale-ext"
   echo 'stale' > "$ROOT_DIR/.pi/test/extensions/stale-ext/index.ts"
-  npx tsx "$SYNC_SCRIPT" --dry-run --ext pi-logger --target ./.pi/test --purge 2>&1
+  sync_flat --dry-run --ext pi-logger --target ./.pi/test --purge 2>&1
   [[ -f "$ROOT_DIR/.pi/test/extensions/stale-ext/index.ts" ]] || { echo "dry-run --purge deleted stale file"; exit 1; }
   echo "Verified: dry-run --purge did not delete"
   clean_test_dir
@@ -210,7 +256,7 @@ TEST
 
 # ── 用例 18：--purge 指向 ~/.pi/agent 被安全护栏拒绝 ──
 test_it "--purge against ~/.pi/agent is refused by safety guard" <<'TEST'
-  output=$(npx tsx "$SYNC_SCRIPT" --ext pi-logger --target ~/.pi/agent --purge 2>&1)
+  output=$(sync_flat --ext pi-logger --target ~/.pi/agent --purge 2>&1)
   rc=$?
   [[ $rc -ne 0 ]] || { echo "Expected non-zero exit when --purge targets ~/.pi/agent"; exit 1; }
   [[ "$output" == *"Refusing --purge"* ]] || { echo "Missing refusal message"; exit 1; }
@@ -223,7 +269,7 @@ test_it "--purge preserves PROTECTED_EXTERNAL (herdr-agent-state)" <<'TEST'
   # 预置第三方集成（herdr 安装的扩展，非本仓库 sync 源），--purge 应跳过删除
   mkdir -p "$ROOT_DIR/.pi/test/extensions/herdr-agent-state"
   echo 'herdr' > "$ROOT_DIR/.pi/test/extensions/herdr-agent-state/index.ts"
-  npx tsx "$SYNC_SCRIPT" --ext pi-logger --target ./.pi/test --purge 2>&1
+  sync_flat --ext pi-logger --target ./.pi/test --purge 2>&1
   [[ -f "$ROOT_DIR/.pi/test/extensions/herdr-agent-state/index.ts" ]] || { echo "PROTECTED_EXTERNAL herdr-agent-state deleted by --purge"; exit 1; }
   [[ -f "$ROOT_DIR/.pi/test/extensions/pi-logger/index.ts" ]] || { echo "synced resource missing after purge"; exit 1; }
   echo "Verified: --purge preserved herdr-agent-state"
@@ -250,7 +296,7 @@ profiles:
     prompts: []
 YAML
 
-  "$ROOT_DIR/node_modules/.bin/tsx" "$SYNC_SCRIPT" --config "$cfg" --profile prune-test 2>&1
+  sync_flat --config "$cfg" --profile prune-test 2>&1
   # edit 是本仓库源清单里的受管资产（extensions/accuracy/edit），但不在 prune-test 清单 → 默认剪枝删除
   [[ ! -e "$target/extensions/edit" ]] || { echo "managed asset 'edit' survived default prune"; exit 1; }
   # third-party-ext 不在源清单 → 默认保留
@@ -281,7 +327,7 @@ profiles:
     prompts: []
 YAML
 
-  "$ROOT_DIR/node_modules/.bin/tsx" "$SYNC_SCRIPT" --config "$cfg" --profile prune-test --purge 2>&1
+  sync_flat --config "$cfg" --profile prune-test --purge 2>&1
   [[ ! -e "$target/extensions/edit" ]] || { echo "managed asset 'edit' survived --purge"; exit 1; }
   [[ ! -e "$target/extensions/third-party-ext" ]] || { echo "third-party asset survived --purge"; exit 1; }
   [[ -f "$target/extensions/quit/index.ts" ]] || { echo "quit/index.ts not synced"; exit 1; }
@@ -313,7 +359,7 @@ profiles:
 YAML
 
   # stdin 从 /dev/null → 非 TTY → interactiveMultiSelect 降级为全保留
-  output=$("$ROOT_DIR/node_modules/.bin/tsx" "$SYNC_SCRIPT" --config "$cfg" --profile reset-test < /dev/null 2>&1)
+  output=$(sync_flat --config "$cfg" --profile reset-test < /dev/null 2>&1)
   [[ -f "$target/extensions-data/edit/config.json" ]] || { echo "config.json deleted in non-TTY"; exit 1; }
   [[ "$output" == *"Non-interactive environment"* ]] || { echo "Missing non-interactive WARN"; exit 1; }
   echo "Verified: non-TTY kept config.json of deleted asset"
@@ -339,7 +385,7 @@ profiles:
     prompts: []
 YAML
 
-  "$ROOT_DIR/node_modules/.bin/tsx" "$SYNC_SCRIPT" --config "$cfg" --profile form-test 2>&1
+  sync_flat --config "$cfg" --profile form-test 2>&1
   [[ ! -e "$target/extensions/review.ts" ]] || { echo "review.ts residue survived form-conflict cleanup"; exit 1; }
   [[ -f "$target/extensions/review/index.ts" ]] || { echo "review/ dir not synced"; exit 1; }
   grep -qx 'old-single-file' "$target"/.flat-layout-backup-*/review.ts || exit 1
@@ -352,7 +398,7 @@ test_it "inline mode also removes form-conflict residue" <<'TEST'
   clean_test_dir
   mkdir -p "$ROOT_DIR/.pi/test/extensions"
   echo 'old' > "$ROOT_DIR/.pi/test/extensions/review.ts"
-  "$ROOT_DIR/node_modules/.bin/tsx" "$SYNC_SCRIPT" --ext review --target ./.pi/test 2>&1
+  sync_flat --ext review --target ./.pi/test 2>&1
   [[ ! -e "$ROOT_DIR/.pi/test/extensions/review.ts" ]] || { echo "review.ts residue survived inline form-conflict cleanup"; exit 1; }
   [[ -f "$ROOT_DIR/.pi/test/extensions/review/index.ts" ]] || { echo "review/ dir not synced (inline)"; exit 1; }
   grep -qx 'old' "$ROOT_DIR/.pi/test"/.flat-layout-backup-*/review.ts || exit 1
@@ -382,7 +428,7 @@ profiles:
     prompts: []
 YAML
 
-  output=$("$ROOT_DIR/node_modules/.bin/tsx" "$SYNC_SCRIPT" --config "$cfg" --profile update-test < /dev/null 2>&1)
+  output=$(sync_flat --config "$cfg" --profile update-test < /dev/null 2>&1)
   # 更新不弹「配置重置」提示，config.json 保留
   [[ -f "$target/extensions-data/quit/config.json" ]] || { echo "config.json deleted on update"; exit 1; }
   [[ "$output" == *"配置重置"* ]] && { echo "config reset prompt shown on update"; exit 1; }
@@ -420,7 +466,7 @@ profiles:
     prompts: []
 YAML
 
-  "$ROOT_DIR/node_modules/.bin/tsx" "$SYNC_SCRIPT" --config "$cfg" --profile retired-test 2>&1
+  sync_flat --config "$cfg" --profile retired-test 2>&1
   [[ ! -e "$target/extensions/tools.ts" ]] || { echo "retired extensions/tools.ts survived default prune"; exit 1; }
   [[ ! -e "$target/extensions/mode-switcher.ts" ]] || { echo "legacy retired key not mapped to extensions"; exit 1; }
   [[ ! -e "$target/skills/tdd" ]] || { echo "retired skills/tdd survived default prune"; exit 1; }
@@ -447,7 +493,7 @@ profiles:
     extensions: ['quit']
 YAML
 
-  out=$("$ROOT_DIR/node_modules/.bin/tsx" "$SYNC_SCRIPT" --config "$cfg" --profile omit-test 2>&1)
+  out=$(sync_flat --config "$cfg" --profile omit-test 2>&1)
   [[ "$out" == *"未声明的资源类型"* ]] || { echo "missing unmanaged warning: $out"; exit 1; }
   [[ -f "$target/themes/dayowl.json" ]] || { echo "omitted type pruned a managed asset"; exit 1; }
   [[ -f "$target/extensions/quit/index.ts" ]] || { echo "quit/index.ts not synced"; exit 1; }
@@ -471,7 +517,7 @@ profiles:
 YAML
 
   set +e
-  out=$("$ROOT_DIR/node_modules/.bin/tsx" "$SYNC_SCRIPT" --config "$cfg" --profile null-test 2>&1)
+  out=$(sync_flat --config "$cfg" --profile null-test 2>&1)
   code=$?
   set -e
   [[ $code -ne 0 ]] || { echo "null theme list did not fail (exit 0)"; exit 1; }
@@ -496,7 +542,7 @@ profiles:
     themes: []
 YAML
 
-  "$ROOT_DIR/node_modules/.bin/tsx" "$SYNC_SCRIPT" --config "$cfg" --profile empty-test 2>&1
+  sync_flat --config "$cfg" --profile empty-test 2>&1
   [[ ! -e "$target/themes/dayowl.json" ]] || { echo "explicit [] no longer prunes (ADR-0037 semantics lost)"; exit 1; }
   echo "Verified: explicit [] keeps strict-prune semantics"
   rm -rf "$tmp_root"
@@ -519,7 +565,7 @@ profiles:
 YAML
 
   set +e
-  out=$("$ROOT_DIR/node_modules/.bin/tsx" "$SYNC_SCRIPT" --config "$cfg" --profile bare 2>&1)
+  out=$(sync_flat --config "$cfg" --profile bare 2>&1)
   code=$?
   set -e
   [[ $code -eq 0 ]] || { echo "zero-resource profile exited $code: $out"; exit 1; }
@@ -546,7 +592,7 @@ profiles:
 YAML
 
   set +e
-  out=$("$ROOT_DIR/node_modules/.bin/tsx" "$SYNC_SCRIPT" --config "$cfg" --profile omit-test --theme dayowl 2>&1)
+  out=$(sync_flat --config "$cfg" --profile omit-test --theme dayowl 2>&1)
   code=$?
   set -e
   [[ $code -ne 0 ]] || { echo "expected fast-fail, got exit 0: $out"; exit 1; }
@@ -572,7 +618,7 @@ profiles:
     extensions: ['quit']
 YAML
 
-  out=$("$ROOT_DIR/node_modules/.bin/tsx" "$SYNC_SCRIPT" --config "$cfg" --profile purge-test --purge 2>&1)
+  out=$(sync_flat --config "$cfg" --profile purge-test --purge 2>&1)
   [[ "$out" == *"未声明的资源类型"* ]] || { echo "missing unmanaged warning: $out"; exit 1; }
   [[ -f "$target/themes/dayowl.json" ]] || { echo "--purge deleted an omitted type's asset"; exit 1; }
   echo "Verified: --purge leaves omitted types alone"
@@ -601,7 +647,7 @@ profiles:
 YAML
 
   set +e
-  out=$("$ROOT_DIR/node_modules/.bin/tsx" "$SYNC_SCRIPT" --config "$cfg" --all 2>&1)
+  out=$(sync_flat --config "$cfg" --all 2>&1)
   code=$?
   set -e
   [[ $code -ne 0 ]] || { echo "invalid profile did not fail: $out"; exit 1; }
@@ -629,7 +675,7 @@ profiles:
 YAML
 
   set +e
-  out=$("$ROOT_DIR/node_modules/.bin/tsx" "$SYNC_SCRIPT" --config "$cfg" --profile empty-all 2>&1)
+  out=$(sync_flat --config "$cfg" --profile empty-all 2>&1)
   code=$?
   set -e
   [[ $code -eq 0 ]] || { echo "zero-resource profile exited $code: $out"; exit 1; }

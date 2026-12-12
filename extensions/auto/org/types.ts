@@ -17,12 +17,26 @@ export interface AgentManifest {
 	description?: string;
 	/** 工具白名单（声明性；实际强制由 sandbox 负责） */
 	tools?: string[];
+	/**
+	 * 该成员**在用的外部路径**（产品仓等），与注册目录一起构成「领地」（ADR-0157 D1）。
+	 *
+	 * 只认绝对路径。注册目录是领地的主体，这里只补"他家之外的第二个工地"。
+	 */
+	territory?: string[];
 	/** 沙箱 scope 预留 */
 	sandbox?: Record<string, unknown>;
 	/** 记忆载体路径预留（D4 暂缓） */
 	memory?: string;
 	/** 对 member 可选：本 agent 的负责人名 */
 	chief?: string;
+	/**
+	 * 该条简介是**自动起草的草稿**（从 `AGENTS.md` 规则化提取，尚未经人类确认）。
+	 *
+	 * 只有 org 侧的起草器会写它；人类在 TUI 确认/改写后由 `writeMemberProfile` 清掉本字段。
+	 * 它**不**参与 `/org health` 的「缺简介」判定（有 `description` 就算填好）——唯一用途是
+	 * 让读到这句的人知道「还没人确认过」，所以简报与名册的简介后都会带标记。
+	 */
+	draft?: boolean;
 }
 
 // ── org 实体（具名多组织）────────────────────────────────────────────────────
@@ -36,7 +50,7 @@ export interface OrgMember {
 	/** 角色：chief = 该 org 负责人（org.json.chiefName 也指向） */
 	role: AgentRole;
 	/** manifest 摘要快照 */
-	manifest: { label?: string; description?: string; tools?: string[] };
+	manifest: { label?: string; description?: string; tools?: string[]; draft?: boolean };
 	/**
 	 * 擅长标签（引用 org 级受控词表的 id）——由**人类**在看板标记（ADR-0132 D3）。
 	 * 不是成员自述：自述在 `manifest.description`；两者分开是为了「谁改的、为什么这么标」可追。
@@ -95,12 +109,41 @@ export interface DispatchAdvisorSettings {
 	tags?: ExpertiseTag[];
 }
 
+/** 在岗意愿（持久层）——ADR-0156 D1/D2 */
+export type DutyIntent = 'on' | 'off';
+
+/**
+ * 某成员在某 org 的**持久**在岗意愿（`org.json.settings.duty[成员名]`）。
+ *
+ * 为什么持久：`/new` 会重绑扩展、清空全部内存态（pi 文档「会话替换」一节），
+ * 而人的心智是"这个目录的员工上班了"——那是目录/org 属性，不是会话属性。
+ * `on` 与 `off` **对称落盘**：只持久 on 会让"持久离岗"无法表达。
+ */
+export interface OrgDutyIntent {
+	desired: DutyIntent;
+	/** 最后变更时刻（ISO） */
+	updatedAt: string;
+	/** 谁改的（= 写入路径的 `by`：命令面 `command`、看板 `board`；只留痕，不参与判定） */
+	updatedBy: string;
+}
+
 /** org 级设置（作用域 = 该组织；区别于插件配置里的界面偏好）— 见 ADR-0040 D8 */
 export interface OrgSettings {
 	/** 负责人派活时是否允许唤醒睡眠成员（缺省 = 关，即维持现状：落 inbox 兜底） */
 	autoWake?: boolean;
 	/** 派活顾问（ADR-0132）；缺省 = 两级都按 observe 跑，不打扰 */
 	dispatchAdvisor?: DispatchAdvisorSettings;
+	/**
+	 * 在岗意愿（按键 = 成员名）。缺省 = 无意愿（回到"只看启动 flag"的老规则）。ADR-0156 D2。
+	 */
+	duty?: Record<string, OrgDutyIntent>;
+	/**
+	 * 组织策略（派活判据）——**自由文本**，由人类写、org 只渲染不解释（ADR-0158 D1）。
+	 *
+	 * 不要把策略拆成结构化字段、也不要写任何解析/校验：一旦 org 开始“理解”策略，
+	 * 它就又变成策略声明者了（只是换了个载体）。org 只判非空。
+	 */
+	chiefPolicy?: string;
 }
 
 /** 离开档案 ~/.pi/org/<org>/history/<name>.json：离开的成员记录不删除（可指认 + 回归继承依据） */

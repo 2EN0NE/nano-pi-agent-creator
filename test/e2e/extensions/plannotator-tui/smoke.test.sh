@@ -44,6 +44,19 @@ _expect_argv() {
   return 1
 }
 
+# 宿主判定的两个变量必须显式设置/清空：跑 e2e 的机器本身可能就在 herdr app 或 TUI 里。
+_in_herdr_tui() {
+  export HERDR_ENV=1
+  export HERDR_PANE_ID="w1:pE2E"
+  unset HC_TERMINAL_ID
+}
+
+_in_herdr_app() {
+  unset HERDR_ENV
+  unset HERDR_PANE_ID
+  export HC_TERMINAL_ID="tE2E"
+}
+
 test_it "loads without errors" <<'TEST'
   run_pi_and_check \
     --extensions "pi-logger,plannotator-tui" \
@@ -56,8 +69,7 @@ test_it "path argument opens the file with herdr open" <<'TEST'
   STUB_DIR="$(_make_stub)"
   export PLANNOTATOR_TUI_BIN="$STUB_DIR/plannotator-tui"
   export PLANNOTATOR_TUI_STUB_LOG="$STUB_DIR/argv.txt"
-  export HERDR_ENV=1
-  export HERDR_PANE_ID="w1:pE2E"
+  _in_herdr_tui
   TARGET="$ROOT_DIR/CHANGELOG.md"
 
   run_pi_and_check \
@@ -77,8 +89,7 @@ test_it "last / newest / terminal map to their own argv" <<'TEST'
     STUB_DIR="$(_make_stub)"
     export PLANNOTATOR_TUI_BIN="$STUB_DIR/plannotator-tui"
     export PLANNOTATOR_TUI_STUB_LOG="$STUB_DIR/argv.txt"
-    export HERDR_ENV=1
-    export HERDR_PANE_ID="w1:pE2E"
+    _in_herdr_tui
 
     run_pi_and_check \
       --extensions "pi-logger,plannotator-tui" \
@@ -102,12 +113,63 @@ test_it "last / newest / terminal map to their own argv" <<'TEST'
   exit 0
 TEST
 
+test_it "herdr app (HC_TERMINAL_ID) uses the hc family and names the terminal" <<'TEST'
+  for arg in last newest; do
+    STUB_DIR="$(_make_stub)"
+    export PLANNOTATOR_TUI_BIN="$STUB_DIR/plannotator-tui"
+    export PLANNOTATOR_TUI_STUB_LOG="$STUB_DIR/argv.txt"
+    _in_herdr_app
+
+    run_pi_and_check \
+      --extensions "pi-logger,plannotator-tui" \
+      --prompt "/plannotator-tui $arg" \
+      --expect-no-error || { rm -rf "$STUB_DIR"; exit 1; }
+
+    if [[ "$arg" == "newest" ]]; then
+      expected=("hc" "last" "--newest" "--terminal" "tE2E")
+    else
+      expected=("hc" "last" "--terminal" "tE2E")
+    fi
+
+    if ! _expect_argv "$STUB_DIR/argv.txt" "${expected[@]}"; then
+      rm -rf "$STUB_DIR"
+      exit 1
+    fi
+    rm -rf "$STUB_DIR"
+  done
+  exit 0
+TEST
+
+test_it "herdr app has no terminal review: reason logged, nothing launched" <<'TEST'
+  STUB_DIR="$(_make_stub)"
+  export PLANNOTATOR_TUI_BIN="$STUB_DIR/plannotator-tui"
+  export PLANNOTATOR_TUI_STUB_LOG="$STUB_DIR/argv.txt"
+  _in_herdr_app
+
+  run_pi_and_check \
+    --extensions "pi-logger,plannotator-tui" \
+    --prompt "/plannotator-tui terminal" \
+    --expect-no-error || { rm -rf "$STUB_DIR"; exit 1; }
+
+  status=0
+  if [[ -f "$STUB_DIR/argv.txt" ]]; then
+    echo "FAIL: herdr app 下不应调用二进制"
+    status=1
+  fi
+  if ! grep -rq "本 pane 终端输出" "$PI_LOG_DIR" 2>/dev/null; then
+    echo "FAIL: 日志里没有不可用原因"
+    status=1
+  fi
+  [[ $status -eq 0 ]] && echo "PASS: 不可用且留痕可查"
+  rm -rf "$STUB_DIR"
+  exit $status
+TEST
+
 test_it "removed annotation arguments never reach herdr" <<'TEST'
   STUB_DIR="$(_make_stub)"
   export PLANNOTATOR_TUI_BIN="$STUB_DIR/plannotator-tui"
   export PLANNOTATOR_TUI_STUB_LOG="$STUB_DIR/argv.txt"
-  export HERDR_ENV=1
-  export HERDR_PANE_ID="w1:pE2E"
+  _in_herdr_tui
 
   run_pi_and_check \
     --extensions "pi-logger,plannotator-tui" \
@@ -130,6 +192,7 @@ test_it "outside herdr nothing is launched and the reason is logged" <<'TEST'
   export PLANNOTATOR_TUI_STUB_LOG="$STUB_DIR/argv.txt"
   unset HERDR_ENV
   unset HERDR_PANE_ID
+  unset HC_TERMINAL_ID
 
   run_pi_and_check \
     --extensions "pi-logger,plannotator-tui" \
@@ -153,8 +216,7 @@ TEST
 test_it "missing binary reports a readable error without hanging" <<'TEST'
   export PLANNOTATOR_TUI_BIN="$ROOT_DIR/.pi/tmp/definitely-missing-plannotator-$$"
   rm -f "$PLANNOTATOR_TUI_BIN"
-  export HERDR_ENV=1
-  export HERDR_PANE_ID="w1:pE2E"
+  _in_herdr_tui
 
   run_pi_and_check \
     --extensions "pi-logger,plannotator-tui" \

@@ -598,7 +598,7 @@ run_pi_and_check() {
 			if [[ -d "$ROOT_DIR/extensions/$dn" ]]; then
 				cp -r "$ROOT_DIR/extensions/$dn" "$test_home/.pi/extensions/$dn"
 			elif [[ -f "$ROOT_DIR/extensions/$dn.ts" ]]; then
-				cp "$ROOT_DIR/extensions/$dn.ts" "$test_home/.pi/extensions/$dn.ts"
+				copy_extension_entry_with_siblings "$ROOT_DIR/extensions/$dn.ts" "$test_home/.pi/extensions" "$dn"
 			elif [[ -f "$ROOT_DIR/test/e2e/helpers/$dn.ts" ]]; then
 				# test/e2e/helpers/ 扩展：如 mock-llm，拷贝为目录扩展
 				mkdir -p "$test_home/.pi/extensions/$dn"
@@ -618,7 +618,7 @@ run_pi_and_check() {
 					if [[ -d "$shallow" ]]; then
 						cp -r "$shallow" "$test_home/.pi/extensions/$dn"
 					else
-						cp "$shallow" "$test_home/.pi/extensions/$dn.ts"
+						copy_extension_entry_with_siblings "$shallow" "$test_home/.pi/extensions" "$dn"
 					fi
 					continue
 				fi
@@ -632,7 +632,7 @@ run_pi_and_check() {
 					if [[ -d "$found" ]]; then
 						cp -r "$found" "$test_home/.pi/extensions/$dn"
 					else
-						cp "$found" "$test_home/.pi/extensions/$dn.ts"
+						copy_extension_entry_with_siblings "$found" "$test_home/.pi/extensions" "$dn"
 					fi
 				else
 					echo "WARNING: dependency '$dn' not found in extensions/ (including subdirectories) or test/e2e/helpers/"
@@ -754,6 +754,13 @@ LAB_SANDBOX_HELPERS="$ROOT_DIR/test/e2e/helpers/lab-sandbox.sh"
 if [[ -f "$LAB_SANDBOX_HELPERS" ]]; then
 	# shellcheck disable=SC1090,SC1091
 	source "$LAB_SANDBOX_HELPERS"
+fi
+
+# ── 单文件扩展入口的拷贝（兄弟模块逻辑唯一实现，TUI 与非 TUI 沙箱共用） ──
+COPY_ENTRY_HELPERS="$ROOT_DIR/test/e2e/helpers/copy-extension-entry.sh"
+if [[ -f "$COPY_ENTRY_HELPERS" ]]; then
+	# shellcheck disable=SC1090,SC1091
+	source "$COPY_ENTRY_HELPERS"
 fi
 
 # ── @zenone/* 本地包链接（唯一清单，所有沙箱共用） ──
@@ -1140,6 +1147,10 @@ run_exp_file() {
 	mkdir -p "$test_home/home/.pi/agent"
 	export HOME="$test_home/home"
 	[[ -f "$test_home/.pi/pi-logger.json" ]] && cp "$test_home/.pi/pi-logger.json" "$HOME/.pi/agent/"
+	# pi 内置开场动画会盖住 TUI（同 tui_setup_sandbox_home，见 tui_seed_sandbox_settings）
+	if declare -F tui_seed_sandbox_settings >/dev/null; then
+		tui_seed_sandbox_settings "$HOME/.pi/agent"
+	fi
 
 	if [[ "${CI:-false}" == true ]]; then
 		cat >"$HOME/.pi/agent/models-store.json" <<-CIEOF
@@ -2177,6 +2188,13 @@ echo ""
 echo "View latest:"
 echo "  cat test/results/$(ls -1t "$RESULTS_DIR" 2>/dev/null | head -1)/summary.md"
 echo ""
+
+# ── results 保留策略（ADR-0118 D5：50 份 / 2GB）──
+# 每轮 e2e 都会新增一份快照，不收敛就会无限增长（实测累积到 656MB / 2529 份）。
+# 只在明显超过保留量时触发，避免每轮都跑一遍 health 全量检查。
+if [[ "$(ls -1 "$RESULTS_DIR" 2>/dev/null | wc -l | tr -d ' ')" -gt 60 ]]; then
+	node "$ROOT_DIR/scripts/health.mjs" --prune >/dev/null 2>&1 || true
+fi
 
 # REVIEW 用例是 advisory（待 AI 衡量）；FAIL 与预算/超时失败都阻塞
 if [[ $TOTAL_FAIL -gt 0 || ${BUDGET_FAIL:-0} -gt 0 || ${SENTINEL_FAIL:-0} -gt 0 ]]; then

@@ -10,7 +10,8 @@
 #      且只经 HERDR_BIN_PATH 解析（PATH 里没有 herdr 也能跑通）。
 #
 # 安全：所有外部二进制都替换为 $CASE_DIR 下的假脚本，绝不在真实 Herdr 里开面板 /
-#       发送批注；HERDR_ENV / HERDR_PANE_ID 由用例显式设定（父进程可能就在 Herdr 里）。
+#       发送批注；宿主判定的两个变量由用例显式设定（父进程可能就在 herdr TUI 或 herdr app 里，
+#       所以 HC_TERMINAL_ID 必须一并清空，否则「不在 Herdr」用例的前提不成立）。
 # ──────────────────────────────────────────────────────────────────────────────
 
 test_describe "plannotator-tui extension (expect TUI mode)"
@@ -25,7 +26,7 @@ plannotator_visible_text() {
 }
 
 test_it "expect: outside Herdr → warning, no binary invoked" <<'TEST'
-  unset HERDR_ENV HERDR_PANE_ID
+  unset HERDR_ENV HERDR_PANE_ID HC_TERMINAL_ID
 
   # 不用固定 sleep：CI 首次启动要下载 fd/rg（"Startup is still in progress"），
   # 2s 内面板还没渲染完 → 断言「告警文本不存在」的假失败。改为等告警文本自己出现。
@@ -48,13 +49,14 @@ test_it "expect: outside Herdr → warning, no binary invoked" <<'TEST'
   tui_cleanup
 TEST
 
-test_it "expect: menu lists the seven review targets" <<'TEST'
+test_it "expect: menu lists the review targets" <<'TEST'
   # 一屏目标选择（对齐 /review）是本次改造的核心交互，必须在真实 TUI 里看到。
-  # 七项全部断言：漏掉 last/newest/terminal 任一项，菜单回归不会被这个用例拦住。
+  # 逐项全断言：漏掉 last/newest/terminal/打开位置任一项，菜单回归不会被这个用例拦住。
   # 覆盖层故意留到收尾：实测在用例里补 ESC（1 次 / 2 次、0.6–1s 间隔）都无差别——
   # 首个 /quit 仍被吞，收尾固定走 helper 两段式退出（恒 +8~10s），300s 预算内不值得加按键。
   export HERDR_ENV=1
   export HERDR_PANE_ID=e2e:pane
+  unset HC_TERMINAL_ID
 
   tui_expect_test "plannotator-tui" '
     send_and_wait "/plannotator-tui\r" {本 pane 最近终端输出}
@@ -65,7 +67,7 @@ test_it "expect: menu lists the seven review targets" <<'TEST'
 
   for label in \
     "评审变更差异（未提交改动）" "未提交的文件（可选查看差异）" "某个提交的文件" "全部文件" "文件夹" \
-    "agent 最近回复" "agent 最新回复" "本 pane 最近终端输出"; do
+    "agent 最近回复" "agent 最新回复" "本 pane 最近终端输出" "评审面板打开位置"; do
     grep -qF "$label" "$txt" || {
       echo "FAIL: 菜单缺少「${label}」"
       tail -40 "$txt"
@@ -93,6 +95,7 @@ FAKE
 
   export HERDR_ENV=1
   export HERDR_PANE_ID=e2e:pane
+  unset HC_TERMINAL_ID
   export PLANNOTATOR_TUI_BIN="$fake_tui"
 
   tui_expect_test "plannotator-tui" '
@@ -130,6 +133,7 @@ FAKE
 
   export HERDR_ENV=1
   export HERDR_PANE_ID=e2e:pane
+  unset HC_TERMINAL_ID
   export PLANNOTATOR_TUI_BIN="$fake_tui"
 
   tui_expect_test "plannotator-tui" '

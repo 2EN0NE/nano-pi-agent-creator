@@ -27,7 +27,29 @@ export const CONTROL_SOCKET_CHANNEL = 'control:socket';
 export interface ControlSocketEvent {
 	enabled: boolean;
 	socketPath: string | null;
-	origin: 'startup' | 'runtime';
+	/** 来源：启动 flag / 人工干预 / 别的扩展（org）按持久意愿索取（ADR-0156 D4） */
+	origin: 'startup' | 'runtime' | 'persisted';
+	/** 若是应答某次 `control:enable-request`，回带它的 id（请求-答复配对用） */
+	requestId?: string;
+}
+
+/**
+ * 别的扩展「请为本会话建 socket」的入站请求（ADR-0156 D4）。
+ *
+ * 为什么 `control` 接受入站请求而不是自己持久化开关：socket 的寻址单位是**会话**
+ * （文件名 = sessionId），而"持久"的单位是**目录/org**。让 control 记住"本目录要不要开"
+ * 等于说"本目录下任何新会话都自动可被连上"——而新会话从未被授权。
+ * 所以持久的那份意愿只住在 org，control 只负责"按请求开/关"。
+ */
+export const CONTROL_ENABLE_REQUEST_CHANNEL = 'control:enable-request';
+
+export interface ControlEnableRequest {
+	/** 请求 id（应答里原样回带） */
+	requestId: string;
+	/** 谁要的（只留痕，不参与判定——control 不知道 org 是什么） */
+	requester: string;
+	/** 目标会话；缺省 = 当前会话 */
+	sessionId?: string;
 }
 
 /** 运行时 override：null = 未干预（跟随启动 flag）；'status' = 仅查询、不改变开关 */
@@ -39,7 +61,12 @@ export type ControlOverride = 'on' | 'off' | 'status' | null;
  * `override === null` = 未干预 → 本次是**跟随启动 flag**建的 socket = 启动意图；
  * 否则是运行中人工 `/control on|off` 干预。消费方（org）据此决定是否自动上岗。
  */
-export function socketOrigin(override: ControlOverride): ControlSocketEvent['origin'] {
+export function socketOrigin(
+	override: ControlOverride,
+	/** 本次是否由 `control:enable-request` 触发（优先于 override 的解释） */
+	fromRequest = false,
+): ControlSocketEvent['origin'] {
+	if (fromRequest) return 'persisted';
 	return override === null ? 'startup' : 'runtime';
 }
 

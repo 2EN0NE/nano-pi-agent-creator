@@ -141,6 +141,10 @@ jobs:
               run: npm run lint:readme
             - name: Check config anchor rule (blocking)
               run: npm run lint:config:anchor
+            # 插件安装设计契约（SPEC-0002 C15 / ADR-0137 D13）：新共享库漏写 piCopySafe
+            # 或跨目录相对 import 都必须在这里红，而不是等到某次同步才 hard fail。
+            - name: Plugin install design (blocking)
+              run: npm run lint:plugin
             - name: Check config compliance (warning, non-blocking)
               run: npm run lint:config
             # 生成物过期就红：该文档自称「自动生成」，
@@ -422,7 +426,15 @@ jobs:
     e2e-permission-gate-tui:
         name: E2E permission-gate (TUI)
         runs-on: ubuntu-latest
-        timeout-minutes: 25
+        # ⚠️ 只跑 nightly（schedule），不再挂在 push/PR 上 —— 该模块在 CI（Linux）上
+        # 会挂死，两轮实测都跑满 30 分钟被 cancel（= step timeout 发 SIGTERM 后 GitHub
+        # 再等 20 分钟强杀）。而 cancelled 的 job：artifact 不上传、日志取不到
+        # （gh api .../logs → BlobNotFound），既拿不到证据又白烧 runner。
+        # 本地 macOS 同一配置（--tui，21 例）只要 245s 且全绿，故这是 Linux 特有的挂起。
+        # 挂起到根因之前：日常 CI 跳过，nightly 保留覆盖（挂起只烧它自己那一格）。
+        # TODO(P0)「permission-gate e2e 在 CI（Linux）崩溃复现与修复」记录本次取证。
+        if: github.event_name == 'schedule'
+        timeout-minutes: 50
         steps:
             - uses: actions/checkout@v4
               with:
@@ -436,6 +448,7 @@ jobs:
             - name: Setup CI environment
               run: bash scripts/setup-ci.sh
             - name: Run permission-gate TUI e2e
+              timeout-minutes: 45
               env:
                   # 单目标串行执行，E2E_POOL_SIZE 在此 job 无效
                   E2E_BUDGET_STRICT: '1'

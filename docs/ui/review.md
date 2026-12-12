@@ -46,15 +46,19 @@
    对比基分支审查代码变更        (本地分支：合并基 → 工作区)
    审查 PR 的代码变更            (会检出 PR 分支，需工作区干净)
    审查文件夹/文件的代码         (快照模式，直接读文件，不看差异)
-   设置 · 循环修复 / 轮次上限 / 自定义审查指令  (Enter 进入；Esc 逐级返回)
+   设置 · 循环修复：分支修复      (上限 10 轮 · 判定 P0/P1 · Enter 进入)
 
- 按回车确认，按 ESC 返回
+ 按回车确认，按 ↑↓ 选择 · Esc 返回
 ────────────────────────────────────────────────────────────
 ```
 
+设置入口行**自带当前状态**（ADR-0153 D5）：模式在主列（那列保证可见，宽 30 列），
+上限与判定等级在说明列。不进二级页就能回答「现在是不是在循环修复、修在哪条分支、上限几轮、
+拦到哪级」；改完设置按 Esc 回到列表时该行就地重新渲染，不必关掉重开面板。
+
 窄屏（40 列）：说明列被 `SelectList` 让位，主列表本身不折行；`render()` 每行仍过
 `truncateToWidth` 兜底。设置只占一行、不改条数，`sinceCommit` 一档只随
-`supportsLoopFixing` 出现（`adr-review` 不渲染它）。
+`supportsLoopFixing` 出现（三个现有方案都提供循环修复，故当前三个方案都有该档，ADR-0153 D1）。
 
 ### ③ 设置二级页（设置项 Enter 进入，Esc 返回）
 
@@ -74,7 +78,8 @@
 ────────────────────────────────────────────────────────────
 ```
 
-不支持循环修复的方案（`adr-review`）只有一行——自定义指令对它们仍然可改，
+不支持循环修复的方案（`supportsLoopFixing: false`；三个现有方案都已支持循环，ADR-0153 D1）
+只有一行——自定义指令对它们仍然可改，
 把整页藏掉会让这个既往可用的开关变成不可达：
 
 ```text
@@ -86,7 +91,8 @@
 ────────────────────────────────────────────────────────────
 ```
 
-- `Space` 切换：循环模式三档循环；上限按 3 / 5 / 10 / 20 / 50 预设循环；收敛判定等级按
+- `Space` 切换：循环模式按 不开 → 分支修复 → 主线修复 循环（分支修复在前：代价更小，
+  ADR-0153 D3）；上限按 3 / 5 / 10 / 20 / 50 预设循环；收敛判定等级按
   `P0 → P0/P1 → +P2 → +P3` 阶梯循环（任意组合走 `/review setting blocking-levels P0,P1,P2`）。
   两项都写到**该键被写在哪一层**（通常即生效的那一层；上层写了非法值时仍写上层，否则会落在被遮挡
   的下层，改了却不变），避免「改了却不变」。`Space` 同时也负责**移除**自定义指令（那一行的
@@ -137,24 +143,28 @@
 | 快照档不再拼 `${object}`，改用 `snapshotObject`        | `object` 是**差异**名词（`代码变更`），拼成「审查文件夹/文件的代码变更」与「快照模式无 diff」直接矛盾；换词后三个方案都读得通（代码 / 测试覆盖 / 架构决策记录） | 只改 code-review 文案：其他两个方案的快照档又会读成「文件夹/文件的测试覆盖」这种别扭组合                              |
 | 说明列写实现事实（`会检出 PR 分支`、`暂存区 vs HEAD`） | 语义与实现不一致比没有说明更伤：PR 档实际执行 `gh pr checkout`，只写 `(GitHub PR)` 会让人以为是只读的远端 diff                                                  | 保持 `(GitHub PR)`：用户在工作区脏时才会撞上错误                                                                      |
 | 设置收进一行 + 二级页（ADR-0146 D5）                   | 这些开关平铺在目标列表里时会被读成「又一个审查目标」；二级页还能承载「上限 + 来源」，且不新开面板（交互语言禁止浏览型内容用第二层 `ui.custom`）                 | 保持两行开关：少一次按键，但「设置」永远不像设置                                                                      |
+| 设置入口行写当前状态（ADR-0153 D5）                    | 开关全搬进二级页后，「现在是不是在循环」这件事变成要按两次键才知道；把模式放主列、上限与判定等级放说明列，能一眼读到且不新增列表行（`SelectList` 没有不可选行） | 单开一行只读状态（不被列表接受，且要额外的光标跳过）；列一个平铺开关（回到被误读成目标是老问题）                      |
+| 模式次序：不开 → 分支修复 → 主线修复（ADR-0153 D3）    | 按代价递增：分支修复只动旁支，主线修复把修复过程的工具输出写进主线上下文；先按到的那个应该是代价小的                                                            | 沿用 off→main→branch（主分支留全过程更“正统”，但代价最大的那档被放在第一下 Space 上）                                 |
+| `commit` 档只在**显式**开循环时拦（ADR-0153 D4 修订）  | 默认值改成 `branch` 后，拦就成了开箱即坏：干净仓库停在默认分支时智能默认正是「某个提交」，第一次 `/review` 回车就撞错误并弹回列表                               | 一律拦（默认值也拦）；一律不拦（显式开着循环的人被默默不循环，与他的选择矛盾）                                        |
 | 报告卡默认一行、`ctrl+o` 展开                          | `expanded` 由工具输出开关驱动（不是 per-entry），默认收起才不会让每次循环在 transcript 里留一张长卡                                                             | 默认展开：一次 `ctrl+o` 会刷掉一屏                                                                                    |
 | 结论词固定在行首第二位                                 | 窄屏降级必须先丢计数与轮次；结论是这张报告唯一不能丢的信息                                                                                                      | 硬截断：结论在行尾，先被截掉的就是它                                                                                  |
 
 ## 验收线索与待定项
 
-| 场景                       | 可观察结果                                                                 | 覆盖                                                                      |
-| -------------------------- | -------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
-| 方案列表顺序与默认方案解耦 | `loadProfiles()` 顺序 = ADR 在前；`isDefault` 只有一个且是 `code-review`   | `test/vitest/extensions/review-adr-profile.test.ts`                       |
-| 目标档位分组顺序           | `buildSelectorItems()` 前 7 项 = 工作区→历史→分支→快照                     | `test/vitest/extensions/review-since-commit.test.ts`                      |
-| 光标携带 / 越界夹紧        | 组件构造落在 `initial`，重开不跳行                                         | `test/vitest/extensions/review-target-selector*.test.ts`                  |
-| 方案光标解析               | `resolveInitialProfileIndex()`：命中 → 该下标；未知 id / 未记录 → 默认方案 | `test/vitest/extensions/review-adr-profile.test.ts`                       |
-| 真机目标列表               | `/review` 屏上出现「某提交之后的代码变更」「对比基分支」等档位             | `test/e2e/extensions/review/tui-expect.smoke.test.ts`                     |
-| `/end-review` 面板标题     | 屏上出现「结束审查」                                                       | 同上                                                                      |
-| 设置二级页                 | 进入不新开面板；Space 切模式立刻反映；Esc 逐级返回                         | `test/vitest/extensions/review-target-selector-loop.test.ts`              |
-| 无循环方案的设置页         | `adr-review` 只列自定义指令一行；选中不取消审查、编辑器仍可达              | 同上（「不支持循环的方案」用例）                                          |
-| 设置命令与面板同源         | `/review setting max-passes` 与面板写同一层、同一条校验路径                | `test/vitest/extensions/review-settings.test.ts`、`review-config.test.ts` |
-| 报告卡渲染                 | 40/80 列不超宽；收起 3 行；展开含每轮依据；结局决定颜色                    | `test/vitest/extensions/review-loop-report.test.ts`                       |
-| 报告不进上下文             | 模型 payload 无报告正文；收敛收尾不产生 `branch_summary`；请求数停在 3     | `test/e2e/extensions/review/tui-expect.smoke.test.ts`                     |
+| 场景                       | 可观察结果                                                                 | 覆盖                                                                           |
+| -------------------------- | -------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
+| 方案列表顺序与默认方案解耦 | `loadProfiles()` 顺序 = ADR 在前；`isDefault` 只有一个且是 `code-review`   | `test/vitest/extensions/review-adr-profile.test.ts`                            |
+| 目标档位分组顺序           | `buildSelectorItems()` 前 7 项 = 工作区→历史→分支→快照                     | `test/vitest/extensions/review-since-commit.test.ts`                           |
+| 光标携带 / 越界夹紧        | 组件构造落在 `initial`，重开不跳行                                         | `test/vitest/extensions/review-target-selector*.test.ts`                       |
+| 方案光标解析               | `resolveInitialProfileIndex()`：命中 → 该下标；未知 id / 未记录 → 默认方案 | `test/vitest/extensions/review-adr-profile.test.ts`                            |
+| 真机目标列表               | `/review` 屏上出现「某提交之后的代码变更」「对比基分支」等档位             | `test/e2e/extensions/review/tui-expect.smoke.test.ts`                          |
+| `/end-review` 面板标题     | 屏上出现「结束审查」                                                       | 同上                                                                           |
+| 设置二级页                 | 进入不新开面板；Space 切模式立刻反映；Esc 逐级返回                         | `test/vitest/extensions/review-target-selector-loop.test.ts`                   |
+| 设置入口行带状态           | 不进二级页就能读到模式 / 上限 / 判定等级；改完返回列表时该行随之更新       | `test/vitest/extensions/review-loop-mode.test.ts`（「设置入口行」用例）        |
+| 无循环方案的设置页         | 只列自定义指令一行；选中不取消审查、编辑器仍可达                           | `review-target-selector-loop.test.ts`（合成方案，`supportsLoopFixing: false`） |
+| 设置命令与面板同源         | `/review setting max-passes` 与面板写同一层、同一条校验路径                | `test/vitest/extensions/review-settings.test.ts`、`review-config.test.ts`      |
+| 报告卡渲染                 | 40/80 列不超宽；收起 3 行；展开含每轮依据；结局决定颜色                    | `test/vitest/extensions/review-loop-report.test.ts`                            |
+| 报告不进上下文             | 模型 payload 无报告正文；收敛收尾不产生 `branch_summary`；请求数停在 3     | `test/e2e/extensions/review/tui-expect.smoke.test.ts`                          |
 
 待定：
 
@@ -162,5 +172,3 @@
   `selectPanel()` 的面板（结束审查）是 `↑↓ navigate · enter select · esc cancel`。
   统一它属于改 `@zenone/pi-tui-helpers` 这个基础件，影响所有使用方，需单独决定。
   （设置二级页已按新语言给出 `↑↓ / Space / Enter / ? / Esc` 提示。）
-- **`commit` 档在循环修复开启时的拦截**：现在只弹一条错误并要求自己回设置里关；
-  是否改成「自动关掉循环修复并告知」待定（属行为变更，不在本次范围）。

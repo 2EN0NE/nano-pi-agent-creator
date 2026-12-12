@@ -456,8 +456,17 @@ export async function showSelect<T = string>(
 // ============================================================
 let _isSelecting = false;
 
-/** 当前是否有选择对话框正在显示 */
+/**
+ * 当前是否有选择对话框正在显示。
+ *
+ * 以 `globalThis.__piTmuxDialogState` 为唯一真相（ADR-0137 D13 可副本化）：副本化后
+ * 多个插件各带一份 selector 副本，模块级 `_isSelecting` 会各说各话，导致"同时开两个选择器"。
+ * 模块变量只在本副本未见过 globalThis 时兜底。
+ */
 export function isSelecting(): boolean {
+	const shared = (globalThis as { __piTmuxDialogState?: { isSelecting?: boolean } })
+		.__piTmuxDialogState;
+	if (typeof shared?.isSelecting === 'boolean') return shared.isSelecting;
 	return _isSelecting;
 }
 

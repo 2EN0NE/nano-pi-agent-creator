@@ -858,7 +858,7 @@ async function runReviewInner(
 					check.snapshotHash,
 					check.currentHash,
 				);
-				const choice = await selectPanel(ctx, '文稿在评审期间被外部修改：', [
+				const choice = await selectPanel(ctx, 'doc-review · 文稿被外部修改', [
 					'继续（以当前文件为准）',
 					'中止评审',
 				]);
@@ -2030,7 +2030,10 @@ export default function docReviewExtension(pi: ExtensionAPI): void {
 				ctx.ui.notify('当前不在评审分支（未使用新分支，或评审已结束）', 'info');
 				return;
 			}
-			const choice = await selectPanel(ctx, '结束评审：', ['仅返回', '返回并总结']);
+			const choice = await selectPanel(ctx, 'doc-review · 结束评审', [
+				'仅返回',
+				'返回并总结',
+			]);
 			if (!choice) {
 				ctx.ui.notify('已取消', 'info');
 				return;

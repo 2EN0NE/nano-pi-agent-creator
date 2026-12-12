@@ -17,7 +17,7 @@
 
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { discoverUnits, materialize, readJson } from './lib/materialize.mjs';
+import { discoverUnits, extensionInstallId, materialize, readJson } from './lib/materialize.mjs';
 
 const argv = process.argv.slice(2);
 const ext = [];
@@ -50,7 +50,9 @@ const rootPkg = readJson(join(process.cwd(), 'package.json'));
 const namespace = rootPkg.piBundle?.namespace;
 
 const selectedIds = new Set([
-	...ext.map((id) => `extension:${id}`),
+	// `extensionInstallId` 让历史 `DEMO:<name>` 选择名仍可用（ADR-0151 的迁移垫片）。
+	// 没有它时旧名会匹配不到任何单元，且不报「找不到」——只会导出一个空目录。
+	...ext.map((id) => `extension:${extensionInstallId(id)}`),
 	...skills.map((id) => `skill:${id}`),
 ]);
 if (!all && selectedIds.size === 0) {

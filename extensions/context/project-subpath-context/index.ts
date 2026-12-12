@@ -16,7 +16,16 @@
 
 import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent';
 import { createLogger } from '@zenone/pi-logger';
-import { createStore } from './config.js';
+import { createStore, sanitizeConfig } from './config.js';
+import type { SubpathContextConfig } from './config.js';
+import { createSubpathPanel } from './panel.js';
+import type { ConfigLayer, PanelSnapshot } from './panel.js';
+import { buildViewModel } from './view.js';
+import { projectPath } from './path.js';
+import { readFileSync, statSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { scanAncestors } from './ancestor.js';
+import type { MissedRule } from './rules.js';
 import { discover } from './discovery.js';
 import { reminder } from './injection.js';
 import { formatRegistryReport, parseAction } from './command.js';
@@ -37,12 +46,211 @@ export default function projectSubpathContext(pi: ExtensionAPI): void {
 	let sent = new Set<string>();
 	/** 「策略未就绪」只告警一次，避免每轮刷屏。 */
 	let warnedNotReady = false;
+	/** 上一轮由本插件写进 system prompt 的祖先段文件（下一轮先摘掉，避免重复追加）。 */
+	let ancestorOwned = new Set<string>();
+	/** 上一轮祖先段命中的文件集合（判「集合变化」用）。 */
+	let ancestorPaths = new Set<string>();
+	/** 已完成的重扫次数：首次不通知（那是基线）。 */
+	let ancestorScans = 0;
+	let ancestorListingCache = new Map<string, { mtimeMs: number; files: string[] }>();
+	let ancestorMisses: MissedRule[] = [];
+	/** 后代段最近一次发现的落空规则（ADR-0152 D4）。 */
+	let descendantMisses: MissedRule[] = [];
+	/** 落空告警每会话只打一次，避免每条工具结果刷屏。 */
+	let warnedMisses = false;
 
 	const reset = (): void => {
 		registry = new Registry();
 		pending = new Map();
 		sent = new Set();
 		warnedNotReady = false;
+		ancestorOwned = new Set();
+		ancestorPaths = new Set();
+		ancestorScans = 0;
+		ancestorListingCache = new Map();
+		ancestorMisses = [];
+		descendantMisses = [];
+		warnedMisses = false;
+	};
+
+	/** 落空规则：面板与文本报告都要看到，日志每会话只提醒一次。 */
+	const noteMisses = (): void => {
+		if (warnedMisses) return;
+		const total = ancestorMisses.length + descendantMisses.length;
+		if (total === 0) return;
+		warnedMisses = true;
+		log.warn(`存在落空规则（rule-missed: ${total}）`);
+	};
+
+	/**
+	 * 祖先段（ADR-0152 D1）：写进 system prompt 的 `project_context`，与后代段的工具结果载体分开。
+	 *
+	 * 每轮重扫（D7），先摘掉上一轮自己加进去的条目再重建——否则会一轮轮追加重复内容。
+	 * 与 pi 原生已加载的上下文文件按 realpath 去重（D4）：`AGENTS.md` 归 pi，这里一笔不加。
+	 */
+	pi.on('before_agent_start', async (event, ctx) => {
+		const config = store.get();
+		const options = event.systemPromptOptions as {
+			contextFiles?: { path: string; content: string }[];
+		};
+		const previousPaths = ancestorPaths;
+		// 就地修改（与 ADR-0066 同一范式）：换掉数组实例会被上游当成「整段变了」。
+		const kept = options.contextFiles ?? (options.contextFiles = []);
+		for (let index = kept.length - 1; index >= 0; index -= 1) {
+			const file = kept[index];
+			if (file && ancestorOwned.has(resolve(file.path))) kept.splice(index, 1);
+		}
+		ancestorOwned = new Set();
+		ancestorPaths = new Set();
+
+		if (!config.enabled || config.ancestorFiles.length === 0) return;
+
+		const exclude = new Set(kept.map((file) => resolve(file.path)));
+		let scan;
+		try {
+			scan = await scanAncestors({
+				cwd: ctx.cwd,
+				patterns: config.ancestorFiles,
+				maxFileSizeBytes: config.maxFileSizeBytes,
+				exclude,
+				listingCache: ancestorListingCache,
+			});
+		} catch {
+			log.warn('祖先段扫描失败，本轮不注入（ancestor-scan-failed）');
+			return;
+		}
+
+		ancestorMisses = scan.misses;
+		noteMisses();
+		for (const file of scan.files) {
+			kept.push({ path: file.path, content: file.content });
+			ancestorOwned.add(file.path);
+			ancestorPaths.add(file.path);
+		}
+
+		const added = [...ancestorPaths].filter((path) => !previousPaths.has(path)).length;
+		const removed = [...previousPaths].filter((path) => !ancestorPaths.has(path)).length;
+		if (ancestorScans > 0 && added + removed > 0) {
+			log.info(`祖先规则命中变化 +${added} -${removed}`);
+			if (ctx.hasUI) ctx.ui.notify(`祖先规则命中变化 +${added} -${removed}`, 'info');
+		}
+		ancestorScans += 1;
+	});
+
+	/**
+	 * 一层的读取结果。`error !== undefined` 表示**文件存在但读不出**（坏 JSON / 非对象 / IO 错误）——
+	 * 展示方可以当「未声明」继续工作，写入方必须拒绝（见 `saveLayer`）。
+	 */
+	interface LayerRead {
+		raw: Record<string, unknown>;
+		/** 净化后的本层声明。与 `raw` 同批算出并缓存——净化会 `log.warn`，重算一次就是一次刷屏。 */
+		own: Partial<SubpathContextConfig>;
+		error?: string;
+	}
+
+	/** 每层配置文件的解析结果缓存（按 mtime+size 失效），避免每帧渲染重复读盘与重复告警。 */
+	const layerCache = new Map<ConfigLayer, { fingerprint: string; read: LayerRead }>();
+
+	/**
+	 * 读某一层文件里**自己声明**的原始 JSON 对象（不合并），并如实带回读取失败。
+	 *
+	 * - 该层没有文件（ENOENT）：常态，`raw = {}` 且无 error（= 未声明任何键）；
+	 * - 坏 JSON / 顶层不是对象 / stat 或读取失败：`log.warn` 一次并带 `error`。
+	 *
+	 * 返回值连同净化结果一起按 `mtime+size` 缓存：净化（`sanitizeConfig`）对非法键会 `log.warn`，
+	 * 而调用方每次渲染面板都会问一遍，逐次重算就会把同一条告警刷成每帧一条。
+	 */
+	const readLayerFile = (scope: ConfigLayer): LayerRead => {
+		const paths = store.getPaths();
+		const file = scope === 'project' ? paths.projectFile : paths.userFile;
+		let fingerprint = 'missing';
+		let statError: string | undefined;
+		try {
+			const metadata = statSync(file);
+			fingerprint = `${metadata.mtimeMs}:${metadata.size}`;
+		} catch (error) {
+			const code = (error as NodeJS.ErrnoException).code;
+			if (code === 'ENOENT') {
+				fingerprint = 'missing';
+			} else {
+				// 非「不存在」的 stat 失败（EACCES / EIO …）不能当成「未声明」：把读不出当空层，
+				// 随后的写入就会整文件覆盖，抹掉读不出的内容。
+				statError = code ?? 'stat-error';
+				fingerprint = `stat-error:${statError}`;
+			}
+		}
+		const cached = layerCache.get(scope);
+		if (cached?.fingerprint === fingerprint) return cached.read;
+
+		let raw: Record<string, unknown> = {};
+		let readError: string | undefined;
+		if (statError !== undefined) {
+			log.warn(`该层配置无法 stat（${statError}）`);
+			readError = `stat ${statError}`;
+		} else if (fingerprint !== 'missing') {
+			try {
+				const parsed: unknown = JSON.parse(readFileSync(file, 'utf-8'));
+				if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+					raw = parsed as Record<string, unknown>;
+				} else {
+					log.warn('该层配置不是 JSON 对象，按未声明展示（expected-object）');
+					readError = 'expected-object';
+				}
+			} catch (error) {
+				const code = (error as NodeJS.ErrnoException).code;
+				readError = code ?? 'parse-error';
+				log.warn(`该层配置无法解析，按未声明展示（${readError}）`);
+			}
+		}
+		const read: LayerRead = { raw, own: sanitizeConfig(raw) ?? {} };
+		if (readError !== undefined) read.error = readError;
+		layerCache.set(scope, { fingerprint, read });
+		return read;
+	};
+
+	/** 某一层自己的、净化后的声明（非法键被丢弃并告警；净化结果与 `raw` 同批缓存）。 */
+	const readOwnLayer = (scope: ConfigLayer): Partial<SubpathContextConfig> =>
+		readLayerFile(scope).own;
+
+	const oppositeLayer = (layer: ConfigLayer): ConfigLayer =>
+		layer === 'project' ? 'user' : 'project';
+
+	/**
+	 * 某段规则的来源层：声明该键的最高层（project > user > 内置默认）。
+	 *
+	 * 数组是整段替换（`pi-config` 语义），所以「来源层」对整段成立，可逐条标注（ADR-0152 D8）。
+	 */
+	const ruleSource = (segment: 'ancestor' | 'descendant'): ConfigLayer | 'default' => {
+		const key = segment === 'ancestor' ? 'ancestorFiles' : 'descendantFiles';
+		if (readOwnLayer('project')[key] !== undefined) return 'project';
+		if (readOwnLayer('user')[key] !== undefined) return 'user';
+		return 'default';
+	};
+
+	/**
+	 * 只把**自己这一层**已有的键 + 本次改动写回磁盘。
+	 *
+	 * `store.get()` 是合并结果，直接存进某一层会把另一层的值固化成显式键——之后在另一层
+	 * 改什么都不再生效（用户看不到任何报错，只会觉得「配置没起作用」）。
+	 *
+	 * 该层读不出时**拒绝写入**（fail-fast，不降级）：`pi-config` 的 `save` 是整文件替换，
+	 * 按空层写会把 `tools` / `maxFileSizeBytes` / `enabled` 一并抹掉——那比「保存失败」严重得多。
+	 */
+	const saveLayer = (
+		scope: ConfigLayer,
+		patch: Partial<SubpathContextConfig>,
+	): { saved: boolean; reason?: string } => {
+		const current = readLayerFile(scope);
+		if (current.error !== undefined) {
+			log.error(`拒绝写入 ${scope} 层配置：该层不可读（${current.error}）`);
+			return {
+				saved: false,
+				reason: `${scope} 层配置不可读（${current.error}），已拒绝写入以免覆盖其余键`,
+			};
+		}
+		const saved = store.save({ ...current.raw, ...patch } as SubpathContextConfig, scope);
+		layerCache.clear();
+		return saved ? { saved } : { saved, reason: `${scope} 层可能不可写` };
 	};
 
 	const updateStatus = (ctx: ExtensionContext): void => {
@@ -88,6 +296,7 @@ export default function projectSubpathContext(pi: ExtensionAPI): void {
 				cached: current.instructions,
 				trusted: ctx.isProjectTrusted(),
 				maxFileSizeBytes: config.maxFileSizeBytes,
+				rules: config.descendantFiles,
 			});
 			// 发现期间可能发生了会话替换（registry 已被 reset）。
 			if (!discovery || current !== registry) return;
@@ -104,6 +313,8 @@ export default function projectSubpathContext(pi: ExtensionAPI): void {
 		// 一律「成功才并入」（ADR-0115 D3）：失败的操作不该让模型以为规范已看过。
 		if (discovery && !event.isError) {
 			registry.apply(discovery);
+			descendantMisses = discovery.misses ?? [];
+			noteMisses();
 			updateStatus(ctx);
 		}
 
@@ -130,14 +341,198 @@ export default function projectSubpathContext(pi: ExtensionAPI): void {
 		}
 	});
 
+	/** 面板与文本报告共用同一份聚合（ADR-0152 D6）。 */
+	const buildSnapshot = (layer: ConfigLayer): PanelSnapshot => {
+		const config = store.get();
+		const view = buildViewModel({
+			registry,
+			sent,
+			enabled: config.enabled,
+			misses: { ancestor: ancestorMisses, descendant: descendantMisses },
+		});
+		// D6：三件事必须同时可见——本层声明了什么、另一层声明了什么、生效值来自哪一层。
+		const own = readOwnLayer(layer);
+		const other = readOwnLayer(oppositeLayer(layer));
+		return {
+			enabled: config.enabled,
+			layer,
+			tools: config.tools,
+			rules: {
+				ancestor: {
+					own: own.ancestorFiles,
+					effective: config.ancestorFiles,
+					source: ruleSource('ancestor'),
+				},
+				descendant: {
+					own: own.descendantFiles,
+					effective: config.descendantFiles,
+					source: ruleSource('descendant'),
+				},
+			},
+			other: {
+				layer: oppositeLayer(layer),
+				ancestor: other.ancestorFiles,
+				descendant: other.descendantFiles,
+			},
+			instructions: view.instructions,
+			skills: view.skills,
+			misses: view.misses,
+		};
+	};
+
+	const reportText = (): string =>
+		formatRegistryReport({
+			registry,
+			sent,
+			enabled: store.get().enabled,
+			misses: { ancestor: ancestorMisses, descendant: descendantMisses },
+		});
+
+	const openPanel = async (ctx: ExtensionContext): Promise<void> => {
+		let layer: ConfigLayer = 'project';
+		await ctx.ui.custom((tui, theme, _keybindings, done) =>
+			createSubpathPanel({
+				theme,
+				snapshot: () => buildSnapshot(layer),
+				refresh: () => tui.requestRender(),
+				close: () => done(undefined),
+				switchLayer: () => {
+					layer = layer === 'project' ? 'user' : 'project';
+					log.info(`面板切层 → ${layer}`);
+				},
+				rescan: () => {
+					ancestorListingCache = new Map();
+					log.info('/subpath 面板重扫 → 缓存已清空');
+					// 必须在界面上留痕：缓存清空本身不可见，下一次请求才真正重扫（与 `/subpath reload` 同文案）。
+					ctx.ui.notify('已清空祖先段扫描缓存，下一次请求重扫', 'info');
+				},
+				saveRules: (segment, rules) => {
+					// 本层写入**本层自己的**规则（不是合并值），再回读三件事：
+					// 盘上留下了什么、生效值是什么、被哪一层压住——保存后必须有可见结果（D6）。
+					// 写入前先走一次与读盘同一把尺子（`sanitizeConfig`）：非法 / 越界 / 重复条目
+					// 不进文件，否则提示说「已丢弃」而磁盘上原样留着，用户按提示去改文件会看到条目其实还在。
+					const normalized = sanitizeConfig({
+						[segment === 'ancestor' ? 'ancestorFiles' : 'descendantFiles']: rules,
+					});
+					const key = segment === 'ancestor' ? 'ancestorFiles' : 'descendantFiles';
+					const accepted = normalized?.[key];
+					// 全部被拒 → 拒绝写入（不是写空数组）：写 `[]` 等于「本层声明该键为空」，
+					// 会静默关掉这一段的匹配并把另一层压住，比「保存失败」严重得多。
+					if (accepted === undefined || (rules.length > 0 && accepted.length === 0)) {
+						ctx.ui.notify(
+							`保存失败：${rules.length} 条规则全部未通过校验（! 排除、绝对路径、越界目录都不允许），本层未改动`,
+							'warning',
+						);
+						return;
+					}
+					const patch: Partial<SubpathContextConfig> =
+						segment === 'ancestor'
+							? { ancestorFiles: accepted }
+							: { descendantFiles: accepted };
+					// 写入前本层是否声明过这个键（`a` 在未声明时只写这一次，用户需要知道这是一段新列表）。
+					// 必须写入前读：`saveLayer` 一落盘就把本层变成「已声明」，之后问不出来了。
+					const ownBefore = readOwnLayer(layer);
+					const wasUndeclared =
+						(segment === 'ancestor'
+							? ownBefore.ancestorFiles
+							: ownBefore.descendantFiles) === undefined;
+					const result = saveLayer(layer, patch);
+					if (!result.saved) {
+						ctx.ui.notify(
+							`保存失败：${result.reason ?? `${layer} 层可能不可写`}`,
+							'warning',
+						);
+						return;
+					}
+					store.reload();
+					const own = readOwnLayer(layer);
+					const stored =
+						(segment === 'ancestor' ? own.ancestorFiles : own.descendantFiles) ?? [];
+					const effective = store.get();
+					const applied =
+						segment === 'ancestor'
+							? effective.ancestorFiles
+							: effective.descendantFiles;
+					// 未写入的条目（非法 / 越界 / 与已有条重复）——`normalizeRules` 会去重，
+					// 所以这里不能一律叫「非法」。
+					const rejected = rules.filter((rule) => !stored.includes(rule));
+					const shadowed = JSON.stringify(applied) !== JSON.stringify(stored);
+					const notes: string[] = [];
+					log.info(
+						`面板保存 ${segment} rules=${rules.length}（layer=${layer} saved=${result.saved} stored=${stored.length} effective=${applied.length} rejected=${rejected.length} shadowed-by=${shadowed ? ruleSource(segment) : 'none'}）`,
+					);
+					if (rejected.length > 0) {
+						notes.push(
+							`${rejected.length} 条规则未写入（非法或重复）：${rejected.join(' ')}`,
+						);
+					}
+					if (shadowed) {
+						notes.push(
+							`生效值来自 ${ruleSource(segment)} 层（同名键整段覆盖），改动当前不生效`,
+						);
+					} else if (wasUndeclared) {
+						// 只有「真写成了本层声明」才说这句：被另一层压住时说「原有生效值不再适用」是错的。
+						notes.push(
+							'本层此前未声明该键：已在本层新建列表（原有生效值不再适用，数组是整段替换）',
+						);
+					}
+					// 两条提示不能互斥（P3 回归）：既丢弃条目又被另一层压住时只报前者，
+					// 用户会从「其余 N 条已写入」读成「改动已生效」。
+					if (notes.length > 0) {
+						ctx.ui.notify(
+							`${notes.join('；')}；${layer} 层现有 ${stored.length} 条规则`,
+							'warning',
+						);
+						return;
+					}
+					ctx.ui.notify(
+						`${layer} 层 ${segment} 规则已保存（${stored.length} 条）`,
+						'info',
+					);
+				},
+				readPreview: (displayPath) => {
+					for (const instruction of registry.instructions.values()) {
+						if (projectPath(registry.root, instruction.path) === displayPath) {
+							return instruction.content;
+						}
+					}
+					return undefined;
+				},
+				input: async (title) => {
+					const value = await ctx.ui.input(title, '');
+					return value === undefined || value === '' ? undefined : value;
+				},
+				notify: (message, level) => ctx.ui.notify(message, level),
+			}),
+		);
+	};
+
 	pi.registerCommand('subpath', {
-		description: '查看/切换项目子路径上下文（后代 AGENTS.md 与后代技能）',
+		description: '查看/切换项目子路径上下文（后代段与祖先段规则、后代技能）',
 		handler: async (args, ctx) => {
 			const action = parseAction(args);
-			if (action !== 'status') {
-				const config = store.get();
-				const saved = store.save({ ...config, enabled: action === 'on' }, 'user');
-				log.info(`enabled=${action === 'on'}（saved=${saved}）`);
+			if (action === 'reload') {
+				// 清掉通配符列举缓存，下一次 `before_agent_start` 立即按磁盘现状重扫（ADR-0152 D7）。
+				ancestorListingCache = new Map();
+				log.info(
+					`/subpath reload → 缓存已清空，祖先段将在下一次请求重扫（misses=${ancestorMisses.length}）`,
+				);
+				if (ctx.hasUI) ctx.ui.notify('已清空祖先段扫描缓存，下一次请求重扫', 'info');
+				return;
+			}
+			if (action === 'on' || action === 'off') {
+				// on|off 是**命令面**（设计稿：脚本化与 e2e 断言用），恒写用户层，不开面板。
+				const result = saveLayer('user', { enabled: action === 'on' });
+				log.info(`enabled=${action === 'on'}（saved=${result.saved}）`);
+				if (!result.saved) {
+					if (ctx.hasUI)
+						ctx.ui.notify(
+							`写入失败：${result.reason ?? '用户层可能不可写'}`,
+							'warning',
+						);
+					else log.error(`写入失败：${result.reason ?? '用户层可能不可写'}`);
+					return;
+				}
 				store.reload();
 				// 关闭后状态栏不该继续显示已加载数量；重新打开时按注册表重建（否则要等下一条
 				// 新发现才会回来，中间状态栏与 `/subpath` 输出不一致）。
@@ -146,15 +541,18 @@ export default function projectSubpathContext(pi: ExtensionAPI): void {
 				} else {
 					updateStatus(ctx);
 				}
+				log.info(`/subpath ${action} → files=${registry.counts().instructions}`);
+				if (ctx.hasUI) ctx.ui.notify(reportText(), 'info');
+				else log.info(reportText());
+				return;
 			}
-			const text = formatRegistryReport({
-				registry,
-				sent,
-				enabled: store.get().enabled,
-			});
 			log.info(`/subpath ${action} → files=${registry.counts().instructions}`);
-			if (ctx.hasUI) ctx.ui.notify(text, 'info');
-			else log.info(text);
+			if (ctx.mode === 'tui' && ctx.hasUI) {
+				await openPanel(ctx);
+				return;
+			}
+			if (ctx.hasUI) ctx.ui.notify(reportText(), 'info');
+			else log.info(reportText());
 		},
 	});
 }

@@ -22,7 +22,8 @@ export function renderPlannotatorHelpText(): string {
 		plannotatorCommands,
 		[
 			'选择器内：直接输入过滤  `Enter 打开`  `Esc 取消`（搜索框里按 `F1` 打开帮助）',
-			'评审界面由 Herdr 侧打开，不在本仓；本插件只保证入口一致。',
+			'评审界面由 Herdr 侧打开，不在本仓；本插件只保证入口一致（herdr TUI 与 herdr app 各走自己的子命令族）。',
+			'打开位置（当前面板展开 / 右侧 / 下侧）在菜单里设，写的是 plannotator-tui 的 config.toml。',
 		].join('\n'),
 	);
 }

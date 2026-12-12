@@ -132,19 +132,27 @@ describe('目标列表的可见性', () => {
 		expect(list.indexOf('sinceCommit')).toBeLessThan(list.indexOf('pullRequest'));
 	});
 
-	it('ADR 评审方案不出现该档（会拿文稿准则审代码）', () => {
-		expect(adrReview.supportsLoopFixing).toBe(false);
-		expect(values(adrReview)).not.toContain('sinceCommit');
+	it('ADR 评审方案也出现该档（三个方案都提供循环修复，ADR-0153 D1）', () => {
+		expect(adrReview.supportsLoopFixing).toBe(true);
+		expect(values(adrReview)).toContain('sinceCommit');
 	});
 
 	it('闸门与列表同源：命令入口绕开列表时也必须被同一条谓词拦住', () => {
-		// 列表只是 UI 层；`/review since <sha>` 直接构造目标，靠这条谓词兜住（ADR-0121 D6）
-		expect(isTargetSupportedByProfile(adrReview, sinceTarget())).toBe(false);
+		// 列表只是 UI 层；`/review since <sha>` 直接构造目标，靠这条谓词兜住（ADR-0121 D6）。
+		// 三个现有方案都提供循环修复（ADR-0153 D1），所以当下没有方案被拦——闸门是给
+		// 将来新增的不循环方案用的，谓词本身必须仍然生效。
+		const noLoop: ReviewProfile = {
+			...codeReview,
+			id: 'future-no-loop',
+			supportsLoopFixing: false,
+		};
+		expect(isTargetSupportedByProfile(noLoop, sinceTarget())).toBe(false);
+		expect(isTargetSupportedByProfile(adrReview, sinceTarget())).toBe(true);
 		expect(isTargetSupportedByProfile(codeReview, sinceTarget())).toBe(true);
 		expect(isTargetSupportedByProfile(testAnalysis, sinceTarget())).toBe(true);
-		// 其余档位不受该闸门影响（adr-review 仍可审单条提交）
-		expect(isTargetSupportedByProfile(adrReview, { type: 'commit', sha: SHA })).toBe(true);
-		expect(isTargetSupportedByProfile(adrReview, { type: 'staged' })).toBe(true);
+		// 其余档位不受该闸门影响（不循环方案仍可审单条提交）
+		expect(isTargetSupportedByProfile(noLoop, { type: 'commit', sha: SHA })).toBe(true);
+		expect(isTargetSupportedByProfile(noLoop, { type: 'staged' })).toBe(true);
 	});
 
 	it('其余既有档位一个不少', () => {

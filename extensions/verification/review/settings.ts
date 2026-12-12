@@ -51,7 +51,7 @@ export const REVIEW_COMMANDS: readonly ReviewCommandDecl[] = [
 	},
 	{
 		name: '/review setting mode',
-		args: '<off|main|branch>',
+		args: '<off|branch|main>',
 		description: '设置本会话的循环修复模式（不写盘，随会话结束）',
 	},
 	{
@@ -69,8 +69,24 @@ export type SettingAction =
 	/** `text` 缺省 = 清除该方案的自定义审查指令 */
 	| { kind: 'instructions'; text?: string };
 
-/** 循环修复模式的三档（**唯一**声明处；`index.ts` 的 `LOOP_FIXING_MODES` 是它的再导出） */
-export const LOOP_FIXING_MODES: readonly LoopFixingMode[] = ['off', 'main', 'branch'];
+/**
+ * 循环修复模式的三档（**唯一**声明处；`index.ts` 的 `LOOP_FIXING_MODES` 是它的再导出）。
+ *
+ * 顺序 = 面板 `Space` 的切换顺序：**分支修复先、主线修复后**（ADR-0153 D3）。
+ * 理由是代价递增：分支修复改的是审查旁支，主线不受影响；主线修复会把修复过程的工具输出
+ * 写进主线上下文。三档的审查行为完全相同（ADR-0136 D1），不因这个次序变化。
+ */
+export const LOOP_FIXING_MODES: readonly LoopFixingMode[] = ['off', 'branch', 'main'];
+
+/**
+ * 未记录模式时的默认值（ADR-0153 D4）。
+ *
+ * 只对「没有记录过模式」的方案生效；历史条目里的 `loopFixingEnabled: false` / 三态值一律按记录读
+ * （ADR-0136 D6 的迁移矩阵不变）。注意「没记录过」包含大量既有用户——模式是会话级、从不落盘
+ * （只有显式选过才写进 session entry），所以他们也会拿到这个默认值；「显式选过」与「只是默认值」
+ * 的区别由 `isLoopModeExplicit()` 守住，用于单条提交档的拦截/降级判断（ADR-0153 D4 修订）。
+ */
+export const DEFAULT_LOOP_FIXING_MODE: LoopFixingMode = 'branch';
 
 /** 解析 `/review setting …` 的参数；错误必须给出可读原因与用法 */
 export function parseSettingArgs(
@@ -96,9 +112,9 @@ function parseModeArgs(
 	rest: string[],
 ): { ok: true; action: SettingAction } | { ok: false; error: string } {
 	const mode = rest[0]?.toLowerCase();
-	if (!mode) return { ok: false, error: '缺少模式：off / main / branch' };
+	if (!mode) return { ok: false, error: '缺少模式：off / branch / main' };
 	if (!(LOOP_FIXING_MODES as readonly string[]).includes(mode)) {
-		return { ok: false, error: `未知模式「${mode}」：可选 off / main / branch` };
+		return { ok: false, error: `未知模式「${mode}」：可选 off / branch / main` };
 	}
 	return { ok: true, action: { kind: 'mode', mode: mode as LoopFixingMode } };
 }

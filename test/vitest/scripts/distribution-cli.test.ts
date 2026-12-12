@@ -40,13 +40,16 @@ const run = (script: string, ...args: string[]) => runIn(root, script, ...args);
 const verify = (target: string, flag = '--verify-catalog') =>
 	run('check-distribution.mjs', flag, '--target', target, '--error');
 
+// 默认布局已切到 package；本文件绝大多数用例验的是平铺语义（旧布局残留、剪枝、预检），
+// 所以在**唯一入口**显式钉住 `--layout flat`，需要包布局的用例自己传 `--layout package`。
 const sync = (target: string, ...args: string[]) => {
+	const effective = args.includes('--layout') ? args : [...args, '--layout', 'flat'];
 	const { status, stdout, stderr, error } = spawnSync(
 		join(root, 'node_modules/.bin/tsx'),
 		[
 			join(root, 'scripts/sync-to-local-pi.ts'),
 			...(target ? ['--target', target] : []),
-			...args,
+			...effective,
 		],
 		{ cwd: root, encoding: 'utf8' },
 	);
@@ -164,7 +167,8 @@ it('ui-decision 不随 --all 取件或默认项目同步，点名仍可安装', 
 	expect(
 		run('export-plugins.mjs', '--all', '--ext', 'ui-decision', '--dry-run', '-o', dir).output,
 	).toContain('/ui-decision');
-	const project = sync('', '--profile', 'project', '--dry-run');
+	// 该断言验的是「默认项目同步」的行为，默认布局已是 package，这里显式钉住 package。
+	const project = sync('', '--profile', 'project', '--layout', 'package', '--dry-run');
 	expect(project.status).toBe(0);
 	// A worktree can explicitly install the pilot for UAT; a dry-run may list it for removal.
 	expect(project.output).not.toMatch(
@@ -411,12 +415,15 @@ it('体检拒绝与包内容不符的入口、加载标记和技能元数据', (
 	for (const key of ['entry', 'loaded', 'skills']) expect(result.output).toContain(key);
 });
 
-it('DEMO 选择名不变，但导出目录可移植', () => {
-	const dir = fixture();
-	expect(run('export-plugins.mjs', '--ext', 'DEMO:catch-the-fox', '-o', dir).status).toBe(0);
-	expect(lstatSync(join(dir, namespace, 'demo-catch-the-fox')).isDirectory()).toBe(true);
-	expect(verify(dir).status).toBe(0);
-});
+it.each(['demo-catch-the-fox', 'DEMO:catch-the-fox'])(
+	'选择名 %s 导出到 demo-catch-the-fox（冒号已退役，ADR-0151；旧名靠垫片）',
+	(selected) => {
+		const dir = fixture();
+		expect(run('export-plugins.mjs', '--ext', selected, '-o', dir).status).toBe(0);
+		expect(lstatSync(join(dir, namespace, 'demo-catch-the-fox')).isDirectory()).toBe(true);
+		expect(verify(dir).status).toBe(0);
+	},
+);
 
 it('导出拒绝非 semver 版本', () => {
 	const dir = fixture();
@@ -681,7 +688,7 @@ it('迁移拒绝未知参数和无显式目标的 --yes，默认目录不变', (
 	const old = join(extensions, 'quit.ts');
 	copyFileSync(join(root, 'extensions/tui/quit/index.ts'), old);
 	for (const [args, message] of [
-		[['--targte', fixture(), '--yes'], '未知参数'],
+		[['--bogus', fixture(), '--yes'], '未知参数'],
 		[['--yes'], '必须显式指定 --target'],
 	] as const) {
 		const result = spawnSync(
@@ -833,3 +840,21 @@ it('迁移只清除确认归属的旧依赖，不接管外部同名资产', () =
 	expect(lstatSync(join(dir, 'extensions/todos')).isDirectory()).toBe(true);
 	expect(() => lstatSync(join(links, 'pi-edit'))).toThrow(/ENOENT/);
 });
+
+it('包布局写入前拒绝同名的平铺扩展副本（C12 双加载）', () => {
+	const dir = fixture();
+	expect(sync(dir, '--ext', 'pi-config').status).toBe(0);
+	const pkg = sync(dir, '--ext', 'pi-config', '--layout', 'package');
+	expect(pkg.status).not.toBe(0);
+	expect(pkg.output).toMatch(/同名旧布局扩展/);
+	expect(pkg.output).toMatch(/pi-config/);
+}, 180_000);
+
+it('包布局写入前拒绝同名的平铺技能副本（C12 双加载）', () => {
+	const dir = fixture();
+	expect(sync(dir, '--skill', 'uv').status).toBe(0);
+	const pkg = sync(dir, '--skill', 'uv', '--layout', 'package');
+	expect(pkg.status).not.toBe(0);
+	expect(pkg.output).toMatch(/同名旧布局技能/);
+	expect(pkg.output).toMatch(/uv/);
+}, 180_000);

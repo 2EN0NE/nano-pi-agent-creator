@@ -10,7 +10,7 @@
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { parkOrgRoot } from '../setup/org-root.js';
-import { mkdtempSync, mkdirSync, rmSync, readFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, rmSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promises as fs } from 'node:fs';
@@ -1595,6 +1595,59 @@ describe('org TUI 任务看板', () => {
 		await gotoSettingsRow(board2, '自动唤醒');
 		expect(board2.render(100).map(stripAnsi).join('\n')).toContain('[x] 自动唤醒（本组织）');
 	});
+
+	// ticket 02 / ADR-0158 D1：策略是 per-org 自由文本，入口 = 设置页（与「组织背景」同形）。
+	// headless 断言三件事：预填现值（编辑心智 §3.3）、Enter 落盘到本组织 org.json、清空即删字段。
+	it('T6 设置页：派活策略输入屏（进入→输入→落盘；清空即删字段）', async () => {
+		const board = await makeBoard('chief', async (org) => {
+			await setupOrg(org);
+		});
+		await gotoSettingsRow(board, '派活策略');
+		const lines = () => board.render(100).map(stripAnsi).join('\n');
+		expect(lines()).toContain('（未填写）');
+
+		board.handleInput('\r');
+		for (let i = 0; i < 60; i++) {
+			if (lines().includes('派活策略（本组织：dev-team）')) break;
+			await sleep(10);
+		}
+		expect(lines()).toContain('派活策略（本组织：dev-team）');
+
+		const policy = '需要别人地盘的凭据才能做的事，一律派';
+		for (const ch of policy) board.handleInput(ch);
+		board.handleInput('\r');
+		for (let i = 0; i < 80; i++) {
+			if (lines().includes('已保存派活策略')) break;
+			await sleep(10);
+		}
+		expect(lines()).toContain('已保存派活策略（本组织）');
+		const saved = JSON.parse(
+			readFileSync(join(root, 'orgdata', 'dev-team', 'org.json'), 'utf8'),
+		) as { settings?: { chiefPolicy?: string } };
+		expect(saved.settings?.chiefPolicy).toBe(policy);
+
+		// 新开看板：摘要显示存盘现值（不是空白）
+		const board2 = await makeBoard('chief');
+		await gotoSettingsRow(board2, '派活策略');
+		expect(board2.render(100).map(stripAnsi).join('\n')).toContain(policy.slice(0, 12));
+
+		// 清空保存 = 删除该字段（与「组织背景」同口径）
+		board2.handleInput('\r');
+		for (let i = 0; i < 60; i++) {
+			if (board2.render(100).map(stripAnsi).join('\n').includes('策略：')) break;
+			await sleep(10);
+		}
+		for (let i = 0; i < policy.length + 4; i++) board2.handleInput('\x7f');
+		board2.handleInput('\r');
+		for (let i = 0; i < 80; i++) {
+			if (board2.render(100).map(stripAnsi).join('\n').includes('已清除派活策略')) break;
+			await sleep(10);
+		}
+		const cleared = JSON.parse(
+			readFileSync(join(root, 'orgdata', 'dev-team', 'org.json'), 'utf8'),
+		) as { settings?: { chiefPolicy?: string } };
+		expect(cleared.settings?.chiefPolicy).toBeUndefined();
+	});
 	/**
 	 * 看板上岗入口（ADR-0046 D3：设置行 + `o` 键）
 	 *
@@ -1758,6 +1811,78 @@ describe('org TUI 任务看板', () => {
 			expect(m?.launchArgs).toBe('--model x');
 			expect(m?.launchArgsUpdatedAt).toBeTruthy();
 			expect(board.render(100).map(stripAnsi).join('\n')).toContain('启动参数已更新');
+		});
+
+		it('人类操作台：e 改成员资料（简介 → 领地两步），落盘并清掉草稿标记', async () => {
+			const board = await makeBoard('', async (org) => {
+				await setupOrg(org);
+				writeFileSync(
+					join(workerDir, 'pi.agent.json'),
+					JSON.stringify({
+						name: 'worker-a',
+						role: 'member',
+						description: '旧简介',
+						draft: true,
+					}),
+					'utf8',
+				);
+			});
+			gotoPeople(board);
+			enterDetail(board, 'worker-a');
+			board.handleInput('e');
+			// 不赌时序：`e` 要先 await loadManifest，故轮询屏幕而不是固定 sleep
+			for (let i = 0; i < 60; i++) {
+				if (board.render(100).map(stripAnsi).join('\n').includes('1/2 简介')) break;
+				await sleep(20);
+			}
+			let screen = board.render(100).map(stripAnsi).join('\n');
+			expect(screen).toContain('1/2 简介');
+			expect(screen).toContain('旧简介'); // 编辑时展示现值
+
+			for (let k = 0; k < '旧简介'.length; k++) board.handleInput('\x7f');
+			for (const ch of '写解析器') board.handleInput(ch);
+			board.handleInput('\r');
+			for (let i = 0; i < 60; i++) {
+				if (board.render(100).map(stripAnsi).join('\n').includes('2/2 领地')) break;
+				await sleep(20);
+			}
+			screen = board.render(100).map(stripAnsi).join('\n');
+			expect(screen).toContain('2/2 领地');
+
+			for (const ch of '/w/product') board.handleInput(ch);
+			board.handleInput('\r');
+			const m = await memberOf('dev-team', 'worker-a');
+			expect(m?.manifest?.description).toBe('写解析器');
+			expect(m?.manifest?.draft).toBeUndefined();
+			// 第 2 步（领地）是独立一次写盘：轮询**文件状态**，不固定 sleep
+			let onDisk: { description?: string; territory?: string[]; draft?: boolean } = {};
+			for (let i = 0; i < 100; i++) {
+				onDisk = JSON.parse(readFileSync(join(workerDir, 'pi.agent.json'), 'utf8'));
+				if (onDisk.territory) break;
+				await sleep(20);
+			}
+			expect(onDisk.description).toBe('写解析器');
+			expect(onDisk.territory).toEqual(['/w/product']);
+			expect(onDisk.draft).toBeUndefined();
+		});
+
+		it('人类操作台：领地只收绝对路径（相对路径被拒且不落盘）', async () => {
+			const board = await makeBoard('', async (org) => {
+				await setupOrg(org);
+			});
+			gotoPeople(board);
+			enterDetail(board, 'worker-a');
+			board.handleInput('e');
+			await sleep(40);
+			board.handleInput('\r'); // 简介这步直接保存（清空也不阻塞）
+			await sleep(60);
+			for (const ch of 'relative/path') board.handleInput(ch);
+			board.handleInput('\r');
+			await sleep(60);
+			const screen = board.render(100).map(stripAnsi).join('\n');
+			expect(screen).toContain('只接受绝对路径');
+			const onDisk = JSON.parse(readFileSync(join(workerDir, 'pi.agent.json'), 'utf8'));
+			expect(onDisk.territory).toBeUndefined();
 		});
 
 		it('人类操作台：引号不成对 → 拒绝保存、保留原值、留在编辑态', async () => {

@@ -57,19 +57,33 @@ export function offDutyReason(): string {
  */
 export const CONTROL_SOCKET_EVENT = 'control:socket';
 
+/**
+ * 向 control **索取**本会话 socket 的入站请求频道（ADR-0156 D4）。
+ *
+ * 同样用本地字面量而不跨扩展 import（理由同 `CONTROL_SOCKET_EVENT`：control 可能未装载）。
+ * 方向：`control:socket` 是 control → org（报事实），本频道是 org → control（索取前置条件）。
+ * 这不构成"control 驱动 org"——org 仍独占在岗决定，只是不再等人来开必要条件。
+ */
+export const CONTROL_ENABLE_REQUEST_EVENT = 'control:enable-request';
+
 /** 该事件的载荷（与 control 的 `ControlSocketEvent` 同形） */
 export interface ControlSocketPayload {
 	enabled: boolean;
 	socketPath: string | null;
 	/**
-	 * 本次启用的来源（ADR-0046 D4/B5）：`'startup'` = 跟随启动 flag 建的 socket（启动意图）；
-	 * `'runtime'` = 运行中人工 `/control on` 干预。org **只对启动意图自动上岗**。
+	 * 本次启用的来源（ADR-0046 D4/B5 + ADR-0156 D4）：
+	 * `'startup'` = 跟随启动 flag 建的 socket（启动意图）；
+	 * `'runtime'` = 运行中人工 `/control on` 干预（org **只到「可上岗」**）；
+	 * `'persisted'` = org 按自己的**持久在岗意愿**向 control 索取的 socket（ADR-0156 D4）。
 	 *
 	 * 缺省容错：字段缺失按 `'runtime'` 处理（宁可不自动上岗——状态栏会显示「待上岗」告知出路，
 	 * 也不会退回到「control 驱动 org」的旧耦合）。
 	 */
-	origin?: 'startup' | 'runtime';
+	origin?: DutyOrigin;
 }
+
+/** socket 启用来源：启动 flag / 人工干预 / org 的持久意愿 */
+export type DutyOrigin = 'startup' | 'runtime' | 'persisted';
 
 // ── 在岗决策（ADR-0046）─────────────────────────────────────────────────────
 // 以下为**纯函数**：把「必要条件（socket）× 上岗意愿」的判定从副作用里剥出来，
@@ -84,21 +98,49 @@ export function dutyState(input: { onDuty: boolean; socketUp: boolean }): DutySt
 	return input.socketUp ? 'eligible' : 'unavailable';
 }
 
+/**
+ * 在岗意愿**来源**的中文词（ADR-0156 D6：意愿必须可追溯，否则又是一个看不见的开关）。
+ *
+ * `undefined` = 还没有任何持久意愿（沿用"只看启动 flag"的老规则）。
+ */
+export function dutyOriginWord(intent: 'on' | 'off' | undefined): string {
+	if (intent === 'on') return '持久在岗';
+	if (intent === 'off') return '持久离岗';
+	return '未设置（按启动参数）';
+}
+
 /** 未上岗时的状态栏文案（在岗态由调用方渲染计数，见 ADR-0043 D3） */
 export function offDutyStatusText(input: { orgCount: number; socketUp: boolean }): string {
 	if (input.orgCount === 0) return '|org: 未加入（/org create）';
 	return input.socketUp ? '|org: 待上岗（/org on）' : '|org: 未连接（/control on）';
 }
 
-/** control 广播 socket 状态后，org 应执行的在岗动作 */
+/**
+ * control 广播 socket 状态后，org 应执行的在岗动作。
+ *
+ * `intent` 是本成员的**持久在岗意愿**（`org.json.settings.duty`）。它必须是**入参**：
+ * ① 纯函数才能被单测钉死；② 「是否上岗」只能由 **org 自己的数据**回答，不能由 control
+ * 的开关回答，否则 control 又变回在岗的决定者（ADR-0046 D1 / ADR-0156 D4）。
+ *
+ * ⚠ **未裁决的 P0，别在这里选边**：ADR-0156 `D4` 的自动上岗公式是
+ * `startup ∧ 启动 flag` ∨ `persisted ∧ 意愿 on`，**不含**「意愿为 off 时压过 startup」；
+ * 而同一节的第一条违反判据又说「意愿为 off 时启动后仍在岗 → 违反本条」。ADR-0046 头部的
+ * 勘误给出的裁决前口径是「以公式为准」，ADR-0156 修订记录也写了「裁决权在人，返工方不得
+ * 选边」。故本函数按**公式**实现：`startup` 分支不看意愿。冲突的真实化由调用方
+ * `log.warn('持久离岗与启动 flag 冲突…')` 显式留痕，等 ADR 裁决后再改这一行。
+ */
 export function decideDutyAction(
-	e: { enabled: boolean; origin?: 'startup' | 'runtime' },
+	e: { enabled: boolean; origin?: DutyOrigin },
 	onDuty: boolean,
+	intent?: 'on' | 'off',
 ): 'go-on-duty' | 'go-off-duty' | 'stay' {
 	// 必要条件丢失 → 强制回落（在岗中 /control off 必须掉线）
 	if (!e.enabled) return onDuty ? 'go-off-duty' : 'stay';
-	// 只有「跟随启动 flag」建的 socket 才自动上岗（B5）；运行中人工切换一律只到「可上岗」
 	const origin = e.origin ?? 'runtime';
+	// org 按持久意愿索取的 socket：意愿不是 on 就**不得**自动上岗（否则 D4 形同虚设）
+	if (origin === 'persisted') return intent === 'on' && !onDuty ? 'go-on-duty' : 'stay';
+	// 只有「跟随启动 flag 建的 socket」才自动上岗（B5）；运行中人工切换一律只到「可上岗」
+	// 注意：这里**不**因 `intent === 'off'` 改判——那是 D4 两处待裁决 P0 之一，见上方注释。
 	if (origin === 'startup' && !onDuty) return 'go-on-duty';
 	return 'stay';
 }

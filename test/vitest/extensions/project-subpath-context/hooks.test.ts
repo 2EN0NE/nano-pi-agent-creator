@@ -29,7 +29,10 @@ vi.mock('@zenone/pi-config', () => ({
 			configState.current = config as typeof configState.current;
 			return true;
 		},
-		getPaths: () => ({}),
+		getPaths: () => ({
+			userFile: '/nonexistent/subctx-hooks-user.json',
+			projectFile: '/nonexistent/subctx-hooks-project.json',
+		}),
 		getDefaults: () => configState.current,
 		getActiveSource: () => 'default',
 		setSessionId: () => undefined,

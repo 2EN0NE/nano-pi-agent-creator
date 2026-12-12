@@ -119,14 +119,22 @@ function makeCtx(statusCalls: StatusCall[]) {
 	};
 }
 
+function runEvent(
+	handlers: Map<string, Array<(e: unknown, ctx: unknown) => unknown>>,
+	name: string,
+	ctx: unknown,
+) {
+	for (const handler of handlers.get(name) ?? []) {
+		(handler as (e: unknown, ctx: unknown) => unknown)({}, ctx);
+	}
+}
+
 function bootAndPatch(statusCalls: StatusCall[]) {
 	const { pi, handlers } = makeFakePi();
 	widgetWranglerExtension(pi as never);
 	const ctx = makeCtx(statusCalls);
-	for (const handler of handlers.get('session_start') ?? []) {
-		(handler as (e: unknown, ctx: unknown) => unknown)({}, ctx);
-	}
-	return { ctx, statusCalls };
+	runEvent(handlers, 'session_start', ctx);
+	return { ctx, handlers, statusCalls };
 }
 
 describe('widget-wrangler setStatus 劫持', () => {
@@ -169,5 +177,48 @@ describe('widget-wrangler setStatus 劫持', () => {
 		ctx.ui.setStatus('foo', '');
 		expect(statusCalls).toEqual([['foo', '']]);
 		expect(logger.warn).not.toHaveBeenCalled();
+	});
+});
+
+// ──────────────────────────────────────────────────────────────────────────────
+// 同名 widget 与 status：状态栏回滚（2026-12-12 实测 bug）
+// ──────────────────────────────────────────────────────────────────────────────
+//
+// 现象：/review 的分支修复循环跑到第 5 轮，状态栏却显示 `review:1/10`。
+// 成因链（两层叠加，缺一不可）：
+//   ① 扩展先用同一个 key 写 status（此刻还没有同名 widget）→ 进 statusRegistry，值 = 1/10；
+//   ② 随后注册同名 widget → 之后每次 setStatus 都命中 `registry.has(key)` 的旁路，
+//      **只转发不登记** → statusRegistry 永久停在 1/10；
+//   ③ 分支模式每轮 `navigateTree` 触发 `session_tree` → 按 statusRegistry 重放 → 打回 1/10。
+//
+// 断言的是「用户看到的最后一项」：重放之后状态栏必须是当前值，不是历史值。
+
+describe('同名 widget 与 status（review 循环状态栏）', () => {
+	it('session_tree 重放不会把状态栏打回旧值', () => {
+		const { ctx, handlers, statusCalls } = bootAndPatch([]);
+
+		// ① 循环开始时写第一轮进度（此时扩展还没挂同名 widget）
+		ctx.ui.setStatus('review', '| review:1/10 · 审查');
+		// ② 挂上同名 widget（review 的「会话进行中」提示）
+		ctx.ui.setWidget('review', () => ({ render: () => [], invalidate: () => {} }));
+		// ③ 后续轮次更新到 5/10
+		ctx.ui.setStatus('review', '| review:5/10 · 审查');
+		expect(statusCalls.at(-1)).toEqual(['review', '| review:5/10 · 审查']);
+
+		// ④ 分支导航后 wrangler 重放（branch 模式每轮都会导航）
+		runEvent(handlers, 'session_tree', ctx);
+
+		expect(statusCalls.at(-1)).toEqual(['review', '| review:5/10 · 审查']);
+	});
+
+	it('同名 widget 存在时清除 status 也要一并清掉登记，重放不得复活', () => {
+		const { ctx, handlers, statusCalls } = bootAndPatch([]);
+		ctx.ui.setStatus('review', '| review:1/10 · 审查');
+		ctx.ui.setWidget('review', () => ({ render: () => [], invalidate: () => {} }));
+		ctx.ui.setStatus('review', undefined);
+
+		runEvent(handlers, 'session_tree', ctx);
+
+		expect(statusCalls.at(-1)).toEqual(['review', undefined]);
 	});
 });

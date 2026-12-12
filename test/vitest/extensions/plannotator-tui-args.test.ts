@@ -9,34 +9,53 @@ import {
 	parseDiffArgument,
 	resolveArgument,
 } from '../../../extensions/tui/plannotator-tui/index.js';
-import { diffArgs, tuiArgs } from '../../../extensions/tui/plannotator-tui/herdr.js';
+import {
+	reviewArgs,
+	reviewDiffArgs,
+	type ReviewHost,
+} from '../../../extensions/tui/plannotator-tui/herdr.js';
 
 const alwaysExists = (): boolean => true;
 const neverExists = (): boolean => false;
 
-describe('tuiArgs', () => {
-	const pane = 'w1:p2';
+const HERDR: ReviewHost = { kind: 'herdr', paneId: 'w1:p2', cwd: '/repo' };
+const HC: ReviewHost = { kind: 'hc', terminalId: 't3', cwd: '/repo' };
 
+describe('reviewArgs — herdr TUI', () => {
 	it('file 目标用 herdr open 并点名 pane', () => {
-		expect(tuiArgs('file', pane, '/repo/AGENTS.md')).toEqual([
-			'herdr',
-			'open',
-			'/repo/AGENTS.md',
-			'--deliver-to',
-			pane,
-		]);
+		expect(reviewArgs('file', HERDR, '/repo/AGENTS.md')).toEqual({
+			args: ['herdr', 'open', '/repo/AGENTS.md', '--deliver-to', 'w1:p2'],
+		});
 	});
 
 	it('last / newest / terminal 的 argv', () => {
-		expect(tuiArgs('last', pane, '')).toEqual(['herdr', 'last', '--deliver-to', pane]);
-		expect(tuiArgs('newest', pane, '')).toEqual([
-			'herdr',
-			'last',
-			'--newest',
-			'--deliver-to',
-			pane,
-		]);
-		expect(tuiArgs('terminal', pane, '')).toEqual(['herdr', 'terminal', '--deliver-to', pane]);
+		expect(reviewArgs('last', HERDR, '')).toEqual({
+			args: ['herdr', 'last', '--deliver-to', 'w1:p2'],
+		});
+		expect(reviewArgs('newest', HERDR, '')).toEqual({
+			args: ['herdr', 'last', '--newest', '--deliver-to', 'w1:p2'],
+		});
+		expect(reviewArgs('terminal', HERDR, '')).toEqual({
+			args: ['herdr', 'terminal', '--deliver-to', 'w1:p2'],
+		});
+	});
+});
+
+describe('reviewArgs — herdr app（hc）', () => {
+	it('换成 hc 子命令族，反馈目标用 --terminal', () => {
+		expect(reviewArgs('file', HC, '/repo/a.md')).toEqual({
+			args: ['hc', 'open', '/repo/a.md', '--terminal', 't3'],
+		});
+		expect(reviewArgs('last', HC, '')).toEqual({ args: ['hc', 'last', '--terminal', 't3'] });
+		expect(reviewArgs('newest', HC, '')).toEqual({
+			args: ['hc', 'last', '--newest', '--terminal', 't3'],
+		});
+	});
+
+	it('没有 terminal 这一档：给可读原因，不拼必失败的 argv', () => {
+		const built = reviewArgs('terminal', HC, '');
+		expect('problem' in built).toBe(true);
+		expect('problem' in built ? built.problem : '').toContain('hc 只有 open | last | review');
 	});
 });
 
@@ -163,16 +182,14 @@ describe('resolveArgument — diff', () => {
 	});
 });
 
-describe('diffArgs（命令层到 argv 的映射）', () => {
-	const pane = 'w1:p2';
-
+describe('reviewDiffArgs（命令层到 argv 的映射）', () => {
 	it('pick 直接开挑选器', () => {
-		expect(diffArgs(pane, { kind: 'pick' })).toEqual([
+		expect(reviewDiffArgs(HERDR, { kind: 'pick' })).toEqual([
 			'herdr',
 			'review',
 			'--pick',
 			'--deliver-to',
-			pane,
+			'w1:p2',
 		]);
 	});
 });

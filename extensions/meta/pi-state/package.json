@@ -26,5 +26,9 @@
 	],
 	"devDependencies": {
 		"typescript": "^7.0.2"
+	},
+	"piCopySafe": true,
+	"pi": {
+		"extensions": []
 	}
 }

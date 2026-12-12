@@ -2048,7 +2048,8 @@ function handleWidget(flags: Record<string, string>, ctx: any): void {
 	}
 }
 
-function handleShell(repoRoot: string, ctx: any, targetName?: string): void {
+// 导出仅供单测直接驱动三分支 opener（ADR-0151 D5）；生产路径仍由 handleMerge 的 shell 动作调用。
+export function handleShell(repoRoot: string, ctx: any, targetName?: string): void {
 	const name = targetName || _getCurrentName(repoRoot, ctx.cwd);
 	if (!name) {
 		ctx.ui.notify('没有活跃的工作树，请先切换到其中一个。', 'warning');
@@ -2065,13 +2066,21 @@ function handleShell(repoRoot: string, ctx: any, targetName?: string): void {
 	const inTmux = !!process.env.TMUX;
 	const inWarp =
 		process.env.TERM_PROGRAM === 'WarpTerminal' || !!process.env.WARP_IS_LOCAL_SHELL_SESSION;
-	const opener = process.platform === 'darwin' ? 'open' : 'xdg-open';
+	// 平台 URL opener（ADR-0151）：Windows 没有 `xdg-open`；用 rundll32 走
+	// FileProtocolHandler，自定义协议（warp://）仍由系统协议处理器分发。
+	const [opener, openerPrefix]: [string, string[]] =
+		process.platform === 'darwin'
+			? ['open', []]
+			: process.platform === 'win32'
+				? ['rundll32', ['url.dll,FileProtocolHandler']]
+				: ['xdg-open', []];
 
 	if (inTmux) {
 		spawn('tmux', ['split-window', '-h', '-c', targetDir], { stdio: 'ignore' }).unref();
 		ctx.ui.notify(`Opened shell in worktree "${name}"`, 'info');
 	} else if (inWarp) {
-		spawn(opener, [`warp://action/new_tab?path=${encodeURIComponent(targetDir)}`], {
+		const url = `warp://action/new_tab?path=${encodeURIComponent(targetDir)}`;
+		spawn(opener, [...openerPrefix, url], {
 			detached: true,
 			stdio: 'ignore',
 		}).unref();

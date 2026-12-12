@@ -18,7 +18,7 @@ import {
 	effectivePromptScope,
 	type ContextInventory,
 } from './context-inventory.js';
-import { scanAllResources } from './scanner.js';
+import { scanAllResources, type ScannedResources } from './scanner.js';
 import { shortenHomePath, srcOrderIndex, wrapLines } from './utils.js';
 import { state } from './state.js';
 
@@ -84,13 +84,14 @@ export function renderContextGroups(
 	return lines;
 }
 
-/** Build the startup header lines showing all discovered resources. */
-function buildHeaderLines(ctx: ExtensionContext): string[] {
-	const resources = scanAllResources(ctx);
-	const t = ctx.ui.theme;
+/**
+ * 资源清单的渲染（Skills / Extensions / Themes 三段）。
+ *
+ * 抽成纯函数是为了让「平铺布局」与「包布局」两种发现结果能在同一层比对渲染输出——
+ * 迁移后清单来源从目录变成 `settings.packages[]`，用户可见的必须是同一份清单。
+ */
+export function renderResourceGroups(resources: ScannedResources, t: Theme): string[] {
 	const lines: string[] = [];
-	lines.push(t.fg('accent', t.bold('Resources Tree')));
-
 	const add = (title: string, items: { name: string; sourceLabel: string }[]) => {
 		if (!items.length) return;
 		lines.push('');
@@ -111,6 +112,19 @@ function buildHeaderLines(ctx: ExtensionContext): string[] {
 		}
 	};
 
+	add('Skills', resources.skills);
+	add('Extensions', resources.extensions);
+	add('Themes', resources.themes);
+	return lines;
+}
+
+/** Build the startup header lines showing all discovered resources. */
+function buildHeaderLines(ctx: ExtensionContext): string[] {
+	const resources = scanAllResources(ctx);
+	const t = ctx.ui.theme;
+	const lines: string[] = [];
+	lines.push(t.fg('accent', t.bold('Resources Tree')));
+
 	// 用 pi 自己的配置根解析（尊重 PI_CODING_AGENT_DIR），不要写死 ~/.pi/agent——
 	// 否则「哪些文件会生效」会报出 pi 并不加载的那一份
 	const inventory = discoverContextInventory(ctx.cwd, getAgentDir());
@@ -120,9 +134,7 @@ function buildHeaderLines(ctx: ExtensionContext): string[] {
 	}
 	lines.push(...renderContextGroups(inventory, t, ctx.isProjectTrusted()));
 
-	add('Skills', resources.skills);
-	add('Extensions', resources.extensions);
-	add('Themes', resources.themes);
+	lines.push(...renderResourceGroups(resources, t));
 	lines.push('');
 	lines.push(t.fg('dim', '  esc interrupt \u00B7 ctrl+c/ctrl+d clear/exit \u00B7 / commands'));
 	return lines;

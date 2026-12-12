@@ -14,9 +14,10 @@ import {
 	OBJECT_MAX_WIDTH,
 	PHASE_KEYS,
 	baseName,
+	SUBCOMMAND_MAX_WIDTH,
 	clipObject,
+	commandObject,
 	describeTool,
-	firstCommandToken,
 	isSamePhase,
 	phaseForDelta,
 } from '../../../extensions/tui/whimsical/activity.js';
@@ -31,10 +32,10 @@ import whimsicalExtension from '../../../extensions/tui/whimsical/index.js';
 // ── 1. 纯函数层 ──────────────────────────────────────────────────────────────
 
 describe('describeTool：工具调用 → 相 + 收敛对象', () => {
-	it('bash 只取命令首 token，不泄漏参数', () => {
+	it('bash 取动词 + 子命令词，形状不合格的后续 token 不进对象', () => {
 		expect(describeTool('bash', { command: 'npm test -- --grep secret' })).toEqual({
 			phase: 'tool.bash',
-			object: 'npm',
+			object: 'npm test',
 		});
 	});
 
@@ -115,6 +116,85 @@ describe('describeTool：工具调用 → 相 + 收敛对象', () => {
 	});
 });
 
+describe('commandObject：动词 + 形状受限的子命令词（ADR-0154 D1）', () => {
+	it.each([
+		// 本次修订的直接动因：cd 前缀不得占掉信息位
+		['cd /proj && npm test', 'npm test'],
+		['cd a; cd b; rg foo', 'rg foo'],
+		['FOO=1 sudo -E npm test', 'npm test'],
+		// 包装器自己的参数（ADR-0154 D1 第 3 类）
+		['timeout 30 npm test', 'npm test'],
+		['sudo -u root npm test', 'npm test'],
+		['nice -n 10 npm test', 'npm test'],
+		['xargs -0 rm', 'rm'],
+		['xargs -n 3 rm', 'rm'],
+		['sudo -E npm test', 'npm test'],
+		['timeout -s KILL 30 npm test', 'npm test'],
+		// 裁决注记（2026-12-12）登记的四处洞
+		['sudo -g wheel npm test', 'npm test'],
+		['sudo -n npm test', 'npm test'],
+		['sudo -s npm test', 'npm test'],
+		['sudo --preserve-env npm test', 'npm test'],
+		// 形状白名单：不合格的第二词丢弃，只留动词
+		['curl https://api.example.com?key=abc', 'curl'],
+		['git Commit', 'git'],
+		['echo whimsical-probe', 'echo'],
+		['npm test -- --grep secret', 'npm test'],
+		['CI=true bash test/e2e/scripts/run-e2e.sh', 'bash'],
+		// 包装器带绝对路径：与整段跳过同口径（判 baseName），否则 `/usr/bin/env` 会顶到动词位
+		['/bin/cd /x && npm test', 'npm test'],
+		['/usr/bin/env npm test', 'npm test'],
+		['/usr/bin/sudo -u root npm test', 'npm test'],
+		// 取值粘连在同一个 token（`-n10` / `-uroot` / `-n3`）：只跳自身，不得吞掉真动词
+		['nice -n10 npm test', 'npm test'],
+		['sudo -uroot npm test', 'npm test'],
+		['xargs -n3 rm', 'rm'],
+		// 动词形状不合格 → null（不回退到参数）
+		['./scripts/run-e2e.sh --ext x', null],
+		['RUN build', null],
+		['export FOO=1', null],
+		['sudo', null],
+		['', null],
+		// 分组残符（子 shell / 花括号）不是命令：fail-closed 到 null，不把 `(cd` 摆上信息位
+		['(cd /x && npm test)', null],
+		['{ cd /x; }', null],
+	])('%s → %s', (command, expected) => {
+		expect(commandObject(command)).toBe(expected);
+	});
+
+	it('两词对象超 OBJECT_MAX_WIDTH 时退回单词，不做跨词裁剪', () => {
+		// SUBCOMMAND_MAX_WIDTH 与 OBJECT_MAX_WIDTH 同为 12：跨词裁剪会把 `docker compose`
+		// 切成 `docker compo`（词中断掉，比少一个词更没信息量）
+		expect(commandObject('docker compose up -d')).toBe('docker');
+		expect(commandObject('npm run build')).toBe('npm run');
+
+		const { object } = describeTool('bash', { command: 'abcdefghij klmnopqrst' });
+		expect(object).toBe('abcdefghij');
+		expect(visibleWidth(object!)).toBeLessThanOrEqual(OBJECT_MAX_WIDTH);
+	});
+
+	it('单词动词自身超宽仍按 clipObject 裁（裁剪只对单词兜底）', () => {
+		expect(commandObject('abcdefghijklmnopqrst')).toBe('abcdefghijkl');
+	});
+
+	it('子命令词超过 SUBCOMMAND_MAX_WIDTH 就丢掉（比整对象上限先起作用）', () => {
+		expect(commandObject('git commitishverylongword')).toBe('git');
+		expect(commandObject('git commit')).toBe('git commit');
+	});
+
+	it('管道只取第一个有动词的段', () => {
+		expect(commandObject('rg foo | head')).toBe('rg foo');
+	});
+
+	it('原型链上的词不被当成包装器（`constructor` / `__proto__`）', () => {
+		// 登记表是对象字面量：`WRAPPER_VALUE_SHORT[token]` 会命中 Object.prototype，
+		// 于是 `constructor -x y` 会走到 `valueShort.has()` 并抛 TypeError，
+		// `__proto__ --foo npm test` 则会把动词换成 `npm`。用例锁住 `Object.hasOwn` 的守卫。
+		expect(commandObject('constructor -x y')).toBe('constructor');
+		expect(commandObject('__proto__ --foo npm test')).toBe('__proto__');
+	});
+});
+
 describe('辅助函数', () => {
 	it('baseName 处理绝对路径、尾随斜杠、Windows 分隔符', () => {
 		expect(baseName('/a/b/c.ts')).toBe('c.ts');
@@ -123,10 +203,11 @@ describe('辅助函数', () => {
 		expect(baseName('plain.ts')).toBe('plain.ts');
 	});
 
-	it('firstCommandToken 跳过赋值前缀并容忍多余空白', () => {
-		expect(firstCommandToken('  git status ')).toBe('git');
-		expect(firstCommandToken('FOO=1 BAR=2 node x.js')).toBe('node');
-		expect(firstCommandToken('   ')).toBeNull();
+	it('commandObject 跳过赋值前缀并容忍多余空白（ADR-0154 D1）', () => {
+		expect(commandObject('  git status ')).toBe('git status');
+		// `x.js` 含点 → 子命令形状不合格，只留动词
+		expect(commandObject('FOO=1 BAR=2 node x.js')).toBe('node');
+		expect(commandObject('   ')).toBeNull();
 	});
 
 	it('clipObject 不含裸 ANSI 且不超宽', () => {
@@ -228,11 +309,23 @@ describe('messages：池不变量', () => {
 // ── 3. 状态机（fake pi + 假时钟） ────────────────────────────────────────────
 
 interface FakeCtx {
-	ui: { setWorkingMessage: ReturnType<typeof vi.fn> };
+	ui: {
+		setWorkingMessage: ReturnType<typeof vi.fn>;
+		setStatus: ReturnType<typeof vi.fn>;
+	};
+	hasUI: boolean;
+	sessionManager: {
+		getBranch: () => Array<{ id: string }>;
+		getLabel: (id: string) => string | undefined;
+	};
 }
 
 function makeHarness() {
-	const ctx: FakeCtx = { ui: { setWorkingMessage: vi.fn() } };
+	const ctx: FakeCtx = {
+		ui: { setWorkingMessage: vi.fn(), setStatus: vi.fn() },
+		hasUI: true,
+		sessionManager: { getBranch: () => [], getLabel: () => undefined },
+	};
 	const handlers: Record<string, Array<(event: unknown, context: unknown) => unknown>> = {};
 	const pi = {
 		on(name: string, handler: (event: unknown, context: unknown) => unknown) {
@@ -306,7 +399,7 @@ describe('状态机：相变化才换句', () => {
 		expect(messages().at(-1)).toContain('npm');
 	});
 
-	it('bash 显示命令首 token，不显示参数', () => {
+	it('bash 只显示动词 + 子命令词，形状不合格的 token 不出现', () => {
 		const { fire, messages } = makeHarness();
 		fire('turn_start', { turnIndex: 0 });
 		fire('tool_execution_start', {
@@ -359,6 +452,36 @@ describe('状态机：相变化才换句', () => {
 		fire('turn_start', { turnIndex: 0 });
 		fire('tool_execution_start', { toolName: 'workflow', args: { name: 'code-review' } });
 		expect(messages().at(-1)).toContain('code-review');
+	});
+
+	it('四个触发点各重算一次标签，相事件不再读树（ADR-0155 D2）', () => {
+		const { fire, ctx } = makeHarness();
+		fire('session_start');
+		fire('turn_start', { turnIndex: 0 });
+		fire('session_tree');
+		fire('agent_end');
+
+		// 无标签 → 每次都是「删除条目」（undefined），绝不写空串
+		expect(ctx.ui.setStatus).toHaveBeenCalledTimes(4);
+		for (const call of ctx.ui.setStatus.mock.calls) {
+			expect(call[0]).toBe('whimsical');
+			expect(call[1]).toBeUndefined();
+		}
+
+		fire('tool_execution_start', { toolName: 'bash', args: { command: 'npm test' } });
+		fire('tool_execution_end', { toolName: 'bash', isError: false });
+		expect(ctx.ui.setStatus).toHaveBeenCalledTimes(4);
+	});
+
+	it('分支上有会话标签时写进状态栏（离叶子最近的在前）', () => {
+		const { fire, ctx } = makeHarness();
+		ctx.sessionManager.getBranch = () => [{ id: 'a' }, { id: 'b' }];
+		ctx.sessionManager.getLabel = (id: string) =>
+			({ a: '阶段一', b: 'GOOD' })[id] as string | undefined;
+
+		fire('turn_start', { turnIndex: 0 });
+
+		expect(ctx.ui.setStatus).toHaveBeenCalledWith('whimsical', '|label:GOOD 阶段一');
 	});
 
 	it('turn_end 交还默认文案并清空定时器', () => {

@@ -6,6 +6,7 @@
   该 ADR 状态仍标 proposed，但其分层已是 `AGENTS.md` 的既定规范。本 ADR 补的是**它未覆盖的
   执行频率**，不改动分层本身
 - 术语：全量 e2e（full e2e）、金丝雀片（canary shard）、变更模块（changed modules）
+- ⚠️ **部分被修订**（2026-12-06，[ADR-0149](0149-prepush-hook-e2e-to-ci.md)）：选项 A 里「本地 pre-push 只跑变更模块 + 一片金丝雀」改为 **pre-push 默认不跑 e2e**（`PI_PREPUSH_E2E=1` 才跑）。理由：`git push` 先建远端连接再跑 hook，长 hook 期间连接空闲被对端断开，hook 退出后 git 写死连接 → SIGPIPE(141)，推送静默失败。**金丝雀分层本身不变**，只是承载层从 pre-push 移到 CI。
 
 ## 背景
 

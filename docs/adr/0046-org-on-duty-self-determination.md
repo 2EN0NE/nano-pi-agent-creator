@@ -6,6 +6,7 @@
 - 姊妹决策：ADR-0047（告知通道分层）
 - 术语：见 `GLOSSARY.md`（多 agent 框架节：在岗 / 可上岗 / 在岗入口 / 在岗判据）
 - 补充（2026-11-25，路径迁移）：D3 否决第 4 个视角 Tab 时引用的交互规范现见 [TUI 交互模式](../ui/template-ui/tui-interaction-patterns.md)。
+- ⚠️ **部分被修订**（2026-12-12，[ADR-0156](0156-org-duty-intent-persistence.md)）：`D4` 的自动上岗判据从「只看跟随启动 flag 建的 socket」扩为「跟随启动 flag 建的 socket ∨ **org 为自身索取、来源为 `persisted` 的 socket**（且 org 的在岗意愿为 `on`）」；**运行中人工 `/control on` 建起的 socket（`origin: 'runtime'`）仍然不自动上岗**，本 ADR `D4` 的 B5 区分机制不变。`D5` 的「离岗告知只走状态栏」被 ADR-0156 `D7` 修订为**也走每轮尾部块**（未上岗时同样拼一行）。`D1`（在岗由 org 自决）**未被修订**——持久恢复的触发源仍是 org 自己的数据，不是 control 的开关。**意愿为 `off` 时 `startup` 分支是否仍自动上岗尚未定论**——口径见 ADR-0156 `D4` 的判据公式与其「修订记录」，本注记不作结论。同一条注记可拆读为两半，避免整段读成同一结论：**已定**——`D4` 的自动上岗判据扩为 `startup ∨ persisted(意愿 on)`（`runtime` 来源一律不自动上岗）；**未定**——`startup ∧ 意愿 off` 时是否仍自动上岗，裁决状态见 [ADR-0156](0156-org-duty-intent-persistence.md)「修订记录」里的 P0 登记（本注记不为该处选边）。
 
 ## 背景
 

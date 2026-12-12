@@ -9,7 +9,8 @@
  *
  * ## 断言口径
  *
- *   - 迁移矩阵：`true → main`（保持既有行为）、`false/缺失 → off`、三态原样、未知值 → off（fail-safe）；
+ *   - 迁移矩阵：`true → main`（保持既有行为）、`false → off`、三态原样、未知值 → off（fail-safe）、
+ *     **无任何记录 → 默认值**（`branch`，ADR-0153 D4）；
  *   - 选择器条目：三种模式都渲染同一行（切换入口不随模式增减），文案能区分当前模式；
  *   - 不支持循环的方案：不渲染该行。
  *
@@ -18,11 +19,13 @@
 
 import { describe, it, expect } from 'vitest';
 import {
+	DEFAULT_LOOP_FIXING_MODE,
 	LOOP_FIXING_MODE_HINTS,
 	LOOP_FIXING_MODE_LABELS,
 	LOOP_FIXING_MODES,
 	buildSelectorItems,
 	createTargetSelectorComponent,
+	describeSettingsEntry,
 	migrateLoopFixingMode,
 	planInstructionsEdit,
 	type ReviewProfile,
@@ -31,6 +34,7 @@ import {
 	nextBlockingLevels,
 	nextLoopMode,
 } from '../../../extensions/verification/review/settings.js';
+import { visibleWidth } from '@earendil-works/pi-tui';
 import { makeMockTheme } from '../../../src/tui-testing/index.js';
 
 const LOOP_PROFILE: ReviewProfile = {
@@ -54,8 +58,9 @@ describe('循环修复模式：旧字段迁移（不改变既有用户行为）'
 		expect(migrateLoopFixingMode({ loopFixingEnabled: false })).toBe('off');
 	});
 
-	it('两个字段都没有 → off（新用户默认不开循环）', () => {
-		expect(migrateLoopFixingMode({})).toBe('off');
+	it('两个字段都没有 → 默认值（新用户默认分支修复，ADR-0153 D4）', () => {
+		expect(migrateLoopFixingMode({})).toBe(DEFAULT_LOOP_FIXING_MODE);
+		expect(DEFAULT_LOOP_FIXING_MODE).toBe('branch');
 	});
 
 	it('已经是三态时原样读回（branch 不被旧字段覆盖）', () => {
@@ -65,9 +70,17 @@ describe('循环修复模式：旧字段迁移（不改变既有用户行为）'
 		);
 	});
 
-	it('未知值 fail-safe 到 off（不猜成 main）', () => {
+	it('未知值 fail-safe 到 off（不猜成 branch / main）', () => {
 		expect(migrateLoopFixingMode({ loopFixingMode: 'BRANCH' })).toBe('off');
 		expect(migrateLoopFixingMode({ loopFixingMode: 1 })).toBe('off');
+	});
+
+	// 只判 `=== true/false` 会让非布尔的历史值（手改会话文件、别的写者）落到默认分支修复——
+	// 条目损坏反而把循环打开。判据同 `loopFixingMode` 的未知值：一律 off。
+	it('旧字段是非布尔值（条目损坏）→ fail-safe 到 off，不吃默认 branch', () => {
+		expect(migrateLoopFixingMode({ loopFixingEnabled: 'true' })).toBe('off');
+		expect(migrateLoopFixingMode({ loopFixingEnabled: 1 })).toBe('off');
+		expect(migrateLoopFixingMode({ loopFixingEnabled: null })).toBe('off');
 	});
 });
 
@@ -130,8 +143,8 @@ describe('循环修复模式：设置二级页', () => {
 		expect(panel.render(80).join('\n')).toContain('循环修复：不开');
 
 		panel.handleInput(' ');
-		expect(cycles).toEqual(['main']);
-		expect(panel.render(80).join('\n')).toContain('循环修复：主线修复');
+		expect(cycles).toEqual(['branch']);
+		expect(panel.render(80).join('\n')).toContain('循环修复：分支修复');
 	});
 
 	it('每档都有一行说明（差异只讲修复落在哪，不讲审在哪）', () => {
@@ -233,6 +246,88 @@ describe('循环修复模式：设置二级页', () => {
 		panel.handleInput(' ');
 		expect(toggled).toBe(1);
 		expect(panel.render(80).join('\n')).toContain('自定义审查指令：未设置');
+	});
+});
+
+/**
+ * 入口行内嵌状态（ADR-0153 D5）：不进入二级页就能读到「现在是哪一档、上限几轮、判定到哪级」。
+ *
+ * 为什么盯这一行：三个开关搬进二级页后，主列表只剩一句「设置 · …」——用户要先按 Enter、
+ * 再按 Esc 才知道当前是不是在循环修复。把状态写进入口行是**唯一不新增面板行**的做法
+ * （`SelectList` 不支持不可选的分隔行）。
+ */
+describe('设置入口行的状态摘要（ADR-0153 D5）', () => {
+	const base = {
+		supportsLoopFixing: true,
+		loopFixingMode: 'branch' as const,
+		maxPasses: 3,
+		blockingLevels: ['P0', 'P1'] as readonly string[],
+	};
+
+	it('label 写模式、description 写上限与判定等级', () => {
+		const entry = describeSettingsEntry(base);
+		expect(entry.label).toBe('设置 · 循环修复：分支修复');
+		expect(entry.description).toContain('上限 3 轮');
+		expect(entry.description).toContain('P0/P1');
+		// label 是 `SelectList` 主列（30 列）里唯一保证可见的部分，不能超宽
+		expect(visibleWidth(entry.label)).toBeLessThanOrEqual(30);
+	});
+
+	it('切到主线修复后摘要跟着变（三种模式都读得出）', () => {
+		expect(describeSettingsEntry({ ...base, loopFixingMode: 'main' }).label).toContain(
+			'主线修复',
+		);
+		expect(describeSettingsEntry({ ...base, loopFixingMode: 'off' }).label).toContain('不开');
+	});
+
+	it('不提供循环修复的方案不显示循环状态（只剩自定义审查指令可改）', () => {
+		const entry = describeSettingsEntry({ ...base, supportsLoopFixing: false });
+		expect(entry.label).toBe('设置 · 自定义审查指令');
+		expect(entry.description).not.toContain('上限');
+	});
+
+	it('列表条目本身是中性文案（真值由组件用实时快照覆盖，不伪装成已知状态）', () => {
+		const item = buildSelectorItems(LOOP_PROFILE).find((i) => i.value === 'openReviewSettings');
+		expect(item?.label).toBe('设置 · 循环修复');
+	});
+
+	it('改完设置返回列表：入口行就地刷新（不必关掉重开面板）', () => {
+		let mode: 'off' | 'main' | 'branch' = 'off';
+		const items = buildSelectorItems(LOOP_PROFILE);
+		const panel = createTargetSelectorComponent({
+			items,
+			title: '审查目标',
+			theme: makeMockTheme(),
+			settings: {
+				get: () => ({
+					supportsLoopFixing: true,
+					loopFixingMode: mode,
+					maxPasses: 10,
+					maxPassesSource: 'default',
+					blockingLevels: ['P0', 'P1'],
+					blockingLevelsSource: 'default',
+				}),
+				cycleMode: () => {
+					mode = nextLoopMode(mode);
+				},
+				cycleMaxPasses: () => {},
+				cycleBlockingLevels: () => {},
+				toggleInstructions: () => {},
+			},
+			onSelect: () => {},
+			onCancel: () => {},
+		});
+		const settingsIndex = items.findIndex((i) => i.value === 'openReviewSettings');
+		for (let i = 0; i < settingsIndex; i++) panel.handleInput('\x1b[B');
+
+		// 进入设置页切一档，再 Esc 回到列表
+		panel.handleInput('\r');
+		panel.handleInput(' ');
+		panel.handleInput('\x1b');
+
+		const list = panel.render(80).join('\n');
+		expect(panel.getPanelState().mode).toBe('list');
+		expect(list).toContain('设置 · 循环修复：分支修复');
 	});
 });
 

@@ -143,6 +143,10 @@ git -C <worktree 路径> merge --ff-only <集成分支>   # 成员无领先提�
 - **禁止**用 `git reset --hard` / `git clean -fd` / 自动 stash / 自动 commit 来"先清理再对齐"。脏成员要么先问用户，要么先确认该成员**无领先提交**再用 `--ff-only`（ff 不触碰工作树文件，脏的 lockfile 会原样留着）。
 - **一分支一 worktree**：目标分支已被别处 checkout 时不要强造第二个 worktree；需要只读对照就 `--detach` 同一提交，并说明这是临时的。
 - 插件的 `/worktree group sync` 对**脏成员会锁定跳过**（`getDirtyCount > 0`）。所以"全组对齐"跑不动时，先看是不是各成员的 `package-lock.json` 之类被改了，而不是绕过护栏。
+- **「分支领先 N 提交」不等于它有独有工作**——squash 合入不记祖先，提交数完全不可信。判据是内容，不是计数：
+    - `git diff dev..<branch>` 有差异 **≠** 分支独有，里面绝大多数是 dev 的旧版本。
+    - 真判据：在 dev 上 `git merge --squash <branch>` 看暂存区是否为空。**为空 = 该分支零独有内容**，直接 `git -C <wt> switch -C <branch> dev` 收口，不必逐文件解冲突。
+    - `git diff --stat <分叉点>..<branch>` 会**高估**：它以老分叉点为基线，两边都有的改动被算成分支独有（实测出现过「250 文件独有」，实际 squash 结果为空）。
 
 ### 3. 不擅自装依赖
 
@@ -257,8 +261,10 @@ bash scripts/recreate-worktrees.sh context
 > 批量执行等价于逐条手工：`/worktree group merge all` 按花名册顺序逐个 squash 合并（fail-fast、可续跑）；
 > 单次仍可用上表手工命令。
 
-**worktree 复用铁律**：worktree 通过 squash 合入 dev 后，自身与 dev 分叉。**复用前必须先 `git reset --hard dev` 对齐**，否则会带上已合并的旧历史。
+**worktree 复用铁律**：worktree 通过 squash 合入 dev 后，自身与 dev 分叉。**合入的当轮就要对齐**（不要等下次复用时才做），否则分支会带着已合并的旧版本继续漂移，下一次合并变成「假分叉 + 真冲突」。
 
-> 整组对齐可用 `/worktree group sync all`（未合入成员走 rebase 保留提交，不丢改动；手工 `reset --hard` 仍是兜底）。
+- 对齐（agent 侧，不碰 `reset --hard`）：`git -C <worktree> switch -C <branch> dev`（工作区脏时先问用户，别硬来）。
+- 整组对齐可用 `/worktree group sync all`（未合入成员走 rebase 保留提交，不丢改动；手工 `reset --hard` 仅人类兜底）。
+- 为什么不能拖：squash **不记祖先**，迟迟不对齐会让「落后 N 个提交」持续累积，冲突全落在 ADR 编号、`docs/adr/INDEX.md`、`README` 表格这类文本上，看起来像功能冲突，实际是同一份内容的新旧版本。
 
 **特殊情况**：仅在 dev 历史严重混乱（如大量 merge 提交）且用户明确要求时，才允许 squash dev → main 一次性压平；压平后立即 `git reset --hard main` 让 dev 重新对齐，并在压平前打 `archive/dev-<日期>` tag 保留历史。

@@ -120,7 +120,7 @@ make_review_repo() {
 
 # 预置会话（配合 `--session`）：$1=session 文件 $2=cwd $3=code-review 的 review-settings 片段 JSON
 #   seed_review_session "$sess" "$repo" '{"loopFixingMode": "branch"}'
-#   seed_review_session "$sess" "$repo" '{}'   # 不写模式字段 → 默认 off
+#   seed_review_session "$sess" "$repo" '{}'   # 不写模式字段 → 取默认值 branch（ADR-0153 D4）
 seed_review_session() {
   python3 - "$1" "$2" "$3" <<'PY'
 import json, sys
@@ -687,7 +687,7 @@ test_it "expect: 不开循环时只发一次审查、不产生交接" <<'TEST'
   repo="$ROOT_DIR/tmp/e2e-review-loop-off-$$"
   make_review_repo "$repo"
   sess="$repo/seeded.jsonl"
-  seed_review_session "$sess" "$repo" '{}'
+  seed_review_session "$sess" "$repo" '{"loopFixingMode": "off"}'
 
   export MOCK_LLM_TOOL_SCRIPT
   MOCK_LLM_TOOL_SCRIPT=$(mock_loop_review_script)
@@ -721,6 +721,50 @@ test_it "expect: 不开循环时只发一次审查、不产生交接" <<'TEST'
     tui_cleanup
     exit 1
   }
+
+  rm -rf "$repo"
+  tui_cleanup
+TEST
+
+# ── 默认模式与列表页状态（ADR-0153 D4/D5）───────────────────────────────────
+#
+# 两层断言，都不依赖模型：
+#   1. 会话里**没有**模式记录时，`/review setting` 报「模式：分支修复」与「默认值」——默认值就是分支修复，
+#      且它被显式标成默认值（不是「已显式设置」，那会让「某个提交」档从降级变拦截，D4 修订）；
+#   2. 目标列表的「设置」入口行自带当前模式与上限，不必进二级页确认（D5 的可观测面）。
+test_it "expect: 未记录模式时默认分支修复，且列表页直接显示当前模式" <<'TEST'
+  local repo sess
+  repo="$ROOT_DIR/tmp/e2e-review-default-mode-$$"
+  make_review_repo "$repo"
+  sess="$repo/seeded.jsonl"
+  seed_review_session "$sess" "$repo" '{}'
+
+  tui_expect_test "pi-logger,review" '
+    send "/review setting\r"
+    wait_for {循环策略}
+    sleep 1
+    drain_pty 20
+    send "/review\r"
+    wait_for {代码审查}
+    send "\r"
+    sleep 2
+    drain_pty 30
+    send "\033"
+    sleep 1
+    drain_pty 10
+  ' 30 110 "$repo" "" "--session $sess"
+
+  if [[ "$TUI_EXIT_CODE" -ne 0 ]]; then
+    echo "FAIL: TUI 退出码 $TUI_EXIT_CODE"; exit 1
+  fi
+
+  tui_assert_contains "模式：分支修复" "未记录模式时应取默认分支修复（ADR-0153 D4）" || exit 1
+  # 同一行必须能读出「默认值 / 已显式设置」：它决定「某个提交」是拦还是降级（D4 修订）
+  tui_assert_contains "，默认值）" "不是用户选的模式要标成默认值，而不是已显式设置" || exit 1
+  # 整串断言：入口行的中性文案是「设置 · 循环修复」，只断言到那里时把状态摘要整个删掉也依旧全绿
+  tui_assert_contains "设置 · 循环修复：分支修复" "设置入口行应显示当前模式（ADR-0153 D5）" || exit 1
+  tui_assert_contains "上限 10 轮" "入口行说明列应带轮次上限与判定等级（不是 /review setting 的回显）" || exit 1
+  tui_assert_contains "判定 P0/P1" "入口行说明列应带判定等级" || exit 1
 
   rm -rf "$repo"
   tui_cleanup

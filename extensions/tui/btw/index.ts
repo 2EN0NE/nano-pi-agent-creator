@@ -896,7 +896,7 @@ export default function (pi: ExtensionAPI) {
 			return;
 		}
 
-		const choice = await selectPanel(ctx, '关闭 BTW:', ['保留侧边线程', '将摘要注入主对话']);
+		const choice = await selectPanel(ctx, 'btw · 关闭', ['保留侧边线程', '将摘要注入主对话']);
 		if (choice === '将摘要注入主对话') {
 			await injectSummaryIntoMain(ctx);
 		}
@@ -1005,7 +1005,7 @@ export default function (pi: ExtensionAPI) {
 
 			if (!question) {
 				if (thread.length > 0 && ctx.hasUI) {
-					const choice = await selectPanel(ctx, 'BTW side chat:', [
+					const choice = await selectPanel(ctx, 'btw · 侧边对话', [
 						'继续之前的对话',
 						'重新开始',
 					]);

@@ -3,6 +3,7 @@
 - 状态：accepted
 - 日期：2026-11-21
 - 关系：延伸 ADR-0106（循环修复目标降级）；修订 ADR-0105 D2（其「本次不新增 section」的范围限定由本文 D2 的 `## sinceCommit` 段承接）
+- ⚠️ **部分被修订**（2026-12-12，ADR-0153 D1）：D6 的闸门（`supportsLoopFixing: false` 的方案不渲染该档、命令入口同一条谓词拦住）**机制不变**，但它排除的对象已不存在——`adr-review` 改提供循环修复，`## sinceCommit` / `## sinceCommitWithTitle` 也从占位文案换成真实取数指令。所以 D2 里「永不渲染该档的 `adr-review`」与「两段只是满足白名单的占位」两句仅作为当时的实现记录阅读；下文遇到时按本条注记理解。
 
 ## 背景
 
@@ -144,6 +145,9 @@
 只追加，不改写已有条目：
 
 - 2026-11-21：初版（grilling 收敛；被否决的替代方案见「考虑过的选项」A–E，逐条带否决理由）。
+- 2026-12-12（ADR-0153 D1）：`adr-review` 改提供循环修复，`## sinceCommit` / `## sinceCommitWithTitle`
+  由占位文案换成真实取数指令（反推 ADR 目录 → `git diff {sha} -- <ADR 目录>` → 未跟踪 ADR 文件）。
+  D6 的闸门本身不变，仍按 `supportsLoopFixing` 裁剪该档；只是当前三个方案都过闸门，故没有方案被拦。
 - 2026-11-21 实现期补充（三条，都是实现时才暴露的约束）：
     1. `## sinceCommit` 与 `## sinceCommitWithTitle` **两段都必须三个 profile 都补**：`PROMPT_SECTIONS`
        在加载期强制每段齐全（缺一段即 `profile "xxx" 缺少 prompt section`），而解析器只认白名单内的

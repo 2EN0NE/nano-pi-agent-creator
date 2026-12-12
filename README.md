@@ -58,6 +58,21 @@ npx tsx scripts/sync-to-local-pi.ts --profile user-install
 pi
 ```
 
+## 跨平台支持
+
+macOS / Linux 全功能。Windows 原生可用：能 clone、跑测试、跑 `sync`；不能跑 `e2e` 与离线打包。
+**没有列出"支持"的，就是没有承诺**——完整边界、例外清单与排障步骤见 [docs/platform-support.md](docs/platform-support.md)（决策见 [ADR-0151](docs/adr/0151-windows-portability-baseline.md) `D6`）。
+
+| 能力                                               | macOS / Linux        | Windows（原生）          | Windows（Git Bash / WSL） |
+| -------------------------------------------------- | -------------------- | ------------------------ | ------------------------- |
+| `git clone` / `npm install`                        | ✅                   | ✅                       | ✅                        |
+| `npm test`（vitest）、`format:check`、`lint*`      | ✅                   | ✅ ※                     | ✅                        |
+| `npm run sync`（含 `@zenone/*` 链接、npm install） | ✅                   | ✅（junction，无需特权） | ✅                        |
+| `npm run e2e`                                      | ✅                   | ❌                       | ✅                        |
+| `scripts/offline.sh` 打包 / `install.sh`           | ✅（目标是老 Linux） | ❌                       | ❌                        |
+
+※ 少量用例依赖 POSIX shell 或符号链接特权（Windows 原生下要额外一步），清单见 [例外清单](docs/platform-support.md#例外清单)。
+
 ## 🧪 测试
 
 工程提供两层测试框架：
@@ -106,16 +121,17 @@ import {
 
 项目采用分层校验策略：**CI 是绝对标准（全部阻塞对齐），本地 hook 轻重分层。**
 
-| 检查项                       | CI（阻塞） | pre-push             | pre-commit            |
-| ---------------------------- | ---------- | -------------------- | --------------------- |
-| **format:check** (Prettier)  | ✅ 阻塞    | —                    | ✅ 阻塞（~2s）        |
-| **typecheck** (tsc --noEmit) | ✅ 阻塞    | ✅ 有 .ts 变更时阻塞 | —                     |
-| **lint** (ESLint)            | ✅ 阻塞    | —                    | ✅ auto-fix 仅 staged |
-| **test** (Vitest)            | ✅ 阻塞    | ✅ 阻塞              | ✅ 阻塞               |
-| **e2e** (bash 集成测试)      | ✅ 阻塞    | ✅ 仅变更模块        | —                     |
-| **semgrep** ERROR            | ✅ 阻塞    | —                    | —                     |
+| 检查项                       | CI（阻塞） | pre-push                    | pre-commit            |
+| ---------------------------- | ---------- | --------------------------- | --------------------- |
+| **format:check** (Prettier)  | ✅ 阻塞    | —                           | ✅ 阻塞（~2s）        |
+| **typecheck** (tsc --noEmit) | ✅ 阻塞    | ✅ 有 .ts 变更时阻塞        | —                     |
+| **lint** (ESLint)            | ✅ 阻塞    | —                           | ✅ auto-fix 仅 staged |
+| **test** (Vitest)            | ✅ 阻塞    | ✅ 阻塞                     | ✅ 阻塞               |
+| **e2e** (bash 集成测试)      | ✅ 阻塞    | —（默认交 CI，见 ADR-0149） | —                     |
+| **semgrep** ERROR            | ✅ 阻塞    | —                           | —                     |
 
-> `npm run check` 里含 `semgrep:ci`，需要**本机已安装 semgrep**（`brew install semgrep`），否则该步直接失败。
+> `npm run check` 里含 `semgrep:ci`，需要**本机已安装 semgrep**（`brew install semgrep`，或 `uv tool install semgrep`），否则该步直接失败。
+> `semgrep:ci` 只阻塞 **ERROR** 级（与 CI 的阻塞 job 一致）；WARNING 级用 `npm run semgrep:report` 看，不阻塞。
 
 ### CI Pipeline
 
@@ -141,10 +157,10 @@ import {
 
 ### Git Hooks（husky v9）
 
-| Hook                              | 触发时机     | 耗时 | 检查内容                                          |
-| --------------------------------- | ------------ | ---- | ------------------------------------------------- |
-| [`pre-commit`](.husky/pre-commit) | `git commit` | ~5s  | lint-staged auto-fix + format:check + vitest      |
-| [`pre-push`](.husky/pre-push)     | `git push`   | 中   | typecheck（.ts 变更时）+ vitest + e2e（变更模块） |
+| Hook                              | 触发时机     | 耗时 | 检查内容                                                                                                                                |
+| --------------------------------- | ------------ | ---- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| [`pre-commit`](.husky/pre-commit) | `git commit` | ~5s  | lint-staged auto-fix + format:check + vitest                                                                                            |
+| [`pre-push`](.husky/pre-push)     | `git push`   | 中   | typecheck（.ts 变更时）+ vitest（e2e 默认交 CI，需本地跑用 `PI_PREPUSH_E2E=1`，见 [ADR-0149](docs/adr/0149-prepush-hook-e2e-to-ci.md)） |
 
 > **对 coding agent**：commit/sync/ci-watch 等工具已被约束不使用 `--no-verify` 跳过 hook。
 > 手动维护时，提交前确保 `npm run format:check && npm run typecheck` 通过。
@@ -338,15 +354,15 @@ flowchart LR
 
 #### 🧩 [context/](extensions/context) — 上下文组装
 
-| 扩展                                                                                              | 说明                                                                                   | 快捷键 |
-| ------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- | ------ |
-| [`claude-rules.ts`](extensions/context/claude-rules/index.ts)                                     | 扫描 `.claude/rules/` 注入 system prompt                                               |        |
-| [`custom-compaction/`](extensions/context/custom-compaction/)                                     | 自定义 compaction（触发时机 + 压缩机制双维度、adapter 插件体系、/custom-compact 命令） |        |
-| [`goal.ts`](extensions/context/goal/index.ts)                                                     | 可选的 `/goal` 模式，支持长期目标持久化、状态控制                                      |        |
-| [`DEMO:input-transform-streaming.ts`](extensions/context/DEMO:input-transform-streaming/index.ts) | 流式输入转换（演示：streamingBehavior）                                                |        |
-| [`DEMO:prompt-customizer.ts`](extensions/context/DEMO:prompt-customizer/index.ts)                 | 根据活跃工具和技能自定义 system prompt（演示）                                         |        |
-| [`prompt-editor.ts`](extensions/meta/prompt-editor.ts)                                            | 检查和控制 Pi 发送给模型的 prompt 组装过程，支持组件启用/禁用和内容编辑                | `e`    |
-| [`resources-tree/`](extensions/context/resources-tree/)                                           | 资源树扫描，在 system header 中展示可用资源                                            | `r`    |
+| 扩展                                                                                            | 说明                                                                                   | 快捷键 |
+| ----------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- | ------ |
+| [`claude-rules.ts`](extensions/context/claude-rules/index.ts)                                   | 扫描 `.claude/rules/` 注入 system prompt                                               |        |
+| [`custom-compaction/`](extensions/context/custom-compaction/)                                   | 自定义 compaction（触发时机 + 压缩机制双维度、adapter 插件体系、/custom-compact 命令） |        |
+| [`goal.ts`](extensions/context/goal/index.ts)                                                   | 可选的 `/goal` 模式，支持长期目标持久化、状态控制                                      |        |
+| [`demo-input-transform-streaming/`](extensions/context/demo-input-transform-streaming/index.ts) | 流式输入转换（演示：streamingBehavior）                                                |        |
+| [`demo-prompt-customizer/`](extensions/context/demo-prompt-customizer/index.ts)                 | 根据活跃工具和技能自定义 system prompt（演示）                                         |        |
+| [`prompt-editor.ts`](extensions/meta/prompt-editor.ts)                                          | 检查和控制 Pi 发送给模型的 prompt 组装过程，支持组件启用/禁用和内容编辑                | `e`    |
+| [`resources-tree/`](extensions/context/resources-tree/)                                         | 资源树扫描，在 system header 中展示可用资源                                            | `r`    |
 
 #### 🔒 [security/](extensions/security) — 审计与安全
 
@@ -366,7 +382,6 @@ flowchart LR
 | [`auto-stage-on-exit.ts`](extensions/auto/auto-stage-on-exit/index.ts) | 退出时自动暂存变更文件                                                 |        |
 | [`file-trigger.ts`](extensions/auto/file-trigger/index.ts)             | 文件触发器，外部系统可通过写入文件发消息                               |        |
 | [`pi-rewind/`](extensions/auto/pi-rewind/)                             | 自动 checkpoint + `/rewind`/`/checkpoint` 回滚与存储管理               |        |
-| [`go-to-bed.ts`](extensions/auto/go-to-bed/index.ts)                   | 深夜安全保护，超过午夜后要求显式确认                                   |        |
 | [`loop.ts`](extensions/auto/loop/index.ts)                             | 快速迭代编码的提示循环，支持可选自动继续                               |        |
 | [`no-sleep.ts`](extensions/auto/no-sleep/index.ts)                     | 防止 macOS 在 agent 运行时休眠                                         |        |
 | [`notify.ts`](extensions/auto/notify/index.ts)                         | 代理任务结束后发送桌面原生通知                                         |        |

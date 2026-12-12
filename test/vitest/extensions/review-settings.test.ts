@@ -135,10 +135,10 @@ describe('面板切换的下一档', () => {
 		expect(nextBlockingLevels(['P2'])).toEqual(['P0', 'P1', 'P2']);
 	});
 
-	it('模式在三档之间循环', () => {
-		expect(nextLoopMode('off')).toBe('main');
-		expect(nextLoopMode('main')).toBe('branch');
-		expect(nextLoopMode('branch')).toBe('off');
+	it('模式在三档之间循环：不开 → 分支修复 → 主线修复（ADR-0153 D3）', () => {
+		expect(nextLoopMode('off')).toBe('branch');
+		expect(nextLoopMode('branch')).toBe('main');
+		expect(nextLoopMode('main')).toBe('off');
 	});
 });
 
