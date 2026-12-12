@@ -46,6 +46,11 @@ export const orgCommands: readonly OrgCommand[] = [
 		// `status|fleet` 是互斥二选一，回填整段会得到不可执行的命令 → 只回填可继续编辑的其一
 		draft: '/org status ',
 	},
+	{
+		usage: '/org health [org]',
+		description: '配置检查（缺失项 + 怎么补）',
+		lead: '组织视角：',
+	},
 	{ usage: '/org tasks [org]', description: '组织视角：任务清单', lead: '组织视角：' },
 	{ usage: '/org my-tasks [org]', description: '组织视角：我参与的任务', lead: '组织视角：' },
 	{ usage: '/org reconcile [org]', description: '补投影 + 完成未交付提醒 + 超期弱提示' },

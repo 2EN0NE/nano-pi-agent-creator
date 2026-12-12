@@ -30,7 +30,8 @@ import {
 import type { ExpertiseTag, OrgFile, ReminderMode, Task } from './types.js';
 import { resolveAdvisorSettings } from './advisor.js';
 import { readRecentAudit, type AdvisorAuditEntry } from './advisor-audit.js';
-import { loadManifest } from './manifest.js';
+import { loadManifest, writeMemberProfile } from './manifest.js';
+import { readDeclaredTerritory } from './territory.js';
 import {
 	effectiveDueAt,
 	isOverdueMarked,
@@ -58,7 +59,7 @@ import {
 } from './orgstore.js';
 import { deliverMessage, retrySubTask } from './dispatch.js';
 import { setAutoWake } from './orgstore.js';
-import { setBackground } from './orgstore.js';
+import { setBackground, setChiefPolicy } from './orgstore.js';
 import { refreshAllMemberManifests } from './orgstore.js';
 import { setAdvisorTags } from './orgstore.js';
 import { setMemberLaunchArgs } from './orgstore.js';
@@ -164,6 +165,12 @@ interface OrgSnapshot {
 export interface BoardDuty {
 	/** 当前态（ADR-0046 D2）：不可上岗（无 socket）/ 可上岗未上岗 / 在岗 */
 	state: () => 'unavailable' | 'eligible' | 'on';
+	/**
+	 * 意愿来源词（ADR-0156 D6）：`持久在岗` / `持久离岗` / `未设置（按启动参数）`。
+	 *
+	 * 看板 `render()` 是同步的，故由 org 侧缓存后注入（不是每次渲染去读 org.json）。
+	 */
+	originWord?: () => string;
 	/** 上岗（on=true）/ 离岗；返回给人看的回报文本 */
 	toggle: (on: boolean) => Promise<{ ok: boolean; message: string }>;
 }
@@ -181,6 +188,13 @@ export interface BoardHooks {
 	advisorModels?: { list: () => Promise<{ provider: string; id: string }[]> };
 	advisorRouteAllowed?: () => boolean;
 	advisorRouteBadge?: () => string;
+	/**
+	 * 看板里改动了影响「配置不足」判据的数据（词表/档位/简介/派活策略）后回调。
+	 *
+	 * 为什么要它：健康项由会话侧缓存（采一次要逐个探活成员），而补全动作发生在看板；
+	 * 没有这个回调，「补全后同一行必须消失」只能等到下次上岗或手动 `/org health`。
+	 */
+	onConfigChanged?: (org: string) => void;
 	/**
 	 * 开启 `remind` 前的真实冲烟（ADR-0132 D3）：失败则保持 `observe` 并明示原因，
 	 * 否则就是一个"开了但永远 401"的假开关。返回 `{ ok }` 由 org 侧用真判定模型打一次最小调用。
@@ -328,10 +342,31 @@ export class OrgBoard implements Component {
 	private reassignMode = false; // 详情内改派候选选择（G2 第二级）
 	private reassignSel = 0;
 	// 设置视角：TUI 内公司操作（新建/改名输入态、加入公司选择态）
-	private inputMode: 'create' | 'rename' | 'join-pick' | 'background' | 'launch-args' | null =
-		null;
+	private inputMode:
+		| 'create'
+		| 'rename'
+		| 'join-pick'
+		| 'background'
+		| 'policy'
+		| 'profile'
+		| 'launch-args'
+		| null = null;
 	private orgNameInput = '';
 	private backgroundInput = '';
+	/** 派活策略输入屏的正在编辑值（与组织背景同形，但目标字段不同：settings.chiefPolicy） */
+	private policyInput = '';
+	/**
+	 * 成员简介/领地编辑会话（ticket 07）：两步 —— 先简介、再领地，各自 Enter 保存。
+	 *
+	 * 合成一个对象（同 `launchArgsEdit` 的理由）：分开存会出现「目标已清、输入框仍有值」
+	 * 这类非法组合，任何一条早退路径漏清一个字段都会残留到下次打开。
+	 */
+	private profileEdit: {
+		target: string;
+		dir: string;
+		field: 'description' | 'territory';
+		value: string;
+	} | null = null;
 	/**
 	 * 启动参数编辑会话：目标成员 + 打开时的存量值 + 正在编辑的值。
 	 * 三者合成一个对象是刻意的——分开存时存在「目标已清、输入框仍有值」这类非法组合，
@@ -1387,6 +1422,7 @@ export class OrgBoard implements Component {
 		const out: string[] = [];
 
 		// 启动参数编辑屏（从成员面板进入；ADR-0051 D3/D4）
+		if (this.inputMode === 'profile') return this.renderProfileInput(width);
 		if (this.inputMode === 'launch-args') return this.renderLaunchArgsInput(width);
 		// 擅长标签勾选屏（ADR-0132 D3；成员视角按 t 打开）
 		if (this.tagPick) return this.renderTagPick(width);
@@ -1481,7 +1517,7 @@ export class OrgBoard implements Component {
 				for (const line of this.activityRowsFor(who)) out.push(L(line, th.dim));
 				return this.withFooter(
 					out,
-					`Esc 返回成员列表 · ←→ 视角${this.launchArgsHint()}${this.tabHint()}`,
+					`Esc 返回成员列表 · ←→ 视角${this.profileEditHint()}${this.launchArgsHint()}${this.tabHint()}`,
 					width,
 					this.dutyMark(),
 				);
@@ -1530,7 +1566,7 @@ export class OrgBoard implements Component {
 				`↑↓ 选择 · Enter 任务详情`,
 				width,
 				this.lifecycleMark(this.peopleSel) + this.dutyMark(),
-				` · r 刷新 · Esc 返回成员列表 · ←→ 视角${this.launchArgsHint()}${this.tabHint()}`,
+				` · r 刷新 · Esc 返回成员列表 · ←→ 视角${this.profileEditHint()}${this.launchArgsHint()}${this.tabHint()}`,
 			);
 		}
 
@@ -1604,6 +1640,30 @@ export class OrgBoard implements Component {
 		const L = (s: string, style?: (x: string) => string) =>
 			truncateToWidth(style ? style(s) : s, Math.max(8, width));
 		const out: string[] = [];
+
+		// 输入屏：派活策略（自由文本，org 只存不解释 — ADR-0158 D1）
+		if (this.inputMode === 'policy') {
+			const org = this.orgNames[this.orgIdx] ?? '(无公司)';
+			out.push(L(`派活策略（本组织：${org}）`, th.bold));
+			out.push(L('  写入本组织 org.json，供负责人的在岗简报引用；org 不解释其内容', th.dim));
+			out.push(
+				L(
+					'  建议写成可判定的句子，例如「需要别人地盘的凭据/约定才能做的事，一律派」',
+					th.dim,
+				),
+			);
+			out.push(L('策略：'));
+			const avail = Math.max(8, width - 2);
+			for (const line of wrapTextWithAnsi(`${this.policyInput}_`, avail)) {
+				out.push(L(`  ${line}`));
+			}
+			if (this.createErr) out.push(L(this.createErr, th.error));
+			return this.withFooter(
+				out,
+				'输入 · 退格删 · Esc 取消 · Enter 保存（清空=清除）',
+				width,
+			);
+		}
 
 		// 输入屏：组织背景
 		if (this.inputMode === 'background') {
@@ -2111,6 +2171,12 @@ export class OrgBoard implements Component {
 				enter: () => this.openAdvisorPage(),
 			},
 			{
+				label: '派活策略（本组织）',
+				sub: this.policySummary(),
+				kind: 'enter',
+				enter: () => this.beginPolicyInput(),
+			},
+			{
 				label: '组织背景（本组织）',
 				sub: this.backgroundSummary(),
 				kind: 'enter',
@@ -2377,6 +2443,58 @@ export class OrgBoard implements Component {
 		return this.withFooter(out, 'Esc 返回', width);
 	}
 
+	/** 派活策略的设置页摘要（读当前快照） */
+	private policySummary(): string {
+		const org = this.orgNames[this.orgIdx];
+		const policy = org ? this.snap.get(org)?.org.settings?.chiefPolicy : undefined;
+		if (!policy) return '（未填写）· Enter 编辑（负责人据此决定派活边界）';
+		return `${truncateToWidth(policy, 40)} · Enter 编辑`;
+	}
+
+	/** 进入派活策略输入态（预填当前值，编辑心智 §3.3） */
+	private beginPolicyInput(): void {
+		const org = this.orgNames[this.orgIdx];
+		this.policyInput = (org ? this.snap.get(org)?.org.settings?.chiefPolicy : '') ?? '';
+		this.createErr = '';
+		this.inputMode = 'policy';
+		this.refresh();
+	}
+
+	/**
+	 * 通知会话侧重采「配置不足」判据（看板改完影响判据的数据后调用）。
+	 *
+	 * 健康项由会话侧缓存（采一次要逐个探活成员），补全动作却发生在看板；
+	 * 没有这一步，「补全后同一行必须消失」（ADR-0158 D2 唯一验收判据）要等下次上岗。
+	 */
+	private notifyConfigChanged(): void {
+		const org = this.orgNames[this.orgIdx];
+		if (org) this.hooks.onConfigChanged?.(org);
+	}
+
+	/** 提交派活策略：写入本组织 org.json（清空 = 删除该字段） */
+	private async commitPolicy(): Promise<void> {
+		const org = this.orgNames[this.orgIdx];
+		if (!org) return;
+		const trimmed = this.policyInput.trim();
+		try {
+			await setChiefPolicy(org, this.policyInput);
+			const snap = this.snap.get(org);
+			if (snap) {
+				snap.org.settings = { ...snap.org.settings };
+				if (trimmed) snap.org.settings.chiefPolicy = trimmed;
+				else delete snap.org.settings.chiefPolicy;
+			}
+			this.notice = trimmed ? '已保存派活策略（本组织）' : '已清除派活策略（本组织）';
+			this.inputMode = null;
+			this.policyInput = '';
+			this.createErr = '';
+			this.notifyConfigChanged();
+		} catch (e) {
+			this.createErr = e instanceof Error ? e.message : String(e);
+		}
+		this.refresh();
+	}
+
 	/** 组织背景的设置页摘要（读当前快照） */
 	private backgroundSummary(): string {
 		const org = this.orgNames[this.orgIdx];
@@ -2410,6 +2528,99 @@ export class OrgBoard implements Component {
 			this.inputMode = null;
 			this.backgroundInput = '';
 			this.createErr = '';
+		} catch (e) {
+			this.createErr = e instanceof Error ? e.message : String(e);
+		}
+		this.refresh();
+	}
+
+	/** 成员简介/领地编辑屏（ticket 07）：两步，Enter 保存当前步并进入下一步 */
+	private renderProfileInput(width: number): string[] {
+		const th = this.th;
+		const L = (s: string, style?: (x: string) => string) =>
+			truncateToWidth(style ? style(s) : s, Math.max(8, width));
+		const ed = this.profileEdit;
+		if (!ed) return [];
+		const step = ed.field === 'description' ? '1/2 简介' : '2/2 领地';
+		const out: string[] = [];
+		out.push(L(`改成员资料 · ${ed.target} · ${step}`, th.bold));
+		out.push(
+			L(
+				ed.field === 'description'
+					? '  一句话职责（派活前负责人在简报与名册里看到的就是这一句）；留空=清除'
+					: '  外部领地路径，逗号分隔的绝对路径（如产品仓）；留空=清除',
+				th.dim,
+			),
+		);
+		const avail = Math.max(8, width - 2);
+		for (const line of wrapTextWithAnsi(`${ed.value}_`, avail)) out.push(L(`  ${line}`));
+		if (this.createErr) out.push(L(this.createErr, th.error));
+		return this.withFooter(
+			out,
+			ed.field === 'description'
+				? '输入 · Enter 保存并继续填领地 · Esc 取消'
+				: '输入 · Enter 保存 · Esc 取消',
+			width,
+		);
+	}
+
+	/** 打开成员资料编辑（预填当前值；编辑类输入必显当前值 §3.3） */
+	private async beginProfileEdit(name: string): Promise<void> {
+		const org = this.orgNames[this.orgIdx];
+		const member = org
+			? this.snap.get(org)?.org.members.find((m) => m.name === name)
+			: undefined;
+		if (!member) return;
+		const manifest = await loadManifest(member.dir).catch(() => null);
+		this.profileEdit = {
+			target: name,
+			dir: member.dir,
+			field: 'description',
+			value: (manifest?.description ?? '').trim(),
+		};
+		this.createErr = '';
+		this.inputMode = 'profile';
+		this.refresh();
+	}
+
+	/** 提交当前步：先写盘、再决定是否进入第二步（Esc 时已保存的那步保留） */
+	private async commitProfileStep(): Promise<void> {
+		const ed = this.profileEdit;
+		const org = this.orgNames[this.orgIdx];
+		if (!ed || !org) return;
+		this.createErr = '';
+		try {
+			if (ed.field === 'description') {
+				await writeMemberProfile(ed.dir, { description: ed.value });
+				// 第 1 步已落盘：**立刻**同步 org.json 快照。否则人在第 2 步按 Esc 后，
+				// `pi.agent.json` 的 draft 已删而快照仍写 `draft: true`，简报与名册会继续
+				// 显示「（草稿，未确认）」，直到该成员下次上岗或看板 `r`。
+				await refreshAllMemberManifests(org);
+				this.notifyConfigChanged();
+				await this.reloadLedger();
+				const territory = await readDeclaredTerritory(ed.dir);
+				this.profileEdit = { ...ed, field: 'territory', value: territory.join(', ') };
+				this.refresh();
+				return;
+			}
+			const dirs = ed.value
+				.split(',')
+				.map((x) => x.trim())
+				.filter((x) => x.length > 0);
+			const bad = dirs.filter((d) => !d.startsWith('/'));
+			if (bad.length > 0) {
+				this.createErr = `只接受绝对路径，这几项被拒：${bad.join('、')}`;
+				this.refresh();
+				return;
+			}
+			await writeMemberProfile(ed.dir, { territory: dirs });
+			// 同步 org.json 的成员简档快照（含清掉 draft）
+			await refreshAllMemberManifests(org);
+			this.notifyConfigChanged();
+			this.profileEdit = null;
+			this.inputMode = null;
+			this.notice = `已更新 ${ed.target} 的简介与领地`;
+			await this.reloadLedger();
 		} catch (e) {
 			this.createErr = e instanceof Error ? e.message : String(e);
 		}
@@ -2469,6 +2680,16 @@ export class OrgBoard implements Component {
 	}
 
 	/**
+	 * 成员详情底部提示：改简介/领地（`e`）。
+	 *
+	 * 键位存在就必须可见：`/org health` 的补全文案直接让人「在成员视角按 `e`」，
+	 * footer 不写就会变成「文档说能按，屏幕上找不到」。
+	 */
+	private profileEditHint(): string {
+		return ' · e 简介/领地';
+	}
+
+	/**
 	 * 文本输入态共用的键位处理：Esc 取消 / Enter 提交 / 退格删 / 可打印字符追加（限宽）。
 	 *
 	 * 三处输入屏（新建·改名公司、组织背景、成员启动参数）原先各抄了一份逐字相同的按键分支，
@@ -2513,12 +2734,15 @@ export class OrgBoard implements Component {
 	}
 
 	/**
-	 * 退出文本输入态：三处 Esc 语义一致（丢编辑、清错误提示）。各屏的暂存值由各自的"打开"函数
-	 * 重新赋值，故这里只需清掉会话对象——启动参数编辑的三个字段随会话一起消失，不留残态。
+	 * 退出文本输入态：各屏 Esc 语义一致（丢编辑、清错误提示）。各屏的暂存值由各自的"打开"
+	 * 函数重新赋值，故这里只需清掉会话对象——所有编辑会话（启动参数 / 成员资料 / 派活策略）
+	 * 一起清，不留「目标已清、输入框仍有值」这类残态。
 	 */
 	private cancelTextInput(): void {
 		this.inputMode = null;
 		this.launchArgsEdit = null;
+		this.profileEdit = null;
+		this.policyInput = '';
 		this.createErr = '';
 		this.refresh();
 	}
@@ -2613,6 +2837,8 @@ export class OrgBoard implements Component {
 		try {
 			saveDispatchAdvisorConfig(patch);
 			this.notice = '已更新派活顾问设置（本机插件配置，全部组织生效）';
+			// 档位/判定模型本身就是「配置不足」判据 ①：改完要重采
+			this.notifyConfigChanged();
 		} catch (e) {
 			this.notice = `设置失败：${e instanceof Error ? e.message : String(e)}`;
 		}
@@ -2630,6 +2856,7 @@ export class OrgBoard implements Component {
 				snap.org.settings = { ...snap.org.settings, dispatchAdvisor: { tags: next } };
 			}
 			this.notice = '已更新标签词表（本组织 org.json）';
+			this.notifyConfigChanged();
 			this.refresh();
 			return true;
 		} catch (e) {
@@ -2858,12 +3085,14 @@ export class OrgBoard implements Component {
 		return '不可上岗（未连接）';
 	}
 
-	/** 副标题：给出下一步出路 */
+	/** 副标题：给出下一步出路 + 意愿来源（ADR-0156 D6：`updatedBy` 存了就必须能看见） */
 	private dutySub(): string {
 		const s = this.dutyState();
-		if (s === 'on') return 'Enter 离岗（/org off）';
-		if (s === 'eligible') return 'Enter 上岗（/org on）';
-		return '需先 /control on（本会话没有控制 socket）';
+		const origin = this.hooks.duty?.originWord?.();
+		const word = origin ? ` · 意愿：${origin}` : '';
+		if (s === 'on') return `Enter 离岗（/org off）${word}`;
+		if (s === 'eligible') return `Enter 上岗（/org on）${word}`;
+		return `需先 /control on（本会话没有控制 socket）${word}`;
 	}
 
 	/** 底部图例片段：仅可切换时显示 */
@@ -3254,6 +3483,16 @@ export class OrgBoard implements Component {
 				return;
 			}
 			// 启动参数编辑态：所有按键归输入框（Esc 取消 / Enter 保存）
+			if (this.inputMode === 'profile') {
+				this.handleTextInputKey(data, {
+					value: () => this.profileEdit?.value ?? '',
+					set: (v) => {
+						if (this.profileEdit) this.profileEdit.value = v;
+					},
+					commit: () => void this.commitProfileStep(),
+				});
+				return;
+			}
 			if (this.inputMode === 'launch-args') {
 				this.handleTextInputKey(data, {
 					value: () => this.launchArgsEdit?.value ?? '',
@@ -3281,6 +3520,11 @@ export class OrgBoard implements Component {
 				}
 				if (data.toLowerCase() === 's') {
 					this.requestStop(this.peopleSel);
+					return;
+				}
+				// e = 改简介/领地（ticket 07）；p = 改启动参数（仅人类操作台）
+				if (data.toLowerCase() === 'e') {
+					void this.beginProfileEdit(this.peopleSel);
 					return;
 				}
 				if (data.toLowerCase() === 'p') {
@@ -3403,6 +3647,16 @@ export class OrgBoard implements Component {
 					this.refresh();
 					return;
 				}
+				return;
+			}
+			if (this.inputMode === 'policy') {
+				this.handleTextInputKey(data, {
+					value: () => this.policyInput,
+					set: (v) => {
+						this.policyInput = v;
+					},
+					commit: () => void this.commitPolicy(),
+				});
 				return;
 			}
 			if (this.inputMode === 'background') {

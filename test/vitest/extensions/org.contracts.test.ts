@@ -168,13 +168,27 @@ describe('接线不变量（ADR-0131 D1/D3）', () => {
 		expect(out).toBeUndefined();
 	});
 
-	it('未在岗时 input 不注入任何块（门控语义不变）', async () => {
+	it('未在岗时 input 不注入**简报块**，只给一行未上岗告知（ADR-0156 D7）', async () => {
 		const { handlers } = stubPi();
-		const out = await handlers.get('input')?.({
+		const out = (await handlers.get('input')?.({
 			text: '随便一句话',
 			streamingBehavior: undefined,
-		});
-		expect(out).toEqual({ action: 'continue' });
+		})) as { action: string; text?: string };
+		expect(out.action).toBe('transform');
+		// 只有那一行，没有简报的归属层/现状层（那两半只在岗时注入）
+		expect(out.text).toContain('本会话未上岗');
+		expect(out.text).not.toContain('[org 在岗简报]');
+		expect(out.text).not.toContain('未结：我派');
+	});
+
+	it('未在岗时斜杠命令与插话都不附加那一行（不污染命令与插话语义）', async () => {
+		const { handlers } = stubPi();
+		expect(
+			await handlers.get('input')?.({ text: '/org status', streamingBehavior: undefined }),
+		).toEqual({ action: 'continue' });
+		expect(
+			await handlers.get('input')?.({ text: '补充一句', streamingBehavior: 'steer' }),
+		).toEqual({ action: 'continue' });
 	});
 
 	it('未在岗时 resources_discover 不贡献技能（门控语义不变）', async () => {

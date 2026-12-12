@@ -14,6 +14,7 @@ import { createLogger } from '@zenone/pi-logger';
 import type {
 	AgentManifest,
 	AgentRole,
+	DutyIntent,
 	ExpertiseTag,
 	JoinDisposition,
 	OrgFile,
@@ -538,12 +539,22 @@ export function autoWakeEnabled(org: OrgFile): boolean {
  * 必须做这个归一，否则 `loadManifest` 会把未声明的 label 默认成 agent 名，
  * 与快照里的 `undefined` 永远不等 ⇒ 每次刷新都误判为"有变化"并重写 org.json。
  */
-function profileOf(input: { name?: string; label?: string; description?: string }): {
+function profileOf(input: {
+	name?: string;
 	label?: string;
 	description?: string;
+	draft?: boolean;
+}): {
+	label?: string;
+	description?: string;
+	draft?: boolean;
 } {
 	const label = input.label && input.label !== input.name ? input.label : undefined;
-	return { label, description: input.description };
+	return {
+		label,
+		description: input.description,
+		draft: input.draft === true ? true : undefined,
+	};
 }
 
 /**
@@ -555,7 +566,7 @@ function profileOf(input: { name?: string; label?: string; description?: string 
 export async function refreshMemberManifest(
 	orgName: string,
 	dir: string,
-	manifest: { label?: string; description?: string },
+	manifest: { label?: string; description?: string; draft?: boolean },
 ): Promise<boolean> {
 	// 11：与「人类改启动参数」等写路径共用同一个 per-org 锁（读→改→写整段）
 	return withOrgLock(orgName, async () => {
@@ -566,10 +577,12 @@ export async function refreshMemberManifest(
 			name: member.name,
 			label: manifest.label,
 			description: manifest.description,
+			draft: manifest.draft,
 		});
 		if (
 			member.manifest?.label === next.label &&
-			member.manifest?.description === next.description
+			member.manifest?.description === next.description &&
+			member.manifest?.draft === next.draft
 		) {
 			return false;
 		}
@@ -621,6 +634,55 @@ export async function setBackground(orgName: string, background: string): Promis
 	else delete org.background;
 	await writeOrg(org);
 	log.info('组织背景变更', { org: orgName, len: trimmed.length });
+}
+
+/**
+ * 设置 org 的**派活策略**（空串/空白 = 清除该字段）— ADR-0158 D1。
+ *
+ * 只存字符串，**不解析语义**：策略是人类的判断，org 的角色是"把它送到每一轮的简报里"。
+ * 一旦这里开始校验/拆解策略，org 就又变成策略声明者了——只是换了载体。
+ */
+export async function setChiefPolicy(orgName: string, policy: string): Promise<void> {
+	const org = await readOrg(orgName);
+	const trimmed = policy.trim();
+	org.settings = { ...org.settings };
+	if (trimmed) org.settings.chiefPolicy = trimmed;
+	else delete org.settings.chiefPolicy;
+	await writeOrg(org);
+	log.info('派活策略变更', { org: orgName, len: trimmed.length });
+}
+
+/**
+ * 写在岗意愿（`/org on|off` 的持久层）——ADR-0156 D1/D2。
+ *
+ * on 与 off **对称落盘**：只持久 on 会让"持久离岗"无法表达，人会以为临时关一下、
+ * 结果一周后仍在离岗。`updatedBy` 只是留痕，不参与任何判定。
+ */
+export async function setDutyIntent(
+	orgName: string,
+	memberName: string,
+	desired: DutyIntent,
+	updatedBy: string,
+): Promise<void> {
+	const org = await readOrg(orgName);
+	org.settings = {
+		...org.settings,
+		duty: {
+			...(org.settings?.duty ?? {}),
+			[memberName]: { desired, updatedAt: new Date().toISOString(), updatedBy },
+		},
+	};
+	await writeOrg(org);
+	log.info('在岗意愿变更', { org: orgName, member: memberName, desired, updatedBy });
+}
+
+/** 读某成员的持久在岗意愿（无记录 = undefined，调用方回落到"只看启动 flag"的老规则） */
+export async function readDutyIntent(
+	orgName: string,
+	memberName: string,
+): Promise<DutyIntent | undefined> {
+	const org = await readOrg(orgName);
+	return org.settings?.duty?.[memberName]?.desired;
 }
 
 /** 写入「自动唤醒」开关（读-改-写；与 transferChief 同路径 writeOrg 持久化） */

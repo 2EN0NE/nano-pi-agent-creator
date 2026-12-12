@@ -40,9 +40,21 @@ import { appendAuditEntry } from './advisor-audit.js';
 import { orgCommands, renderOrgHelpText } from './commands.js';
 import type { AgentManifest, AgentRole, OrgFile, OrgMember, Task } from './types.js';
 import { dirExists, ensureDir, nowIso, readJson, writeJsonAtomic } from './util.js';
-import { loadManifest } from './manifest.js';
+import { ensureManifestDraft, loadManifest } from './manifest.js';
+import { collectHealth, renderHealthReport, type HealthFinding } from './health.js';
+import {
+	blockReason,
+	literalPathsFromToolCall,
+	matchTerritory,
+	otherTerritories,
+	parseTerritoryOverride,
+	renderTerritoryLine,
+	type Territory,
+	type TerritoryHit,
+} from './territory.js';
 import {
 	buildDynamicBriefing,
+	DRAFT_MARK,
 	readPresenceCached,
 	SKILL_HINT,
 	type SkillPointer,
@@ -58,8 +70,10 @@ import {
 	autoWakeEnabled,
 	listOrgNames,
 	orgExists,
+	readDutyIntent,
 	readOrg,
 	refreshMemberManifest,
+	setDutyIntent,
 	removeOrg,
 	runtimeDir,
 	runtimeFile,
@@ -99,9 +113,11 @@ import { projectTask, reconcileOrg } from './todoproj.js';
 import { collectStartupNotes, pendingHandshakeNote } from './startup.js';
 import { OrgBoard } from './board.js';
 import {
+	CONTROL_ENABLE_REQUEST_EVENT,
 	CONTROL_SOCKET_EVENT,
 	type ControlSocketPayload,
 	decideDutyAction,
+	dutyOriginWord,
 	dutyState,
 	isSelfOnDuty,
 	offDutyReason,
@@ -119,6 +135,7 @@ import {
 import { countOrgStatus, formatOrgStatus } from './statusbar.js';
 import {
 	DIR_MISSING_WORD,
+	inspectMember,
 	inspectMembers,
 	PRESENCE_POLL_MS,
 	PRESENCE_WORDS,
@@ -778,6 +795,26 @@ export default function (pi: ExtensionAPI) {
 	let statusTimer: ReturnType<typeof setInterval> | null = null;
 
 	/**
+	 * 意愿来源的**展示用缓存**（ADR-0156 D6：状态栏与看板都要能说清「这层意愿从哪来」）。
+	 *
+	 * 为什么是缓存：看板 `render()` 是同步的，而 `dutyIntentFor` 要读 org.json；把结果算成一个
+	 * 字符串后两处渲染都零 I/O。刷新点 = 上岗 / `/org on|off` / 未上岗时状态栏重绘。
+	 * 读失败**不猜**——写成「未知」比沿用旧值更诚实（旧值会让人以为意愿没变）。
+	 */
+	let dutyOriginWordCache = dutyOriginWord(undefined);
+
+	async function refreshDutyOriginWord(): Promise<void> {
+		try {
+			dutyOriginWordCache = dutyOriginWord(await dutyIntentFor(await resolveSelf()));
+		} catch (e) {
+			dutyOriginWordCache = '未知（读取意愿失败）';
+			log.warn('读取在岗意愿失败（来源标注不可信）', {
+				err: e instanceof Error ? e.message : String(e),
+			});
+		}
+	}
+
+	/**
 	 * 刷新状态栏 `|org: x/y/z成员`（ADR-0043 D3）。
 	 * 只读巡检（不唤醒、不清理）→ 守 ADR-0040 D4「感知不写副作用」。
 	 *
@@ -814,11 +851,12 @@ export default function (pi: ExtensionAPI) {
 		const counts = countOrgStatus(mergePresenceStates(entries));
 		ctx.ui.setStatus(
 			'org',
-			formatOrgStatus(counts, (tone, text) => {
+			// ADR-0156 D6：在岗时也要能说出意愿来源，否则「为什么下次自动上岗」仍然只能翻文件
+			`${formatOrgStatus(counts, (tone, text) => {
 				if (tone === 'busy') return ctx.ui.theme.fg('accent', text);
 				if (tone === 'dim') return ctx.ui.theme.fg('dim', text);
 				return text;
-			}),
+			})} · ${dutyOriginWordCache}`,
 		);
 	}
 
@@ -835,8 +873,20 @@ export default function (pi: ExtensionAPI) {
 			await refreshStatus(); // 在岗：|org: x/y/z成员
 			return;
 		}
+		// 未在岗且我在某个 org 里：把**意愿来源**写进状态栏，否则"为什么又变回来"只能靠翻文件
 		const me = await resolveSelf();
-		const text = offDutyStatusText({ orgCount: me.orgs.length, socketUp });
+		if (me.orgs.length > 0) {
+			await refreshDutyOriginWord();
+			ctx.ui.setStatus(
+				'org',
+				ctx.ui.theme.fg(
+					'dim',
+					`${offDutyStatusText({ orgCount: me.orgs.length, socketUp })} · ${dutyOriginWordCache}`,
+				),
+			);
+			return;
+		}
+		const text = offDutyStatusText({ orgCount: 0, socketUp });
 		ctx.ui.setStatus('org', ctx.ui.theme.fg('dim', text));
 	}
 
@@ -1039,12 +1089,22 @@ export default function (pi: ExtensionAPI) {
 		// 必然发生在此之后）⇒ 按 ADR-0046 D4 自动上岗；否则等人工 /org on。
 		socketUp = await probeSocketUp(ctx);
 		if (!socketUp) {
-			log.info('未上岗：控制 socket 不可连（等待 /control on 或直接 /org create）', {
-				sessionId,
-				cwd: process.cwd(),
-			});
-			await renderDutyStatus(); // 告知走状态栏（ADR-0047 D1）
-			return;
+			// ADR-0156 D4：持久意愿为 on 时**主动索取** socket（不再等人 `/control on`）。
+			// 这是 org 索取自己的前置条件，不是让 control 决定在岗（D1 不动）。
+			const meAtStart = await resolveSelf().catch(() => null);
+			const intent = meAtStart ? await dutyIntentFor(meAtStart) : undefined;
+			if (intent === 'on' && meAtStart && meAtStart.orgs.length > 0) {
+				socketUp = await requestControlSocket(sessionId);
+				if (socketUp) log.info('按持久意愿取回控制 socket', { sessionId });
+			}
+			if (!socketUp) {
+				log.info('未上岗：控制 socket 不可连（等待 /control on 或直接 /org create）', {
+					sessionId,
+					cwd: process.cwd(),
+				});
+				await renderDutyStatus(); // 告知走状态栏（ADR-0047 D1）
+				return;
+			}
 		}
 		await goOnDuty(ctx);
 	});
@@ -1058,16 +1118,35 @@ export default function (pi: ExtensionAPI) {
 	async function setDuty(
 		on: boolean,
 		ctx: ExtensionContext,
+		by: 'command' | 'board' = 'command',
+		force = false,
 	): Promise<{ ok: boolean; message: string }> {
 		const me = await resolveSelf();
+		// ADR-0156 D1：**对称**落盘——on 与 off 都写持久层。
+		// 只持久 on 会让「持久离岗」无法表达（人以为临时关一下，一周后仍在离岗）。
+		const persist = async (): Promise<void> => {
+			for (const { org, member } of me.orgs) {
+				await setDutyIntent(org.name, member.name, on ? 'on' : 'off', by);
+			}
+		};
 		if (!on) {
-			if (!onDutyActive) return { ok: true, message: '本会话不在岗（无需离岗）' };
+			dutyRefusalReason = null; // 主动离岗：上一个「被别的进程挡住」的原因不再适用
+			if (!onDutyActive) {
+				await persist(); // 已不在岗也要记住「从此别再自动上岗」
+				await refreshDutyOriginWord();
+				return { ok: true, message: '本会话不在岗（已记住离岗意愿）' };
+			}
 			await goOffDuty();
+			await persist();
 			await renderDutyStatus();
 			log.info('离岗（/org off）');
-			return { ok: true, message: '已离岗：org 工具与在岗简报已收回' };
+			return { ok: true, message: '已离岗：org 工具与在岗简报已收回（已记住离岗意愿）' };
 		}
-		if (onDutyActive) return { ok: true, message: '本会话已在岗' };
+		if (onDutyActive) {
+			await persist();
+			await refreshDutyOriginWord();
+			return { ok: true, message: '本会话已在岗（已记住在岗意愿）' };
+		}
 		// 必要条件复核（ADR-0046 D2）：socket 真的可连，否则明确拒绝并给出出路
 		socketUp = await probeSocketUp(ctx);
 		const refusal = onDutyRefusal({ orgCount: me.orgs.length, socketUp });
@@ -1075,8 +1154,23 @@ export default function (pi: ExtensionAPI) {
 			await renderDutyStatus();
 			return { ok: false, message: refusal };
 		}
-		await goOnDuty(ctx);
-		log.info('上岗（/org on）', { sessionId: ctx.sessionManager.getSessionId() });
+		// ADR-0156 D5：一人一岗。**总是**先探有没有别的在岗进程——`--force` 也要，否则
+		// 「谁接管了谁」在日志里只剩一个 by，事后查不清。
+		const blocker =
+			(
+				await Promise.all(
+					me.orgs.map(async (o) => otherDutyProcess(o.org.name, o.member.name)),
+				)
+			).find((x): x is { pid: number } => x !== null) ?? null;
+		if (blocker && !force) {
+			dutyRefusalReason = blockerMessage(blocker.pid);
+			return { ok: false, message: `不可上岗：${dutyRefusalReason}` };
+		}
+		if (blocker && force)
+			log.warn('强制接管在岗（/org on --force）', { by, fromPid: blocker.pid });
+		await goOnDuty(ctx, { force });
+		await persist();
+		log.info('上岗（/org on）', { sessionId: ctx.sessionManager.getSessionId(), by });
 		return {
 			ok: true,
 			// org 技能由 resources_discover 在 session_start / reload 时贡献，运行中 /org on 拿不到 → 显式告知（与 create/join 同口径）
@@ -1084,11 +1178,264 @@ export default function (pi: ExtensionAPI) {
 		};
 	}
 
-	/** 进入在岗：放能力 + 写在岗注册 + 装简报 + 补投未在岗期间的消息 + 启动骨架 */
-	async function goOnDuty(ctx: ExtensionContext): Promise<void> {
+	/**
+	 * 配置自愈的判定缓存（ADR-0158 D2）：**上岗时采一次**、`/org health` 手动刷新。
+	 *
+	 * 为什么不是每轮采：采一次要探活全部成员（逐个 unix socket，秒级预算），
+	 * 那是简报 TTL 缓存的同一类成本；而配置问题是**低频变化**的，不需要每轮重算。
+	 */
+	const healthByOrg = new Map<string, HealthFinding[]>();
+
+	/**
+	 * 领地（ADR-0157 D1/D2）——缓存**目录集合**（与在岗无关的事实），键为 org 名。
+	 *
+	 * `territoryBlockedThisRequest` 是**一条人类消息**内的去重标记：只软拦一次，
+	 * 否则「顺手看一眼那个仓库」会变成多轮摩擦（ADR-0157 D2 的判据）。
+	 * 注意它**只影响拦不拦**，不影响记不记：撞见越界就要留痕（D2 事实层）。
+	 *
+	 * `memberCount` = 采集时的名册人数：`[]` 也是真值，不能拿空集合当「没采过」，
+	 * 故用人数变化（新成员加入 / 成员移除）作为失效条件。
+	 */
+	const territoryByOrg = new Map<string, { memberCount: number; list: Territory[] }>();
+	let territoryBlockedThisRequest = false;
+	/** 最近一次越界（下一轮简报里的独立事实行；由 input 消费后清空 = 每轮现算） */
+	let lastTerritoryHit: TerritoryHit | null = null;
+
+	/**
+	 * 向 control 索取本会话的 socket 并等它真的可用（ADR-0156 D4）。
+	 *
+	 * 为什么不只是 `emit` 出去就完事：`session_start` 里必须**真的**能连上才能判在岗，
+	 * fire-and-forget 会复现"探活早于建 socket"的时序竞态。这里以**探测到可用**为答复判据
+	 * （control 建好后本来就会广播 `control:socket`，那条路径由既有监听器处理）。
+	 */
+	async function requestControlSocket(sessionId: string, timeoutMs = 2000): Promise<boolean> {
+		try {
+			pi.events.emit(CONTROL_ENABLE_REQUEST_EVENT, {
+				requestId: `org-${sessionId}-${Date.now()}`,
+				requester: 'org',
+				sessionId,
+			});
+		} catch (e) {
+			log.warn('请求控制 socket 失败（control 可能未装载）', {
+				err: e instanceof Error ? e.message : String(e),
+			});
+			return false;
+		}
+		const deadline = Date.now() + timeoutMs;
+		while (Date.now() < deadline) {
+			await new Promise<void>((r) => setTimeout(r, 50));
+			if (await isSelfOnDuty(sessionId).catch(() => false)) return true;
+		}
+		return false;
+	}
+
+	/**
+	 * 本目录是否**已有另一个存活进程**在岗（ADR-0156 D5）。
+	 *
+	 * `runtime/<成员名>.json` 按成员名单文件 → 一个成员同一时刻只能有一个在岗进程。
+	 * 判据与在岗判据同源（ADR-0043 D2）：pid 存活 **且** socket 可连才算"占着位"；
+	 * 进程在但不可投递（未开 --session-control）不算占位，否则会把人永久锁在门外。
+	 */
+	async function otherDutyProcess(
+		orgName: string,
+		memberName: string,
+	): Promise<{ pid: number } | null> {
+		const rt = await readJson<{ pid?: number; socketPath?: string }>(
+			runtimeFile(orgName, memberName),
+		);
+		const pid = rt?.pid;
+		if (typeof pid !== 'number' || pid === process.pid) return null;
+		if (!isPidAlive(pid)) return null;
+		const socketPath = rt?.socketPath;
+		if (!socketPath || !(await isSocketAlive(socketPath).catch(() => false))) return null;
+		return { pid };
+	}
+
+	/**
+	 * 采「**别人的**领地」：自己的目录不算越界，否则负责人每步都要表态。
+	 *
+	 * **不看在岗**：在岗是时刻事实，而这个集合是缓存的（见 `territory.ts` `otherTerritories`
+	 * 的注释）。ADR-0157 `D1` 末条「只在双方都**在岗**时生效」在**命中那一刻**现探
+	 * （`tool_call` 里的领地主人探活）。
+	 */
+	async function refreshTerritories(orgName: string, selfName: string): Promise<void> {
+		try {
+			const org = await readOrg(orgName);
+			territoryByOrg.set(orgName, {
+				memberCount: org.members.length,
+				list: await otherTerritories(org, selfName),
+			});
+		} catch (e) {
+			log.warn('领地采集失败（本次不启用越界判定）', {
+				org: orgName,
+				err: e instanceof Error ? e.message : String(e),
+			});
+		}
+	}
+
+	/**
+	 * 采一个 org 的健康项（探活失败不阻塞上岗：该条判据退化为「不报」，但必须留痕——
+	 * 「进程在但派不进去」恰好只能在那个通道里看见）。
+	 */
+	async function collectOrgHealth(orgName: string, memberName: string): Promise<HealthFinding[]> {
+		const org = await readOrg(orgName);
+		const settings = resolveAdvisorSettings(orgConfigStore.get());
+		const tasks = await listTasks(orgName).catch(() => []);
+		const presences = await inspectMembers(
+			orgName,
+			org.members.map((m) => m.name),
+			tasks,
+		).catch((e: unknown) => {
+			log.warn('配置自检探活失败（跳过「进程在但不可投递」判据）', {
+				org: orgName,
+				err: e instanceof Error ? e.message : String(e),
+			});
+			return undefined;
+		});
+		return collectHealth({
+			org,
+			advisor: {
+				tagClassify: settings.tagClassify,
+				memberRoute: settings.memberRoute,
+				provider: settings.provider,
+				id: settings.id,
+			},
+			dirExists,
+			presences,
+			dutyIntent: org.settings?.duty?.[memberName]?.desired,
+		});
+	}
+
+	/**
+	 * 重采某 org 的健康项（看板补全配置后立即生效）。
+	 *
+	 * 失败**不静默糊住**：删掉缓存而不是拿旧文案继续显示——旧 findings 说的问题已经被人补了，
+	 * 再挂着就是一条骗人的「配置不足」。下次上岗 `/org health` 会重新采。
+	 */
+	async function refreshOrgHealth(orgName: string): Promise<void> {
+		try {
+			const me = await resolveSelf();
+			const mine = me.orgs.find((o) => o.org.name === orgName);
+			// 不是我所属的 org：健康项由该 org 的在岗者自己算，这里不越权
+			if (!mine) return;
+			healthByOrg.set(orgName, await collectOrgHealth(orgName, mine.member.name));
+		} catch (e) {
+			healthByOrg.delete(orgName);
+			log.warn('配置自检刷新失败（该项不再显示，等下次上岗或 /org health）', {
+				org: orgName,
+				err: e instanceof Error ? e.message : String(e),
+			});
+		}
+	}
+
+	/**
+	 * 顾问这一轮的失败/降级原因（ADR-0158 D2 来源①）：只在**真出错**时给一条。
+	 *
+	 * 返回 `HealthFinding` 而不是裸字符串：它要和配置项一起走 `renderHealthLine`，
+	 * 通道规则只在那一处收口；它不是「缺失」，故没有补全动作（`fix` 指向 `/org health`）。
+	 */
+	function advisorHealthHint(advice?: AdvisorOutcome): HealthFinding | null {
+		const bad = advice?.entries.find(
+			(e) => e.action === 'fail-open' || e.action === 'degraded',
+		);
+		if (!bad) return null;
+		const why = bad.reason?.trim();
+		return {
+			id: 'advisor-runtime',
+			text:
+				bad.action === 'fail-open'
+					? `派活顾问未生效${why ? `（${why}）` : ''}`
+					: `派活顾问降级${why ? `（${why}）` : ''}`,
+			fix: '看 `/org health` 的「派活顾问」项：先选判定模型、再补词表与成员标签',
+		};
+	}
+
+	/**
+	 * 本会话所属于 org 的**持久在岗意愿**（ADR-0156 D2）。
+	 *
+	 * 多 org 归属下的口径：任一 org 记为 `on` 即 `on`（在岗本身仍是 all-or-nothing，
+	 * 与 `onDutyActive` 的单布尔一致）；全部记为 `off` 才是 `off`；无任何记录 = undefined。
+	 */
+	async function dutyIntentFor(me: MeState): Promise<'on' | 'off' | undefined> {
+		const seen: ('on' | 'off')[] = [];
+		for (const { org, member } of me.orgs) {
+			const d = await readDutyIntent(org.name, member.name);
+			if (d) seen.push(d);
+		}
+		if (seen.length === 0) return undefined;
+		return seen.includes('on') ? 'on' : 'off';
+	}
+
+	/**
+	 * 最近一次「拒绝自动上岗」的原因（ADR-0156 D5：要如实点名，不能只写日志）。
+	 *
+	 * 由未上岗告知行（D7）消费——否则远端用户只会看到「先 /control on 再 /org on」这条
+	 * 在 socket 已经通了的情况下**是错的**出路，照着做只会再撞一次同样的拒绝。
+	 */
+	let dutyRefusalReason: string | null = null;
+
+	/** 「已有在岗进程」的统一文案（自动路径与 `/org on` 共用，避免两处说法漂移） */
+	function blockerMessage(pid: number): string {
+		return `本目录已有在岗进程（pid ${pid}）。若确实要接管，用 /org on --force（会在 org 日志留下接管记录）。`;
+	}
+
+	/**
+	 * 重探「被别的在岗进程挡住」这个原因是否**仍然成立**（ADR-0156 D5/D7）。
+	 *
+	 * 为何需要：{@link dutyRefusalReason} 是写入式的缓存，而它被当作**事实**进了每轮的
+	 * D7 告知行。挡住它的那个进程退出后，不移除就会一直告诉人「本目录已有在岗进程（pid X）」——
+	 * 一句已不成立的话，还把「先 `/control on`」这条正确出路一起顶掉。此处只在原因非空时
+	 * 才探（罕见路径），且重置后仍由上岗路径统一把关，不会造成抢占。
+	 *
+	 * 读盘/探活失败按「不在了」处理：最坏结果是提示回到通用出路，再次 `/org on` 时
+	 * 上岗路径会重新探一次并给出正确原因（不靠这个缓存把关）。
+	 */
+	async function clearStaleDutyRefusal(me: MeState): Promise<void> {
+		if (!dutyRefusalReason) return;
+		for (const { org, member } of me.orgs) {
+			if (await otherDutyProcess(org.name, member.name).catch(() => null)) return;
+		}
+		dutyRefusalReason = null;
+	}
+
+	/**
+	 * 进入在岗。**幂等由这一层保证**：`enterDuty` 主体里有多个 `await`（探 blocker、写注册、
+	 * 补投收件箱），而本次新增了第二条触发路径（`session_start` 里索取 socket 后直接上岗，
+	 * 同时 control 的 `control:socket` 广播也会触发）。没有本守卫时两条路径能同时穿过
+	 * `if (onDutyActive) return`，导致收件箱被注入两遍、runtime/manifest 重复写。
+	 */
+	let goOnDutyInFlight = false;
+	async function goOnDuty(ctx: ExtensionContext, opts: { force?: boolean } = {}): Promise<void> {
+		if (onDutyActive || goOnDutyInFlight) return; // 幂等：重复事件/并发路径不重复注册
+		goOnDutyInFlight = true;
+		try {
+			await enterDuty(ctx, opts);
+		} finally {
+			goOnDutyInFlight = false;
+		}
+	}
+
+	/** 在岗的主体：探 blocker → 放能力 → 写在岗注册 → 装简报 → 补投未在岗期间的消息 → 启动骨架 */
+	async function enterDuty(ctx: ExtensionContext, opts: { force?: boolean } = {}): Promise<void> {
 		const me = await resolveSelf();
 		if (me.orgs.length === 0) return; // 本目录未加入任何 org
-		if (onDutyActive) return; // 幂等：重复事件不重复注册
+		// ADR-0156 D5：一个成员同一时刻只能有一个在岗进程
+		if (!opts.force) {
+			for (const { org, member } of me.orgs) {
+				const busy = await otherDutyProcess(org.name, member.name).catch(() => null);
+				if (!busy) continue;
+				dutyRefusalReason = blockerMessage(busy.pid);
+				log.warn('拒绝上岗：本目录已有在岗进程', {
+					org: org.name,
+					member: member.name,
+					otherPid: busy.pid,
+				});
+				socketUp = await probeSocketUp(ctx).catch(() => socketUp);
+				await renderDutyStatus().catch(() => undefined);
+				return;
+			}
+		}
+		dutyRefusalReason = null;
 		onDutyActive = true;
 		ensureOrgTools();
 		applyOrgCapability(pi, true);
@@ -1100,15 +1447,37 @@ export default function (pi: ExtensionAPI) {
 
 		// ticket 06①：在岗注册时把自己的简档快照写回 org.json
 		// （成员自己的启动动作，不是感知循环 → 不违反 ADR-0040 D4）
+		// ticket 01：缺 `pi.agent.json`（或其中无简介）时先起草一句——从 AGENTS.md 规则化提取，
+		// 否则简报与名册永远显示「（未填写）」，而人要先去学一个 manifest 格式。
+		const drafted = await ensureManifestDraft(me.dir, me.manifest);
+		if (drafted.drafted) {
+			me.manifest = drafted.manifest;
+			log.info('成员简介草稿已起草', { dir: me.dir });
+		}
 		for (const { org } of me.orgs) {
 			await refreshMemberManifest(org.name, me.dir, {
 				label: me.manifest?.label,
 				description: me.manifest?.description,
+				draft: me.manifest?.draft,
 			});
+		}
+		// 配置自愈（ADR-0158 D2）：上岗时采一次，把"配置不足"变成简报里的可见事实
+		for (const { org, member } of me.orgs) {
+			void refreshTerritories(org.name, member.name);
+			try {
+				healthByOrg.set(org.name, await collectOrgHealth(org.name, member.name));
+			} catch (e) {
+				log.warn('配置自检失败（本轮不报配置项）', {
+					org: org.name,
+					err: e instanceof Error ? e.message : String(e),
+				});
+			}
 		}
 		onDutyAt = Date.now();
 		selfHealGraceLogged = false;
 		turnInFlight = false;
+		// 来源词随上岗刷新：看板与在岗状态栏用的都是缓存，不等下一次重绘
+		await refreshDutyOriginWord();
 
 		// 上线补投（ADR-0054 `D3`/`D11`）：先算（只读）→ 注入成功 → 才记账与删除。
 		// 顺序不能颠倒：旧实现「先删后注入」在注入失败时会永久丢消息。
@@ -1210,9 +1579,18 @@ export default function (pi: ExtensionAPI) {
 			});
 		}
 		// 判定与副作用分离（纯函数 decideDutyAction，单测锁三条铁律）：
-		// 必要条件丢失 → 强制回落；启动意图 → 自动上岗；运行中人工切换 → 只到「可上岗」
-		const action = decideDutyAction(e, onDutyActive);
+		// 必要条件丢失 → 强制回落；启动意图 → 自动上岗；运行中人工切换 → 只到「可上岗」；
+		// `persisted` → 只在持久意愿为 on 时上岗（ADR-0156 D4）
 		void (async () => {
+			const intent = await dutyIntentFor(await resolveSelf());
+			const action = decideDutyAction(e, onDutyActive, intent);
+			// ADR-0156 D4 的待裁决 P0（startup 分支是否该被意愿 off 压住）：
+			// 按公式实现时冲突会真实发生，**必须显式留痕**，否则"我明明 /org off 过"只能靠人猜
+			if (action === 'go-on-duty' && e.origin === 'startup' && intent === 'off') {
+				log.warn('持久离岗意愿与启动 flag 冲突：按 D4 公式仍自动上岗（待人裁决）', {
+					origin: e.origin,
+				});
+			}
 			if (action === 'go-off-duty') {
 				log.warn('控制 socket 关闭 → 强制离岗（必要条件丢失）');
 				await goOffDuty();
@@ -1224,6 +1602,72 @@ export default function (pi: ExtensionAPI) {
 		})().catch((err: unknown) => {
 			log.warn('在岗状态切换失败', { err: err instanceof Error ? err.message : String(err) });
 		});
+	});
+
+	/**
+	 * 领地软拦（ADR-0157 D2）：**本条人类请求内第一次**跨入他人领地的工具调用被拦一次。
+	 *
+	 * 四条边界：
+	 *  ① 只认字面绝对路径（`territory.ts` 的盲区说明）——宁可漏报，绝不误报；
+	 *  ② 只拦一次：表态后整条请求放行，否则"顺手看一眼"要反复跨同一道门；
+	 *  ③ 但**每次都留痕**：拦截只降一次，事实层（org 日志 + 下一轮简报那一行）不降——
+	 *     ADR-0157 D2 的违反判据明写「命中却不写任何事实记录」；
+	 *  ④ 出口是一条 bash 口令（`echo territory_override: <理由>`），理由必填并写 org 日志
+	 *     ——"我决定自己干"因此成为**可审计的意图**，而不是沉默的默认。表态也**不抹掉**
+	 *     越界事实：那句「你在 X 的领地」恰是表态之后最该留着的东西。
+	 */
+	pi.on('tool_call', async (event) => {
+		if (!onDutyActive) return;
+		const input = event.input as Record<string, unknown> | undefined;
+		const command = typeof input?.command === 'string' ? input.command : '';
+		// 先认口令：出口自己不能被拦
+		if (event.toolName === 'bash') {
+			const reason = parseTerritoryOverride(command);
+			if (reason) {
+				territoryBlockedThisRequest = true;
+				log.info('越界表态（自己干）', { reason });
+				return;
+			}
+		}
+		const paths = literalPathsFromToolCall(event.toolName, event.input);
+		if (paths.length === 0) return;
+		const me = await resolveSelf().catch(() => null);
+		if (!me || me.orgs.length === 0) return;
+		for (const { org, member } of me.orgs) {
+			let cached = territoryByOrg.get(org.name);
+			// 名册变了（新成员加入 / 成员移除）就重采：空集合也是真值，不能当「没采过」
+			if (!cached || cached.memberCount !== org.members.length) {
+				await refreshTerritories(org.name, member.name);
+				cached = territoryByOrg.get(org.name);
+			}
+			const hit = matchTerritory(paths, cached?.list ?? []);
+			if (!hit) continue;
+			// ADR-0157 D1 末条「只在双方都在岗时生效」：在**命中那一刻**现探领地主人。
+			// 探活失败按在岗处理（宁可多拦一次，不可漏拦一个真在岗的领地），但必留痕。
+			const owner = await inspectMember(org.name, hit.member, []).catch((e: unknown) => {
+				log.warn('领地主人探活失败（按在岗处理，宁可多拦一次）', {
+					org: org.name,
+					owner: hit.member,
+					err: e instanceof Error ? e.message : String(e),
+				});
+				return null;
+			});
+			if (owner?.state === 'sleeping') continue;
+			// 事实层：命中即留痕（不因是否已拦过而跳过）
+			lastTerritoryHit = hit;
+			const blocked = !territoryBlockedThisRequest;
+			log.info(blocked ? '领地越界（已软拦一次）' : '领地越界（本条请求已拦过，只留痕）', {
+				org: org.name,
+				member: member.name,
+				owner: hit.member,
+				dir: hit.dir,
+				path: hit.path,
+			});
+			// 拦截层：一条人类请求内只拦一次（D2 判据）；拦过之后仍留痕但不拦
+			if (territoryBlockedThisRequest) return;
+			territoryBlockedThisRequest = true;
+			return { block: true, reason: blockReason(hit) };
+		}
 	});
 
 	// 系统提示：org **不写任何东西**（ADR-0131 D1）。全局描述挂在工具 `description` 与尾部块上，
@@ -1239,7 +1683,28 @@ export default function (pi: ExtensionAPI) {
 
 	// 简报：追在每个用户轮次尾部（随用户消息持久化 → 不破坏前缀缓存）— ADR-0042 D3 → ADR-0131
 	pi.on('input', async (event, ctx) => {
-		if (!onDutyActive) return { action: 'continue' as const };
+		// ADR-0157 D2：软拦的作用域是**一条人类消息** → 新请求重置表态标记
+		territoryBlockedThisRequest = false;
+		// ADR-0156 D7：未上岗时**也必须**有一行告知——远端（微信）侧没有状态栏，
+		// 否则 `/new` 之后到重新上岗之间是完全静默的降级。
+		if (!onDutyActive) {
+			const isCmd = event.text.trimStart().startsWith('/');
+			if (isCmd || event.streamingBehavior === 'steer')
+				return { action: 'continue' as const };
+			try {
+				const me = await resolveSelf();
+				if (me.orgs.length === 0) return { action: 'continue' as const };
+				// 原因优先：被另一个在岗进程挡住时，「先 /control on」是**错的**出路；
+				// 但这个原因可能已不成立（那个进程已退出）——先重探，不拿旧话说事（ADR-0156 D5）。
+				await clearStaleDutyRefusal(me);
+				// socket 已通时再叫人 `/control on` 同样多一步无效操作（`offDutyStatusText` 已经分过这道叉）
+				const next = socketUp ? '`/org on`' : '先 `/control on` 再 `/org on`';
+				const line = `[org] 本会话未上岗：${dutyRefusalReason ?? next}（未上岗时收不到成员消息，也没有 org 工具与在岗简报）`;
+				return { action: 'transform' as const, text: `${event.text}\n\n${line}` };
+			} catch {
+				return { action: 'continue' as const };
+			}
+		}
 		// `streamingBehavior: 'steer'` = 流式期间的插话：**不附简报**（那是插话，不是新的一轮），
 		// 但**仍要过顾问的门槛**：ADR-0132 D8 要求人类消息都能回答「为什么没提醒」，
 		// `skip:steer` 就是其中一种（在此提前 return 会让这类消息彻底无记录）。
@@ -1264,6 +1729,11 @@ export default function (pi: ExtensionAPI) {
 				});
 			}
 			const blocks: string[] = [];
+			// 越界事实（ADR-0157 D2 事实层）：上一轮踏进别人领地的记录，本轮独立成行；
+			// 取用即清空 = 每轮现算（不因为「表态自己干」就把这条事实抹掉）
+			const territoryFact = isSlash || isSteer ? null : renderTerritoryLine(lastTerritoryHit);
+			if (!isSlash && !isSteer) lastTerritoryHit = null;
+			const advisorHint = advisorHealthHint(advice);
 			for (const { org, member } of isSlash || isSteer ? [] : me.orgs) {
 				blocks.push(
 					await buildDynamicBriefing(org.name, member.name, {
@@ -1272,6 +1742,13 @@ export default function (pi: ExtensionAPI) {
 						// ADR-0042 D6③：简介**实时**读本目录 pi.agent.json（只读不写回），
 						// 不拿 org.json 的快照顶替——快照只在在岗注册/看板 r 时回写。
 						selfDescription: me.manifest?.description,
+						selfDraft: me.manifest?.draft,
+						// 传原始 findings：`listOnly` 的通道规则由 renderHealthLine 收口
+						health: [
+							...(healthByOrg.get(org.name) ?? []),
+							...(advisorHint ? [advisorHint] : []),
+						],
+						extraLines: territoryFact ? [territoryFact] : [],
 					}),
 				);
 			}
@@ -1361,7 +1838,12 @@ export default function (pi: ExtensionAPI) {
 			const runWord = slot
 				? ` 在跑 ${slot.taskId}${slot.subTaskId ? `/${slot.subTaskId}` : ''}`
 				: '';
-			return `- [${flag}] ${meName(m)}（${m.name}）【${stateWord}】 ${queueWord}${runWord}  ${m.dir}`;
+			// 简介（ticket 01）：派活前要知道「谁管什么」；草稿必须自己声明是草稿
+			const desc = (m.manifest?.description ?? '').trim();
+			const profileWord = desc
+				? ` · ${desc}${m.manifest?.draft === true ? DRAFT_MARK : ''}`
+				: '';
+			return `- [${flag}] ${meName(m)}（${m.name}）【${stateWord}】${profileWord} ${queueWord}${runWord}  ${m.dir}`;
 		};
 		for (const m of org.members) {
 			lines.push(await row(m));
@@ -1486,6 +1968,8 @@ export default function (pi: ExtensionAPI) {
 									// 上岗入口（ADR-0046 D3）：看板设置行 + `o` 键共用 setDuty
 									duty: {
 										state: () => dutyState({ onDuty: onDutyActive, socketUp }),
+										// 意愿来源（ADR-0156 D6）：看板是唯一能同时看到「意愿 + 谁改的」的地方
+										originWord: () => dutyOriginWordCache,
 										toggle: async (on: boolean) => {
 											const c = liveCtx;
 											if (!c)
@@ -1493,7 +1977,8 @@ export default function (pi: ExtensionAPI) {
 													ok: false,
 													message: '会话尚未就绪，请稍后重试',
 												};
-											return setDuty(on, c);
+											// `by: 'board'` = 从看板触发（org.json 的 updatedBy 留痕据此区分命令面与操作台）
+											return setDuty(on, c, 'board');
 										},
 									},
 									// 派活顾问的判定模型清单（ADR-0132 D3）：看板不持有 modelRegistry，由这里注入。
@@ -1558,6 +2043,10 @@ export default function (pi: ExtensionAPI) {
 											() => token === undefined || routeToken() === token,
 										);
 									},
+									// 看板里补全了配置（词表/环节/简介/策略）→ 立即重采健康项。
+									// 否则「配置不足」那一行会挂到下次上岗，而「补全后同一行必须消失」
+									// 是 ADR-0158 D2 唯一的验收判据。
+									onConfigChanged: (orgName) => void refreshOrgHealth(orgName),
 								},
 								ownOrgs,
 							);
@@ -1631,7 +2120,8 @@ export default function (pi: ExtensionAPI) {
 			}
 			case 'on':
 			case 'off': {
-				const res = await setDuty(sub === 'on', ctx);
+				const force = sub === 'on' && rest.includes('--force');
+				const res = await setDuty(sub === 'on', ctx, 'command', force);
 				await notifyHuman(ctx, `[org] ${res.message}`);
 				return;
 			}
@@ -1669,6 +2159,8 @@ export default function (pi: ExtensionAPI) {
 					await respond('[org] 用法：/org join <org名>');
 					return;
 				}
+				const drafted = await ensureManifestDraft(me.dir, me.manifest);
+				me.manifest = drafted.manifest;
 				const manifest = me.manifest ?? {};
 				const disposition = rest.find((r) => r.startsWith('--'))?.replace('--', '') as
 					'inherit' | 'fresh' | 'exit' | undefined;
@@ -1869,6 +2361,17 @@ export default function (pi: ExtensionAPI) {
 					retryLines.push(`${r.ok ? 'ok' : 'fail'} ${r.message}`);
 				}
 				await respond(`[org] 重试 ${retryTaskId}：\n${retryLines.join('\n')}`);
+				return;
+			}
+			case 'health': {
+				const { orgName } = await pickOrg(me, rest);
+				const mine = me.orgs.find((o) => o.org.name === orgName);
+				const findings = await collectOrgHealth(
+					orgName,
+					mine?.member.name ?? me.orgs[0]?.member.name ?? '',
+				);
+				healthByOrg.set(orgName, findings);
+				await respond(renderHealthReport(orgName, findings));
 				return;
 			}
 			case 'status':
