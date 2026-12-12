@@ -2,7 +2,7 @@
 
 All notable changes to nano-pi-agent-creator are documented here.
 
-## Unreleased
+## v0.4.1 (2026-12-13)
 
 ### 破坏性变更与语义调整
 
