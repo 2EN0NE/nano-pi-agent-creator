@@ -6,8 +6,7 @@
 			"verb": "评审",
 			"object": "架构决策记录",
 			"snapshotObject": "架构决策记录",
-			"description": "(先评审设计：架构决策记录)",
-			"supportsLoopFixing": false
+			"description": "(先评审设计：架构决策记录)"
 		},
 		{
 			"id": "code-review",

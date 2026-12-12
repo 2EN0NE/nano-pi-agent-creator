@@ -1,0 +1,17 @@
+{
+	"verdict": {
+		"safeValues": ["可收工"],
+		"blockingValues": ["需返工", "阻塞"],
+		"headings": ["整批结论"],
+		"stopHeadings": ["事实区"]
+	},
+	"findings": {
+		"headings": ["逐条", "集合发现"],
+		"boundaryHeadings": ["覆盖声明", "整批结论", "事实区"]
+	},
+	"findingLine": {
+		"priorityTag": "\\[P[0-3]\\]",
+		"excludeDefinitionPatterns": [],
+		"excludePlaceholderPatterns": ["<ADR 文件名>", "一句话说清问题"]
+	}
+}

@@ -6,6 +6,12 @@ All notable changes to nano-pi-agent-creator are documented here.
 
 ### 破坏性变更与语义调整
 
+- **`/review` 的循环修复默认模式改为「分支修复」，`Space` 次序改为 不开 → 分支修复 → 主线修复**（ADR-0153）。
+  未记录过模式的会话默认分支修复：修复落在审查旁支，主分支上下文不再背修复过程的工具输出；历史记录里的
+  `loopFixingEnabled: false` 仍读成「不开」，认不出的模式值仍 fail-safe 到「不开」。设置入口行现在自带
+  当前模式与上限（原先被 `SelectList` 的 30 列主列截成「设置 · 循环修复 / 轮次上限 /」），`Esc` 回到列表即时刷新。
+  「审查某个提交」这档在循环开启时本就不可用（修复不改已提交的历史）：现在**只有显式选过模式**的会话才拦，
+  只是默认值时本次按不循环审查并提示，设置原样保留（ADR-0153 D4 修订）。
 - **演示插件源目录改名 `DEMO:*` → `demo-*`（ADR-0151）**：`:` 是 NTFS 保留字符，含冒号的路径让
   `git clone` / `checkout` 在 Windows 上直接失败（工作区根本建不起来）。`export-plugins.mjs --ext`
   的选择名同步改为 `demo-<name>`，旧 `DEMO:<name>` 仅作归一化垫片保留（`extensionInstallId()`）；
@@ -24,6 +30,10 @@ All notable changes to nano-pi-agent-creator are documented here.
 
 ### 新增
 
+- **ADR 评审（`adr-review`）接入循环修复**（ADR-0153）：`## fix` 段从写下起就不可达的问题解决，「评审 → 返工 → 再审」
+  闭环可用。判定规则按 ADR 报告自己的词汇——结论取「整批结论」的 `可收工` / `需返工` / `阻塞`，发现段是
+  `逐条` 与 `集合发现` **两段并列**（引擎侧改为同级发现标题继续扫描，集合发现里的 `[P0]` 不再被漏数、计数与结论不再互相否定）。
+  同时补上真实的「某提交之后」目标：锚点之后新增/改动的 ADR 与未跟踪 ADR 文件都会进入评审范围。
 - **`project-subpath-context` 双段上下文规则（ADR-0152）**：后代段（cwd → 被访问文件）改为有序规则列表
   `descendantFiles`（默认 `["AGENTS.md"]`，支持 `*` / `**`，拒绝 `!`），同目录多份按规则序拼接；新增祖先段
   `ancestorFiles`（默认空），沿 git 仓库根 → cwd 加 `~/.pi/agent` 扫描并写进 system prompt 的

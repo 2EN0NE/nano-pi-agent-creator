@@ -1,8 +1,8 @@
 /**
  * review — `adr-review` 方案的加载契约与提示词结构回归
  *
- * 这层的保护价值：ADR 评审方案**不参与循环修复**（`supportsLoopFixing: false`），
- * 因此它没有判定结束条件（无 `verdict.json`）——两侧任一处漂移都会静默坏掉：
+ * 这层的保护价值：ADR 评审方案**参与循环修复**（ADR-0153 D1），因此它必须有判定结束条件
+ * （`verdict.json`）——两侧任一处漂移都会静默坏掉：
  *   - 有 `verdict.json` 却没循环 → 一个内容永不生效、却长得像判据的文件
  *   - 没 `verdict.json` 却声明支持循环 → 加载期抛错，**整个 review 插件起不来**
  *
@@ -18,6 +18,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
+	analyzeBlocking,
 	assertLoopRules,
 	buildSelectorItems,
 	composeFullPrompt,
@@ -115,28 +116,28 @@ describe('adr-review 方案加载契约', () => {
 		});
 	});
 
-	it('声明不参与循环修复，且没有判定结束条件', () => {
-		expect(adrReview!.supportsLoopFixing).toBe(false);
-		expect(adrReview!.verdict).toBeUndefined();
-		expect(adrReview!.findings).toBeUndefined();
-		expect(adrReview!.findingLine).toBeUndefined();
+	it('声明参与循环修复，且带完整判定结束条件（ADR-0153 D1）', () => {
+		expect(adrReview!.supportsLoopFixing).toBe(true);
+		expect(adrReview!.verdict).toBeDefined();
+		expect(adrReview!.findings).toBeDefined();
+		expect(adrReview!.findingLine).toBeDefined();
+		// 结论词取自 ADR 报告的「整批结论」评级，与代码审查的 correct / needs attention 不同
+		expect(adrReview!.verdict!.safeValues).toContain('可收工');
+		expect(adrReview!.verdict!.blockingValues).toEqual(
+			expect.arrayContaining(['需返工', '阻塞']),
+		);
 	});
 
 	it('不使用 guidelinesFile（约定来源由提示词内的分层承担）', () => {
 		expect(adrReview!.guidelinesFile).toBeUndefined();
 	});
 
-	it('目录契约双向一致：不循环 ⇔ 无 verdict.json', () => {
-		expect(
-			existsSync(join(REVIEW_DIR, 'profiles/adr-review/verdict.json')),
-			'adr-review 不得带 verdict.json（它没有判定结束条件）',
-		).toBe(false);
-		for (const p of [codeReview, testAnalysis]) {
+	it('目录契约双向一致：循环 ⇔ 带 verdict.json', () => {
+		for (const p of profiles) {
 			expect(
 				existsSync(join(REVIEW_DIR, 'profiles', p.id, 'verdict.json')),
-				`${p.id} 提供循环修复，必须有 verdict.json`,
-			).toBe(true);
-			expect(p.supportsLoopFixing).toBe(true);
+				`${p.id} ${p.supportsLoopFixing ? '提供循环修复，必须有' : '不循环，不得带'} verdict.json`,
+			).toBe(p.supportsLoopFixing);
 		}
 	});
 
@@ -159,6 +160,91 @@ describe('adr-review 方案加载契约', () => {
 			const raw = readFileSync(join(REVIEW_DIR, 'profiles', p.id, 'verdict.json'), 'utf-8');
 			expect(() => assertLoopRules(p.id, JSON.parse(raw))).not.toThrow();
 		}
+	});
+});
+
+describe('ADR 方案的循环判定（ADR-0153 D1）', () => {
+	/** 组装一份结构真实的 ADR 报告：覆盖声明 / 逐条 / 集合发现 / 整批结论 / 事实区 */
+	function report(opts: {
+		coverage?: string[];
+		perAdr?: string[];
+		corpus?: string[];
+		verdict: string;
+	}): string {
+		return [
+			'## 覆盖声明',
+			...(opts.coverage ?? ['- 审查范围：docs/adr/0150-x.md']),
+			'',
+			'## 逐条',
+			'### 0150-x.md',
+			'档位：违规',
+			...(opts.perAdr ?? []),
+			'',
+			'## 集合发现',
+			...(opts.corpus ?? ['- 未命中']),
+			'',
+			'## 整批结论',
+			`评级：**${opts.verdict}**`,
+			'一句话理由：S1 未裁决矛盾',
+			'',
+			'## 事实区',
+			'- 作者 e2e（2026-12-11）',
+		].join('\n');
+	}
+
+	it('「集合发现」里的 P0 也算阻塞（两个并列发现章节都要数）', () => {
+		const result = analyzeBlocking(
+			report({
+				perAdr: ['- [P3] 措辞不统一'],
+				corpus: ['- [P0] 0150 与 0136 对同一件事给出互斥做法'],
+				verdict: '阻塞',
+			}),
+			adrReview!,
+		);
+		expect(result.basis).toBe('tag');
+		expect(result.counts.P0).toBe(1);
+		expect(result.counts.P3).toBe(1);
+	});
+
+	it('评级「可收工」→ 不阻塞', () => {
+		const result = analyzeBlocking(report({ verdict: '可收工' }), adrReview!);
+		expect(result.blocking).toBe(false);
+	});
+
+	it('评级「需返工」→ 阻塞（无生效等级标签行时回落结论词）', () => {
+		const result = analyzeBlocking(
+			report({ perAdr: ['- [P2] 影响区缺具名代价'], verdict: '需返工' }),
+			adrReview!,
+		);
+		expect(result.blocking).toBe(true);
+		expect(result.basis).toBe('verdict');
+	});
+
+	it('边界之外的行不计数（覆盖声明 / 事实区）', () => {
+		const result = analyzeBlocking(
+			report({
+				coverage: ['- [P0] 这行在边界之外', '- 审查范围：x'],
+				verdict: '可收工',
+			}),
+			adrReview!,
+		);
+		expect(result.counts.P0).toBe(0);
+		expect(result.blocking).toBe(false);
+	});
+});
+
+describe('adr-review 的「某提交之后」是真实指令（ADR-0153 D1）', () => {
+	/** `sinceCommit` 段不调用 git，空对象足够 */
+	const fakePi = {} as Parameters<typeof buildReviewPrompt>[0];
+
+	it('不再是不提供该档的占位文案，而是带锚点与未跟踪文件的取数指令', async () => {
+		const prompt = await buildReviewPrompt(fakePi, adrReview!, {
+			type: 'sinceCommit',
+			sha: 'abc1234',
+		});
+		expect(prompt).toContain('git diff abc1234');
+		expect(prompt).toContain('git ls-files --others --exclude-standard');
+		expect(prompt).not.toContain('本方案不提供');
 	});
 });
 
@@ -231,6 +317,19 @@ describe('adr-review 判据不可被静默删除', () => {
 			expect(rubric(), `rubric 缺少集合检查项: ${item}`).toContain(item);
 		}
 		expect(rubric()).toMatch(/同主题但不互斥[^\n]*不报\s*P0/);
+	});
+
+	it('集合发现的每条也必须带 `[Pn]` 标签（否则计数漏掉 S1 的 P0）', () => {
+		// 引擎侧只认方括号标签（`isLikelyFindingLine`），ADR-0153 D2 的「集合发现也计数」
+		// 依赖提示词把这条格式要求写出来；删掉它会让摘要说「阻塞 0」而结论说「阻塞」。
+		expect(rubric()).toContain('每条也以 `- [Pn]` 起头');
+	});
+
+	it('整批结论的模板行要求「只写命中的那一个」（照抄枚举会被读成阻塞）', () => {
+		// 引擎不把 `|` 当作枚举回显标记（会误伤中文报告里的表格行 → fail-open），
+		// 所以「别照抄 `可收工 | 需返工 | 阻塞`」只能靠模板行自己讲；删掉这句会让
+		// 一次枚举回显跑满 maxPasses 轮的审查 + 修复（ADR-0153「后果」）。
+		expect(rubric()).toContain('只写实际命中的那一个');
 	});
 
 	it('fixture: 讨论中档只审 A、F，降级判「待补」而不是「违规」', () => {
