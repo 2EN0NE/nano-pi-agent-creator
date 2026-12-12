@@ -79,6 +79,7 @@ MIT
 
 - 只对**已注册**的 widget 生效；扩展卸载后残留的状态栏文本不会被它清掉。
 - 状态栏文本缺 `|` 前缀时会在中间人层补齐并 `log.warn`（见 `docs/ui/template-ui/AGENTS.md` §2.1）。
+- **widget 与 status 是两个独立命名空间**：同一个 key 既 `setWidget` 又 `setStatus` 是合法的，两张表各记各的。曾有一条「widget 表里有同名 key 就跳过 status 登记」的旁路，后果是 status 登记**冻结在第一次写入的值**（`setStatus(key, undefined)` 也删不掉），而 `session_start` / `session_tree` 会按登记重放 → 状态栏被打回旧值。实测症状：`/review` 分支循环跑到第 5 轮，状态栏一直显示 `review:1/10`（每轮 `navigateTree` 都重放一次）。现在同名也安全，但面板里会列出两行同名项（一行「小组件」、一行「状态栏」），扩展侧建议用不同 key —— 参考 review 的 widget `review` / status `review-loop`。
 
 ## 依赖与版本
 

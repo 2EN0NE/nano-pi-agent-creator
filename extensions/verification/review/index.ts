@@ -678,6 +678,15 @@ const STATUS_BAR_WIDTH_BUDGET = 60;
 const STATUS_BAR_OTHER_ITEMS_RESERVE = 16;
 
 /**
+ * 状态栏项的 key（与 widget key `review` **故意不同名**）。
+ *
+ * widget-wrangler 面板按 key 列项并分别记录开关：两者同名时面板里会出现两行同名项，
+ * 且读者无法判断哪一行管的是状态栏。状态栏文案仍以 `review:` 开头（给人看的前缀）——
+ * key 只用于注册，两者不必一致。
+ */
+const REVIEW_STATUS_KEY = 'review-loop';
+
+/**
  * 循环进度的状态栏文案（ADR-0146 D9）。
  *
  * 语义降级：先丢方案与计数，再丢轮次——「卡住了还是在跑第 4 轮」只有阶段与轮次能回答。
@@ -746,7 +755,7 @@ function setLoopStatus(
 	},
 ): void {
 	if (!ctx.hasUI) return;
-	ctx.ui.setStatus('review', loopStatusText(profile.id, state, STATUS_BAR_WIDTH_BUDGET));
+	ctx.ui.setStatus(REVIEW_STATUS_KEY, loopStatusText(profile.id, state, STATUS_BAR_WIDTH_BUDGET));
 }
 
 function setReviewWidget(ctx: ExtensionContext, active: boolean, profile: ReviewProfile) {
@@ -3614,7 +3623,7 @@ export default function reviewExtension(pi: ExtensionAPI) {
 				failureDetail,
 			});
 
-			ctx.ui.setStatus('review', undefined);
+			ctx.ui.setStatus(REVIEW_STATUS_KEY, undefined);
 			reviewLoopInProgress = false;
 			setReviewWidget(ctx, Boolean(reviewOriginId), profile);
 
