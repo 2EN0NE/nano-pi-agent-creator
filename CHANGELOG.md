@@ -29,7 +29,6 @@ All notable changes to nano-pi-agent-creator are documented here.
 - **bench 外部插件对照与 per-cell 隔离（T18）**：`run-cell.sh` 每个 cell 独立 `HOME`，臂夹具可覆盖任务 seed 的
   项目层配置（含臂级 `model` 覆盖、`plugins: []` = 不加载插件）；`find-extension.sh` 新增第 0 级「绝对路径」，
   可对照外部仓库里的插件；`smoke-test.sh` 增加分析口径冒烟（在真实 cell 上跑 `analyze.py`）。
-- **`scripts/decision-record-probe.ts`**：把插件记录投影成共享记录并复算 rollup。
 
 ### 工程与用例
 
