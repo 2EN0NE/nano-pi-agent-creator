@@ -1,0 +1,327 @@
+{
+	"svc-001": {
+		"port": 37702,
+		"owner": "team-cygnus",
+		"checksum": "UGL9AF"
+	},
+	"svc-002": {
+		"port": 36470,
+		"owner": "team-borealis",
+		"checksum": "98LBS5"
+	},
+	"svc-003": {
+		"port": 29471,
+		"owner": "team-atlas",
+		"checksum": "LATRKB"
+	},
+	"svc-004": {
+		"port": 59879,
+		"owner": "team-draco",
+		"checksum": "9AEBLV"
+	},
+	"svc-005": {
+		"port": 22956,
+		"owner": "team-draco",
+		"checksum": "JVBKWR"
+	},
+	"svc-006": {
+		"port": 29741,
+		"owner": "team-borealis",
+		"checksum": "GK42WF"
+	},
+	"svc-007": {
+		"port": 24314,
+		"owner": "team-draco",
+		"checksum": "L4VBVD"
+	},
+	"svc-008": {
+		"port": 58461,
+		"owner": "team-cygnus",
+		"checksum": "K3US2S"
+	},
+	"svc-009": {
+		"port": 36942,
+		"owner": "team-atlas",
+		"checksum": "U9AW3H"
+	},
+	"svc-010": {
+		"port": 23200,
+		"owner": "team-draco",
+		"checksum": "53RJQ2"
+	},
+	"svc-011": {
+		"port": 53379,
+		"owner": "team-eridan",
+		"checksum": "A5V8WT"
+	},
+	"svc-012": {
+		"port": 48965,
+		"owner": "team-atlas",
+		"checksum": "E778W5"
+	},
+	"svc-013": {
+		"port": 29801,
+		"owner": "team-eridan",
+		"checksum": "U3JT6J"
+	},
+	"svc-014": {
+		"port": 60242,
+		"owner": "team-borealis",
+		"checksum": "XG3VNN"
+	},
+	"svc-015": {
+		"port": 59538,
+		"owner": "team-cygnus",
+		"checksum": "AXJ7GZ"
+	},
+	"svc-016": {
+		"port": 49497,
+		"owner": "team-atlas",
+		"checksum": "E4DD7G"
+	},
+	"svc-017": {
+		"port": 53887,
+		"owner": "team-cygnus",
+		"checksum": "UVFGEQ"
+	},
+	"svc-018": {
+		"port": 26289,
+		"owner": "team-cygnus",
+		"checksum": "CF896Q"
+	},
+	"svc-019": {
+		"port": 58243,
+		"owner": "team-eridan",
+		"checksum": "WCPKL9"
+	},
+	"svc-020": {
+		"port": 50094,
+		"owner": "team-atlas",
+		"checksum": "CMKNQW"
+	},
+	"svc-021": {
+		"port": 32112,
+		"owner": "team-cygnus",
+		"checksum": "LK42U9"
+	},
+	"svc-022": {
+		"port": 36356,
+		"owner": "team-draco",
+		"checksum": "UG96E2"
+	},
+	"svc-023": {
+		"port": 56118,
+		"owner": "team-borealis",
+		"checksum": "27NLZ2"
+	},
+	"svc-024": {
+		"port": 24639,
+		"owner": "team-borealis",
+		"checksum": "R4HMPJ"
+	},
+	"svc-025": {
+		"port": 33215,
+		"owner": "team-borealis",
+		"checksum": "5NFGUX"
+	},
+	"svc-026": {
+		"port": 29834,
+		"owner": "team-cygnus",
+		"checksum": "5MFET6"
+	},
+	"svc-027": {
+		"port": 61898,
+		"owner": "team-eridan",
+		"checksum": "T8TZ79"
+	},
+	"svc-028": {
+		"port": 22415,
+		"owner": "team-eridan",
+		"checksum": "B4PM5F"
+	},
+	"svc-029": {
+		"port": 50139,
+		"owner": "team-eridan",
+		"checksum": "RFKH4N"
+	},
+	"svc-030": {
+		"port": 38218,
+		"owner": "team-draco",
+		"checksum": "KUFRG4"
+	},
+	"svc-031": {
+		"port": 45218,
+		"owner": "team-atlas",
+		"checksum": "5PKNKK"
+	},
+	"svc-032": {
+		"port": 40221,
+		"owner": "team-atlas",
+		"checksum": "PKZJQB"
+	},
+	"svc-033": {
+		"port": 54572,
+		"owner": "team-borealis",
+		"checksum": "SB3VFN"
+	},
+	"svc-034": {
+		"port": 45699,
+		"owner": "team-atlas",
+		"checksum": "6YJNW7"
+	},
+	"svc-035": {
+		"port": 22288,
+		"owner": "team-borealis",
+		"checksum": "ZLMHKN"
+	},
+	"svc-036": {
+		"port": 45058,
+		"owner": "team-cygnus",
+		"checksum": "PS7WHF"
+	},
+	"svc-037": {
+		"port": 30036,
+		"owner": "team-borealis",
+		"checksum": "42CXMV"
+	},
+	"svc-038": {
+		"port": 44766,
+		"owner": "team-borealis",
+		"checksum": "A3CGTU"
+	},
+	"svc-039": {
+		"port": 22636,
+		"owner": "team-draco",
+		"checksum": "Z2M4XA"
+	},
+	"svc-040": {
+		"port": 24407,
+		"owner": "team-cygnus",
+		"checksum": "HCTEFQ"
+	},
+	"svc-041": {
+		"port": 30402,
+		"owner": "team-eridan",
+		"checksum": "M8B99A"
+	},
+	"svc-042": {
+		"port": 28868,
+		"owner": "team-atlas",
+		"checksum": "XVW9HB"
+	},
+	"svc-043": {
+		"port": 61227,
+		"owner": "team-eridan",
+		"checksum": "WDTCJ7"
+	},
+	"svc-044": {
+		"port": 27646,
+		"owner": "team-draco",
+		"checksum": "EXQDTN"
+	},
+	"svc-045": {
+		"port": 40072,
+		"owner": "team-eridan",
+		"checksum": "M7WZWU"
+	},
+	"svc-046": {
+		"port": 33704,
+		"owner": "team-draco",
+		"checksum": "G3F58M"
+	},
+	"svc-047": {
+		"port": 51306,
+		"owner": "team-eridan",
+		"checksum": "5ZP2SD"
+	},
+	"svc-048": {
+		"port": 51687,
+		"owner": "team-cygnus",
+		"checksum": "68CDPR"
+	},
+	"svc-049": {
+		"port": 28275,
+		"owner": "team-cygnus",
+		"checksum": "7EM4Q2"
+	},
+	"svc-050": {
+		"port": 20841,
+		"owner": "team-draco",
+		"checksum": "XEWYT9"
+	},
+	"svc-051": {
+		"port": 41450,
+		"owner": "team-borealis",
+		"checksum": "FFVHVY"
+	},
+	"svc-052": {
+		"port": 44810,
+		"owner": "team-eridan",
+		"checksum": "7YWARJ"
+	},
+	"svc-053": {
+		"port": 51887,
+		"owner": "team-cygnus",
+		"checksum": "ZJKA63"
+	},
+	"svc-054": {
+		"port": 50858,
+		"owner": "team-cygnus",
+		"checksum": "HWZLUW"
+	},
+	"svc-055": {
+		"port": 55822,
+		"owner": "team-atlas",
+		"checksum": "WM5ER5"
+	},
+	"svc-056": {
+		"port": 32638,
+		"owner": "team-atlas",
+		"checksum": "X3G26B"
+	},
+	"svc-057": {
+		"port": 32732,
+		"owner": "team-borealis",
+		"checksum": "59NBRD"
+	},
+	"svc-058": {
+		"port": 45840,
+		"owner": "team-borealis",
+		"checksum": "NPEKCG"
+	},
+	"svc-059": {
+		"port": 49951,
+		"owner": "team-cygnus",
+		"checksum": "GFD7RC"
+	},
+	"svc-060": {
+		"port": 58698,
+		"owner": "team-eridan",
+		"checksum": "U4UKB2"
+	},
+	"svc-061": {
+		"port": 51938,
+		"owner": "team-eridan",
+		"checksum": "J6DC5Q"
+	},
+	"svc-062": {
+		"port": 25585,
+		"owner": "team-draco",
+		"checksum": "ZV5KHV"
+	},
+	"svc-063": {
+		"port": 47544,
+		"owner": "team-borealis",
+		"checksum": "YCTURY"
+	},
+	"svc-064": {
+		"port": 61347,
+		"owner": "team-cygnus",
+		"checksum": "XZ33J4"
+	},
+	"svc-065": {
+		"port": 24787,
+		"owner": "team-draco",
+		"checksum": "DRWFC2"
+	}
+}

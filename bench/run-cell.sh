@@ -30,7 +30,14 @@ BENCH="$(cd "$(dirname "$0")" && pwd)"
 TASK="$TASK_DIR/task.json"
 
 SLUG=$(python3 -c "import json,sys;print(json.load(open(sys.argv[1]))['slug'])" "$TASK")
-REPO_URL=$(python3 -c "import json,sys;print(json.load(open(sys.argv[1]))['repo'])" "$TASK")
+REPO_RAW=$(python3 -c "import json,sys;print(json.load(open(sys.argv[1]))['repo'])" "$TASK")
+# `repo: "self"` = 本仓（bench/ 的父目录）。repo-* / corpus-* 任务测的是本仓库自己的脚本与插件，
+# 写死开发者的绝对路径会让这些任务在别人的 clone 里直接不可运行（README：任务目录要能独立分发）。
+if [[ "$REPO_RAW" == "self" ]]; then
+	REPO_URL="$(cd "$BENCH/.." && pwd)"
+else
+	REPO_URL="$REPO_RAW"
+fi
 BASE_REF=$(python3 -c "import json,sys;print(json.load(open(sys.argv[1]))['base_ref'])" "$TASK")
 AGENT_TIMEOUT=$(python3 -c "import json,sys;print(json.load(open(sys.argv[1]))['agent_timeout_s'])" "$TASK")
 VERIFY_TIMEOUT=$(python3 -c "import json,sys;print(json.load(open(sys.argv[1]))['verify_timeout_s'])" "$TASK")
@@ -58,6 +65,13 @@ ARM_TRIGGER_MARKER=$(python3 -c "
 import json,sys
 arms=json.load(open(sys.argv[1])).get('arms') or {}
 print((arms.get(sys.argv[2]) or {}).get('triggerMarker') or '')
+" "$ARMS" "$CONFIG") || exit 2
+
+# 压缩策略臂：没有工具/标记，只有「真的压过一次」才算触发（session 里出现 compaction 条目）
+ARM_TRIGGER_COMPACTION=$(python3 -c "
+import json,sys
+arms=json.load(open(sys.argv[1])).get('arms') or {}
+print('1' if (arms.get(sys.argv[2]) or {}).get('triggerOnCompaction') else '0')
 " "$ARMS" "$CONFIG") || exit 2
 
 MODEL="${BENCH_MODEL:-}"
@@ -118,6 +132,66 @@ git -C "$WORKDIR" checkout --quiet "$BASE_REF" || {
 	exit 1
 }
 
+# --- 臂声明的插件配置目录（提前算：seed 之后要立刻用它覆盖项目层）---
+ARM_EXT_DATA=$(python3 -c "
+import json,sys
+arms=json.load(open(sys.argv[1])).get('arms') or {}
+print((arms.get(sys.argv[2]) or {}).get('extensionsData') or '')
+" "$ARMS" "$CONFIG") || ARM_EXT_DATA=""
+
+# --- 任务夹具：seed/ 覆盖到 workdir（两臂完全相同，故不破坏配对对称性）---
+# 用途：给装配类插件准备 docs/model-guidance/ 等仓库级声明，而不改上游仓库。
+if [[ -d "$TASK_DIR/seed" ]]; then
+	cp -R "$TASK_DIR/seed/." "$WORKDIR/" || {
+		echo "seed copy failed: $TASK_DIR/seed -> $WORKDIR" >&2
+		exit 2
+	}
+	# 夹具不是模型改动：写 .git/info/exclude（本地、不改 base），否则 `git add -A`
+	# 会把 docs/model-guidance 算进 patch，污染 patch_bytes 与依赖 diff 的验收。
+	mkdir -p "$WORKDIR/.git/info"
+	(cd "$TASK_DIR/seed" && find . -type f) | sed 's|^\./|/|' >>"$WORKDIR/.git/info/exclude" || {
+		echo "seed exclude failed: $TASK_DIR/seed" >&2
+		exit 2
+	}
+fi
+
+# --- 臂夹具覆盖任务 seed 的项目层配置 -------------------------------------------
+# 任务 `seed/.pi/extensions-data/<plugin>/config.json` 会落进 workdir = **项目层**，
+# 而项目层压过用户层 → 只往隔离 HOME 注入配置**永远不生效**（实测：注入 preserve@20%
+# 却一直是默认策略 rows=35%/candidates=default,passthrough，方法变量从未执行）。
+# 因此臂声明了自己那份 `.pi/extensions-data` 时，必须同时盖到项目层。
+# 夹具布局是「用户层形状」(`.pi/agent/extensions-data/<plugin>`)，项目层是
+# `.pi/extensions-data/<plugin>` —— 两者层级不同，直接照抄会落到不生效的位置（实测踩过）。
+if [[ -n "$ARM_EXT_DATA" ]]; then
+	if [[ -d "$BENCH/$ARM_EXT_DATA/.pi/agent/extensions-data" ]]; then
+		mkdir -p "$WORKDIR/.pi/extensions-data"
+		cp -R "$BENCH/$ARM_EXT_DATA/.pi/agent/extensions-data/." "$WORKDIR/.pi/extensions-data/" || {
+			echo "臂配置覆盖项目层失败：$ARM_EXT_DATA" >&2
+			exit 2
+		}
+	fi
+	# 外部插件把配置放在 `cwd/.pi/<name>.json`（如 bifrost 读 `.pi/bifrost.json`）
+	for cfg in "$BENCH/$ARM_EXT_DATA/.pi"/*.json; do
+		[[ -f "$cfg" ]] || continue
+		mkdir -p "$WORKDIR/.pi"
+		cp "$cfg" "$WORKDIR/.pi/" || {
+			echo "臂配置覆盖项目层失败（配置文件）：$cfg" >&2
+			exit 2
+		}
+	done
+	# 夹具不是模型改动：写进 .git/info/exclude，避免被算进 patch_bytes
+	mkdir -p "$WORKDIR/.git/info"
+	printf '%s\n' '/.pi/' >>"$WORKDIR/.git/info/exclude" || true
+fi
+
+# --- 臂级模型覆盖（bifrost 之类只有 active model 等于其虚拟模型时才会路由）---
+ARM_MODEL=$(python3 -c "
+import json,sys
+arms=json.load(open(sys.argv[1])).get('arms') or {}
+print((arms.get(sys.argv[2]) or {}).get('model') or '')
+" "$ARMS" "$CONFIG" 2>/dev/null) || ARM_MODEL=""
+[[ -n "$ARM_MODEL" ]] && MODEL="$ARM_MODEL"
+
 # --- config flags ---
 # 双臂统一隔离：--no-extensions/--no-skills 放 COMMON（pi 文档：-ne 下显式 -e 仍加载）。
 # 若只给 none 臂隔离，plugin-* 臂会读入用户 ~/.pi/agent/extensions 全量扩展——配对对称性被破坏
@@ -149,7 +223,19 @@ none)
 	CFG_FLAGS=()
 	;;
 plugin-*)
-	PLUGIN_LIST="${CONFIG#plugin-}"
+	# 臂可以用 `plugins` 显式声明要加载的插件（支持同一插件的多配置变体，见
+	# arm-data/README.md）；未声明时退回旧的「按臂名解析」，行为不变。
+	PLUGIN_LIST=$(python3 -c "
+import json,sys
+arms=json.load(open(sys.argv[1])).get('arms') or {}
+meta=arms.get(sys.argv[2]) or {}
+# 键存在即权威：`plugins: []` 表示"这个臂不加载插件"（只做模型覆盖等），
+# 未声明才回退到「按臂名解析」的旧行为。
+if 'plugins' in meta:
+    print('+'.join(meta.get('plugins') or []))
+else:
+    print(sys.argv[2][len('plugin-'):])
+" "$ARMS" "$CONFIG") || PLUGIN_LIST="${CONFIG#plugin-}"
 	CFG_FLAGS=()
 	IFS='+' read -ra PLUGIN_ARR <<<"$PLUGIN_LIST"
 	for pname in "${PLUGIN_ARR[@]}"; do
@@ -168,6 +254,46 @@ plugin-*)
 	;;
 esac
 
+# --- 按臂注入插件配置（T18 A/B 组必需；未声明则完全保持旧行为）-----------------
+# 隔离 HOME 只在臂声明 `extensionsData` 时启用：否则真实凭据路径被改写，
+# 一次评测就可能因为 HOME 里少了别的东西而静默降级。
+# 每个 cell 一个隔离 HOME：插件配置/决策记录/冷却状态都留在 cell 内。
+# 共用 `~/.pi` 会带来两个实测问题：决策记录写进用户真实目录（metrics 扫不到 → 发起方恒 0）、
+# 上一个 cell 的冷却被下一个 cell 读到（配对对称性被破坏）。
+# 凭据用软链（唯一事实来源），不进 results 目录。
+CELL_HOME="$CELL/home"
+mkdir -p "$CELL_HOME/.pi/agent/extensions-data" "$CELL_HOME/.pi"
+# 顺序很关键：**先**把臂声明的 `.pi/...` 拷进来，**再**补软链。
+# 反过来会顺着软链写进用户的真实配置文件（实测 cp 被权限拦住才没改掉 ~/.pi/agent/settings.json）。
+if [[ -n "$ARM_EXT_DATA" ]]; then
+	[[ -d "$BENCH/$ARM_EXT_DATA" ]] || {
+		echo "臂 $CONFIG 声明的 extensionsData 不存在：$BENCH/$ARM_EXT_DATA" >&2
+		exit 2
+	}
+	if [[ -d "$BENCH/$ARM_EXT_DATA/.pi" ]]; then
+		cp -R "$BENCH/$ARM_EXT_DATA/.pi/." "$CELL_HOME/.pi/" || {
+			echo "extensionsData 拷贝失败：$ARM_EXT_DATA" >&2
+			exit 2
+		}
+	else
+		cp -R "$BENCH/$ARM_EXT_DATA/." "$CELL_HOME/.pi/agent/extensions-data/" || {
+			echo "extensionsData 拷贝失败：$ARM_EXT_DATA" >&2
+			exit 2
+		}
+	fi
+fi
+# 只补**仍然缺失**的文件（臂夹具已经提供了的就不覆盖）。
+# **不链 settings.json**：它带用户的 `packages` 清单，pi 会为每个 cell 重新 clone/安装扩展
+# （实测把 smoke 跑到 30 分钟超时，还在 cell 里写出了 `.npm/_logs`）。评测只需要
+# 模型凭据（models/auth）与日志配置，不需要用户的扩展包清单。
+for f in models.json auth.json models-store.json; do
+	[[ -e "$CELL_HOME/.pi/agent/$f" ]] && continue
+	[[ -f "$HOME/.pi/agent/$f" ]] && ln -sf "$HOME/.pi/agent/$f" "$CELL_HOME/.pi/agent/$f"
+done
+[[ -e "$CELL_HOME/.pi/pi-logger.json" ]] || \
+	{ [[ -f "$HOME/.pi/pi-logger.json" ]] && ln -sf "$HOME/.pi/pi-logger.json" "$CELL_HOME/.pi/pi-logger.json"; }
+export BENCH_HOME_ARM="$CELL_HOME"
+
 # --- agent run，看门狗超时（macOS 无 GNU timeout） ---
 phase agent
 cd "$WORKDIR" || {
@@ -176,7 +302,18 @@ cd "$WORKDIR" || {
 }
 START=$(python3 -c 'import time;print(time.time())')
 PROMPT="$(cat "$TASK_DIR/prompt.txt")"
-if [[ -n "${BENCH_HOME:-}" ]]; then
+# 优先级：cell 隔离 HOME（始终存在）> 调用方给的 BENCH_HOME（mock 冒烟的基础 HOME）
+# mock 冒烟的 HOME 里已经有模型的 apiKey 配置，所以把它的文件也链进隔离 HOME。
+if [[ -n "${BENCH_HOME:-}" ]] && [[ -n "${BENCH_HOME_ARM:-}" ]]; then
+	for f in models.json auth.json models-store.json; do
+		[[ -e "$BENCH_HOME_ARM/.pi/agent/$f" ]] && continue
+		[[ -f "$BENCH_HOME/.pi/agent/$f" ]] && \
+			ln -sf "$BENCH_HOME/.pi/agent/$f" "$BENCH_HOME_ARM/.pi/agent/$f"
+	done
+fi
+if [[ -n "${BENCH_HOME_ARM:-}" ]]; then
+	export HOME="$BENCH_HOME_ARM"
+elif [[ -n "${BENCH_HOME:-}" ]]; then
 	export HOME="$BENCH_HOME"
 fi
 (
@@ -214,12 +351,15 @@ find "$CELL/session-store" -name '*.jsonl' -exec cp {} "$CELL/session/" \; 2>/de
 
 # --- patch artifact ---
 git -C "$WORKDIR" add -A >/dev/null 2>&1
-git -C "$WORKDIR" diff --cached "$BASE_REF" -- . ':(exclude)vendor/**' ':(exclude)**/node_modules/**' ':(exclude).verify-bin/**' ':(exclude).verify-out/**' >"$CELL/artifacts/model.patch" 2>/dev/null
+# `.pi/**` 是插件运行时产物（extensions-data / logs），不是模型对任务的改动：
+# 计入 patch 会污染 patch_bytes，并可能让依赖「改了文件」的验收把插件自检误判为通过。
+git -C "$WORKDIR" diff --cached "$BASE_REF" -- . ':(exclude)vendor/**' ':(exclude)**/node_modules/**' ':(exclude).verify-bin/**' ':(exclude).verify-out/**' ':(exclude).pi/**' >"$CELL/artifacts/model.patch" 2>/dev/null
 (git -C "$WORKDIR" ls-files --cached -- 'vendor/*' '*/node_modules/*' | sed -e 's/.*/[vendored dependency paths omitted from patch]/' | head -1 >>"$CELL/artifacts/model.patch" 2>/dev/null) || true
 
 # --- 指标提取 + plugin_triggered 检测（实现见 bench/metrics.py，带单元测试） ---
 phase metrics
-TRIGGER_TOOLS="$ARM_TRIGGER_TOOLS" TRIGGER_MARKERS="$ARM_TRIGGER_MARKER" python3 "$BENCH/metrics.py" "$CELL" "$WALL" || {
+TRIGGER_TOOLS="$ARM_TRIGGER_TOOLS" TRIGGER_MARKERS="$ARM_TRIGGER_MARKER" \
+	TRIGGER_COMPACTION="$ARM_TRIGGER_COMPACTION" python3 "$BENCH/metrics.py" "$CELL" "$WALL" || {
 	# 原 heredoc 未检查退出码：python 崩溃会静默留下缺失的 result.json，
 	# 让 verify.sh / analyze 拿到残缺数据——正是 ADR-0089 要消灭的假信号。
 	echo "metrics.py failed: $SLUG $CONFIG rep$REP" >&2

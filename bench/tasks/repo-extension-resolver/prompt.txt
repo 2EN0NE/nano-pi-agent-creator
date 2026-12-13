@@ -1,0 +1,5 @@
+bench 用 `bench/find-extension.sh` 把臂名解析成扩展入口。现在它只认「目录里有 index.ts」或「同名 .ts 单文件」，于是像 `smart-context` 这种把入口写在 `package.json` 的 `pi.extensions` 里的源码包会被判为「未安装」，整个臂被跳过。
+
+请让解析器支持这种源码包形式：读取包内 `package.json` 的 `pi.extensions[0]`，相对包目录解析出入**入口文件**路径；如果声明了入口但文件不存在，就当作解析失败（退出码 1），不要回落到目录或根 `index.ts`。
+
+验收方式：在合成的扩展树里分别检查三种情况——目录 + `index.ts`、声明入口且存在、声明入口但缺失。

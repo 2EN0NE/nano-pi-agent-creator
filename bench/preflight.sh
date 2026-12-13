@@ -96,7 +96,28 @@ sys.exit(0 if mid in ids else 2)
 ' "$MODEL" "$MODEL_STORE" 2>&1) || model_rc=$?
 		case "$model_rc" in
 		0) FOUND+=("model → $MODEL") ;;
-		2) add_problem "模型 $MODEL 不在 $MODEL_STORE 中 — pi --list-models 查看可用模型" ;;
+		2)
+			# models-store 不是唯一真相：pi 还会合并 ~/.pi/agent/models.json 的自定义 provider。
+			# 这里回落到 pi 自己的解析结果，避免把「store 未登记」误报成「模型不存在」。
+			provider="${MODEL%%/*}"
+			mid="${MODEL#*/}"
+			listed=""
+			if command -v pi >/dev/null 2>&1; then
+				listed=$(HOME="${BENCH_HOME:-$HOME}" pi --list-models 2>/dev/null || true)
+			fi
+			found_model=0
+			while read -r p_col m_col _rest; do
+				if [[ "$p_col" == "$provider" && "$m_col" == "$mid" ]]; then
+					found_model=1
+					break
+				fi
+			done <<<"$listed"
+			if [[ "$found_model" -eq 1 ]]; then
+				FOUND+=("model → ${MODEL}（经 pi --list-models）")
+			else
+				add_problem "模型 $MODEL 不在 $MODEL_STORE 中 — pi --list-models 查看可用模型"
+			fi
+			;;
 		3) add_problem "模型标识格式非法：${MODEL}（应为 <provider>/<model-id>）" ;;
 		*) add_problem "模型库 $MODEL_STORE 读取或解析失败 — $model_err" ;;
 		esac
@@ -144,7 +165,17 @@ for arm in [a for a in sys.argv[2].split(",") if a and a != "none"]:
     elif arm not in registered:
         print("err\t未注册的 config 臂：%s（请在 bench/arms.json 登记）" % arm)
     else:
-        for pname in [p for p in arm[7:].split("+") if p]:
+        # 臂必须有可判定的触发口径（bench/README.md）：都没有时 plugin_triggered 恒 null，
+        # analyze.py 只能判 invalid-undetermined-triggered —— 这种臂不该出现在矩阵里。
+        meta = registered.get(arm) or {}
+        if not (meta.get("triggerTools") or meta.get("triggerMarker") or meta.get("triggerOnCompaction")):
+            print(
+                "err\t臂 %s 没有触发口径（triggerTools / triggerMarker / triggerOnCompaction 均为空），"
+                "它的配对恒不可判定；请在 bench/arms.json 补一个" % arm
+            )
+        # `plugins` 显式声明优先（支持同插件多配置变体）；否则按臂名解析。
+        plugins = meta.get("plugins") or arm[len("plugin-"):].split("+")
+        for pname in [p for p in plugins if p]:
             print("plug\t%s" % pname)
 ' "$ARMS_JSON" "$ARMS_LIST" 2>/dev/null); then
 			add_problem "臂注册表解析失败：$ARMS_JSON"
@@ -194,6 +225,12 @@ print("%s\t%s" % (doc.get("language") or "", doc.get("slug") or ""))
 	case "$lang" in
 	go)
 		need_cmd go "任务 ${label}（language=go）的验证脚本需要 go 工具链"
+		;;
+	python)
+		need_cmd python3 "任务 ${label}（language=python）的验证脚本需要 python3"
+		;;
+	bash | shell)
+		need_cmd bash "任务 ${label}（language=${lang}）的验证脚本需要 bash"
 		;;
 	typescript | javascript)
 		need_cmd node "任务 ${label}（language=${lang}）的验证脚本需要 node"

@@ -1,0 +1,4 @@
+{
+	"default": "default.md",
+	"models": { "deepseek": "models/deepseek.md" }
+}

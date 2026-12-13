@@ -22,7 +22,7 @@ bench/
 └── tasks/<slug>/    # 任务三件套：task.json + prompt.txt + verify.sh (+probe.mjs)
 ```
 
-> `preflight.sh` / `find-extension.sh` / `run-matrix.sh --pilot` 的契约行为（fail-fast 聚合报告、四级解析与优先级、先导门调用集合）由 `test/e2e/skills/bench-run/smoke.test.sh` 覆盖——纯 bash + stub 驱动，不启动 pi、不调用 LLM：
+> `preflight.sh` / `find-extension.sh` / `run-matrix.sh --pilot` 的契约行为（fail-fast 聚合报告、入口解析顺序与优先级、先导门调用集合）由 `test/e2e/skills/bench-run/smoke.test.sh` 覆盖——纯 bash + stub 驱动，不启动 pi、不调用 LLM：
 >
 > ```bash
 > bash test/e2e/scripts/run-e2e.sh --skill bench-run
@@ -68,6 +68,8 @@ cat bench/results/<run-id>/analysis-summary.json
 
 - **`baseline`**：两臂公共基座（非被测变量）。`bash-timeout` 是评测环境安全网（防 agent 慢命令如 `find /` 卡死），`none` 与 `plugin-*` 都加载——配对唯一差异仍是被测插件本身。
 - **`triggerTools`**：该臂被测插件注册的工具名，用于 `plugin_triggered` 判定。挂在**臂**上而非 `task.json` 上，使任务与插件正交（同一个任务可测多个插件臂，不再需要并集 hack）。`none` 臂为空数组 → 该臂的 `plugin_triggered` 记为 `null`（无目标插件可判定）。
+- **`triggerMarker`**：不注册工具、只在请求/系统提示里留下固定标记的插件（如 `smart-context` 的 `smart-context:pack=`）用它判定触发。标记**只认 `role: "system"` 的消息**——工具结果/用户消息里出现同名字面量（例如被测仓库的测试把标记打印出来）不算触发。
+- **臂必须有可判定的触发口径**：`triggerTools` 与 `triggerMarker` 都为空的 plugin 臂，`plugin_triggered` 恒为 `null`，`analyze.py` 会把它的配对判为 `invalid-undetermined-triggered`（不可判定，**不**当作「已触发」计入 delta）并告警。`preflight.sh` 对这类臂**直接 fail-fast**（`--configs` 里点名即拒），所以它不该出现在矩阵里；要让该臂产出结论，先补一个触发口径。
 - **臂封闭**：`--configs` 里出现未登记的臂即 fail-fast（`preflight.sh` 在启动时一次校完，不会跑到那个 cell 才发现 `plugin not found`）。
 
 双臂统一在 `COMMON_FLAGS` 关闭扩展/技能自动发现（`--no-extensions --no-skills` 等），plugin 臂只经显式 `-e` 加载目标插件。这样 `none` 与 `plugin-*` 的唯一差异就是被测插件本身——若只隔离 none 臂，plugin 臂会读入 `~/.pi/agent/extensions` 全量用户扩展（配对不对称），且目标插件若同时存在于 sync 同步的全局副本，会与 `-e` 副本重复注册（同工具名冲突）导致该臂失效。
@@ -80,9 +82,11 @@ cat bench/results/<run-id>/analysis-summary.json
 
 插件名由 `bench/find-extension.sh` 按序搜索（`run-cell.sh` 与 `preflight.sh` 的臂校验共用同一份，避免两份实现漂移）：
 
-1. `extensions/<分类>/<name>/index.ts`（目录形式）或 `extensions/<分类>/<name>.ts`（单文件）——本仓库自家插件
-2. `test/e2e/helpers/<name>.ts`——测试辅助（mock-llm）
-3. `~/.pi/agent/npm/node_modules/<包名>/`——**外部 npm 安装的插件**，读其 `package.json` 的 `pi.extensions` 入口
+1. 仓库内**源码包**：`extensions/<分类>/<name>/package.json` 的 `pi.extensions[0]`（如 `smart-context` → `./src/index.ts`）。**清单声明即权威**——同时存在根 `index.ts` 时以清单为准；声明了却指向不存在的文件 → `exit 1`，不回落目录
+2. `extensions/<分类>/<name>/index.ts`（目录形式）
+3. `extensions/<分类>/<name>.ts`（单文件）——本仓库自家插件
+4. `test/e2e/helpers/<name>.ts`——测试辅助（mock-llm）
+5. `~/.pi/agent/npm/node_modules/<包名>/`——**外部 npm 安装的插件**，同样读 `package.json` 的 `pi.extensions` 入口
 
 ### 外部 npm 安装的插件能跑吗 —— 能
 
@@ -95,7 +99,7 @@ cat bench/results/<run-id>/analysis-summary.json
     ```
 
 - 插件的自身 import 依赖从其所在目录向上查找 `node_modules`（`~/.pi/agent/npm/node_modules`），无需额外安装。
-- **前置条件**：被测插件必须**注册工具**（agent 能主动调用），否则 `plugin_triggered` 恒 `null`、边际价值测不出。纯 UI / 纯配置类 npm 插件（不注册工具）不适用 bench。
+- **前置条件**：被测插件必须有**可判定的触发口径**——注册工具（`triggerTools`）或留下固定标记（`triggerMarker`）；两者都没有时 `plugin_triggered` 恒 `null`，边际价值测不出（`analyze.py` 判 `invalid-undetermined-triggered`）。纯 UI / 纯配置类 npm 插件（不注册工具、也无标记）不适用 bench。
 
 ## 任务三件套（task.json）
 
@@ -111,8 +115,13 @@ cat bench/results/<run-id>/analysis-summary.json
 ```
 
 - 任务**不含**插件信息（`trigger_tools` 已下沉到 `bench/arms.json` 的臂，见 ADR-0057）。
-- `language`：`preflight.sh` 据此映射工具链依赖（`go → go`、`typescript → node, npm`）。
+- `repo`：git URL / 本地路径 / `"self"`。`"self"` = 本仓（`bench/` 的父目录），供 `repo-*` / `corpus-*` 这类「测本仓库自己的脚本与插件」的任务使用——写死开发者本机绝对路径会让任务在别人的 clone 里直接不可运行。
+- `language`：`preflight.sh` 据此映射工具链依赖（`go → go`、`python → python3`、`typescript → node, npm`、`bash → bash`）。
 - `verify.sh` 从任务验收标准推导，输出 `reward_binary` / `reward_partial` / `checks`。
+- **`seed/`（可选夹具）**：任务目录下的 `seed/` 会被 `run-cell.sh` 覆盖到 workdir（两臂同享，不破坏配对对称性），并写进 `.git/info/exclude` + 从 `model.patch` 里排除——它**不是**模型对任务的改动。用途是给装配类插件准备仓库级声明（`docs/model-guidance/`）或插件配置（`.pi/extensions-data/<plugin>/config.json`）。
+    - seed 里放 `.pi/extensions-data/**` 是被测插件的配置，**必须能提交**：`.gitignore` 的 `.pi` 规则会忽略任意深度的 `.pi`，仓库已在 bench 段加了反向规则 `!bench/tasks/*/seed/.pi/`。新建带 `.pi` seed 的任务后，用 `git add -n bench/tasks/<slug>` 确认那份 config 真在待加列表里——否则任务被 clone 后 seed 覆盖的是空目录，臂拿到内置默认配置且不报错（评测静默失真）。
+    - 现有 seed 任务：`scc-guidance` / `superjson-guidance` / `scc-compression` / `repo-budget-gate-c` / `corpus-digest` / `corpus-digest-{15,25,35}`（后四个只差 seed 里 `custom-compaction` 的 `minPercent`）。同上游任务的 `prompt.txt` / `verify.sh` 是刻意复制的（各任务目录要能独立分发）。
+    - seed 里放了某个插件的配置，就要求该插件臂**已在 `arms.json` 登记且有触发口径**；否则 preflight 会以「未注册的 config 臂」或「没有触发口径」直接拦下。`custom-compaction` 已在此分支登记（`triggerOnCompaction: true`，判定口径是 session 里出现过 `compaction` 条目），因此它可以带 `.pi/extensions-data/custom-compaction/config.json` 的 seed。
 
 ## 模型配置
 
@@ -149,13 +158,32 @@ bash bench/bench-status.sh <run-id> --log 20   # 追加 run.log 尾部 20 行
 
 - **进度落盘**：`results/<run-id>/progress.json`（结构化，含总量/已完成/失败/每个 cell 的 `pending|running|done|failed|skipped` 与阶段 `clone|agent|metrics|verify`）；`bench-status.sh` 读它渲染人类可读进度。
 - **run.log**：`run-matrix.sh` 自身 stdout+stderr 全量 tee 到 `results/<run-id>/run.log`，后台跑/日志滚走都能翻。
-- **断点续跑**：中断后不想重跑已完成的 cell，用 `--resume <run-id>`。跳过「`result.json` 存在且含 `reward_binary`」的 cell（= 已完成），其余（含中断/残缺的）重跑；**续跑配置（tasks/configs/reps/model/thinking）必须与原 run 完全一致**，否则拒绝（对齐上游 Harbor `job resume` 的严格配置相等语义）。
+- **断点续跑**：中断后不想重跑已完成的 cell，用 `--resume <run-id>`。跳过「`result.json` 存在且含 `reward_binary`」的 cell（= 已完成），其余（含中断/残缺的）重跑；**续跑配置（tasks/configs/reps/model/thinking/`max_tokens`/`max_cost_usd`）必须与原 run 完全一致**，否则拒绝（对齐上游 Harbor `job resume` 的严格配置相等语义）——唯一例外是预算上限可以**提高/新增**（见下）。
 
 ```bash
 bash bench/run-matrix.sh --resume run-20260906-143821 \
   --tasks scc-bounded-memory-spilling --configs none,plugin-truncated-tool \
   --reps 1 --model deepseek/deepseek-v4-flash
 ```
+
+> 带预算上限的 run 续跑时必须把 `--max-tokens` / `--max-cost-usd` 一并带上（它们记在 `manifest.json` 里，也是严格相等项）；只给上面那五项会被 `exit 2` 拒绝。
+>
+> 撞过上限停机的 run 想继续，就**抬上限**再 `--resume`（只允许提高/新增，不允许下调或移除）：抬高后 manifest 会被改写，上一轮的停因文件改名保留为 `budget-stop.prev.json`。用原上限续跑会在同一位置立刻再触发（0 进度、`exit 3`）——那是对的，不是 bug。
+
+### 累计预算门禁（`--max-tokens` / `--max-cost-usd`）
+
+一次真实矩阵可能烧掉远超预期的钱，且中断后无法回答「已花多少、还差多少」。两个上限都是可选的安全阀，各自独立生效（互不代偿）：
+
+```bash
+bash bench/run-matrix.sh --tasks a,b --configs none,plugin-x --reps 1 \
+  --model deepseek/deepseek-v4-flash --max-tokens 2000000 --max-cost-usd 5
+```
+
+- **检查时机**：每开一个 cell 之前。已花用量 = 已完成 cell 的 `result.json` 求和；预估 = 已完成 cell 的**最大**单 cell 用量 × **本 pair 还没跑的 cell 数**（含当前这个）。用剩余数而不是 `--configs` 总数：pair 内已经跑完的臂不再重复估，否则总在 pair 中间停机（钱花了、配对不完整、`analyze.py` 又不跑，这一 pair 白烧）。任一上限被估破即停止新增 cell。首个 cell 之前没有任何历史用量可估（预估为 0），所以上限不约束「第一个 cell」。
+- **停机产物**：`results/<run-id>/budget-stop.json`（`reason` / `spent_tokens` / `spent_cost_usd` / 两个上限 / 一行说明），未启动的 cell 在 `progress.json` 里标 `skipped`。抬上限续跑时它被改名为 `budget-stop.prev.json`（上一轮的「为什么停过」不被新一轮覆盖）。
+- **退出码**：`0` 正常完成；`1` 有 cell 失败；`2` 前置检查或配置校验失败（含续跑配置不一致、上限值非法）；`3` 预算门禁触发。**`exit 3` 时不会跑 `analyze.py`**——半量数据上的 delta / 翻转结论会误导插件去留决策。
+- **上限写错不静默降级**：非正整数 / `0` / `1.5` / `abc` 一律 `exit 2`（awk 会把非法数字当 0，闸门会悄悄失效）。
+- **已知限制**：残缺（读不出的）`result.json` 不计入已花成本，会**低报**——门禁会在 stderr 告警一次，但上限在这种情况下不保证不被突破（这类 cell 通常会被 `--resume` 重跑）。
 
 ### 先导门（`--pilot`）
 
@@ -259,3 +287,77 @@ bench 只能量化「装/卸扩展」在**真实 repo 编码任务**上的边际
 ## 案例库自动补充（后续阶段）
 
 Pi 会话按 template 生成 `tasks/<slug>/` 三件套 → 冒烟（无/有两臂任一维度出现可观测 delta 才入库）→ 入库。冒烟门槛见 GLOSSARY.md「冒烟门槛」。
+
+## 运行协议（T17）：预算、证据等级、分区、清理
+
+四件事在**开跑前**确定，跑完不再改：
+
+1. **双预算**：`--max-cost-usd` 与 `--max-tokens` 同时给。触及任一即停，`budget-stop.json`
+   记录停因；续跑提高上限时旧停因保留为 `budget-stop.prev.json`。
+2. **证据等级**：`analyze.py` 从 `manifest.json` 的 `model` 机械判定 `evidence_class`——
+   含 `mock` 或缺失 = `implementation`（只能证明链路通），否则 `effect`。mock 结果不得写进效果结论。
+3. **题单分区**：`tasks/<task>/task.json` 可写 `"split": "pilot" | "holdout"`。
+   `analyze.py` 默认排除 `pilot`（`--include-pilot` 可放开，结论会标 `contains_pilot: true`）；
+   未声明 `split` 的按 `unclassified` **计入但告警**——没登记不等于在留出集里。
+4. **清理**：`bash bench/clean-run.sh --dry-run --all` 先看清单，再 `--apply`。
+   只删 `workdir/`、`session-store/`（可再生成）与 `bench/.cache`；
+   `result.json` / `session/*.jsonl` / `logs/` / `artifacts/model.patch` / `manifest.json`
+   一律保留，并做证据自检（缺文件会 WARN）。脚本拒绝 `bench/results/` 以外的路径。
+
+## 授权后怎么跑（一次授权 → 一条命令 → 一份可核账的报告）
+
+**先导（T17，约 6 cell，均值 $0.65 / 上界 $5.43）**
+
+```bash
+bash bench/run-matrix.sh --configs none,plugin-custom-compaction \
+  --tasks scc-guidance --reps 1 \
+  --model <强模型 provider/id> \
+  --max-cost-usd 6 --max-tokens 20000000
+```
+
+**正式对照（T18，28 cell，均值 $3.02 / p95 $6.68 / 绝对上界 $25.31；预注册上界 $30）**
+
+```bash
+# A 组：固定方法比时机（两臂都跑 preserve，仅阈值不同 → 用两个 task 目录承载 35%/20% 行）
+bash bench/run-matrix.sh --configs plugin-custom-compaction-35,plugin-custom-compaction-20 ...
+# B 组：固定阈值比方法（preserve vs default）
+# C 组：插件整体 vs 宿主保底（plugin-custom-compaction vs none）
+```
+
+跑前必须先做三件事（否则报告不合规）：
+
+1. `tasks/<task>/task.json` 写 `"split": "holdout"`（先导题写 `pilot`）——`analyze.py` 按它机械排除；
+2. 把上界写进 `--max-cost-usd` / `--max-tokens`，触及即停并留 `budget-stop.json`；
+3. 报告用 [`report-template.md`](report-template.md) 起稿，**八节都不能删**。
+
+跑完先看三个字段再决定结论能不能用：
+
+```bash
+python3 bench/analyze.py bench/results/<run-id> | head -6   # evidence_class / split_counts / main_stats_scope
+```
+
+## 对比本仓库之外的插件（外部路径）
+
+`bench/find-extension.sh` 的第 0 级支持**绝对路径**，因此可以把外部仓库里的插件直接拉进对照，
+不必先安装到 `~/.pi/agent`：
+
+```jsonc
+// bench/arms.json
+"plugin-bifrost": {
+  "plugins": ["/abs/path/to/pi-bifrost"],   // 绝对路径 → 解析其 package.json 的 pi.extensions[0]
+  "triggerTools": [],
+  "triggerMarker": "bifrost",
+  "extensionsData": "arm-data/bifrost"      // 夹具：.pi/bifrost.json → 拷进 workdir 项目层
+}
+```
+
+两个配套能力：
+
+- **臂级模型覆盖**：臂里写 `"model": "provider/id"` 会覆盖 `--model`（虚拟模型如 `bifrost/auto` 只有
+  作为 active model 时插件才会接管）。
+- **`plugins: []`**：键存在即权威，表示"这个臂不加载插件"（只做模型覆盖），不再回退到按臂名解析。
+- 夹具目录里的 `.pi/<name>.json` 会被拷到 workdir 的项目层（外部插件通常读 `cwd/.pi/<name>.json`），
+  `.pi/agent/extensions-data/**` 仍按用户层形状映射到项目层 `extensions-data/**`。
+
+已知坑（实测）：`--model bifrost/auto` 能被 pi 接受，但隔离 HOME 里要先保证池里的物理模型
+能解析到（否则 bifrost 会直接以 `no healthy physical model ... resolved 0 available models` 拒绝派发）。

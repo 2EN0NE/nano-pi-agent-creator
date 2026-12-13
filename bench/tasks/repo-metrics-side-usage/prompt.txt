@@ -1,0 +1,5 @@
+bench 的费用统计目前只累加 assistant 消息里的 usage，导致压缩摘要、扩展记账（`usage` 条目）以及工具内调用的花费被漏算，`combined_cost_usd` 与 token 总量偏低。
+
+请让 `bench/metrics.py` 的会话扫描与 pi 自己的 `getSessionStats()` 口径一致：每条 usage 只计一次，且 `toolResult` 消息不计入 agent 轮次。
+
+验收方式：对合成会话 jsonl 跑 `python3 bench/metrics.py`，检查 `turns`、`combined_total_tokens`、`combined_cost_usd`。
