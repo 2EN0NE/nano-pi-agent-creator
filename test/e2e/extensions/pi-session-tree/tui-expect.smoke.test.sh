@@ -130,11 +130,11 @@ TEST
 
 test_it "expect: consolidated long-tree panel interactions (single process)" <<'TEST'
   # ─────────────────────────────────────────────────────────────────────────
-  # 集中方案：8 个长树交互合并到一个 pi 进程，共享一次 20 条消息构造。
+  # 集中方案：9 个长树交互合并到一个 pi 进程，共享一次 20 条消息构造。
   #
   # 8 个交互（均需 agent 完全空闲后面板 focus 才就位）：
   #   01 m+m range / 02 g help / 03 g jump @~3:user / 04 ctrl+x copy
-  #   05 shift+l tag / 06 cursor 移动 / 07 长树滚动 / 08 Esc 退出
+  #   05 shift+l tag / 06 cursor 移动 / 07 长树滚动 / 0A j 定位 / 08 Esc 退出
   #
   # 失败定位约定：
   #   - 每步 step_begin/step_ok 输出 "STEP_BEGIN/STEP_OK <id> <名称>"
@@ -321,6 +321,28 @@ test_it "expect: consolidated long-tree panel interactions (single process)" <<'
     send "\033"
     sleep 0.5
     step_ok "07-scroll" "long tree scroll no duplicate render"
+
+    # ── 0A) j locate：把全屏 transcript 滚到选中节点所属消息块 ──
+    # 断言的是**定位成功后的 toast**：只有「探针拿到 ScrollView 且节点映射到某个块」
+    # 才会出现「已定位」；常见失败会显示「仅全屏视图支持定位」「该节点不在当前分支」
+    # 「该节点无视图位置」——日志（pi-logger）里定位细节见 locate: 行。
+    step_begin "0A-locate" "j locate transcript block"
+    open_panel
+    send "j"
+    sleep 0.6
+    expect {
+      "已定位" { }
+      timeout { fail "0A-locate" "locate toast not shown (probe / block mapping failed)" }
+    }
+    # context 不变：j 不关面板、不切分支。第二次按键的输出与上一帧完全相同时
+    # 差量渲染不产生新字节，expect 会空等，所以这里断言的是「真的滚了」：
+    # pi 在 transcript 脱离末尾时会在其底部画 ↓ Jump to latest message。
+    set new [drain 2 30]
+    if {![string match "*Jump to latest message*" $new]} {
+      fail "0A-locate" "transcript did not scroll (no jump-to-latest indicator)"
+    }
+    close_panel
+    step_ok "0A-locate" "j locate transcript block"
 
     # ── 08) Esc exits panel ──
     step_begin "08-esc" "Esc exits panel"
