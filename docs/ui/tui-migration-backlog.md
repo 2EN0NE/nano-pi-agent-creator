@@ -108,8 +108,10 @@
     - 关键项：`reveal`/`quicklook`/`open`/`edit` 属于**外部副作用**，需在动作行用文字写清去向；`Esc` 逐级返回不要直接关面板
     - 风险：`toggleTuiOffline` 目前是占位（`set` 空实现），打开外部编辑器时用它暂停渲染；迁移不得把它变成真副作用（本次未触碰；`files-ui-migration.test.ts` 5 项：选择器 `?` 是文字/`F1` 帮助、动作菜单写清外部去向、`Enter 执行所选动作` accent、空态中文）
 - [x] **`meta/pi-session-tree`** — 入口 `/custom-session-tree`、`/tree-stats`；`panel.ts` 单面板
-    - 组件：`Panel` + `List` + `Detail`（分支/节点详情）+ `Empty`
+    - 组件：`Panel` + `List`（树）+ `Empty`；**`Detail` 二级页尚未实现**（见下方「待定」）
     - 关键项：与 Pi 原生 `/tree` 的边界要在面板首行写清（看结构 vs 切分支）；只读面板，动作分节用 `accent`（首屏已加「只读结构视图；切分支用 /tree」；`?` 帮助在搜索/跳转/范围/标签编辑态让位；`pi-session-tree-panel-migration.test.ts` 4 项 + 既有 245 项）
+    - 2026-12 补：边框按规范 §7.1 补齐（`TitleBar('Session Tree · 会话树')` + 纯横线底框 + `footerAboveBottomBorder`；树形 `│` gutter 属 §7.1 保留项）；新增 `j` 定位（块级，见 `ui/transcript-locate.ts`）
+    - 待定：§3.2「导航选择【强制 master-detail】」是否适用于本只读结构视图——要么补 `Enter` 二级详情（节点正文 / 元数据 / 可执行动作），要么在此登记为豁免并说明理由（原生 `/tree` 亦无二级页）
 - [x] **`observability/pi-time-journal`** — 入口 `/time`；`project` / `projects` / `timeline` 三页
     - 组件：`Panel` + `List` + `Detail`（时间片归因）+ `Empty`
     - 关键项：时间窗口切换沿用统计插件的 `↑↓/←→` 口径，不新造键位；导出类动作本批不做（已接 `?` 帮助；footer 的 `e 导出` 作为 `/time export` 等价动作改 accent；`pi-time-journal-panel-migration.test.ts` 4 项）

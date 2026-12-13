@@ -468,7 +468,7 @@ for (let i = 0; i < padCount; i++) {
 | **② 键位走 `matchesKey`** | `matchesKey(data, Key.escape)`，禁止 `data === '\x1b'`                              | Ghostty（Kitty protocol）发 `\x1b[27u`，硬编码判不到 → Esc 完全失效 |
 | **③ 主视图优先**          | `ctx.ui.custom(factory)` 不传 `overlay`（= 主视图，同 `pi-session-tree.openPanel`） | 浮窗叠在对话上，与本仓库「下半部分主视图」范式不一致                |
 
-**③ 的迁移范围**：按 [ADR-0139](../../adr/0139-pi-extension-design-language.md) D2／D5，首批仅 `/btw` 的侧聊输入视图改用贴底整宽覆盖层；内嵌样板仍用主视图。其他插件和视图继续按本节评审，后续采用 D2 的同一批变更须在这里标注适用范围。此挂载调整不撤销高度、键位或其他旧门禁。
+**③ 的迁移范围**：按 [ADR-0139](../../adr/0139-pi-extension-design-language.md) D2／D5，首批仅 `/btw` 的输入视图改用贴底整宽覆盖层；内嵌样板仍用主视图。其他插件和视图继续按本节评审，后续采用 D2 的同一批变更须在这里标注适用范围。此挂载调整不撤销高度、键位或其他旧门禁。
 
 ```typescript
 // ① 固定高度：常量 + 断言行数一致（vitest）
@@ -671,7 +671,7 @@ TEST
 | `extensions/meta/_widget-wrangler/src/index.ts`        | Widget 管理       | 劫持 setWidget/setStatus 实现 toggle                      |
 | `extensions/tui/quit/index.ts`                         | 简单 TUI          | 基础命令注册                                              |
 | `extensions/auto/cloud-sessions/src/index.ts`          | 表单配置面板      | ctx.ui.custom() 表单编辑、字段聚焦、输入验证              |
-| `extensions/tui/btw/index.ts`                          | 侧边会话覆盖层    | 自定义 Focusable Container 组件                           |
+| `extensions/tui/btw/index.ts`                          | 贴底对话面板      | 自定义 Focusable Container 组件                           |
 | `extensions/meta/pi-tui-helpers/helpers.ts`            | 公共工具          | TitleBar / topBorder / bottomBorder / colLayout / divider |
 | `docs/ui/template-ui/tui-helpers.md`                   | 文档              | 公共 TUI 辅助模块 API 说明与示例                          |
 

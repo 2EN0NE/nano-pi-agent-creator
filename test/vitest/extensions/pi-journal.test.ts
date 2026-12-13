@@ -358,6 +358,7 @@ type Handler = (event: unknown, ctx: unknown) => unknown;
 function makeFakePi() {
 	const handlers = new Map<string, Handler[]>();
 	const appended: { type: string; data: unknown }[] = [];
+	const commands = new Map<string, (args: string, ctx: unknown) => Promise<void>>();
 	const pi = {
 		on(event: string, handler: Handler) {
 			const list = handlers.get(event) ?? [];
@@ -367,10 +368,15 @@ function makeFakePi() {
 		appendEntry(type: string, data: unknown) {
 			appended.push({ type, data });
 		},
-		registerCommand() {},
+		registerCommand(
+			name: string,
+			def: { handler: (args: string, ctx: unknown) => Promise<void> },
+		) {
+			commands.set(name, def.handler);
+		},
 		registerFlag() {},
 	};
-	return { pi, handlers, appended };
+	return { pi, handlers, appended, commands };
 }
 
 function makeCtx(entries: ReadableEntry[]) {
@@ -444,5 +450,39 @@ describe('pi-journal 扩展：harness 痕迹翻译', () => {
 			mode: 'tui',
 		});
 		expect(classKey(deriveClass(appended[0].data as never))).toBe('unknown/harness');
+	});
+});
+
+describe('pi-journal /journal：动作计数覆盖全部 kind', () => {
+	// 计数表按 index.ts 的 KINDS 顺序渲染；新增枚举值忘了加进 KINDS，该 kind 的事实会
+	// 静默从 `/journal` 的动作计数里消失（`rebuild` 正是这么来的：ADR-0159 D3）。
+	it('rebuild 事实出现在 /journal 的动作计数里', async () => {
+		const { default: journalExtension } =
+			await import('../../../extensions/meta/pi-journal/index.js');
+		const { pi, commands } = makeFakePi();
+		journalExtension(pi as never);
+
+		const entries: ReadableEntry[] = [
+			{
+				type: 'custom',
+				id: 'b1',
+				customType: FACT_ENTRY_TYPE,
+				data: {
+					v: 1,
+					kind: 'rebuild',
+					writer: 'btw',
+					channel: 'command',
+					mode: 'tui',
+					detail: { route: 'btw-rebuild', targetKey: 'post' },
+				},
+			},
+		];
+		const notified: string[] = [];
+		await commands.get('journal')?.('', {
+			...makeCtx(entries),
+			ui: { notify: (message: string) => notified.push(message) },
+		});
+
+		expect(notified[0]).toContain('rebuild 1');
 	});
 });

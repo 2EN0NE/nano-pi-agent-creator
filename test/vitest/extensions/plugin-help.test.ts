@@ -45,7 +45,7 @@ describe('插件内帮助', () => {
 		const panel = withPluginHelp(
 			{ render: () => ['normal'], invalidate() {}, handleInput: input },
 			{
-				commands: [{ usage: '/btw <问题>', draft: '/btw ', description: '侧聊' }],
+				commands: [{ usage: '/btw <问题>', draft: '/btw ', description: 'btw 面板' }],
 				input: true,
 				inputHelpAvailable: true,
 				rows: () => 12,
@@ -68,7 +68,7 @@ describe('插件内帮助', () => {
 		const panel = withPluginHelp(
 			{ render: () => ['normal', 'Esc 关闭'], invalidate() {}, handleInput: input },
 			{
-				commands: [{ usage: '/btw <问题>', description: '侧聊' }],
+				commands: [{ usage: '/btw <问题>', description: 'btw 面板' }],
 				input: true,
 				inputHelpAvailable: false,
 				rows: () => 12,

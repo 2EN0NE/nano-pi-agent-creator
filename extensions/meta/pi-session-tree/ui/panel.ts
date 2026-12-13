@@ -8,9 +8,22 @@
 import type { ExtensionCommandContext } from '@earendil-works/pi-coding-agent';
 import { copyToClipboard, rawKeyHint } from '@earendil-works/pi-coding-agent';
 import { Container, Spacer, Text, truncateToWidth, parseKey } from '@earendil-works/pi-tui';
-import { footerLastLine, withPluginHelp } from '@zenone/pi-tui-helpers';
+import { createLogger } from '@zenone/pi-logger';
+import {
+	bottomBorder,
+	footerAboveBottomBorder,
+	TitleBar,
+	withPluginHelp,
+} from '@zenone/pi-tui-helpers';
 import { sessionTreeCommands } from '../commands.js';
 import { isNoTextAssistant, type SessionTreeAPI, type TreeNode } from '../index.js';
+import {
+	applyLocate,
+	markerRows,
+	planLocate,
+	probeTranscript,
+	transcriptLines,
+} from './transcript-locate.js';
 import {
 	type MatchableEntry,
 	previewFieldMatches,
@@ -22,6 +35,8 @@ import {
 } from '../tag-engine.js';
 
 // ═══ Constants ══════════════════════════════════════════════════════
+
+const log = createLogger('pi-session-tree');
 
 type FilterMode = 'default' | 'no-tools' | 'user-only' | 'labeled-only' | 'all';
 const FILTER_MODES: FilterMode[] = ['default', 'no-tools', 'user-only', 'labeled-only', 'all'];
@@ -132,9 +147,9 @@ export function createPanel(
 	// 页面大小自适应（参考原生 /tree 的 maxVisibleLines = floor(terminalHeight/2)）：
 	// 面板总高必须 ≤ 终端视口高度，否则树行起始落在视口上方，
 	// 滚动时触发 pi 的 fullRender(true)（清屏+整树重绘）→ 同步输出失效时重影。
-	// overhead(不含树行) = header(1) + spacer(1) + jumpbar(1) + spacer(1) + pageInfo(1) + spacer(1) + footer(1) = 7
-	// 留 1 行余量 → pageSize = rows - 8
-	const pageSize = Math.max(5, Math.min(20, (tui.terminal.rows || 24) - 8));
+	// overhead(不含树行) = 顶框(1) + 信息行(1) + spacer(1) + jumpbar(1) + spacer(1) + pageInfo(1) + spacer(1) + footer(1) + 底框(1) = 9
+	// 留 1 行余量 → pageSize = rows - 10
+	const pageSize = Math.max(5, Math.min(20, (tui.terminal.rows || 24) - 10));
 
 	// Jump bar
 	let jumpActive = false;
@@ -171,6 +186,8 @@ export function createPanel(
 	let copyToast = false;
 	/** 跳转揭示隐藏节点（切 all）后的短暂提示 */
 	let revealToast = false;
+	/** `j` 定位结果提示（成功/失败都给一行，静默按键容易被当成 bug） */
+	let locateNote = '';
 	/** filter 切换前的光标节点 id（切换后保留/上溯降级，对齐原生 lastSelectedId） */
 	let lastSelectedId: string | null = null;
 
@@ -774,6 +791,60 @@ export function createPanel(
 		})(getRoots());
 	}
 
+	// ── Transcript 定位（j） ─────────────────────────────
+
+	/**
+	 * 把全屏 transcript 的视口滚到选中节点所属的消息块（不改 context：不切分支、不动 leaf）。
+	 *
+	 * 粒度是「消息块」不是「节点」——Pi 只给用户消息与无工具调用的 assistant 打块标记，
+	 * 工具块/compaction/设置类节点只能落到所属块开头。失败一律返回一行可读原因，
+	 * 静默无反应最容易被当成 bug。细节与私有探针说明见 transcript-locate.ts。
+	 */
+	function locateTranscript(flat: FlatItem[]): string {
+		const node = flat[cursorLine]?.node;
+		if (!node) return '无可定位节点';
+
+		const handle = probeTranscript(tui);
+		if (handle === 'not-fullscreen') return '仅全屏视图支持定位';
+		if (handle === 'no-transcript') {
+			log.warn('locate: transcript ScrollView not found (pi 内部结构可能已变更)');
+			return '定位不可用（未找到 transcript）';
+		}
+
+		// transcript 只渲染当前分支的上下文：off-branch 节点没有行位置
+		if (!activePathIds.has(node.id)) return '该节点不在当前分支';
+
+		const entries = ctx?.sessionManager?.buildContextEntries?.() ?? [];
+		const entryIndex = entries.findIndex((entry) => entry.id === node.id);
+		if (entryIndex < 0) return '该节点无视图位置';
+
+		const lines = transcriptLines(handle);
+		const markers = markerRows(lines);
+		const plan = planLocate({
+			lines,
+			markers,
+			contextEntries: entries,
+			entryIndex,
+			fallbackText: getEntryCopyText(node),
+		});
+		if (!plan) return '该节点无视图位置';
+
+		applyLocate(handle, plan, {
+			contentHeight: lines.length,
+			requestRender: () => tui.requestRender(),
+		});
+		log.info(
+			'locate: node=%s row=%d block=%d via=%s blocks=%d lines=%d',
+			node.id,
+			plan.row,
+			plan.blockIndex,
+			plan.via,
+			markers.length,
+			lines.length,
+		);
+		return plan.via === 'block' ? '已定位' : '已定位（近似）';
+	}
+
 	// ── Jump bar ────────────────────────────────────────
 
 	function renderJumpBar() {
@@ -868,16 +939,22 @@ export function createPanel(
 	// ── Header ──────────────────────────────────────────
 
 	function renderHeader() {
-		const title = accent(bold('  会话树'));
+		// 顶框已嵌名（rebuild 里的 TitleBar），这里只放状态信息行
 		const toasts: string[] = [];
 		if (filterMode !== 'default') toasts.push(`${filterMode}`);
 		if (copyToast) toasts.push(accent('已复制'));
 		if (revealToast) toasts.push(accent('目标被筛选隐藏，已切全部视图'));
+		if (locateNote) {
+			toasts.push(
+				locateNote.startsWith('已定位')
+					? accent(locateNote)
+					: theme.fg('warning', locateNote),
+			);
+		}
 
 		const status = toasts.length > 0 ? '  ' + toasts.map((t) => dim('· ') + t).join(' ') : '';
 		const boundary = dim('  只读结构视图；切分支用 /tree');
-		const headerText = title + '  ' + dim(sessionId.slice(0, 8)) + status + boundary;
-		// 第 0 行是全文件唯一未走 truncateToWidth 的行，且本次新增更长的 revealToast，窄终端可能超宽 → 统一兜底
+		const headerText = '  ' + dim(sessionId.slice(0, 8)) + status + boundary;
 		container.addChild(new Text(truncateToWidth(headerText, panelWidth), 0, 0));
 	}
 
@@ -901,6 +978,7 @@ export function createPanel(
 				hint('up/down', '移动'),
 				hint('left/right', '翻页'),
 				hint('alt+left/right', '折叠'),
+				hint('j', '定位'),
 				hint('/', '搜索'),
 				hint('ctrl+x', '复制'),
 				dim('Esc'),
@@ -928,13 +1006,26 @@ export function createPanel(
 
 	// ── Render ──────────────────────────────────────────
 
+	/** 底框（纯横线，ADR-0084 无角无竖线范式）；宽度取渲染管线，不能提前算 */
+	function bottomBorderLine() {
+		return {
+			invalidate() {},
+			render(width: number) {
+				return [accent(bottomBorder(width))];
+			},
+		};
+	}
+
 	function rebuild() {
 		container.clear();
+		// 顶框嵌名（ADR-0084 / TUI 规范 §7.1）：英文插件名 + 中文别名，与 loop / Rate Limiter 同形态
+		container.addChild(new TitleBar('Session Tree · 会话树', (s: string) => accent(bold(s))));
 		renderHeader();
 		container.addChild(new Spacer(1));
 		if (tagMode) {
 			renderTagPanel();
 			renderTagFooter();
+			container.addChild(bottomBorderLine());
 			return;
 		}
 		if (activeSearch) {
@@ -944,6 +1035,7 @@ export function createPanel(
 			renderRangeFooter();
 			container.addChild(new Spacer(1));
 			renderFooter();
+			container.addChild(bottomBorderLine());
 			return;
 		}
 		renderJumpBar();
@@ -952,6 +1044,7 @@ export function createPanel(
 		renderRangeFooter();
 		container.addChild(new Spacer(1));
 		renderFooter();
+		container.addChild(bottomBorderLine());
 	}
 
 	// ── Tag panel ─────────────────────────────────────────
@@ -1084,6 +1177,7 @@ export function createPanel(
 	function handleInput(data: string) {
 		copyToast = false;
 		revealToast = false;
+		locateNote = '';
 
 		const key = parseKey(data) ?? data;
 
@@ -1442,6 +1536,9 @@ export function createPanel(
 					}
 				}
 			}
+		} else if (key === 'j' || data === 'j') {
+			// 定位：把全屏 transcript 视口滚到选中节点所属消息块（不改 context）
+			locateNote = locateTranscript(flat);
 		} else if (key === 'ctrl+x' || data === '\x18') {
 			// ctrl+x 复制正文（对齐原生 /tree getEntryCopyText：纯正文，不含 ID）
 			const node = flat[cursorLine]?.node;
@@ -1478,7 +1575,7 @@ export function createPanel(
 		ui: ctx.ui,
 		close: () => done(),
 		// 面板没有底框：footer 就是最后一行
-		footer: footerLastLine,
+		footer: footerAboveBottomBorder,
 	});
 }
 

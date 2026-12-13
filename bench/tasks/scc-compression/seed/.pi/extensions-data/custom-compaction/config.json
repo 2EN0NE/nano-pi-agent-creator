@@ -1,0 +1,65 @@
+{
+  "v": 1,
+  "methods": {
+    "default": {
+      "id": "default",
+      "label": "\u9ed8\u8ba4\u6458\u8981",
+      "executor": {
+        "kind": "llm",
+        "model": "current"
+      },
+      "profile": {
+        "loss": "summarize",
+        "cost": "cheap",
+        "keeps": "\u76ee\u6807\u3001\u4e3b\u8981\u7ed3\u8bba\u4e0e\u672a\u5b8c\u6210\u9879"
+      },
+      "aftermath": {
+        "autoContinue": false,
+        "injectContinueText": false
+      }
+    },
+    "passthrough": {
+      "id": "passthrough",
+      "label": "\u76f4\u901a",
+      "executor": {
+        "kind": "passthrough"
+      },
+      "profile": {
+        "loss": "summarize",
+        "cost": "free",
+        "keeps": "\u7ed3\u6784\u7531 pi \u9ed8\u8ba4\u6458\u8981\u51b3\u5b9a"
+      },
+      "aftermath": {
+        "autoContinue": false,
+        "injectContinueText": false
+      }
+    }
+  },
+  "policy": {
+    "id": "policy",
+    "label": "\u8bc4\u6d4b\u7b56\u7565",
+    "gates": {
+      "enabled": true,
+      "minMessagesSinceCompact": 2,
+      "cooldownMs": 60000,
+      "maxConsecutiveIneffective": 2
+    },
+    "rows": [
+      {
+        "when": {
+          "minPercent": 10
+        },
+        "use": "default"
+      }
+    ],
+    "fallback": "wait",
+    "candidates": [
+      "default",
+      "passthrough"
+    ],
+    "advisor": {
+      "enabled": false,
+      "minConfidence": 0.7
+    }
+  }
+}

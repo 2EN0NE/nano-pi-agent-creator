@@ -32,7 +32,8 @@ export type FactKind =
 	| 'compact' // 压缩
 	| 'abort' // 中止当前 run
 	| 'hold' // 判定后明确不推进（守卫/拦截；目前无生产者，预留给安全类插件）
-	| 'notify'; // 只向人推状态，不改变会话走向
+	| 'notify' // 只向人推状态，不改变会话走向
+	| 'rebuild'; // 重建了承载上下文的运行对象，其未落盘的内部状态随之丢弃（ADR-0159 D3）
 
 /** 动作经由哪个入口进入 pi。机械值，不解释动机。 */
 export type FactChannel =

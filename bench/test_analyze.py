@@ -157,6 +157,77 @@ class TestMainPairedAnalysis(unittest.TestCase):
             self.assertEqual(paired["verdict"], "invalid-no-triggered-samples")
             self.assertIsNone(paired["median_token_delta"])
 
+    def test_undetermined_plugin_cell_excluded_from_delta(self):
+        """plugin_triggered=null（该臂没有触发口径）= 测不了，不能当「已触发」纳入 delta。"""
+        with tempfile.TemporaryDirectory() as d:
+            run_dir = os.path.join(d, "run")
+            self._write_cell(
+                run_dir,
+                "none",
+                "t",
+                0,
+                reward_binary=1,
+                reward_partial=1.0,
+                combined_total_tokens=100,
+                combined_cost_usd=0.1,
+                plugin_triggered=None,
+            )
+            self._write_cell(
+                run_dir,
+                "plugin-x",
+                "t",
+                0,
+                reward_binary=1,
+                reward_partial=1.0,
+                combined_total_tokens=200,
+                combined_cost_usd=0.2,
+                plugin_triggered=None,
+            )
+
+            summary = self._run_main(run_dir)
+            paired = summary["paired_none_vs_plugin-x"]
+            self.assertEqual(paired["n_pairs"], 0)
+            self.assertEqual(paired["n_undetermined_excluded"], 1)
+            self.assertEqual(paired["n_untriggered_excluded"], 0)
+            self.assertEqual(paired["verdict"], "invalid-undetermined-triggered")
+            self.assertIsNone(paired["median_token_delta"])
+
+    def test_mixed_triggered_and_undetermined_keeps_comparable(self):
+        """混样：已触发对存在时不能因为个别 null 对就丢掉整臂已有的证据。"""
+        with tempfile.TemporaryDirectory() as d:
+            run_dir = os.path.join(d, "run")
+            for rep, (nothing_triggered,) in enumerate([(None,), (True,)]):
+                self._write_cell(
+                    run_dir,
+                    "none",
+                    "t",
+                    rep,
+                    reward_binary=1,
+                    reward_partial=1.0,
+                    combined_total_tokens=100,
+                    combined_cost_usd=0.1,
+                    plugin_triggered=None,
+                )
+                self._write_cell(
+                    run_dir,
+                    "plugin-x",
+                    "t",
+                    rep,
+                    reward_binary=1,
+                    reward_partial=1.0,
+                    combined_total_tokens=200,
+                    combined_cost_usd=0.2,
+                    plugin_triggered=nothing_triggered,
+                )
+
+            summary = self._run_main(run_dir)
+            paired = summary["paired_none_vs_plugin-x"]
+            # rep0 = null（排除），rep1 = True（计入）
+            self.assertEqual(paired["n_pairs"], 1)
+            self.assertEqual(paired["n_undetermined_excluded"], 1)
+            self.assertEqual(paired["verdict"], "comparable")
+            self.assertEqual(paired["median_token_delta"], 100)
+
     def test_triggered_plugin_cell_included_and_solve_flip(self):
         with tempfile.TemporaryDirectory() as d:
             run_dir = os.path.join(d, "run")
@@ -284,6 +355,162 @@ class TestErrorCells(unittest.TestCase):
             self.assertEqual(len(summary["error_cells"]), 1)
             self.assertIn("reward_binary", summary["error_cells"][0]["reason"])
             self.assertNotIn("none", summary["per_config"])
+
+
+
+
+class SplitRegistryTest(unittest.TestCase):
+    """题单分区（T17 第 4 项）：先导样本不得并入正式统计。
+
+    三条口径：
+    - task.json 声明 `pilot` 的 cell → 默认排除，除非 `--include-pilot`；
+    - 未声明 `split` → **计入但告警**（未登记 ≠ 留出集，也不能让历史 run 全判空）；
+    - 声明 `holdout` → 正常计入，不告警。
+    """
+
+    def _make_task(self, root, task, split=None):
+        d = os.path.join(root, "tasks", task)
+        os.makedirs(d)
+        payload = {"slug": task}
+        if split is not None:
+            payload["split"] = split
+        with open(os.path.join(d, "task.json"), "w") as fh:
+            json.dump(payload, fh)
+
+    def _make_cell(self, run_dir, config, task, rep, reward=1):
+        cell = os.path.join(run_dir, config, task, rep)
+        os.makedirs(cell)
+        with open(os.path.join(cell, "result.json"), "w") as fh:
+            json.dump({"reward_binary": reward, "plugin_triggered": True}, fh)
+
+    def test_load_splits_marks_missing_as_unclassified(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self._make_task(tmp, "a", "pilot")
+            self._make_task(tmp, "b", "holdout")
+            self._make_task(tmp, "c")  # 未声明
+            splits = analyze.load_splits(os.path.join(tmp, "tasks"))
+            self.assertEqual(splits["a"], analyze.SPLIT_PILOT)
+            self.assertEqual(splits["b"], analyze.SPLIT_HOLDOUT)
+            self.assertEqual(splits["c"], analyze.SPLIT_UNCLASSIFIED)
+
+    def test_unknown_task_defaults_to_unclassified(self):
+        self.assertEqual(analyze.split_of("nope", {}), analyze.SPLIT_UNCLASSIFIED)
+
+    def test_invalid_split_value_is_unclassified(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self._make_task(tmp, "a", "PILOT")  # 大小写错 = 非法值
+            splits = analyze.load_splits(os.path.join(tmp, "tasks"))
+            self.assertEqual(splits["a"], analyze.SPLIT_UNCLASSIFIED)
+
+
+class EvidenceClassTest(unittest.TestCase):
+    """证据等级（T17 第 3 项）：mock 结果只能是「实现验收」。"""
+
+    def _manifest(self, model):
+        tmp = tempfile.mkdtemp()
+        with open(os.path.join(tmp, "manifest.json"), "w") as fh:
+            json.dump({"model": model}, fh)
+        return tmp
+
+    def test_mock_model_is_implementation(self):
+        self.assertEqual(
+            analyze.evidence_class_of(self._manifest("mock-llm/mock-model-1")), "implementation"
+        )
+
+    def test_real_model_is_effect(self):
+        self.assertEqual(
+            analyze.evidence_class_of(self._manifest("cli-proxy-api/deepseek-v4.1-flash")),
+            "effect",
+        )
+
+    def test_missing_manifest_is_implementation_not_effect(self):
+        # 缺 manifest = 来源不明；不明默认按最低等级算，不能默认算效果证据
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(analyze.evidence_class_of(tmp), "implementation")
+
+
+class TriggerAndProcessStatsTest(unittest.TestCase):
+    """报告口径（T02 第 2 项 / T18 第 4 项）：触发比例、发起方、重读率、峰值。
+
+    两个反例必须被挡住：
+    - `unknown`（没配触发口径）混进分母 → "没配置"看起来像"没触发"；
+    - 缺失写成 0 → "没测"看起来像"测得零"。
+    """
+
+    def test_unknown_excluded_from_trigger_denominator(self):
+        rows = [
+            {"trigger_status": "triggered"},
+            {"trigger_status": "not-triggered"},
+            {"trigger_status": "unknown"},
+        ]
+        stats = analyze._trigger_stats(rows)
+        self.assertEqual(stats["compaction_triggered"], 1)
+        self.assertEqual(stats["compaction_not_triggered"], 1)
+        self.assertEqual(stats["compaction_trigger_unknown"], 1)
+        self.assertEqual(stats["compaction_trigger_ratio"], 0.5)
+
+    def test_all_unknown_yields_none_ratio(self):
+        stats = analyze._trigger_stats([{"trigger_status": "unknown"}])
+        self.assertIsNone(stats["compaction_trigger_ratio"])
+
+    def test_initiators_summed_across_cells(self):
+        rows = [
+            {"compaction_decisions": {"byInitiator": {"policy": 2, "host": 1}}},
+            {"compaction_decisions": {"byInitiator": {"policy": 1}}},
+        ]
+        self.assertEqual(analyze._trigger_stats(rows)["compaction_initiators"], {"policy": 3, "host": 1})
+
+    def test_process_stats_missing_is_none_not_zero(self):
+        stats = analyze._process_stats([{}, {"reread_rate": None, "peak_context_percent": None}])
+        self.assertIsNone(stats["mean_reread_rate"])
+        self.assertIsNone(stats["max_peak_context_percent"])
+        self.assertEqual(stats["cells_crossed_peak_threshold"], 0)
+
+    def test_process_stats_aggregates(self):
+        rows = [
+            {"reread_rate": 0.2, "peak_context_percent": 12.0, "peak_threshold_crossed": False},
+            {"reread_rate": 0.4, "peak_context_percent": 41.0, "peak_threshold_crossed": True},
+        ]
+        stats = analyze._process_stats(rows)
+        self.assertAlmostEqual(stats["mean_reread_rate"], 0.3)
+        self.assertEqual(stats["max_peak_context_percent"], 41.0)
+        self.assertEqual(stats["cells_crossed_peak_threshold"], 1)
+
+
+class PeakThresholdRecomputeTest(unittest.TestCase):
+    """跨阈重算（T02）：窗口是口径，必须能用正确值复核。
+
+    反例是真实踩过的：手工传 128000 给一个真实窗口 1M 的模型，算出 296.8%（>100% 的荒谬值），
+    却被当成「跨阈证据」。窗口错了，结论就必须跟着错，不能因为"结果看着更猛"就用。
+    """
+
+    def test_recompute_uses_override_window(self):
+        row = {"peak_context_tokens": 380_000, "context_window": 128_000}
+        # 按错误窗口算 = 296.8%（跨阈）
+        self.assertTrue(analyze._recompute_crossed(row, 128_000, 35))
+        # 按模型真实窗口算 = 38.0%（仍跨阈，但数字是诚实的）
+        self.assertTrue(analyze._recompute_crossed(row, 1_000_000, 35))
+
+    def test_recompute_can_flip_verdict(self):
+        row = {"peak_context_tokens": 300_000, "context_window": 128_000}
+        self.assertTrue(analyze._recompute_crossed(row, 128_000, 35))
+        # 真实窗口 1M → 30% < 35%，判定翻转
+        self.assertFalse(analyze._recompute_crossed(row, 1_000_000, 35))
+
+    def test_missing_peak_or_window_is_undeterminable(self):
+        self.assertIsNone(analyze._recompute_crossed({"context_window": 1_000_000}, 1_000_000, 35))
+        self.assertIsNone(analyze._recompute_crossed({"peak_context_tokens": 10}, None, 35))
+
+    def test_falls_back_to_recorded_verdict_without_percent(self):
+        row = {"peak_context_tokens": 10, "context_window": 100, "peak_threshold_crossed": True}
+        self.assertTrue(analyze._recompute_crossed(row, None, None))
+
+    def test_process_stats_reports_window_source(self):
+        rows = [{"peak_context_tokens": 380_000, "context_window": 128_000}]
+        self.assertEqual(
+            analyze._process_stats(rows, 1_000_000, 35)["context_window_source"], "override"
+        )
+        self.assertEqual(analyze._process_stats(rows)["context_window_source"], "recorded")
 
 
 if __name__ == "__main__":

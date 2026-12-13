@@ -28,7 +28,18 @@ import type { CollectedFact, FactKind } from './types.js';
 
 const log = createLogger('journal');
 
-const KINDS: FactKind[] = ['resume', 'inject', 'recover', 'compact', 'abort', 'hold', 'notify'];
+// 计数表的顺序 = 插入顺序；`satisfies Record<FactKind, true>` 让「闭集漏一个 kind」
+// 变成编译错误（此前靠人工同步，`rebuild` 就是这样从计数里静默消失的：ADR-0159 D3）。
+const KINDS: readonly FactKind[] = Object.keys({
+	resume: true,
+	inject: true,
+	recover: true,
+	compact: true,
+	abort: true,
+	hold: true,
+	notify: true,
+	rebuild: true,
+} satisfies Record<FactKind, true>) as FactKind[];
 
 export default function (pi: ExtensionAPI) {
 	log.info('Extension loaded — 会话事实流水就位');

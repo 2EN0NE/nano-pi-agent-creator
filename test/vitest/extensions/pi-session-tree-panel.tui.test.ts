@@ -674,11 +674,14 @@ describe('panel — page size adapts to terminal height (ghosting fix)', () => {
 		tui.start();
 		// buildLongSession(30) = 60 节点（30 user + 30 assistant），叶子 = a030（index 59）
 		// 初始光标定位到叶子（D2）→ cursorLine=59
-		// pageSize = 24 - 8 = 16，居中偏移 floor(16/2) = 8
-		// 按 10 次 down → cursorLine = (59+10) % 60 = 9 → scrollOffset = clamp(9-8, 0, 60-16) = 1 → pageInfo = (2-17/60)
+		// pageSize = 24 - 10 = 14（overhead 9 = 顶框+信息行+2 spacer+jumpbar+pageInfo+footer+底框 + 1 行余量）
+		// 居中偏移 floor(14/2) = 7；按 10 次 down → cursorLine = (59+10) % 60 = 9
+		// → scrollOffset = clamp(9-7, 0, 60-14) = 2 → pageInfo = (3-16/60)
+		const pageSize = Math.min(20, 24 - 10);
+		const offset = Math.max(0, Math.min(9 - Math.floor(pageSize / 2), 60 - pageSize));
 		for (let i = 0; i < 10; i++) (component as any).handleInput('\x1b[B');
 		const plain = renderToSnapshot(tui, 80, 24).map(stripAnsi);
-		const pageInfo = plain.find((l) => l.includes('(2-17/60)'));
+		const pageInfo = plain.find((l) => l.includes(`(${offset + 1}-${offset + pageSize}/60)`));
 		expect(pageInfo).toBeTruthy();
 	});
 });

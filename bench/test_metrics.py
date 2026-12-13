@@ -83,6 +83,24 @@ class MetricsTest(unittest.TestCase):
         self.assertEqual(result["combined_cost_usd"], 0.25)
         self.assertEqual(result["agent_wall_s"], 12.5)
 
+    def test_side_channel_usage_counted_once(self):
+        """压缩摘要 / 扩展记账 / 工具内调用同样花钱：口径对齐 pi 的 getSessionStats。"""
+        _write_cell(
+            self.cell,
+            [
+                _assistant(_usage(input=10, total=10, cost=0.10)),
+                {"type": "compaction", "usage": _usage(input=40, output=5, total=45, cost=0.40)},
+                {"type": "branch_summary", "usage": _usage(input=7, total=7, cost=0.07)},
+                {"type": "usage", "kind": "warmup", "usage": _usage(input=3, total=3, cost=0.03)},
+                _assistant(_usage(input=2, total=2, cost=0.02), role="toolResult"),
+            ],
+        )
+        result = metrics.build_result(self.cell, 1.0, "m/x", "low", [])
+        # toolResult 不是 agent 轮次
+        self.assertEqual(result["turns"], 1)
+        self.assertEqual(result["combined_total_tokens"], 67)
+        self.assertAlmostEqual(result["combined_cost_usd"], 0.62)
+
     def test_non_assistant_records_ignored(self):
         _write_cell(
             self.cell,
@@ -156,18 +174,55 @@ class MetricsTest(unittest.TestCase):
         self.assertIs(result["plugin_triggered"], True)
         self.assertEqual(result["tool_calls"], 3)
 
+    def test_marker_in_tool_result_does_not_count_as_trigger(self):
+        """工具结果里出现标记字面量（例如仓库测试打印它）不是插件触发。"""
+        _write_cell(
+            self.cell,
+            [
+                _assistant(_usage(total=1), tool_names=["bash"]),
+                {"message": {"role": "toolResult", "content": [{"type": "text", "text": "smart-context:pack="}]}},
+            ],
+        )
+        result = metrics.build_result(self.cell, 1.0, "m/x", "low", [], ["smart-context:pack="])
+        self.assertIs(result["plugin_triggered"], False)
+
+    def test_marker_in_system_message_counts(self):
+        _write_cell(
+            self.cell,
+            [
+                {"message": {"role": "system", "content": [{"type": "text", "text": "<!-- smart-context:pack=model/x -->"}]}},
+                _assistant(_usage(total=1)),
+            ],
+        )
+        result = metrics.build_result(self.cell, 1.0, "m/x", "low", [], ["smart-context:pack="])
+        self.assertIs(result["plugin_triggered"], True)
+
     def test_triggered_by_prompt_marker_when_no_tool(self):
         """无工具触发的插件（装配器在请求开始时注入）：用提示标记探针判定。"""
         _write_cell(self.cell, [_assistant(_usage(total=1), tool_names=["read"])])
         result = metrics.build_result(self.cell, 1.0, "m/x", "low", [], ["smart-context:pack="])
         self.assertIs(result["plugin_triggered"], False)
 
-        # 标记出现在任意一行（含非 assistant 记录）即算触发
+        # 标记只认 system 消息：工具结果/用户消息里的字面量不算触发
         path = next(iter(__import__("glob").glob(os.path.join(self.cell, "session", "*.jsonl"))))
         with open(path, "a") as fh:
-            fh.write('{"type":"message","message":{"role":"user","content":[{"type":"text",'
+            fh.write('{"type":"message","message":{"role":"system","content":[{"type":"text",'
                      '"text":"<!-- smart-context:pack=model/claude -->"}]}}\n')
         result = metrics.build_result(self.cell, 1.0, "m/x", "low", [], ["smart-context:pack="])
+        self.assertIs(result["plugin_triggered"], True)
+
+    def test_triggered_by_compaction_entry(self):
+        """压缩策略臂：没有工具/标记，只有真的压过一次（compaction 条目）才算触发。"""
+        _write_cell(self.cell, [_assistant(_usage(total=1), tool_names=["read"])])
+        result = metrics.build_result(
+            self.cell, 1.0, "m/x", "low", [], (), True
+        )
+        self.assertIs(result["plugin_triggered"], False)
+
+        path = next(iter(__import__("glob").glob(os.path.join(self.cell, "session", "*.jsonl"))))
+        with open(path, "a") as fh:
+            fh.write('{"type":"compaction","usage":{"total":5}}\n')
+        result = metrics.build_result(self.cell, 1.0, "m/x", "low", [], (), True)
         self.assertIs(result["plugin_triggered"], True)
 
     def test_marker_absent_declares_null_only_when_nothing_declared(self):
@@ -213,6 +268,139 @@ class MetricsTest(unittest.TestCase):
 
     def test_cli_rejects_wrong_arity(self):
         self.assertEqual(metrics.main(["metrics.py", self.cell]), 2)
+
+
+class ProcessMetricsTest(unittest.TestCase):
+    """过程内观测量（ADR-0155 D3）与触发归因（T02）。
+
+    重复读取率的口径必须照 ADR-0155 D3：分子 = 同一 run 内同一路径第 2 次及以后的 read，
+    分母 = 该 run 全部 read，不去重、不跨 run。照去重口径算会恒接近 0，正好抹平压缩的代价。
+    """
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.cell = os.path.join(self.tmp.name, "cell")
+        os.makedirs(os.path.join(self.cell, "session"), exist_ok=True)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def _read_call(self, path):
+        return {
+            "message": {
+                "role": "assistant",
+                "usage": {},
+                "content": [{"type": "toolCall", "name": "read", "arguments": {"path": path}}],
+            }
+        }
+
+    def _write(self, records):
+        with open(os.path.join(self.cell, "session", "s.jsonl"), "w") as fh:
+            for rec in records:
+                fh.write(json.dumps(rec) + "\n")
+
+    def test_reread_rate_counts_second_and_later_reads(self):
+        self._write(
+            [self._read_call("a.ts"), self._read_call("a.ts"), self._read_call("a.ts"), self._read_call("b.ts")]
+        )
+        extra = {}
+        metrics.scan_sessions(self.cell, [], (), False, extra)
+        self.assertEqual(extra["read_calls"], 4)
+        self.assertEqual(extra["reread_calls"], 2)
+        self.assertAlmostEqual(extra["reread_rate"], 0.5)
+
+    def test_reread_rate_is_none_without_reads(self):
+        self._write([_assistant(_usage(input=10))])
+        extra = {}
+        metrics.scan_sessions(self.cell, [], (), False, extra)
+        self.assertIsNone(extra["reread_rate"])
+
+    def test_peak_context_uses_usage_and_compaction_tokens_before(self):
+        self._write(
+            [
+                _assistant(_usage(input=1_000, cache_read=500)),
+                {"type": "compaction", "tokensBefore": 90_000, "summary": "x"},
+                _assistant(_usage(input=2_000)),
+            ]
+        )
+        extra = {}
+        metrics.scan_sessions(self.cell, [], (), True, extra)
+        self.assertEqual(extra["peak_context_tokens"], 90_000)
+        self.assertEqual(extra["compaction_count"], 1)
+
+    def test_peak_context_falls_back_to_usage_when_no_compaction(self):
+        self._write([_assistant(_usage(input=1_000, cache_read=500, cache_write=500))])
+        extra = {}
+        metrics.scan_sessions(self.cell, [], (), False, extra)
+        self.assertEqual(extra["peak_context_tokens"], 2_000)
+
+    def test_trigger_status_distinguishes_unknown_from_not_triggered(self):
+        self._write([_assistant(_usage(input=10))])
+        unknown = metrics.build_result(self.cell, 1.0, "m", "low", [], (), False)
+        self.assertIsNone(unknown["plugin_triggered"])
+        self.assertEqual(unknown["trigger_status"], "unknown")
+
+        not_triggered = metrics.build_result(self.cell, 1.0, "m", "low", ["noop_tool"], (), False)
+        self.assertFalse(not_triggered["plugin_triggered"])
+        self.assertEqual(not_triggered["trigger_status"], "not-triggered")
+
+    def test_decision_initiators_are_bucketed_policy_vs_host(self):
+        decisions = os.path.join(self.cell, metrics.DECISION_REL)
+        os.makedirs(decisions, exist_ok=True)
+        with open(os.path.join(decisions, "2026-01-01.jsonl"), "w") as fh:
+            for initiator, decision in [
+                ("policy", "compact"),
+                ("policy", "wait"),
+                ("pi-threshold", "compact"),
+                ("pi-overflow", "wait"),
+                ("manual", "compact"),
+            ]:
+                fh.write(json.dumps({"initiator": initiator, "decision": decision}) + "\n")
+        out = metrics.scan_compaction_decisions(self.cell)
+        self.assertEqual(out["total"], 5)
+        self.assertEqual(out["compacts"], 3)
+        self.assertEqual(out["byInitiator"]["policy"], 2)
+        self.assertEqual(out["byInitiator"]["host"], 2)
+        self.assertEqual(out["byInitiator"]["manual"], 1)
+
+    def test_host_triggered_compaction_never_counts_as_policy(self):
+        """宿主阈值触发的压缩不能被记成插件发起——这是最贵的一类假信号。"""
+        self._write([{"type": "compaction", "tokensBefore": 50_000, "summary": "x"}])
+        decisions = os.path.join(self.cell, metrics.DECISION_REL)
+        os.makedirs(decisions, exist_ok=True)
+        with open(os.path.join(decisions, "2026-01-01.jsonl"), "w") as fh:
+            fh.write(json.dumps({"initiator": "pi-threshold", "decision": "compact"}) + "\n")
+        result = metrics.build_result(self.cell, 1.0, "m", "low", [], (), True)
+        self.assertEqual(result["compaction_decisions"]["byInitiator"]["policy"], 0)
+        self.assertEqual(result["compaction_decisions"]["byInitiator"]["host"], 1)
+
+    def test_peak_context_percent_needs_window(self):
+        self._write([{"type": "compaction", "tokensBefore": 70_000, "summary": "x"}])
+        with mock.patch.dict(os.environ, {"BENCH_CONTEXT_WINDOW": "200000"}):
+            result = metrics.build_result(self.cell, 1.0, "m", "low", [], (), True)
+        self.assertEqual(result["peak_context_percent"], 35.0)
+
+    def test_peak_threshold_crossed_needs_both_window_and_target(self):
+        self._write([{"type": "compaction", "tokensBefore": 70_000, "summary": "x"}])
+        with mock.patch.dict(
+            os.environ, {"BENCH_CONTEXT_WINDOW": "200000", "BENCH_PEAK_PERCENT": "35"}
+        ):
+            hit = metrics.build_result(self.cell, 1.0, "m", "low", [], (), True)
+        self.assertTrue(hit["peak_threshold_crossed"])
+        with mock.patch.dict(
+            os.environ, {"BENCH_CONTEXT_WINDOW": "200000", "BENCH_PEAK_PERCENT": "50"}
+        ):
+            miss = metrics.build_result(self.cell, 1.0, "m", "low", [], (), True)
+        self.assertFalse(miss["peak_threshold_crossed"])
+        with mock.patch.dict(os.environ, {"BENCH_CONTEXT_WINDOW": "", "BENCH_PEAK_PERCENT": "35"}):
+            unknown = metrics.build_result(self.cell, 1.0, "m", "low", [], (), True)
+        self.assertIsNone(unknown["peak_threshold_crossed"])
+
+    def test_peak_context_percent_is_null_without_window(self):
+        self._write([{"type": "compaction", "tokensBefore": 70_000, "summary": "x"}])
+        with mock.patch.dict(os.environ, {"BENCH_CONTEXT_WINDOW": ""}):
+            result = metrics.build_result(self.cell, 1.0, "m", "low", [], (), True)
+        self.assertIsNone(result["peak_context_percent"])
 
 
 if __name__ == "__main__":

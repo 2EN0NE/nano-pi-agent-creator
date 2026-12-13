@@ -1,10 +1,49 @@
 {
 	"baseline": ["bash-timeout"],
 	"arms": {
-		"none": { "triggerTools": [] },
-		"plugin-todos": { "triggerTools": ["todo"] },
-		"plugin-truncated-tool": { "triggerTools": ["rg"] },
-		"plugin-@ff-labs/pi-fff": { "triggerTools": ["ffgrep", "fffind"] },
-		"plugin-smart-context": { "triggerTools": [], "triggerMarker": "smart-context:pack=" }
+		"none": {
+			"triggerTools": []
+		},
+		"plugin-todos": {
+			"triggerTools": ["todo"]
+		},
+		"plugin-truncated-tool": {
+			"triggerTools": ["rg"]
+		},
+		"plugin-@ff-labs/pi-fff": {
+			"triggerTools": ["ffgrep", "fffind"]
+		},
+		"plugin-smart-context": {
+			"triggerTools": [],
+			"triggerMarker": "smart-context:pack="
+		},
+		"plugin-custom-compaction": {
+			"triggerTools": [],
+			"triggerOnCompaction": true
+		},
+		"plugin-cc-default-35": {
+			"triggerOnCompaction": true,
+			"plugins": ["custom-compaction"],
+			"extensionsData": "arm-data/cc-default-35",
+			"note": "T18-B 对照：默认摘要方法 @35%（配置由 extensionsData 注入）"
+		},
+		"plugin-cc-preserve-35": {
+			"triggerOnCompaction": true,
+			"plugins": ["custom-compaction"],
+			"extensionsData": "arm-data/cc-preserve-35",
+			"note": "T18-B 对照：结构化保留方法 @35%"
+		},
+		"plugin-cc-default-20": {
+			"triggerOnCompaction": true,
+			"plugins": ["custom-compaction"],
+			"extensionsData": "arm-data/cc-default-20",
+			"note": "T18-A 对照：默认摘要方法 @20%"
+		},
+		"plugin-cc-preserve-20": {
+			"triggerOnCompaction": true,
+			"plugins": ["custom-compaction"],
+			"extensionsData": "arm-data/cc-preserve-20",
+			"note": "T18-A/B 交叉点：结构化保留 @20%"
+		}
 	}
 }

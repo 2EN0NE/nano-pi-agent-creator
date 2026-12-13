@@ -1,0 +1,5 @@
+{
+  "compaction": {
+    "reserveTokens": 850000
+  }
+}

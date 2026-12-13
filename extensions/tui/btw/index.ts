@@ -20,6 +20,7 @@ import {
 	Container,
 	Input,
 	Markdown,
+	matchesKey,
 	truncateToWidth,
 	type Focusable,
 	type KeybindingsManager,
@@ -27,21 +28,22 @@ import {
 	type TUI,
 } from '@earendil-works/pi-tui';
 import { appendFact, makeFact } from '@zenone/pi-journal';
+import type { JournalFact } from '@zenone/pi-journal/types';
 import { bottomBorder, topBorder } from '@zenone/pi-tui-helpers';
 import { selectPanel, withPluginHelp } from '@zenone/pi-tui-helpers';
 
 const BTW_ENTRY_TYPE = 'btw-thread-entry';
 const BTW_RESET_TYPE = 'btw-thread-reset';
 
-const BTW_SYSTEM_PROMPT = [
-	'你是 BTW，一个嵌入用户编码 agent 的侧通道助手。',
+export const BTW_SYSTEM_PROMPT = [
+	'你是 BTW，主编码会话旁的一条独立对话。',
 	'你可以访问主对话上下文 — 用它给出有依据的回答。',
 	'帮助回答聚焦问题、做规划、快速探索。',
 	'直接而务实。',
 ].join(' ');
 
 const BTW_SUMMARY_PROMPT =
-	'摘要本次侧对话以便交接给主对话。保留关键决策、发现、风险和后续行动。只输出摘要。';
+	'摘要本次 BTW 对话以便交接给主对话。保留关键决策、发现、风险和后续行动。只输出摘要。';
 
 type SessionThinkingLevel = 'off' | AiThinkingLevel;
 
@@ -70,7 +72,8 @@ type OverlayRuntime = {
 
 type SideSessionRuntime = {
 	session: AgentSession;
-	modelKey: string;
+	/** 模型 + 目标会话身份；任一变化就重建 btw 会话（SideSessionRuntime），避免它对着旧对话。 */
+	targetKey: string;
 	unsubscribe: () => void;
 };
 
@@ -154,6 +157,99 @@ function getLastAssistantMessage(session: AgentSession): AssistantMessage | null
 	return null;
 }
 
+/**
+ * btw 会话要「知道自己在服务哪条会话」的元信息（不是上下文摘要）。
+ * 取主会话 header 层面的身份：id / 落盘文件 / cwd / 会话名。
+ */
+export type TargetInfo = {
+	sessionId: string;
+	sessionFile: string | undefined;
+	cwd: string;
+	sessionName: string | undefined;
+};
+
+function readTargetInfo(ctx: ExtensionContext): TargetInfo {
+	return {
+		sessionId: ctx.sessionManager.getSessionId(),
+		sessionFile: ctx.sessionManager.getSessionFile(),
+		cwd: ctx.sessionManager.getCwd(),
+		sessionName: ctx.sessionManager.getSessionName(),
+	};
+}
+
+/** 判据 key 的字段顺序；`changedTargetFields` 靠它把拼接串还原成字段名。 */
+const TARGET_KEY_FIELDS = ['model', 'sessionId', 'sessionFile', 'cwd', 'sessionName'] as const;
+
+function targetKeyParts(info: TargetInfo, modelKey: string): string[] {
+	return [modelKey, info.sessionId, info.sessionFile ?? '', info.cwd, info.sessionName ?? ''];
+}
+
+/**
+ * btw 会话的重建判据：模型或目标会话身份任一变化就重建。
+ *
+ * 必须与 {@link buildTargetPrompt} 写进 system prompt 的字段一一对应——
+ * 少一个字段，身份块就会对着旧值陈述且永不刷新。
+ */
+export function buildTargetKey(info: TargetInfo, modelKey: string): string {
+	// 用 NUL 分隔：这些字段都可能含 `|`（会话名只做 trim，路径在 POSIX 上任意），
+	// 拼接歧义会让两个不同身份撞成同一个 key → 该重建时静默不重建。
+	return targetKeyParts(info, modelKey).join('\u0000');
+}
+
+/**
+ * 前后 key 里哪些字段变了（`model` / `sessionId` / `sessionFile` / `cwd` / `sessionName`）。
+ *
+ * 只写 key 的话，人读 journal 得逐字节比对才知道是换模型、首次落盘还是改名——三者的
+ * 处置完全不同。字段值不可能含 NUL（POSIX 路径与 trim 后的会话名都不行），故可安全拆分。
+ */
+export function changedTargetFields(previousTargetKey: string, targetKey: string): string[] {
+	const previous = previousTargetKey.split('\u0000');
+	const next = targetKey.split('\u0000');
+	const changed: string[] = [];
+	TARGET_KEY_FIELDS.forEach((field, i) => {
+		if (previous[i] !== next[i]) changed.push(field);
+	});
+	return changed;
+}
+
+/**
+ * 重建事实（ADR-0159 D3）：`writer=btw` + `kind=rebuild` + `detail.route=btw-rebuild`，
+ * 带前/后 `targetKey` 与变化字段名。README 与 ADR 按这个形状查，故单独成型以便测试钉住。
+ */
+export function buildRebuildFact(
+	ctx: Pick<ExtensionContext, 'mode'>,
+	previousTargetKey: string,
+	targetKey: string,
+): JournalFact {
+	return makeFact({
+		kind: 'rebuild',
+		writer: 'btw',
+		channel: 'command',
+		mode: ctx.mode,
+		detail: {
+			route: 'btw-rebuild',
+			previousTargetKey,
+			targetKey,
+			changed: changedTargetFields(previousTargetKey, targetKey),
+		},
+	});
+}
+
+/** 会话身份 → btw 会话 system prompt 的一段 append 文本。 */
+export function buildTargetPrompt(info: TargetInfo): string {
+	const lines = [
+		'# 你针对的会话',
+		'你不是一条与主会话无关的新对话：你服务于下面这条会话，回答围绕它展开。',
+		`- Session ID: ${info.sessionId}`,
+		`- Session file: ${info.sessionFile ?? '未落盘（会话未持久化，或尚无首条消息）'}`,
+		`- Current working directory: ${info.cwd}`,
+	];
+	if (info.sessionName) {
+		lines.push(`- Session name: ${info.sessionName}`);
+	}
+	return lines.join('\n');
+}
+
 function buildSeedMessages(ctx: ExtensionContext, thread: BtwDetails[]): Message[] {
 	const seed: Message[] = [];
 
@@ -216,7 +312,7 @@ function notify(
 const BTW_COMMAND = {
 	usage: '/btw [问题]',
 	draft: '/btw ',
-	description: '打开侧聊；带问题直接发送侧聊。',
+	description: '打开 btw 面板；带问题直接发送。',
 };
 
 export const BTW_OVERLAY_OPTIONS = { width: '100%', anchor: 'bottom-center' } as const;
@@ -234,6 +330,15 @@ export class BtwOverlay extends Container implements Focusable {
 	private readonly onSubmitCallback: (value: string) => void;
 	private readonly onDismissCallback: () => void;
 	private _focused = false;
+
+	/** 距底部的行数：0 = 跟随最新（tail），>0 = 用户上翻了 N 行（ADR-0160）。 */
+	private scrollOffset = 0;
+	private lastMaxOffset = 0;
+	/** 上一次渲染的正文视口高度与一页步长（留 1 行重叠）。 */
+	private lastViewportHeight = 0;
+	private pageHeight = 1;
+	private lastTranscriptLength = 0;
+	private lastWidth = 0;
 
 	get focused(): boolean {
 		return this._focused;
@@ -277,7 +382,41 @@ export class BtwOverlay extends Container implements Focusable {
 			return;
 		}
 
+		if (this.handleScrollKey(data)) {
+			return;
+		}
+
 		this.input.handleInput(data);
+	}
+
+	/**
+	 * 翻页键。offset 以「距底部行数」计：上翻 = +，下翻 = -。
+	 * 仅在内容溢出时消费按键；不溢出时返回 false，让按键继续走既有路径。
+	 */
+	private handleScrollKey(data: string): boolean {
+		if (matchesKey(data, 'pageUp') || matchesKey(data, 'shift+pageUp')) {
+			return this.scrollBy(this.pageHeight);
+		}
+		if (matchesKey(data, 'pageDown') || matchesKey(data, 'shift+pageDown')) {
+			return this.scrollBy(-this.pageHeight);
+		}
+		if (matchesKey(data, 'alt+up')) {
+			return this.scrollBy(1);
+		}
+		if (matchesKey(data, 'alt+down')) {
+			return this.scrollBy(-1);
+		}
+		return false;
+	}
+
+	private scrollBy(delta: number): boolean {
+		if (this.lastMaxOffset <= 0) {
+			return false;
+		}
+
+		this.scrollOffset = Math.max(0, Math.min(this.lastMaxOffset, this.scrollOffset + delta));
+		this.tui.requestRender();
+		return true;
 	}
 
 	setDraft(value: string): void {
@@ -306,7 +445,7 @@ export class BtwOverlay extends Container implements Focusable {
 		const terminalRows = this.tui.terminal.rows;
 		// 高度按内容收缩（ADR-0139 D2「短窄屏先收紧面板内容」）：
 		// 上限取「半屏」与「至少留 8 行主对话」的较小者；下限 6 行——5 行框架
-		//（顶边+状态+输入+提示+底边）之外**至少留 1 行正文**，否则短屏下侧聊一条都看不到。
+		//（顶边+状态+输入+提示+底边）之外**至少留 1 行正文**，否则短屏下正文一条都看不到。
 		const half = Math.floor(terminalRows / 2);
 		const keepConversation = Math.max(5, terminalRows - 8);
 		const maxHeight = Math.min(30, Math.max(6, Math.min(half, keepConversation)));
@@ -319,7 +458,27 @@ export class BtwOverlay extends Container implements Focusable {
 			Math.max(6, Math.min(maxHeight, transcript.length + 5)),
 		);
 		const transcriptHeight = Math.max(0, dialogHeight - 5);
-		const visibleTranscript = transcriptHeight > 0 ? transcript.slice(-transcriptHeight) : [];
+		this.lastViewportHeight = transcriptHeight;
+
+		// 滚动窗口（ADR-0160）：`scrollOffset` 以「距底部行数」计，0 = 跟随最新。
+		const maxOffset = Math.max(0, transcript.length - transcriptHeight);
+		this.lastMaxOffset = maxOffset;
+		if (width !== this.lastWidth) {
+			// 换宽度会重排行数，旧偏移没有可比性 → 回到底部
+			this.lastWidth = width;
+			this.scrollOffset = 0;
+		} else if (transcript.length > this.lastTranscriptLength && this.scrollOffset > 0) {
+			// 用户正在上翻时来了新内容：保持正在看的那几行不跳
+			this.scrollOffset += transcript.length - this.lastTranscriptLength;
+		}
+		this.lastTranscriptLength = transcript.length;
+		this.scrollOffset = Math.max(0, Math.min(maxOffset, this.scrollOffset));
+		this.pageHeight = Math.max(1, transcriptHeight - 1);
+
+		const windowEnd = transcript.length - this.scrollOffset;
+		const windowStart = Math.max(0, windowEnd - transcriptHeight);
+		const visibleTranscript =
+			transcriptHeight > 0 ? transcript.slice(windowStart, windowEnd) : [];
 		const transcriptPadding = Math.max(0, transcriptHeight - visibleTranscript.length);
 
 		const status = this.getStatus();
@@ -337,10 +496,18 @@ export class BtwOverlay extends Container implements Focusable {
 		if (dialogHeight >= 5)
 			lines.push(this.frameLine(this.theme.fg('warning', status), innerWidth));
 		lines.push('  ' + inputLine);
+		const scrollHint =
+			maxOffset > 0
+				? this.theme.fg(
+						'dim',
+						` · PgUp/PgDn 翻页 ${windowStart + 1}-${windowEnd}/${transcript.length}`,
+					)
+				: '';
 		lines.push(
 			this.frameLine(
 				this.theme.fg('dim', 'Esc 返回 · ') +
-					this.theme.fg('accent', 'Enter 发送 · 命令 /btw'),
+					this.theme.fg('accent', 'Enter 发送 · 命令 /btw') +
+					scrollHint,
 				innerWidth,
 			),
 		);
@@ -368,6 +535,11 @@ export default function (pi: ExtensionAPI) {
 	function getModelKey(ctx: ExtensionContext): string {
 		const model = ctx.model;
 		return model ? `${model.provider}/${model.id}` : 'none';
+	}
+
+	/** btw 会话重建判据：模型变了、或主会话换成另一条（/new、/fork、resume、落盘时机、改名）。 */
+	function getTargetKey(ctx: ExtensionContext): string {
+		return buildTargetKey(readTargetInfo(ctx), getModelKey(ctx));
 	}
 
 	function renderMarkdownLines(text: string, width: number): readonly string[] {
@@ -615,12 +787,25 @@ export default function (pi: ExtensionAPI) {
 			return null;
 		}
 
+		// 身份**只读一次**：身份块与下面的 targetKey 必须来自同一份快照，否则
+		// createAgentSession 期间身份变了（最现实的是主会话首次落盘），stored key 就会比
+		// 身份块新一格 → 此后判定「没变」、身份块永久对着旧值陈述（ADR-0159 D2）。
+		const target = readTargetInfo(ctx);
+		const modelKey = getModelKey(ctx);
 		const { session } = await createAgentSession({
-			sessionManager: SessionManager.inMemory(),
+			// cwd 跟**会话头**而不是进程 cwd：主 agent 的 bash/read 用的是
+			// sessionManager.getCwd()，resume 到别的目录或 worktree fork 后两者会分叉。
+			sessionManager: SessionManager.inMemory(target.cwd, {
+				parentSession: target.sessionFile,
+			}),
+			cwd: target.cwd,
 			model: ctx.model,
 			thinkingLevel: pi.getThinkingLevel() as SessionThinkingLevel,
 			tools: ['read', 'bash', 'edit', 'write'],
-			resourceLoader: createBtwResourceLoader(ctx),
+			resourceLoader: createBtwResourceLoader(ctx, [
+				BTW_SYSTEM_PROMPT,
+				buildTargetPrompt(target),
+			]),
 		});
 
 		const seedMessages = buildSeedMessages(ctx, thread);
@@ -643,9 +828,7 @@ export default function (pi: ExtensionAPI) {
 						pendingError = null;
 					}
 					setOverlayStatus(
-						event.type === 'message_end'
-							? '正在完成侧边回复...'
-							: '正在流式生成侧边回复...',
+						event.type === 'message_end' ? '正在完成回复...' : '正在生成回复...',
 						true,
 					);
 					return;
@@ -673,11 +856,11 @@ export default function (pi: ExtensionAPI) {
 					if (tc) {
 						tc.status = (event as { isError?: boolean }).isError ? 'error' : 'done';
 					}
-					setOverlayStatus('正在流式生成侧边回复...', true);
+					setOverlayStatus('正在生成回复...', true);
 					return;
 				}
 				case 'turn_end': {
-					setOverlayStatus('正在完成侧边回复...', true);
+					setOverlayStatus('正在完成回复...', true);
 					return;
 				}
 				default:
@@ -687,7 +870,7 @@ export default function (pi: ExtensionAPI) {
 
 		return {
 			session,
-			modelKey: getModelKey(ctx),
+			targetKey: buildTargetKey(target, modelKey),
 			unsubscribe,
 		};
 	}
@@ -699,13 +882,22 @@ export default function (pi: ExtensionAPI) {
 			return null;
 		}
 
-		const expectedModelKey = getModelKey(ctx);
-		if (activeSideSession && activeSideSession.modelKey === expectedModelKey) {
+		const expectedTargetKey = getTargetKey(ctx);
+		if (activeSideSession && activeSideSession.targetKey === expectedTargetKey) {
 			return activeSideSession;
 		}
 
+		// 事实在重建**成功之后**才写：先写的话，createAgentSession 抛错（凭证失效等）
+		// 会在 journal 里留下一条「已重建」而实际只完成了销毁——事实层不可重算，
+		// 错记的那条会永久留在会话 JSONL 里（ADR-0107）。
+		const previousTargetKey = activeSideSession?.targetKey;
 		await disposeSideSession();
 		activeSideSession = await createSideSession(ctx);
+		if (activeSideSession && previousTargetKey !== undefined) {
+			// btw 会话是 in-memory 的，重建会丢掉 seed 之外的内部状态。留一条事实，
+			// 否则「上下文莫名变浅」在 journal 里查不到原因。
+			appendFact(pi, buildRebuildFact(ctx, previousTargetKey, activeSideSession.targetKey));
+		}
 		return activeSideSession;
 	}
 
@@ -818,7 +1010,9 @@ export default function (pi: ExtensionAPI) {
 		}
 
 		const { session } = await createAgentSession({
-			sessionManager: SessionManager.inMemory(),
+			// 摘要会话也跟会话头的 cwd（与 createSideSession 同一条规则）：它虽无工具，
+			// 但 pi 会把 cwd 渲染进 `<cwd>` 段，进程 cwd 与会话 cwd 分叉时会给出错误的坐标。
+			sessionManager: SessionManager.inMemory(ctx.sessionManager.getCwd()),
 			model,
 			thinkingLevel: 'off',
 			tools: [],
@@ -860,7 +1054,7 @@ export default function (pi: ExtensionAPI) {
 		setOverlayStatus('Summarizing BTW thread for injection...');
 		try {
 			const summary = await summarizeThread(ctx, thread);
-			const message = `Summary of my BTW side conversation:\n\n${summary}`;
+			const message = `Summary of my BTW conversation:\n\n${summary}`;
 			appendFact(
 				pi,
 				makeFact({
@@ -896,7 +1090,7 @@ export default function (pi: ExtensionAPI) {
 			return;
 		}
 
-		const choice = await selectPanel(ctx, 'btw · 关闭', ['保留侧边线程', '将摘要注入主对话']);
+		const choice = await selectPanel(ctx, 'btw · 关闭', ['保留 btw 线程', '将摘要注入主对话']);
 		if (choice === '将摘要注入主对话') {
 			await injectSummaryIntoMain(ctx);
 		}
@@ -925,7 +1119,7 @@ export default function (pi: ExtensionAPI) {
 
 		const side = await ensureSideSession(ctx);
 		if (!side) {
-			notify(ctx, '无法创建 BTW 侧边会话。', 'error');
+			notify(ctx, '无法创建 BTW 会话。', 'error');
 			return;
 		}
 
@@ -934,7 +1128,7 @@ export default function (pi: ExtensionAPI) {
 		pendingAnswer = '';
 		pendingError = null;
 		pendingToolCalls = [];
-		setOverlayStatus('正在流式生成侧边回复...');
+		setOverlayStatus('正在生成回复...');
 		syncOverlay();
 
 		try {
@@ -967,7 +1161,7 @@ export default function (pi: ExtensionAPI) {
 			pendingQuestion = null;
 			pendingAnswer = '';
 			pendingToolCalls = [];
-			setOverlayStatus('准备接收下一条侧边问题。');
+			setOverlayStatus('准备接收下一条问题。');
 		} catch (error) {
 			const message = error instanceof Error ? error.message : String(error);
 			pendingError = message;
@@ -1005,7 +1199,7 @@ export default function (pi: ExtensionAPI) {
 
 			if (!question) {
 				if (thread.length > 0 && ctx.hasUI) {
-					const choice = await selectPanel(ctx, 'btw · 侧边对话', [
+					const choice = await selectPanel(ctx, 'btw · 对话', [
 						'继续之前的对话',
 						'重新开始',
 					]);

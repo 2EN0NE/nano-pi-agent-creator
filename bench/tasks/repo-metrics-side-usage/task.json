@@ -1,0 +1,8 @@
+{
+	"slug": "repo-metrics-side-usage",
+	"repo": "self",
+	"base_ref": "7775e9198125efbe0ff08af725dbc2cd45462ae1",
+	"language": "python",
+	"agent_timeout_s": 900,
+	"verify_timeout_s": 120
+}

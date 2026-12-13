@@ -4,6 +4,7 @@
 - 日期：2026-11-13
 - 关系：延伸 ADR-0027（permission-gate 审计的「事实 / 成因」分层）、ADR-0101（决策计数由审计派生）
 - 被补充：ADR-0108（隐形 marker 中央过滤）
+- ⚠️ **部分被修订**（2026-12-13，[ADR-0159](0159-btw-target-identity-and-rebuild.md) `D3`）：D5 的 `kind` 闭合枚举新增 `rebuild`（重建承载上下文的运行对象，其未落盘的内部状态随之丢弃；首个生产者是 `/btw` 的 btw 会话重建）。其余取值与「新动作类型必须改包」的约束不变。
 - 涉及路径：`extensions/meta/pi-journal/`
 - 勘误（2026-11-19）：插件 `pi-eventlog` 改名 `pi-journal`、命令 `/eventlog` → `/journal`，见 [ADR-0116](0116-session-journal-naming.md)。本文正文中的 `pi-eventlog` / `eventlog entry` 为改名前的原始表述（论证层不改写）；落盘契约值 `eventlog:fact` 与 `details.eventlog` **未变**。
 
@@ -77,6 +78,8 @@
 ### D5 `kind` 是闭合枚举，扩展须改包
 
 取值：`resume | inject | recover | compact | abort | hold | notify`。开放字符串会让跨会话统计碎片化；新动作类型必须改包（一次显式提交）才能被计数。
+
+> 注（2026-12-13，[ADR-0159](0159-btw-target-identity-and-rebuild.md) `D3`）：枚举新增 `rebuild`——「重建了承载上下文的运行对象，其未落盘状态随之丢弃」。首个生产者是 `/btw` 的 btw 会话重建。原句「新动作类型必须改包」照旧执行，本条正文不改写。
 
 两个「声明了但当前无生产者」的值，**知情保留**（删掉会让将来补生产者变成破坏性改动，留着但必须点名）：
 

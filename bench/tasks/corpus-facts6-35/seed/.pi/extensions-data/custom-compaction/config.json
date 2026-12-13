@@ -1,0 +1,65 @@
+{
+  "v": 1,
+  "methods": {
+    "default": {
+      "id": "default",
+      "label": "默认摘要",
+      "executor": {
+        "kind": "llm",
+        "model": "current"
+      },
+      "profile": {
+        "loss": "summarize",
+        "cost": "cheap",
+        "keeps": "目标、主要结论与未完成项"
+      },
+      "aftermath": {
+        "autoContinue": false,
+        "injectContinueText": false
+      }
+    },
+    "passthrough": {
+      "id": "passthrough",
+      "label": "直通",
+      "executor": {
+        "kind": "passthrough"
+      },
+      "profile": {
+        "loss": "summarize",
+        "cost": "free",
+        "keeps": "结构由 pi 默认摘要决定"
+      },
+      "aftermath": {
+        "autoContinue": false,
+        "injectContinueText": false
+      }
+    }
+  },
+  "policy": {
+    "id": "policy",
+    "label": "评测策略",
+    "gates": {
+      "enabled": true,
+      "minMessagesSinceCompact": 2,
+      "cooldownMs": 60000,
+      "maxConsecutiveIneffective": 2
+    },
+    "rows": [
+      {
+        "when": {
+          "minPercent": 35
+        },
+        "use": "default"
+      }
+    ],
+    "fallback": "wait",
+    "candidates": [
+      "default",
+      "passthrough"
+    ],
+    "advisor": {
+      "enabled": false,
+      "minConfidence": 0.7
+    }
+  }
+}
