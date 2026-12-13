@@ -2,6 +2,41 @@
 
 All notable changes to nano-pi-agent-creator are documented here.
 
+## v0.4.2 (2026-12-14)
+
+### 破坏性变更与语义调整
+
+- **btw 会话身份块与重建判据收紧（ADR-0159）**：btw 会话的 system prompt 追加身份块（会话 id / 会话文件 /
+  cwd / 会话名），cwd 跟会话头而非进程 cwd；重建判据从「模型 key」扩成「模型 + 身份四元组」——`/new`、
+  `/fork`、resume、落盘、改名都会重建会话并写 `rebuild` 事实进 journal，改名后不会再被误判为可复用会话。
+- **btw 面板废弃方位词「侧聊 / 侧边」**（ADR-0160）：面板文案、README 与快捷键说明统一称 btw 面板。
+
+### 新增
+
+- **btw 面板键盘滚动（ADR-0160）**：裸 `PgUp` / `PgDn` 为主键（`Shift` 变体与 `Alt+↑/↓` 同义）；上翻期间
+  新内容不让视图跳走（保持读者位置），内容溢出时 footer 显示当前区段。
+- **`pi-session-tree` 面板 `j` 定位 transcript 消息块**：把全屏 transcript 视口顶对齐到光标节点所属消息块
+  （**不改 context**）。Pi 无公开滚动接口，探针收敛到一处（`getPrimaryScrollView` / `currentLayout` /
+  `layoutRoot` 三路探测），之后只用公开 `render` / `scrollTo` / `updateLayout`；块映射先按上下文条目序号对齐、
+  失配退回正文匹配，失败给一行可读原因并落 `locate:` 日志。面板边框改按 `docs/ui/template-ui/AGENTS.md` §7：
+  `TitleBar` 嵌名、底框纯横线、footer 走 `footerAboveBottomBorder`，行数预算 overhead 7 → 9。
+- **bench 触发归因与上下文窗口口径（T02 / T16）**：`metrics.py` 落盘 `context_window` / `trigger_status` /
+  压缩发起方 / 重读率，新增 `scan_compaction_decisions` 同时扫 cell 目录与隔离 HOME；`analyze.py` 支持
+  `--context-window` / `--peak-percent` 重算，新增 `crossed` 重算、`context_window_source`、`evidence_class`、
+  split 注册表与触发 / 过程聚合。
+- **bench 跨阈值任务族与候选筛选（T02 / T19）**：新增 `corpus-{digest,facts6,incidental,mid}-{15,25,35,none}`
+  与 `repo-*` 任务族；`screen-candidates.py` 做零成本候选筛选（预算上界按 mean / p95 / observed_max）。
+- **bench 外部插件对照与 per-cell 隔离（T18）**：`run-cell.sh` 每个 cell 独立 `HOME`，臂夹具可覆盖任务 seed 的
+  项目层配置（含臂级 `model` 覆盖、`plugins: []` = 不加载插件）；`find-extension.sh` 新增第 0 级「绝对路径」，
+  可对照外部仓库里的插件；`smoke-test.sh` 增加分析口径冒烟（在真实 cell 上跑 `analyze.py`）。
+- **`scripts/decision-record-probe.ts`**：把插件记录投影成共享记录并复算 rollup。
+
+### 工程与用例
+
+- bench 单测补 `test_analyze.py` / `test_metrics.py` / `test_screen.py`；`btw` 身份块与重建事实
+  （`btw.identity` / `btw.rebuild-fact`）、`pi-session-tree` transcript 定位（`transcript-locate`）各新增单测，
+  三个插件的 TUI e2e 冒烟同步扩到新键位与新区段。
+
 ## v0.4.1 (2026-12-13)
 
 ### 破坏性变更与语义调整
