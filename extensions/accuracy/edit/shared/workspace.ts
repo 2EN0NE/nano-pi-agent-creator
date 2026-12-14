@@ -14,11 +14,40 @@ export interface Workspace {
 	checkWriteAccess: (absolutePath: string) => Promise<void>;
 }
 
+/**
+ * 受控写入口（ADR-0163 D13，`GLOSSARY.md`「受控写入口」）。
+ *
+ * 沙箱存在且启用时，**破坏性落盘**交给它执行（内核策略下）；沙箱缺席或禁用时回退本文件
+ * 自己的实现。拉取式：每次写之前才读桥，不依赖扩展加载顺序。
+ */
+const SANDBOX_WRITE_BRIDGE = '__sandboxWrite';
+
+interface SandboxWriteBridge {
+	available: () => boolean;
+	writeFile: (absolutePath: string, content: string) => Promise<void>;
+	deleteFile: (absolutePath: string) => Promise<void>;
+}
+
+function sandboxBridge(): SandboxWriteBridge | undefined {
+	const api = (globalThis as Record<string, unknown>)[SANDBOX_WRITE_BRIDGE] as
+		SandboxWriteBridge | undefined;
+	if (!api || typeof api.available !== 'function') return undefined;
+	return api.available() ? api : undefined;
+}
+
 export function createRealWorkspace(): Workspace {
 	return {
 		readText: (absolutePath) => readFile(absolutePath, 'utf-8'),
-		writeText: (absolutePath, content) => writeFile(absolutePath, content, 'utf-8'),
-		deleteFile: (absolutePath) => unlink(absolutePath),
+		writeText: async (absolutePath, content) => {
+			const bridge = sandboxBridge();
+			if (bridge) return bridge.writeFile(absolutePath, content);
+			return writeFile(absolutePath, content, 'utf-8');
+		},
+		deleteFile: async (absolutePath) => {
+			const bridge = sandboxBridge();
+			if (bridge) return bridge.deleteFile(absolutePath);
+			return unlink(absolutePath);
+		},
 		exists: async (absolutePath) => {
 			try {
 				await access(absolutePath, constants.F_OK);

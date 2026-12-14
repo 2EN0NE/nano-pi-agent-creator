@@ -312,3 +312,16 @@ whimsical 与 project-subpath-context 的 vitest / e2e 共 12 个测试文件。
 | 0150   | 0161   | Agent 免确认模式：单段生效 + 询问收口 | `0161-no-agent-confirm-single-stage.md` |
 
 合并完成后 `0150` 由 `dev` 侧 dynamic-pricing ADR 占用，编号无空洞，故 `RETIRED.md` 不登记墓碑。
+
+## 第五批（2026-12-15，`wt/security` → `dev` 合并前）
+
+`wt/security` 取号 `0162`（dev 侧）（沙箱：sandbox-runtime 单后端 + cwd 锚定的分层单调策略），与 `dev` 上并行的
+`0162`（dev 侧）（todos 完成判定，`0162-todos-completion-judge.md`）撞号。按「后合入侧让号」顺延：`0162`（dev 侧） → `0163`，
+同步替换全仓 `0162 号 ADR` 文本引用、markdown 链接与文件名（27 个文件）。本批只改 `wt/security` 侧文件，
+**不碰** todos 的 `0162 号 ADR` 引用。
+
+| 旧编号 | 新编号 | 主题                                                  | 文件                                              |
+| ------ | ------ | ----------------------------------------------------- | ------------------------------------------------- |
+| 0162   | 0163   | 沙箱：sandbox-runtime 单后端 + cwd 锚定的分层单调策略 | `0163-sandbox-backend-and-cwd-anchored-policy.md` |
+
+合并完成后 `0162`（dev 侧） 由 `dev` 侧 todos ADR 占用，编号无空洞，故 `RETIRED.md` 不登记墓碑。

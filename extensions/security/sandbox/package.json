@@ -19,5 +19,14 @@
 	},
 	"dependencies": {
 		"@anthropic-ai/sandbox-runtime": "^0.0.26"
-	}
+	},
+	"description": "以 cwd 为锚的 OS 级沙箱：内核边界限制 bash 与文件工具的读写与网络（ADR-0163）",
+	"keywords": [
+		"pi-package",
+		"pi-extension",
+		"sandbox",
+		"seatbelt",
+		"bubblewrap",
+		"security"
+	]
 }

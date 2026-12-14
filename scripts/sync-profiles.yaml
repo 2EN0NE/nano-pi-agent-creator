@@ -52,6 +52,7 @@ profiles:
             - secret-firewall # 密钥泄露防火墙（npm 包）
             - trust-github-repos # 自动信任受信 owner 的仓库
             - protected-paths # 阻止写入受保护路径
+            - sandbox # cwd 锚定的 OS 级沙箱（ADR-0163）：bash/write/edit/read 的内核边界
             # ── 更精准的工具 ──
             # ❌ multi-edit 需要 npm 包 diff（仅本项目 node_modules 有），不放 global
             - structured-output # terminate 工具  ⚠ tool: structured_output
@@ -160,11 +161,11 @@ profiles:
                 - pi-analytics-export
                 # 不常用 / 需特殊 setup（两个 profile 都排除）
                 - pi-rate-limiter
-                - sandbox
                 - file-trigger
                 # 已放 user-install 的全局插件（避免冲突）
                 - _widget-wrangler
                 - ui-decision # 已提升为用户级（原「样板验收前点名安装」）
+                - sandbox
                 - selector
                 - pi-logger
                 - pi-journal # 已放 user-install（会话事实流水）：漏排除会重复注册
