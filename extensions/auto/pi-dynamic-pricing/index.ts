@@ -279,7 +279,7 @@ export default function (pi: ExtensionAPI) {
 				notify: (message, type) => ctx.ui.notify(message, type),
 				// 不可逆动作必须走 selector 的闸门：无人值守/未表态一律取消（ADR-0150 D10）
 				confirmDestructive: (title, message) =>
-					showConfirmDestructive(ctx, title, message, { unattendedDefault: false }),
+					showConfirmDestructive(ctx, title, message, { noAgentDefault: false }),
 			};
 			const deps = { ui, store };
 

@@ -3,6 +3,7 @@
 - 状态：accepted
 - ⚠️ **部分被修订**（2026-11-09，[ADR-0100](0100-model-adjudication-two-sided.md) D1）：默认阈值 `0.80` → `0.70`（两侧共用），判定由「单向放宽」改为二值裁决。本文「背景」与「后果」里的 `0.80` 及相关读数属单侧背书时代口径，不得用于重算余量或据此配置。
 - ⚠️ **部分被修订**（2026-11-28，[ADR-0140](0140-ui-decision-model-capability-gates.md) D2）：接入总控后，D8 的本地开启验证在请求前与采纳结果前均受总控约束。停用时不发请求；无有效成功结果则保留原本地设置并说明原因。恢复允许后须手动重试，真实验证要求不变。
+- ⚠️ **部分被修订**（2026-12-13，[ADR-0161](0161-no-agent-confirm-single-stage.md) D9）：D6 的判据 `ctx.hasUI && !isArmed()` 改为 `ctx.hasUI && !isEnabled()`（`isArmed` 已随 `arm()` 与占用计数一并删除，ADR-0161 D2；只读 `isEnabled()` 见 ADR-0161 D7；ADR-0161 D9 的「三态 `armed` → `on`」即此判据改名）；**覆盖面变化，不是纯改名**：`licensed-idle` 并入 `on`，带 `--no-agent-confirm` 的会话全程视为无人值守，D6 的背书启用条件因此永不满足（与本文背景「armed（无人值守）与无 UI 模式下不启用」同向，范围更大），已知冲突见 ADR-0161 行为事实 3。
 
 permission-gate 增加「模型背书」模式：在即将弹确认树的那一步，用**判定模型**（classifier，本机为 `typesafe/jev-latest`）
 对整条命令行问一道 bool「是否可安全自动放行」。概率 ≥ 阈值（默认 0.80）→ 自动放行，审计 `decision: auto` 并带 `model` 块；

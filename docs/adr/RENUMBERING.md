@@ -298,3 +298,17 @@ whimsical 与 project-subpath-context 的 vitest / e2e 共 12 个测试文件。
 | 0151   | 0155   | whimsical 分支标签状态栏              | `0155-whimsical-branch-session-label-status-bar.md`    |
 
 合并完成后 `0150` / `0151` 由 `dev` 侧现有 ADR 占用，编号无空洞，故 `RETIRED.md` 不登记墓碑。
+
+## 第四批（2026-12-14，`wt/security` → `dev` 合并前）
+
+`wt/security` 取号 `0150`（Agent 免确认模式：单段生效 + 询问收口），与 `dev` 上并行的 `0150`
+（dynamic-pricing 计价规则）撞号。按「后合入侧让号」，分支侧顺延到当时最大号（`dev` 的 `0160`）之后：
+`0150` → `0161`，同步替换全仓 `ADR-01XX` 文本引用、markdown 链接与文件名（85 个文件）。
+本批只改 `wt/security` 侧文件，**不碰** dynamic-pricing 的 `ADR-0150` 引用（`GLOSSARY.md`、
+`scripts/sync-profiles.yaml`、`.gitattributes` 等）。
+
+| 旧编号 | 新编号 | 主题                                  | 文件                                    |
+| ------ | ------ | ------------------------------------- | --------------------------------------- |
+| 0150   | 0161   | Agent 免确认模式：单段生效 + 询问收口 | `0161-no-agent-confirm-single-stage.md` |
+
+合并完成后 `0150` 由 `dev` 侧 dynamic-pricing ADR 占用，编号无空洞，故 `RETIRED.md` 不登记墓碑。

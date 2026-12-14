@@ -370,6 +370,7 @@ export default function skillsExtension(pi: ExtensionAPI) {
 			const beforeSnapshot = new Set(enabledSkills);
 			let warningText = '';
 
+			// dialog-source: human 命令/面板入口：仅人类主动调用（ADR-0161 B 类）
 			await ctx.ui.custom((tui, theme, _kb, done) => {
 				const items: SettingItem[] = skills.map((skill) => ({
 					id: skill.name,

@@ -375,6 +375,7 @@ export default function cloudSessions(pi: ExtensionAPI): void {
 				if (!provider) return false;
 
 				if (provider === 'git') {
+					// dialog-source: human 配置向导：仅人类主动启动（ADR-0161 B 类）
 					const repo = await ctx.ui.input(
 						'私有 git 仓库 URL',
 						'git@github.com:you/pi-sessions.git',
@@ -383,10 +384,12 @@ export default function cloudSessions(pi: ExtensionAPI): void {
 						ctx.ui.notify('已取消设置：必须提供仓库。', 'warning');
 						return false;
 					}
+					// dialog-source: human 配置向导：仅人类主动启动（ADR-0161 B 类）
 					const branch = (await ctx.ui.input('分支', 'main')) || 'main';
 					await writeConfig({ provider: 'git', git: { repo, branch } });
 				} else {
 					const dir =
+						// dialog-source: human 配置向导：仅人类主动启动（ADR-0161 B 类）
 						(await ctx.ui.input('iCloud sessions folder', cfg.icloud.dir)) ||
 						cfg.icloud.dir;
 					await writeConfig({ provider: 'icloud', icloud: { dir } });
@@ -510,6 +513,7 @@ export default function cloudSessions(pi: ExtensionAPI): void {
 				// footer 行号（渲染时记录，供 `?` 帮助注入提示）
 				let footerLineIndex = 0;
 
+				// dialog-source: human 命令/面板入口：/cloud-sessions 设置面板，仅人类主动打开（ADR-0161 B 类）
 				await ctx.ui.custom<void>((tui, theme, keybindings, done) => {
 					const render = (width: number): string[] => {
 						const lines: string[] = [];
@@ -757,6 +761,7 @@ export default function cloudSessions(pi: ExtensionAPI): void {
 				let focusIndex = 1; // start on first action (skip provider line)
 
 				return new Promise<MainAction>((resolve) => {
+					// dialog-source: human 命令/面板入口：/cloud-sessions 主面板，仅人类主动打开（ADR-0161 B 类）
 					ctx.ui.custom<void>((tui, theme, _kb, done) => {
 						const render = (width: number): string[] => {
 							const lines: string[] = [];

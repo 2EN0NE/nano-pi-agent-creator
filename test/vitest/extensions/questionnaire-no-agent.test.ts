@@ -41,15 +41,15 @@ const TWO_QUESTIONS = {
 	],
 };
 
-/** 加载工具并（可选）armed 闸门；闸门状态挂 globalThis，故每个用例显式清 */
-async function loadTool(armed: boolean) {
-	delete (globalThis as Record<string, unknown>).__piUnattendedState;
+/** 加载工具并（可选）开启免确认模式；状态挂 globalThis，故每个用例显式清 */
+async function loadTool(enabled: boolean) {
+	delete (globalThis as Record<string, unknown>).__piNoAgentConfirmState;
 	vi.resetModules();
 
 	const selector = await import('@zenone/pi-selector');
 	// 模拟 argv 已解析：flag 值在扩展加载前就在 runtime.flagValues 里
-	const flags: Record<string, unknown> = { 'unattended-confirm': true };
-	selector.initUnattended({
+	const flags: Record<string, unknown> = { 'no-agent-confirm': enabled };
+	selector.initNoAgent({
 		registerFlag: (name: string, opts: { default?: unknown }) => {
 			flags[name] ??= opts.default;
 		},
@@ -57,7 +57,6 @@ async function loadTool(armed: boolean) {
 		registerCommand: () => {},
 		on: () => () => {},
 	} as never);
-	if (armed) selector.arm('wechat');
 
 	const tools: Tool[] = [];
 	const questionnaire = await import('../../../extensions/tui/questionnaire/index');

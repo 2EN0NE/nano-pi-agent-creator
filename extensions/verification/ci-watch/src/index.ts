@@ -394,6 +394,7 @@ export function makeCiWatchPanel(
 			: '状态：空闲'
 		: '状态：gh CLI 不可用';
 
+	// dialog-source: human 命令/面板入口：CI 观看面板，仅人类主动打开并刷新（ADR-0161 B 类）
 	ctx.ui.custom<void>((tui, theme, _kb, done) => {
 		const container = new Container();
 		container.addChild(titleBar('CI 监控', (s: string) => theme.fg('accent', theme.bold(s))));
@@ -490,6 +491,7 @@ async function handlePanelAction(
 				ctx.ui.notify('gh CLI 不可用，请先安装 gh。', 'error');
 				return;
 			}
+			// dialog-source: human 命令入口：仅人类主动调用（ADR-0161 B 类）
 			const prInput = await ctx.ui.input('请输入 PR 编号', '');
 			if (!prInput || !prInput.trim()) return;
 			const pr = prInput.trim();
@@ -517,6 +519,7 @@ async function handlePanelAction(
 			}
 			// 编辑心智：进入时提示当前值（pi 的 placeholder 不渲染，只能放标题）；
 			// 空输入回车 = 使用当前分支（确认），escape = 取消
+			// dialog-source: human 命令入口：仅人类主动调用（ADR-0161 B 类）
 			const branchInput = await ctx.ui.input(
 				defaultBranch
 					? `请输入分支名（当前：${defaultBranch}，直接回车使用）`
@@ -547,6 +550,7 @@ async function handlePanelAction(
 		}
 		case '__config_min': {
 			const cur = state.pollConfig.minMs / 1000;
+			// dialog-source: human 命令入口：仅人类主动调用（ADR-0161 B 类）
 			const val = await ctx.ui.input(
 				`最小轮询间隔（秒）（当前：${cur}，直接回车保留）`,
 				String(cur),
@@ -564,6 +568,7 @@ async function handlePanelAction(
 		}
 		case '__config_max': {
 			const cur = state.pollConfig.maxMs / 1000;
+			// dialog-source: human 命令入口：仅人类主动调用（ADR-0161 B 类）
 			const val = await ctx.ui.input(
 				`最大轮询间隔（秒）（当前：${cur}，直接回车保留）`,
 				String(cur),
@@ -581,6 +586,7 @@ async function handlePanelAction(
 		}
 		case '__config_step': {
 			const cur = state.pollConfig.stepMs / 1000;
+			// dialog-source: human 命令入口：仅人类主动调用（ADR-0161 B 类）
 			const val = await ctx.ui.input(
 				`轮询间隔步长（秒）（当前：${cur}，直接回车保留）`,
 				String(cur),

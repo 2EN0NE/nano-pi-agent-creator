@@ -1,6 +1,6 @@
 # ADR-0098: 模型背书的模式化与"学我的拒绝"（题面 + 历史形状 + 倒计时）
 
-- 状态：accepted
+- 状态：accepted（部分被修订：见 ADR-0161 D9，2026-12-13）
 - 日期：2026-11-04
 - 关联：[ADR-0097](0097-permission-gate-model-endorsement.md)（本 ADR **修订**其单模式设计与题面）、[ADR-0085](0085-danger-tiering-and-graduated-approval.md)、[ADR-0068](0068-remote-mode-confirm-exemption-cwd-scoped.md)
 - ⚠️ **部分被修订**（2026-11-21，[ADR-0125](0125-adjudication-danger-labels-and-gap.md)）：背景表与 D3 的阈值/标签口径失效（阈值 `0.80` → `0.70`、人决策标签 → 危险标签）；D5 的读数去向改由 ADR-0125 D4 承载（D5 末句「把新读数记入本 ADR」已被该节注记取代）。

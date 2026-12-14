@@ -64,6 +64,7 @@ export default function commandsExtension(pi: ExtensionAPI) {
 				return;
 			}
 
+			// dialog-source: human 命令/面板入口：仅人类主动调用（ADR-0161 B 类）
 			await ctx.ui.custom((tui, theme, keybindings, done) => {
 				const items: SettingItem[] = filtered.map((cmd: SlashCommandInfo) => ({
 					id: cmd.name,
@@ -86,6 +87,7 @@ export default function commandsExtension(pi: ExtensionAPI) {
 						done(undefined);
 						if (cmd?.sourceInfo.path) {
 							void (async () => {
+								// dialog-source: human 命令/面板入口：仅人类主动调用（ADR-0161 B 类）
 								const showPath = await ctx.ui.confirm(
 									cmd.name,
 									`View source path?\n${cmd.sourceInfo.path}`,

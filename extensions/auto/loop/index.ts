@@ -298,6 +298,7 @@ export default function loopExtension(pi: ExtensionAPI): void {
 			case 'self':
 				return { active: true, mode: 'self', prompt: buildPrompt('self') };
 			case 'custom': {
+				// dialog-source: human 命令入口：仅人类主动调用（ADR-0161 B 类）
 				const condition = await ctx.ui.editor('输入跳出条件（满足后自动结束循环）：', '');
 				if (!condition?.trim()) return null;
 				return {
@@ -381,7 +382,8 @@ export default function loopExtension(pi: ExtensionAPI): void {
 
 			if (loopState.active) {
 				const confirm = ctx.hasUI
-					? await ctx.ui.confirm('替换活动循环？', '已有一个活动循环。是否替换？')
+					? // dialog-source: human 命令入口：仅人类主动调用（ADR-0161 B 类）
+						await ctx.ui.confirm('替换活动循环？', '已有一个活动循环。是否替换？')
 					: true;
 				if (!confirm) {
 					ctx.ui.notify('循环未变更', 'info');

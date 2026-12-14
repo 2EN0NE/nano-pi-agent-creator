@@ -33,7 +33,7 @@
 ## 已知边界
 
 - 多问题模式有提交确认步骤；单选模式是一张清单。
-- 无人值守时按调用方的 `unattendedDefault` 降级。
+- 无人应答时按调用方的 `noAgentDefault` 降级（旧名 `unattendedDefault`，ADR-0161 D4）。
 
 ## 依赖与版本
 

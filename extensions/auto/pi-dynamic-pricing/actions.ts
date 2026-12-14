@@ -25,7 +25,7 @@ export type DialogType = 'info' | 'warning' | 'error';
 
 export interface DialogUI {
 	input(title: string, placeholder?: string): Promise<string | undefined>;
-	/** 不可逆动作的确认：实现方必须传 `unattendedDefault: false`（ADR-0150 D10） */
+	/** 不可逆动作的确认：实现方必须传 `noAgentDefault: false`（ADR-0150 D10） */
 	confirmDestructive(title: string, message: string): Promise<boolean>;
 	select(title: string, options: string[]): Promise<string | undefined>;
 	notify(message: string, type?: DialogType): void;

@@ -336,6 +336,7 @@ function buildCheckpointSelector<T>(
 		readonly title: string;
 	},
 ): Promise<T | undefined> {
+	// dialog-source: human 命令入口：检查点选择器组件提供者，仅人类主动调用（ADR-0161 B 类）
 	return ctx.ui.custom<T | undefined>((tui, theme, keybindings, done) => {
 		const maxVisibleLines = getMaxVisibleCheckpointLines(tui.terminal.rows);
 		const checkpointList = new CheckpointList(
@@ -405,6 +406,7 @@ export async function selectCheckpointItem(
 	items: readonly string[],
 	initialSelectedItem?: string,
 ): Promise<string | undefined> {
+	// dialog-source: human 命令入口：仅人类主动调用（ADR-0161 B 类）
 	if (!ctx.ui.custom) return ctx.ui.select('回退到检查点：', [...items]);
 
 	const initialIndex = initialSelectedItem ? items.indexOf(initialSelectedItem) : -1;
@@ -423,6 +425,7 @@ export async function selectCheckpointIndex(
 ): Promise<number | undefined> {
 	if (!ctx.ui.custom) {
 		const indexedItems = buildFallbackIndexedItems(items);
+		// dialog-source: human 命令入口：仅人类主动调用（ADR-0161 B 类）
 		const selected = await ctx.ui.select('回退到检查点：', [...indexedItems]);
 		if (!selected) return undefined;
 		const selectedIndex = indexedItems.indexOf(selected);
@@ -537,6 +540,7 @@ export function registerRewind(
 						? ['Restore code and conversation', 'Restore conversation', 'Restore code']
 						: ['Restore conversation'];
 				const modeLabels = modeKeys.map((key) => RESTORE_MODE_LABELS[key] ?? key);
+				// dialog-source: human 命令入口：仅人类主动调用（ADR-0161 B 类）
 				const chosenLabel = await ctx.ui.select('恢复模式：', modeLabels);
 				const chosenIndex =
 					chosenLabel === undefined ? -1 : modeLabels.indexOf(chosenLabel);

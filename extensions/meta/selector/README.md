@@ -1,14 +1,14 @@
 # pi-selector 共享选择器
 
-**一句话**：共享选择 / 确认对话框：统一交互、Tab 补全、无人值守降级。
+**一句话**：共享选择 / 确认对话框：统一交互、Tab 补全、免确认降级。
 **解决什么**：每个插件自己写一遍选择器，键位、宽度、Esc 行为各不相同。
 **别用它**：不是表单框架（多字段录入请用各插件自己的面板）；也不做业务校验。
 
 为 pi 扩展提供统一的选择 / 确认对话框（`showSelect` / `showConfirm` / `showConfirmDestructive`），
 支持键盘导航、`Tab` 补充信息、外部取消信号，并向 `pi-tmux-status` 通告对话框开关状态。
 
-本包同时是 **远端豁免模式**（ADR-0068）的承载方：`--unattended-confirm` flag、`globalThis.__confirmGateApi`、
-状态栏三态与「跳过」日志都落在这里。
+本包同时是 **Agent 免确认模式**（ADR-0161）的承载方：`--no-agent-confirm` flag、三态状态机、
+**UI 收口**（就地改写共享 `ctx.ui`）、`globalThis.__noAgentConfirmApi`、状态栏徽标与跳过计数都落在这里。
 
 ## 基本用法
 
@@ -26,133 +26,133 @@ const ok = await showConfirm(ctx, '确认删除?', '此操作不可撤销');
 
 `showSelect` 返回 `null` 表示**取消**（用户按 Esc、外部 `signal` abort、或无 UI）。
 
-## 远端豁免模式下的行为
+## 免确认模式下的行为
 
-模式生效（armed）时**不弹任何对话框**，返回值由调用方声明的默认值决定：
+模式生效时**任何扩展的询问类对话框都不弹**——不只是本库的两个函数，`ctx.ui.select` / `confirm` /
+`input` / `editor` / `custom` 也一起被收口（ADR-0161 D3）。返回值由两层决定：
 
-| 调用方是否声明 `unattendedDefault` | 行为                                                                        | 日志                                          |
-| ---------------------------------- | --------------------------------------------------------------------------- | --------------------------------------------- |
-| 声明了                             | 立即返回由该值组装的结果（等同用户选它）                                    | `skip-with-default title=<标题> default=<值>` |
-| 未声明                             | 等同**取消**（`showSelect` → `null`，`showConfirm` → `false`）。fail-closed | `skip-no-default title=<标题>`                |
+| 层                     | 行为                                                                                  | 日志                                                            |
+| ---------------------- | ------------------------------------------------------------------------------------- | --------------------------------------------------------------- |
+| 调用方声明了默认值     | 立即返回由该值组装的结果（等同用户选它）                                              | `skip-with-default kind=<类型> title=<标题> default=<值>`       |
+| 未声明（含直调五方法） | 等同**取消**（`showSelect` → `null`，`showConfirm`/`confirm` → `false`）。fail-closed | `skip-no-default kind=<类型> title=<标题>`（treated as cancel） |
+
+一次跳过**只留一条**日志：收口拦下的走 `skip kind=…`（无默认值语义），走闸门的走上面两条之一。
 
 ```typescript
 // 示例：无人应答时视为「继续」
 await showSelect(ctx, '仓库有未提交文件，仍要继续吗？', options, {
-	unattendedDefault: 'proceed',
+	noAgentDefault: 'proceed',
 });
 
 // 示例：无人应答时视为「确认」
 await showConfirm(ctx, 'Clear session?', message, 'danger', {
-	unattendedDefault: true,
+	noAgentDefault: true,
 });
 ```
 
 ### 调用方检查清单
 
-1. 这个确认**允不允许**在无人在场时自动放行？允许 → 声明 `unattendedDefault`；不允许 → 不要声明。
+1. 这个确认**允不允许**在无人应答时自动放行？允许 → 声明 `noAgentDefault`；不允许 → 不要声明。
 2. 默认值必须是**该对话框里真实存在的选项值**（`showSelect`）或布尔（`showConfirm`）。
-3. `allowOther` 的补充输入在 armed 下不会被触发（没有弹框就没有补充文本）。
+3. `allowOther` 的补充输入在生效期不会被触发（没有弹框就没有补充文本）。
+4. **新增一处声明等于扩大免确认范围**：必须同时写理由注释并过 `lint:dialog`。
 
 ## 模式的三态与接口
 
-| 状态            | 含义                                                               |
-| --------------- | ------------------------------------------------------------------ |
-| `off`           | 启动未带 `--unattended-confirm`，与普通 pi 完全一致                |
-| `licensed-idle` | 有许可，但没有通道占用 → **行为与普通 pi 一致**（许可只是授权）    |
-| `armed`         | 通道 `arm()` 占用 → 上面的跳过规则生效；状态栏显示 `\| unattended` |
+| 状态        | 含义                                                                  |
+| ----------- | --------------------------------------------------------------------- |
+| `off`       | 启动未带 `--no-agent-confirm`，与普通 pi 完全一致                     |
+| `on`        | 带 flag 且未 suspended → 收口与跳过规则生效；状态栏 `\| no-agent`     |
+| `suspended` | `/no-agent off` 人工临时关闭 → 恢复人工确认；状态栏 `\| no-agent:off` |
 
-`globalThis.__confirmGateApi`（弱桥接，供其它仓库的通道插件调用）：
+**单段生效**：没有任何插件能开启或关闭它（`arm()` 与占用计数已退役，ADR-0161 D2）。人工介入只有
+`/no-agent off|on`，且 `suspended` 跨 `/reload`、`/new`、分支恢复都不会自行复活。
+
+`globalThis.__noAgentConfirmApi`（弱桥接，**只读**，供其它仓库的通道插件调用）：
 
 ```typescript
-interface ConfirmGateApi {
-	hasLicense(): boolean;
-	isArmed(): boolean;
-	owners(): string[];
-	arm(owner: string, opts?: { label?: string }): (() => void) | undefined; // 无许可 → undefined（fail-soft）
-	status(): {
-		license: boolean;
-		armed: boolean;
-		owners: string[];
-		counts: Record<string, number>;
-		mode: 'off' | 'licensed-idle' | 'armed';
-	};
+interface NoAgentConfirmApi {
+	/** 本机是否处于免确认生效期（通道据此给出「会被挂住」的正确回执） */
+	isEnabled(): boolean;
 }
 ```
 
-通道侧用法（如微信桥）：连接就绪 `arm('wechat')`、断开 `disarm()`；**执行 `/new` 这类动作前先查
-`isArmed()`**，未生效就回执说明，不要让用户等挂起。
+通道侧用法（如微信桥）：**执行 `/new` 这类动作前先查 `isEnabled()`**，未生效就回执说明，
+不要让用户等挂起。通道不再 `arm()`——它开不了也关不掉这个模式。
 
 > 桥接在**扩展工厂期**就安装（不依赖 `session_start` 的 handler 顺序）：通道插件的 `session_start` 可能
-> 早于 selector 的（handler 按加载顺序执行、pi 不排序），若等 `session_start` 才装，通道会读到 `undefined`
-> 并按「接口不存在 → 不 arm」静默放弃。
+> 早于 selector 的（handler 按加载顺序执行、pi 不排序），若等 `session_start` 才装，通道会读到 `undefined`。
 
-**`arm()` 是引用计数，按 owner 分别计**：同一通道重复 `arm('wechat')`（重连而旧连接未及 `disarm()`）
-各自持有凭据，`arm()` 返回的解除函数只释放自己那一次（可重复调用，幂等）；因此不会因为先断开的连接
-一次 `disarm()` 就把仍在连接中的通道打回「弹框等应答」。`disarm(owner)` 释放一次；`/unattended disarm`
-直接清空**所有** owner（含通道），是通道崩溃后人工恢复确认的入口（另一个是 `/unattended` 面板的「解除豁免」）。
+## UI 收口与救援入口（`/no-agent`）
 
-## 豁免运维面（`/unattended` 面板）
-
-`/unattended` 无参 → 终端面板：**看清状态 + 救援解除**。它不提供 `arm`——开启路径只有启动 flag +
-通道 `arm()`；`/unattended arm` 保留给 e2e 与脚本（没有生产场景），且**幂等**——先释放 `manual`
-的既有计数再占用一次，重复执行不会在面板里显示「本机手动 x2」。
+`/no-agent` 无参 → 上述文本状态 **+ 一行子命令提示**；`/no-agent status` → 只有状态文本
+（脚本取用时用这个，无参是给人看的）。两者同形于 TUI 与非 TUI，没有专用面板：
 
 ```text
-── 豁免运维面 / unattended ──────────────────────
-  状态  armed · 许可已授予
-  占用  微信桥 x2 · 本机手动 x1
-
-  > 解除豁免
-    影响与边界
-    关闭
-  ──────────────────────────────────────────────
-  解除豁免
-  撤销全部占用（含通道残留），立即恢复人工确认。
-  通道仍连接时，其下次 arm() 会重新生效。
-  ──────────────────────────────────────────────
-  ↑↓ 选择 · Enter 继续 · Esc 关闭
+Agent 免确认模式：on（flag=true，suspended=false）
+本会话已跳过 3 次 / 收口失效 0 次
+生效期任何扩展的询问类对话框都不弹：按声明默认值处置，未声明的按取消。
+硬拦截（protected-paths / secret-firewall / sandbox）不受影响，直接拒绝。
+日志见 .pi/logs/no-agent_*.log
 ```
 
-- 解释只在**底部信息栏**显示当前选中项，不首屏全铺。
-- `解除豁免` → 二次确认（列出将撤销的 owner 与计数）→ `disarmAll()` → **关闭面板**；非 armed 时不出现该项。
-- `影响与边界` Enter 进只读详情页、Esc 返回（**不得 no-op**：默认选中落在它时，无反应与卡死无法区分）。
-- 非 TUI（`rpc` / `print` / `json`）：没有面板，输出多行文本，**首行保留旧单行格式**
-  （`远端豁免：<mode>（license=…，owners=…）`），外部 grep 不破。
-- **实现铁律**（ADR-0068 D8）：
-    - 面板**不得**经 `showSelect`——armed 时 selector 的闸门会把它直接跳过，恰好在最需要救援时打不开；
-      判据用 `ctx.mode === 'tui'`，不是 `ctx.hasUI`（RPC 下为 true 但 `custom` 是空实现）。
-    - 入口用**主视图**（`custom` 不传 `overlay`，同 `pi-session-tree.openPanel`），不用浮窗；
-      且 `render()` 行数必须恒定（`PANEL_ROWS` 填充），否则会挤压输入 dock。
+- `/no-agent off` → 立即恢复人工确认（跨会话不自行恢复）；`/no-agent on` → 重新生效。
+- 旧命令 `/unattended` 与 `arm()` 已移除（ADR-0161 D2/D7）：前者语义只剩「关闭」，直接用 `/no-agent off`。
+- **收口是就地改写共享 `ctx.ui`**（所有扩展拿到同一对象）：因此它只能「取消」，不能「放行」——
+  放行只由调用点声明的 `noAgentDefault` 表达。
+- 生效期 `ctx.hasUI` 仍为 `true`，只是方法返回 `undefined` / `false`：**拿返回值必须判空**。
 
-占用者显示名：`arm(owner, { label })` 可传中文名；不传则用内置映射（`manual` → 本机手动、
-`e2e-channel` → 测试通道），仍未登记的原样显示并括注。**id 是仲裁键**（计数 / 日志 / 接口），label 只用于展示。
+### 观测「收口有没有漏」
+
+| 信号                  | 含义                                               |
+| --------------------- | -------------------------------------------------- |
+| 状态栏 `\| no-agent`  | 生效中                                             |
+| 状态栏 `\| no-agent!` | **生效期仍有对话框真的弹出**（收口失效或漏挂）     |
+| `本会话已跳过 N 次`   | 收口实际挡下的对话框数                             |
+| `本会话收口失效 M 次` | `ui_prompt_start` 在生效期触发次数（M > 0 要排查） |
+
+计数按会话口径：`/new`、`/reload` 都从零起。
+
+## 编写期门禁 `npm run lint:dialog`（ADR-0161 D5）
+
+阻塞门禁，扫 `extensions/**` 的询问 UI 调用点（`ctx.ui.*` 五方法 + `showSelect` / `showConfirm` /
+`showConfirmDestructive`）。每条命中必须在**所在函数体**（含向外 3 层花括号）里出现
+`isAttended(` / `isEnabled(` / `noAgentDefault`，或带理由注解 `// dialog-source: human|agent <理由>`
+（裸标记不算声明）。实现见 `scripts/check-dialog-coverage.ts`，行为契约见
+`test/vitest/scripts/dialog-coverage.test.ts`。
+
+**已知边界（不得当成完备保证）**：
+
+- 只判「有没有声明」，不判「声明写得对不对」：把 `isAttended` 写在无关分支里也能通过。
+- 看不到跨文件的间接调用：helper 只在其**定义处**被检查。但「定义处有闸门」才等价安全；
+  **定义处写的是 `dialog-source: human` 注解时不传播安全性**——注解只是对「当前全部调用方都是
+  人类入口」的声明，门禁无法校验它。因此给共享 helper（如 `pi-tui-helpers/select-panel.ts`、
+  `path-input.ts`）新增调用方时**必须自己确认它是人类入口**；若纳入 agent 可达链路，就要在 helper
+  里换成真闸门（`isAttended(`），否则门禁不会报、而生效期会挂住。
+- 覆盖不到本仓库之外的扩展（npm 安装的第三方）。
+- 词法器是启发式的：注释、字符串、模板串与正则字面量都按「跳过」处理，但正则起始判定依赖
+  「前一个非空白字符/关键字」；极端写法（如 JSX、装饰器语法）仍可能让某个调用点落在扫描盲区。
+  门禁漏判时**不会**报错——只会在下一次会话里以 `本会话收口失效 M 次` 或 `| no-agent!` 的形式出现。
 
 ## 对话框状态通告（既有接口）
 
 - `globalThis.__piOnDialogChange(isOpen: boolean)`——对话框开 / 关时回调，供 `pi-tmux-status` 变红。
-  注意：armed 跳过时**不会**触发（没有对话框）。
+  注意：收口跳过时**不会**触发（没有对话框）。
 - `isSelecting()`——当前是否有选择框在显示（只读）。
 - `globalThis.__piTmuxDialogState`——与上者同步的状态对象。
 
 ## 相关文档
 
-- [ADR-0068 远端模式的确认豁免](../../../docs/adr/0068-remote-mode-confirm-exemption-cwd-scoped.md)
-- [`permission-gate/README.md`](../../security/permission-gate/README.md)「远端豁免模式」节
+- [ADR-0161 Agent 免确认模式](../../../docs/adr/0161-no-agent-confirm-single-stage.md)
+- [ADR-0068 远端模式的确认豁免（历史：双段模型）](../../../docs/adr/0068-remote-mode-confirm-exemption-cwd-scoped.md)
+- [`permission-gate/README.md`](../../security/permission-gate/README.md)「免确认模式」节
 
-## 远端模式下的 B 类命令（不建议加入远端白名单）
+## 命令与面板类入口（B 类）
 
-D5 的闸门只能拦 `showSelect` / `showConfirm`。而这些命令的对话框**多数直调** `ctx.ui.custom` /
-`ctx.ui.input` / `ctx.ui.editor` / `ctx.ui.confirm`——armed 下闸门覆盖不到，于是**照旧弹框并永久挂起**
-（无人应答），不是「静默不执行」：
+收口覆盖的是 `ctx.ui` 五方法，所以命令 / 面板里的对话框在生效期会被**取消**（不是挂起）：
 
-`/worktree`、`/review`、`/ci-watch`、`/rewind`、`/rate-limit`、`/loop`、`/commands`、
-`/custom-compaction`（设置面板）、`/preset`（`/tools`·`/skills`·`/commands` 面板与 `prompt-editor`）
-
-> 个别命令里**走 selector 的子流程**（如 `/preset` 的预设切换确认、`/custom-compaction` 的 profile 选择）
-> 确实会被闸门按「未声明默认 → 取消」处理并记 `skip-no-default`；但同一条命令的其它入口仍会挂起，
-> **不要**据此把命令加进白名单。
->
-> 结论：远端通道的命令白名单只应放**非交互型**命令（`/new`、`/stop`、`/status` 这类）。
+- 没有声明默认值的命令流程 → 表现为「命令执行到一半停下」，日志有 `skip-no-default`。
+- 不要在远端白名单里放交互型命令：它不会挂住进程，但也不会完成你想要的动作。
 
 ## 安装
 
@@ -160,24 +160,28 @@ D5 的闸门只能拦 `showSelect` / `showConfirm`。而这些命令的对话框
 
 ## 接口
 
-| 类型 | 名称                   | 说明                                     |
-| ---- | ---------------------- | ---------------------------------------- |
-| 命令 | `/unattended`          | 查看 / 切换无人值守模式下的默认选择      |
-| flag | `--unattended-confirm` | 在启动时许可远端确认豁免；不直接激活豁免 |
+| 类型 | 名称                             | 说明                               |
+| ---- | -------------------------------- | ---------------------------------- |
+| 命令 | `/no-agent`                      | 状态 / `off`（临时恢复确认）/ `on` |
+| flag | `--no-agent-confirm`             | 启动即生效；不注册别名             |
+| 全局 | `globalThis.__noAgentConfirmApi` | 只读 `isEnabled()`                 |
 
 ## 配置
 
-不读 `extensions-data` 配置；无人值守默认值由调用方传入。
+不读 `extensions-data` 配置；放行默认值由调用方传入。
 
 ## 可观测性
 
-| 想确认什么   | 看哪里                                                            |
-| ------------ | ----------------------------------------------------------------- |
-| 降级是否发生 | `~/.pi/logs/selector_<YYYYMMDD>.log`、`unattended_<YYYYMMDD>.log` |
+| 想确认什么   | 看哪里                                                          |
+| ------------ | --------------------------------------------------------------- |
+| 降级是否发生 | `~/.pi/logs/selector_<YYYYMMDD>.log`、`no-agent_<YYYYMMDD>.log` |
+| 收口是否漏   | 状态栏 `\| no-agent!`、`/no-agent status` 的「收口失效」计数    |
 
 ## 已知边界
 
-- 无人值守降级由调用方的 `unattendedDefault` 决定，本库只负责执行。
+- 收口只取消不放行；未被声明默认值的流程会表现为「跳过了但什么也没做」。
+- 收口是隐式的：读某个插件源码看不出它的对话框在生效期被跳过——靠 `lint:dialog` 与状态栏对价。
+- 生效期 `ctx.hasUI` 仍为真，插件若解引用返回值得自行负责。
 - 渲染依赖 `@zenone/pi-tui-helpers` 的纯横线范式。
 
 ## 依赖与版本
@@ -188,4 +192,5 @@ D5 的闸门只能拦 `showSelect` / `showConfirm`。而这些命令的对话框
 
 ## 相关 ADR
 
-- [ADR-0068 弹框分类与远端豁免](../../../docs/adr/0068-remote-mode-confirm-exemption-cwd-scoped.md)
+- [ADR-0161 Agent 免确认模式：单段生效 + 询问收口](../../../docs/adr/0161-no-agent-confirm-single-stage.md)
+- [ADR-0068 弹框分类与远端豁免（被 ADR-0161 部分修订）](../../../docs/adr/0068-remote-mode-confirm-exemption-cwd-scoped.md)

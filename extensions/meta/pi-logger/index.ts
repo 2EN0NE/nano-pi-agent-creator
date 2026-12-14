@@ -214,6 +214,7 @@ export async function openListPanel<T extends string>(
 		cancelTo?: T | null;
 	},
 ): Promise<T | null> {
+	// dialog-source: human 命令入口：日志列表面板组件提供者，仅人类主动调用（ADR-0161 B 类）
 	return await ctx.ui.custom<T | null>((tui, theme, _kb, done) => {
 		const selectList = new SelectList(
 			opts.items,

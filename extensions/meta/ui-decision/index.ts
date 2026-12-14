@@ -67,6 +67,7 @@ export default function (pi: ExtensionAPI) {
 				plugins.length,
 				...plugins.map((name) => entries.filter((row) => row.plugin === name).length),
 			);
+			// dialog-source: human 命令入口：/ui-decision 面板，仅人类主动调用（ADR-0161 B 类）
 			await ctx.ui.custom<void>((tui, theme, _kb, done) => {
 				let plugin = 0;
 				let selected = 0;

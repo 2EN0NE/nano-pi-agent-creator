@@ -209,6 +209,7 @@ export default function toolsExtension(pi: ExtensionAPI) {
 
 			allTools = pi.getAllTools();
 
+			// dialog-source: human 命令/面板入口：仅人类主动调用（ADR-0161 B 类）
 			await ctx.ui.custom((tui, theme, keybindings, done) => {
 				const enabled = () => new Set(effectiveTools());
 

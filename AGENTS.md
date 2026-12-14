@@ -62,7 +62,7 @@ pi-rewind 只 checkpoint **会话 cwd 内、未被排除**的文件；cwd 外（
 | 提交规范                                          | 技能 `commit`                                                                                                                        |
 | Pi 源码里读不到的坑（事件时序、`getFlag` 时机等） | `docs/pi-ext-knowledge/`                                                                                                             |
 
-验证：逻辑 `npm test`｜交互/e2e `CI=true bash test/e2e/scripts/run-e2e.sh --ext <n>`｜文档 `lint:adr`+`lint:specs`｜TUI `lint:tui`｜配置 `lint:config:anchor`｜健康度 `node scripts/health.mjs`。
+验证：逻辑 `npm test`｜交互/e2e `CI=true bash test/e2e/scripts/run-e2e.sh --ext <n>`｜弹框声明 `lint:dialog`｜文档 `lint:adr`+`lint:specs`｜TUI `lint:tui`｜配置 `lint:config:anchor`｜健康度 `node scripts/health.mjs`。
 
 ## 扩展开发
 
@@ -176,7 +176,7 @@ TUI 用例的写法（`tui_expect_test` / 就绪门 / 收尾两段式）见 [`te
 
 ### 确认对话框与远端豁免（ADR-0068）【强制】
 
-**新增弹框先分 A/B 类**：A 类（无人也会自动出现）用 `isAttended(ctx)` 或 selector 的 `unattendedDefault`；B 类（命令/面板主动打开）用 `ctx.hasUI`，要开 `ctx.ui.custom` 终端组件时判据是 `ctx.mode === 'tui'`（ADR-0068 D8）。硬拦截（protected-paths / secret-firewall）不加豁免，cwd 边界见 [ADR-0068](docs/adr/0068-remote-mode-confirm-exemption-cwd-scoped.md)。
+**新增弹框先分 A/B 类**：A 类（无人也会自动出现）用 `isAttended(ctx)` 或 selector 的 `noAgentDefault`；B 类（命令/面板主动打开）用 `ctx.hasUI`，且**必须**声明 `noAgentDefault`——免确认期收口对 `ctx.ui` 五方法一律取消，未声明的 B 类命令表现为「跳过了但什么也没执行」（[ADR-0161](docs/adr/0161-no-agent-confirm-single-stage.md) D1/D3/D4）；要开 `ctx.ui.custom` 终端组件时判据是 `ctx.mode === 'tui'`（ADR-0068 D8）。硬拦截（protected-paths / secret-firewall）不加豁免，cwd 边界见 [ADR-0068](docs/adr/0068-remote-mode-confirm-exemption-cwd-scoped.md)。
 
 ## 开发Pi插件一些补充信息
 

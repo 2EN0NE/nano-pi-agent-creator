@@ -1140,6 +1140,7 @@ export default function (pi: ExtensionAPI) {
 							: `不可用：${availability.reason}`,
 					};
 				});
+				// dialog-source: human 设置面板入口：仅人类主动打开（ADR-0161 B 类）
 				const result = await showSelect(
 					ctx,
 					'选择压缩方法  (Tab 可补充说明)',

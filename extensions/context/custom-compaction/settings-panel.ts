@@ -76,6 +76,7 @@ export const PROFILE_FIELDS: ProfileField[] = [
 		label: '名称',
 		readValue: (p) => p.name,
 		edit: async (ctx, p) => {
+			// dialog-source: human 设置面板入口：仅人类主动打开（ADR-0161 B 类）
 			const val = await ctx.ui.input('Profile 名称', p.name);
 			if (val === undefined) return false;
 			if (val.trim()) p.name = val.trim();
@@ -171,6 +172,7 @@ export const PROFILE_FIELDS: ProfileField[] = [
 			if (choice === '---') return false;
 
 			if (choice === '自定义输入...') {
+				// dialog-source: human 设置面板入口：仅人类主动打开（ADR-0161 B 类）
 				const val = await ctx.ui.input(
 					'模型匹配模式（如 "openai/gpt-4o"、"openai/"，留空匹配任意模型）:',
 					p.matchModel || '',
@@ -255,6 +257,7 @@ export const PROFILE_FIELDS: ProfileField[] = [
 				fixed: '绝对 Token 数（至少 1,000）',
 				reserve: '保持空闲的最小 Token 数（至少 100）',
 			};
+			// dialog-source: human 设置面板入口：仅人类主动打开（ADR-0161 B 类）
 			const val = await ctx.ui.input(hints[p.trigger.type], String(p.trigger.threshold));
 			if (val === undefined) return false;
 			const n = parseInt(val, 10);
@@ -327,6 +330,7 @@ export const PROFILE_FIELDS: ProfileField[] = [
 		readValue: (p) =>
 			p.prompt ? p.prompt.slice(0, 60) + (p.prompt.length > 60 ? '…' : '') : '(默认)',
 		edit: async (ctx, p) => {
+			// dialog-source: human 设置面板入口：仅人类主动打开（ADR-0161 B 类）
 			const val = await ctx.ui.editor('自定义压缩提示词（留空使用默认）', p.prompt);
 			if (val === undefined) return false;
 			p.prompt = val.trim();
@@ -338,6 +342,7 @@ export const PROFILE_FIELDS: ProfileField[] = [
 		label: '自动继续',
 		readValue: (p) => (p.autoContinue ? '是' : '否'),
 		edit: async (ctx, p) => {
+			// dialog-source: human 设置面板入口：仅人类主动打开（ADR-0161 B 类）
 			const val = await ctx.ui.confirm(
 				'压缩完成后自动继续？',
 				`当前: ${p.autoContinue ? '是' : '否'}`,
@@ -354,6 +359,7 @@ export const PROFILE_FIELDS: ProfileField[] = [
 			p.autoContinue ? (p.injectContinueText ? '是' : '否（隐形继续）') : '(未启用)',
 		edit: async (ctx, p) => {
 			if (!p.autoContinue) return false;
+			// dialog-source: human 设置面板入口：仅人类主动打开（ADR-0161 B 类）
 			const val = await ctx.ui.confirm(
 				'压缩后注入可见的继续文本？\n否 = 隐形继续（LLM 不看到新文本）',
 				`当前: ${p.injectContinueText ? '是' : '否'}`,
@@ -372,6 +378,7 @@ export const PROFILE_FIELDS: ProfileField[] = [
 			// 隐形继续（injectContinueText=false）时不读 autoContinueMessage，
 			// 禁止编辑避免写入永不使用的死配置（与 injectContinueText 守卫一致）
 			if (!p.autoContinue || !p.injectContinueText) return false;
+			// dialog-source: human 设置面板入口：仅人类主动打开（ADR-0161 B 类）
 			const val = await ctx.ui.input(
 				'自动继续消息',
 				p.autoContinueMessage || DEFAULT_AUTO_CONTINUE_MESSAGE,
@@ -581,6 +588,7 @@ function uniqueProfileId(name: string, profiles: Record<string, CompactionProfil
  * 返回是否成功（面板循环据此刷新）。
  */
 async function addProfile(ctx: ExtensionCommandContext, scope: SaveScope): Promise<boolean> {
+	// dialog-source: human 设置面板入口：仅人类主动打开（ADR-0161 B 类）
 	const name = await ctx.ui.input('新 Profile 名称（如 "Code Review"）', '');
 	if (name === undefined) return false;
 	const trimmed = name.trim();
@@ -644,6 +652,7 @@ async function addModelRule(
 	scope: SaveScope,
 	config: { profiles: Record<string, CompactionProfile> },
 ): Promise<void> {
+	// dialog-source: human 设置面板入口：仅人类主动打开（ADR-0161 B 类）
 	const pattern = await ctx.ui.input('模型匹配（如 openai/，大小写不敏感、前缀/子串）', '');
 	if (pattern === undefined || !pattern.trim()) return;
 	const profileId = await pickProfile(ctx, config, '选择目标 profile');
@@ -736,6 +745,7 @@ export async function openSettingsPanel(ctx: ExtensionCommandContext): Promise<v
 		const data = await buildPanelData(ctx);
 
 		// 主面板
+		// dialog-source: human 设置面板入口：仅人类主动打开（ADR-0161 B 类）
 		const action = await ctx.ui.custom<SettingsUIAction>(
 			(_tui, theme, _kb, done) => new SettingsComponent(data, done, theme, 'main'),
 		);
@@ -773,6 +783,7 @@ export async function openSettingsPanel(ctx: ExtensionCommandContext): Promise<v
 
 		if (action.type === 'edit-profile') {
 			// 字段面板
+			// dialog-source: human 设置面板入口：仅人类主动打开（ADR-0161 B 类）
 			const fieldAction = await ctx.ui.custom<SettingsUIAction>(
 				(_tui, theme, _kb, done) =>
 					new SettingsComponent(data, done, theme, 'fields', action.profileId),
@@ -1057,6 +1068,7 @@ async function editRowThreshold(ctx: ExtensionCommandContext, index: number): Pr
 	const cfg = loaded.config;
 	const row = cfg.policy.rows[index];
 	if (!row) return;
+	// dialog-source: human 设置面板入口：仅人类主动打开（ADR-0161 B 类）
 	const raw = await ctx.ui.input(
 		`用量阈值 %（当前 ${row.when?.minPercent ?? '无条件'}；留空=保持不变）`,
 		'',
@@ -1132,6 +1144,7 @@ async function editPolicyMethodOnce(
 	const deleteLabel = '删除方法（查看影响并确认）';
 	const canDelete = !BUILTIN_METHOD_IDS.includes(methodId);
 	const heading = `编辑方法 ${methodId} · ${loaded.scope === 'project' ? '项目级' : '用户级'}`;
+	// dialog-source: human 设置面板入口：仅人类主动打开（ADR-0161 B 类）
 	const field = await ctx.ui.select(heading, canDelete ? [...fields, deleteLabel] : fields);
 	if (field === deleteLabel) return (await deleteMethod(ctx, methodId, scope)) ? undefined : true;
 	const saveEdit = (next: PolicyConfig) => {
@@ -1161,6 +1174,7 @@ async function editPolicyMethodOnce(
 	if (!target) return;
 
 	if (field === fields[0]) {
+		// dialog-source: human 设置面板入口：仅人类主动打开（ADR-0161 B 类）
 		const raw = await ctx.ui.input(`显示名（当前：${target.label}，直接回车保留）`, '');
 		if (raw === undefined || raw.trim() === '') return;
 		target.label = raw.trim();
@@ -1211,6 +1225,7 @@ async function editPolicyMethodOnce(
 			return;
 		}
 		const cur = am.message ?? '（内置默认：继续）';
+		// dialog-source: human 设置面板入口：仅人类主动打开（ADR-0161 B 类）
 		const raw = await ctx.ui.input(`续跑说一句（当前：${cur}；直接回车保留）`, '');
 		if (raw === undefined || raw.trim() === '') return;
 		am.message = raw.trim();
@@ -1223,6 +1238,7 @@ async function editPolicyMethodOnce(
 			return;
 		}
 		const preview = target.executor.prompt?.trim() ? target.executor.prompt : '（内置默认）';
+		// dialog-source: human 设置面板入口：仅人类主动打开（ADR-0161 B 类）
 		const raw = await ctx.ui.input(
 			`提示词（当前：${preview}；直接回车保留，输入 - 清空用默认）`,
 			'',
@@ -1251,9 +1267,11 @@ async function openAdvisorPage(ctx: ExtensionCommandContext, toggle = false): Pr
 			`改置信门限（当前 ${cfg.policy.advisor.minConfidence}）`,
 			'换模型（会重新做一次冲烟）',
 		];
+		// dialog-source: human 设置面板入口：仅人类主动打开（ADR-0161 B 类）
 		const action = toggle ? opts[0] : await ctx.ui.select('判定模型（当前：开启）', opts);
 		if (action === undefined) return;
 		if (action.startsWith('改置信门限')) {
+			// dialog-source: human 设置面板入口：仅人类主动打开（ADR-0161 B 类）
 			const raw = await ctx.ui.input(
 				`置信门限 0..1（当前 ${cfg.policy.advisor.minConfidence}；留空保留）`,
 				'',
@@ -1297,6 +1315,7 @@ async function openAdvisorPage(ctx: ExtensionCommandContext, toggle = false): Pr
 		return;
 	}
 	const labels = available.map((m) => `${m.provider}/${m.id}`);
+	// dialog-source: human 设置面板入口：仅人类主动打开（ADR-0161 B 类）
 	const picked = await ctx.ui.select('判定模型（Enter 会发一次真实判定做冲烟）', labels);
 	if (picked === undefined) return;
 	const model = available[labels.indexOf(picked)];
@@ -1550,6 +1569,7 @@ export async function openPolicyPanel(
 			continue;
 		}
 		if (action.type === 'advisor-help') {
+			// dialog-source: human 设置面板入口：仅人类主动打开（ADR-0161 B 类）
 			await ctx.ui.select('判定模型 · 作用说明', [
 				'只参与插件主动压缩，可重排已合格方法或建议本轮先不压。',
 				'不选模型规则组、不生成摘要、不能阻止 Pi 保底。',
@@ -1590,6 +1610,7 @@ export async function openPolicyPanel(
 			continue;
 		}
 		if (action.type === 'show-delete-command') {
+			// dialog-source: human 设置面板入口：仅人类主动打开（ADR-0161 B 类）
 			await ctx.ui.editor('查看删除命令（不会执行）', action.command);
 			continue;
 		}
@@ -1644,6 +1665,7 @@ export async function openPolicyPanel(
 					ctx.ui.notify(`没有规则引用 ${target}`, 'info');
 					continue;
 				}
+				// dialog-source: human 设置面板入口：仅人类主动打开（ADR-0161 B 类）
 				const label = await ctx.ui.select(
 					'引用此方法的规则（选择后回到规则页并聚焦）',
 					refs.map((ref) => ref.label),
@@ -1782,10 +1804,12 @@ async function pickModel(
 	}
 	const manual = '手填 provider/modelId';
 	const labels = ['current（跟随当前模型）', ...all.map((m) => `${m.provider}/${m.id}`), manual];
+	// dialog-source: human 设置面板入口：仅人类主动打开（ADR-0161 B 类）
 	const picked = await ctx.ui.select(`选择模型（当前：${current}）`, labels);
 	if (picked === undefined) return undefined;
 	if (picked === labels[0]) return 'current';
 	if (picked === manual) {
+		// dialog-source: human 设置面板入口：仅人类主动打开（ADR-0161 B 类）
 		const raw = await ctx.ui.input('模型（provider/modelId，留空取消）', '');
 		return raw?.trim() ? raw.trim() : undefined;
 	}
@@ -1836,6 +1860,7 @@ async function editCondition(
 			dim === 'complexity'
 				? COMPLEXITY_LABELS.map((o) => o.label)
 				: ACCEL_LABELS.map((o) => o.label);
+		// dialog-source: human 设置面板入口：仅人类主动打开（ADR-0161 B 类）
 		const picked = await ctx.ui.select('选择取值（（不限）= 该维度不参与判断）', opts);
 		if (picked === undefined) return;
 		const i = opts.indexOf(picked);
@@ -1850,6 +1875,7 @@ async function editCondition(
 
 	const spec = DIM_INPUT[dim];
 	if (!spec) return;
+	// dialog-source: human 设置面板入口：仅人类主动打开（ADR-0161 B 类）
 	const raw = await ctx.ui.input(
 		`${spec.title}（当前：${formatDim(dim, (row.when as Record<string, unknown> | undefined)?.[dim])}）`,
 		'',
@@ -1900,6 +1926,7 @@ async function repairRow(ctx: ExtensionCommandContext, index: number): Promise<v
 		'换成另一个可用方法',
 		'这一行改成"不压缩"',
 	];
+	// dialog-source: human 设置面板入口：仅人类主动打开（ADR-0161 B 类）
 	const picked = await ctx.ui.select(`第 ${index + 1} 行引用的方法不可用，怎么办？`, options);
 	if (picked === undefined) return;
 	const next = normalizePolicy(structuredClone(cfg));
@@ -1917,6 +1944,7 @@ async function repairRow(ctx: ExtensionCommandContext, index: number): Promise<v
 			return;
 		}
 		const labels = usable.map((id) => `${methodLabel(id)}（${id}）`);
+		// dialog-source: human 设置面板入口：仅人类主动打开（ADR-0161 B 类）
 		const chosen = await ctx.ui.select('换成哪个方法？', labels);
 		if (chosen === undefined) return;
 		target.use = usable[labels.indexOf(chosen)];
@@ -1942,6 +1970,7 @@ async function editGateNumber(
 	};
 	const current =
 		key === 'cooldownMs' ? Math.round(gates.cooldownMs / 1000) : (gates[key] as number);
+	// dialog-source: human 设置面板入口：仅人类主动打开（ADR-0161 B 类）
 	const raw = await ctx.ui.input(titles[key].replace('{v}', String(current)), '');
 	if (raw === undefined) return;
 	const trimmed = raw.trim();
@@ -1970,6 +1999,7 @@ async function editFallback(ctx: ExtensionCommandContext): Promise<void> {
 		'按默认顺序依次尝试',
 		...usable.map((id) => `只用 ${methodLabel(id)}`),
 	];
+	// dialog-source: human 设置面板入口：仅人类主动打开（ADR-0161 B 类）
 	const picked = await ctx.ui.select('没命中任何条件行时：', options);
 	if (picked === undefined) return;
 	const next = normalizePolicy(structuredClone(cfg));
@@ -1982,6 +2012,7 @@ async function editFallback(ctx: ExtensionCommandContext): Promise<void> {
 async function switchPolicyLayer(ctx: ExtensionCommandContext): Promise<void> {
 	const current = panelWriteScope.get(ctx) ?? activePolicyScope();
 	const options = ['用户级（所有项目共用）', '项目级（本仓库所有 worktree 共享，覆盖用户级）'];
+	// dialog-source: human 设置面板入口：仅人类主动打开（ADR-0161 B 类）
 	const picked = await ctx.ui.select(
 		`策略层（当前：${current === 'project' ? '项目级' : '用户级'}）`,
 		options,
@@ -1998,6 +2029,7 @@ async function switchPolicyLayer(ctx: ExtensionCommandContext): Promise<void> {
 	}
 	if (target.created) {
 		// 目标层还没配置：整份采用当前生效策略作为起点，行为不变，此后编辑都是增量的。
+		// dialog-source: human 设置面板入口：仅人类主动打开（ADR-0161 B 类）
 		const ok = await ctx.ui.confirm(
 			'该层还没有配置',
 			`将把当前生效策略整份写入
@@ -2026,11 +2058,13 @@ async function createMethod(ctx: ExtensionCommandContext): Promise<void> {
 	const loaded = editablePolicy(ctx);
 	if (!loaded) return;
 	const { config: cfg, scope, file } = loaded;
+	// dialog-source: human 设置面板入口：仅人类主动打开（ADR-0161 B 类）
 	const label = await ctx.ui.input('新方法显示名（如「便宜模型摘要」）', '');
 	if (label === undefined || label.trim() === '') return;
 	const kind = await selectPanel(ctx, '新增压缩方案', ['快速摘要', '外部压缩方法']);
 	if (!kind) return;
 	const adapterId =
+		// dialog-source: human 设置面板入口：仅人类主动打开（ADR-0161 B 类）
 		kind === '外部压缩方法' ? (await ctx.ui.input('外部适配器 ID', ''))?.trim() : undefined;
 	if (kind === '外部压缩方法') {
 		if (!adapterId) return;
@@ -2044,6 +2078,7 @@ async function createMethod(ctx: ExtensionCommandContext): Promise<void> {
 	}
 	const model = adapterId ? 'current' : await pickModel(ctx, 'current');
 	if (model === undefined) return;
+	// dialog-source: human 设置面板入口：仅人类主动打开（ADR-0161 B 类）
 	const prompt = adapterId ? '' : await ctx.ui.editor('摘要提示词（留空使用 Pi 原生）', '');
 	if (prompt === undefined) return;
 	const next = normalizePolicy(structuredClone(cfg));
@@ -2212,6 +2247,7 @@ async function openHistoryPage(ctx: ExtensionCommandContext): Promise<void> {
 		`用 ${AUDIT_SKILL} 体检历史策略（把指令预填到输入框）`,
 		'决策文件路径（复制/查看）',
 	];
+	// dialog-source: human 设置面板入口：仅人类主动打开（ADR-0161 B 类）
 	const picked = await ctx.ui.select('决策历史', options);
 	if (picked === undefined) return;
 	const i = options.indexOf(picked);
@@ -2355,6 +2391,7 @@ async function chooseRowMethod(ctx: ExtensionCommandContext, index: number): Pro
 		return dupLabel.has(m.label) ? `${base}（${id}）` : base;
 	};
 	const options = [...usable.map((m) => labelOf(m.id)), '不压缩（这一行跳过）'];
+	// dialog-source: human 设置面板入口：仅人类主动打开（ADR-0161 B 类）
 	const picked = await ctx.ui.select(
 		`第 ${index + 1} 行的目标方法（[x] = 已在候选集，可直接用）`,
 		options,

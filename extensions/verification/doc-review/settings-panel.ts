@@ -117,6 +117,7 @@ export async function openSettingsPanel(ctx: ExtensionContext): Promise<void> {
 		const current = isThreshold ? config.splitThresholdChars : config.maxChunks;
 		const bounds = isThreshold ? CONFIG_BOUNDS.splitThresholdChars : CONFIG_BOUNDS.maxChunks;
 		const label = isThreshold ? '分块阈值（字符）' : '块数上限';
+		// dialog-source: human 命令入口：仅人类主动调用（ADR-0161 B 类）
 		const input = await ctx.ui.input(
 			`${label}（当前 ${current}，区间 ${bounds.min}-${bounds.max}；直接回车保留）`,
 			String(current),

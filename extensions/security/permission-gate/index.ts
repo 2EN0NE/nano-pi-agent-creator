@@ -52,7 +52,7 @@ import {
 } from './manual-strategies.js';
 import { warmBashParser } from './bash-parser.js';
 import { ruleKeyFor, type RuleWidth } from './rule-shape.js';
-import { judgeUnattended } from './unattended-exempt.js';
+import { judgeUnattended } from './no-agent-exempt.js';
 import {
 	adjudicationEnabled,
 	decideEndorsement,
@@ -68,8 +68,8 @@ import {
 	type DecisionTally,
 } from './decision-tally.js';
 import { activeVetoRules, matchVetoRule, setVetoWidth } from './veto-rules.js';
-import { FALLBACK_EXPLAIN, PATH_SCOPED_DENY, UNATTENDED_REMEDY, type ReasonKey } from './notes.js';
-import { isArmed, isAttended } from '@zenone/pi-selector';
+import { FALLBACK_EXPLAIN, PATH_SCOPED_DENY, NO_AGENT_REMEDY, type ReasonKey } from './notes.js';
+import { isEnabled, isAttended } from '@zenone/pi-selector';
 import {
 	showConfirmTree,
 	scopesForTier,
@@ -693,12 +693,12 @@ async function handleToolCall(
 
 	// 有需确认的条目
 	if (needsConfirm.length > 0) {
-		// 远端豁免模式的完整处置（ADR-0068）：能证明只作用于 cwd 内 → 自动放行 + 审计；
+		// 免确认模式的完整处置（ADR-0068 / ADR-0161）：能证明只作用于 cwd 内 → 自动放行 + 审计；
 		// 否则直接拒绝（不弹树），把「为什么 + 怎样合理操作」回给模型。
 		//
-		// 抽成闭包是必需的：模型背书要 await（最坏 3s、冲烟路径 5s），这段窗口里外部通道
-		// 可能 `arm()`。armed 的语义是「证明不出就拒绝、绝不弹框等人」，所以 await 之后
-		// 必须重新走一遍本处置（见下面背书后的 `isArmed()` 复查）。
+		// 抽成闭包是必需的：模型背书要 await（最坏 3s、冲烟路径 5s），落回处置时要带上同一份
+		// 命中明细与审计。ADR-0161 起单段生效——没有任何通道能在这段窗口里改动 `isEnabled()`
+		// （只由启动 flag 与人工 `/no-agent off` 决定），因此背书后那次复查是**防御性**的。
 		const disposeUnattended = (): { block?: boolean; reason?: string } | undefined => {
 			// 判定只看命中明细（含「是否用户自加 pattern」与分类白名单），审计仍用扁平 reasons
 			const dangerousHits = results.filter((r) => r.dangerous).flatMap((r) => r.hits);
@@ -748,7 +748,7 @@ async function handleToolCall(
 				specificWhy.length > 0
 					? specificWhy.join('；')
 					: dangerousReasons.map((r) => FALLBACK_EXPLAIN[r as ReasonKey] ?? r).join('；');
-			const remedy = verdict.deny ? UNATTENDED_REMEDY[verdict.deny] : '';
+			const remedy = verdict.deny ? NO_AGENT_REMEDY[verdict.deny] : '';
 			log.warn(
 				'Unattended deny (%s): %s',
 				verdict.deny ?? 'unknown',
@@ -757,8 +757,8 @@ async function handleToolCall(
 			// 首行按原因类别分流：只有「路径作用域」类才讲 cwd，否则会暗示「换写法即可通过」
 			const headline =
 				verdict.deny && !PATH_SCOPED_DENY.has(verdict.deny)
-					? 'Blocked -- unattended mode does not auto-approve this kind of action.'
-					: `Blocked -- unattended mode cannot prove this only touches paths inside ${ctx.cwd}.`;
+					? 'Blocked -- no-agent mode does not auto-approve this kind of action.'
+					: `Blocked -- no-agent mode cannot prove this only touches paths inside ${ctx.cwd}.`;
 			return {
 				block: true,
 				reason: [
@@ -770,7 +770,7 @@ async function handleToolCall(
 			};
 		};
 
-		if (isArmed()) return disposeUnattended();
+		if (isEnabled()) return disposeUnattended();
 
 		// No-UI 模式 → 全部 block
 		if (!ctx.hasUI) {
@@ -832,7 +832,7 @@ async function handleToolCall(
 				registry: ctx.modelRegistry,
 				cfg: state.config.modelEndorsement,
 				input: { cwd: ctx.cwd, command: fullCommand, hits: dangerousHits },
-				// 在场判据统一走 selector 的 isAttended（ADR-0068）：不要自己拼 hasUI && !isArmed
+				// 在场判据统一走 selector 的 isAttended（ADR-0068）：不要自己拼 hasUI && !isEnabled
 				attended: isAttended(ctx),
 				history: buildHistoryPayload(history),
 				// 否决按**规则宽度**判定（ADR-0099 D6）：派生自全部历史拒绝（不受载荷 10 条上界影响），
@@ -979,12 +979,13 @@ async function handleToolCall(
 			}
 		}
 
-		// 背书 await 把 armed 的 TOCTOU 窗口从 0 拉长到最坏 3s（冲烟路径 5s）：
-		// 这段时间里外部通道可能 arm()，而 armed 的语义是「证明不出就拒绝、绠不弹框等人」。
-		// 落回无人值守处置（with 留痕），不进入 TUI 覆盖层——否则无人值守场景下是白等/挂起。
-		if (isArmed()) {
+		// 防御性复查（ADR-0161 D2）：单段生效后没有通道能翻转 `isEnabled()`，人工 `/no-agent off`
+		// 也不会在工具调用期间并发执行，所以本分支正常不可达；保留它是为了让「判定与处置必须
+		// 同一口径」这条约束在将来重新引入动态开关时不会被忘掉。命中即落回免确认处置（留痕），
+		// 不进 TUI 覆盖层——免确认场景下弹框就是白等/挂起。
+		if (isEnabled()) {
 			log.warn(
-				'Armed during model endorsement — falling back to unattended disposal: %s',
+				'no-agent mode enabled during model endorsement — falling back to unattended disposal: %s',
 				summarizeCommand(fullCommand).slice(0, 80),
 			);
 			setModelStatus(ctx, undefined);

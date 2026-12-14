@@ -278,6 +278,7 @@ async function handleSingleQuestion(
 		description: o.description,
 	}));
 
+	// dialog-source: agent execute 顶部已 isAttended 拦截；此处是单问题分支（走 showSelect 闸门）
 	const result = await showSelect(ctx, q.prompt, options, {
 		allowOther: q.allowOther,
 		otherPlaceholder: '输入自定义答案...',
@@ -351,6 +352,7 @@ async function handleMultiQuestion(
 }> {
 	const totalTabs = questions.length + 1; // questions + Submit
 
+	// dialog-source: agent 工具链路：questionnaire 工具的 execute 顶部已 isAttended 拦截，这里是多问题面板（ADR-0161 A 类）
 	const result = await ctx.ui.custom<QuestionnaireResult>((tui, theme, _kb, done) => {
 		// ── State ──
 		let currentTab = 0;

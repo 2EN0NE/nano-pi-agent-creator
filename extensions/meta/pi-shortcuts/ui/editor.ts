@@ -49,6 +49,7 @@ export function showEditor(
 	configStore: ConfigStore<ShortcutsConfig>,
 	onChanged: () => void,
 ): Promise<void> {
+	// dialog-source: human 快捷键入口：编辑器覆盖层，仅人类按键触发（ADR-0161 B 类）
 	return ctx.ui.custom<void>((tui, theme, _kb, done) => {
 		const container = new Container();
 

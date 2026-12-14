@@ -12,7 +12,7 @@ import { warmBashParser } from '../../../extensions/security/permission-gate/bas
 import { symlinkDir } from '../helpers/symlink-dir';
 import { getDefaultConfig } from '../../../extensions/security/permission-gate/config';
 import { assessTier, type TierHit } from '../../../extensions/security/permission-gate/tiering';
-import { judgeUnattended } from '../../../extensions/security/permission-gate/unattended-exempt';
+import { judgeUnattended } from '../../../extensions/security/permission-gate/no-agent-exempt';
 
 const CWD = '/tmp/project';
 
@@ -37,7 +37,7 @@ let realOutside = '';
 
 beforeAll(async () => {
 	await warmBashParser();
-	realRoot = mkdtempSync(join(tmpdir(), 'unattended-exempt-'));
+	realRoot = mkdtempSync(join(tmpdir(), 'no-agent-exempt-'));
 	realProj = join(realRoot, 'proj');
 	realOutside = join(realRoot, 'outside');
 	mkdirSync(realProj);

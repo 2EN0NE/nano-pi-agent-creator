@@ -1931,6 +1931,7 @@ async function showProfileSelector(ctx: ExtensionContext): Promise<ReviewProfile
 	// 两者是两件事：不改顺序会让代码审查永远占第一行，不加光标位置则每次都要重新挪一格。
 	const initialIndex = resolveInitialProfileIndex(lastProfileId);
 
+	// dialog-source: human 命令入口：/review 选择器组件提供者，仅人类主动调用（ADR-0161 B 类）
 	const result = await ctx.ui.custom<string | null>((tui, theme, _kb, done) => {
 		const container = new Container();
 		container.addChild(
@@ -2369,6 +2370,7 @@ export async function showTargetSelector(
 							void (async () => {
 								const before = getProfileSettings(profile.id).customInstructions;
 								// `Enter` = 编辑：预填当前指令（否则「已设置」就只能删了重打，没路可改）。
+								// dialog-source: human 命令入口：仅人类主动调用（ADR-0161 B 类）
 								const text = await ctx.ui.editor(
 									'输入自定义审查指令（适用于所有审查模式）：',
 									before ?? '',
@@ -2492,6 +2494,7 @@ async function showBranchSelector(
 		description: branch === defaultBranch ? '(default)' : '',
 	}));
 
+	// dialog-source: human 命令入口：/review 选择器组件提供者，仅人类主动调用（ADR-0161 B 类）
 	const result = await ctx.ui.custom<string | null>((tui, theme, keybindings, done) => {
 		const container = new Container();
 		container.addChild(
@@ -3009,6 +3012,7 @@ async function showCommitSelector(
 	}
 
 	let loaded = commits.length;
+	// dialog-source: human 命令入口：/review 选择器组件提供者，仅人类主动调用（ADR-0161 B 类）
 	const result = await ctx.ui.custom<CommitItem | null>((tui, theme, keybindings, done) => {
 		const component = createCommitSelectorComponent({
 			commits,
@@ -3074,6 +3078,7 @@ async function showFolderInput(
 	_pi: ExtensionAPI,
 	ctx: ExtensionContext,
 ): Promise<ReviewTarget | null> {
+	// dialog-source: human 命令入口：仅人类主动调用（ADR-0161 B 类）
 	const result = await ctx.ui.editor(
 		'输入要审查的文件夹/文件路径（快照审查：直接读文件，不看差异；空格或换行分隔）：',
 		'.',
@@ -3090,6 +3095,7 @@ async function showPrInput(pi: ExtensionAPI, ctx: ExtensionContext): Promise<Rev
 		return null;
 	}
 
+	// dialog-source: human 命令入口：仅人类主动调用（ADR-0161 B 类）
 	const prRef = await ctx.ui.editor(
 		'输入 PR 编号或 URL（会检出该 PR 分支，要求工作区干净；如 123 或 https://github.com/owner/repo/pull/123）：',
 		'',
@@ -3843,6 +3849,7 @@ export default function reviewExtension(pi: ExtensionAPI) {
 		showLoader: boolean,
 	): Promise<{ cancelled: boolean; error?: string } | null> {
 		if (showLoader && ctx.hasUI) {
+			// dialog-source: human 命令入口：/review 面板导航，仅人类主动调用（ADR-0161 B 类）
 			return ctx.ui.custom<{ cancelled: boolean; error?: string } | null>(
 				(tui, theme, _kb, done) => {
 					const loader = new BorderedLoader(

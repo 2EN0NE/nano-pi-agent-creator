@@ -58,6 +58,7 @@ const MAX_VISIBLE_EXPERIMENTS = 8;
 const MAX_CONTENT_LINES = 10;
 
 export function showPanel(ctx: ExtensionCommandContext, manager: ExperimentManager): Promise<void> {
+	// dialog-source: human 命令入口：实验面板组件提供者，仅人类主动调用（ADR-0161 B 类）
 	return ctx.ui.custom<void>((tui, theme, _kb, done) => {
 		let currentTab: PanelTab = 'bucket';
 		let currentView: PanelView = { kind: 'menu', tab: 'bucket' };

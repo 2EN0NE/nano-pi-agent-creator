@@ -47,6 +47,7 @@ export async function pickModel(
 		thinkingLevel: string;
 	}>;
 
+	// dialog-source: human 命令/面板入口：模型选择器组件提供者（ADR-0161 B 类）
 	return ctx.ui.custom<ModelSelection | undefined>(
 		(tui, _theme, _keybindings, done) => {
 			// 注意：pi 运行时 bundle 的 ModelSelectorComponent 构造签名是

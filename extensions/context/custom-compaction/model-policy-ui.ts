@@ -197,6 +197,7 @@ async function editRule(
 			if (raw === '不限') delete next.complexity;
 			else if (raw === 'low' || raw === 'medium' || raw === 'high') next.complexity = raw;
 		} else {
+			// dialog-source: human 设置面板入口：仅人类主动打开（ADR-0161 B 类）
 			const raw = await ctx.ui.input(
 				`${fields[key]}（留空清除）`,
 				String(row.when?.[key] ?? ''),
@@ -252,6 +253,7 @@ async function editRule(
 			}
 			if (id && id !== row.use && !ids.includes(id)) ids.push(id);
 		}
+		// dialog-source: human 设置面板入口：仅人类主动打开（ADR-0161 B 类）
 		if (!ids.length && !(await ctx.ui.confirm('清空替补？', '仅尝试主方法'))) return;
 		row.alternatives = ids;
 	} else if (action === '查看当前观测') {
@@ -265,6 +267,7 @@ async function editRule(
 		);
 		return;
 	} else if (action === '删除规则') {
+		// dialog-source: human 设置面板入口：仅人类主动打开（ADR-0161 B 类）
 		if (!(await ctx.ui.confirm('删除规则？', describeRow(row)))) return;
 		if (liveGroup.rows.length === 1 && liveGroup.model) {
 			// 没有任意模型组时，「改用任意模型」是空话：说清删除后的真实后果。
@@ -314,6 +317,7 @@ async function manage(ctx: ExtensionCommandContext, group: ModelRuleGroup | unde
 		return;
 	}
 	if (action === '新增模型专用组') {
+		// dialog-source: human 设置面板入口：仅人类主动打开（ADR-0161 B 类）
 		const model = (await ctx.ui.input('精确模型 ID：provider/id'))?.trim();
 		if (!model) return;
 		if (!/^[^/\s*?]+\/[^\s*?]+$/.test(model) || groups.some((g) => g.model === model)) {
@@ -337,6 +341,7 @@ async function manage(ctx: ExtensionCommandContext, group: ModelRuleGroup | unde
 	if (action === '添加规则到当前组') {
 		const use = await chooseMethod(ctx, cfg, '选择压缩动作');
 		if (!use) return;
+		// dialog-source: human 设置面板入口：仅人类主动打开（ADR-0161 B 类）
 		const value = await ctx.ui.input('已用比例下限 (0–100%)', '60');
 		if (value === undefined || !value.trim()) return;
 		const minPercent = Number(value);
@@ -351,6 +356,7 @@ async function manage(ctx: ExtensionCommandContext, group: ModelRuleGroup | unde
 		}
 		const hasCommonGroup = groups.some((g) => !g.model);
 		if (
+			// dialog-source: human 设置面板入口：仅人类主动打开（ADR-0161 B 类）
 			!(await ctx.ui.confirm(
 				'删除专用组？',
 				hasCommonGroup

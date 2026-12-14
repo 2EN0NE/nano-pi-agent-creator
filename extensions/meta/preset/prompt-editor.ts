@@ -759,6 +759,7 @@ export async function showPromptPanel(ctx: ExtensionContext, options: BuildSyste
 			source: comp.source,
 			contentLength: currentContent.length,
 		});
+		// dialog-source: human 命令/面板入口：仅人类主动调用（ADR-0161 B 类）
 		const newContent = await ctx.ui.editor(`编辑: ${comp.label}`, currentContent);
 		if (newContent === undefined) {
 			log.debug('Component edit cancelled', { type: comp.type, source: comp.source });

@@ -557,6 +557,9 @@ export async function promptPath(
 	if (ctx.mode !== 'tui') return null;
 	const remembered = options.historyKey ? options.history?.last(options.historyKey) : undefined;
 	const initial = options.initial ?? remembered ?? `${ctx.cwd}/`;
+	// dialog-source: human 组件提供者：路径输入覆盖层，调用方均为人类命令入口（ADR-0161 B 类）。
+	// 注意：本注解只是对「当前调用方」的声明，不传播安全性——新增调用方由你自行确认它也是
+	// 人类入口（加入 agent 链路就要在此换成 `isAttended(` 真闸门，ADR-0161 D5）。
 	return ctx.ui.custom<string | null>(
 		(tui, theme, _kb, done) =>
 			new PathInputPanel({

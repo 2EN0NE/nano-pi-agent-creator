@@ -138,6 +138,7 @@ export const showFileSelector = async (
 	const allItems = buildSelectItems(files, selectedPaths);
 
 	let quickAction: 'diff' | null = null;
+	// dialog-source: human 命令入口：/files 面板组件提供者（ADR-0161 B 类）
 	const selectionResult = await ctx.ui.custom<string[] | null>(
 		(tui, theme, keybindings, done) => {
 			const container = new Container();
@@ -346,6 +347,7 @@ export const promptDiffDisplayMode = async (
 		});
 	}
 
+	// dialog-source: human 命令入口：/files 面板组件提供者（ADR-0161 B 类）
 	return ctx.ui.custom<'panel' | 'tmux' | null>((tui, theme, _kb, done) => {
 		const container = new Container();
 		container.addChild(
@@ -388,6 +390,7 @@ export const showDiffInPiPanel = async (
 	title: string,
 	diffContent: string,
 ): Promise<void> => {
+	// dialog-source: human 命令入口：/files 面板组件提供者（ADR-0161 B 类）
 	return ctx.ui.custom<void>((_tui, theme, _kb, done) => {
 		const container = new Container();
 		container.addChild(
@@ -442,6 +445,7 @@ export const showChangesUI = async (
 	ctx: ExtensionContext,
 	changes: ChangeRecord[],
 ): Promise<void> => {
+	// dialog-source: human 命令入口：/files 面板组件提供者（ADR-0161 B 类）
 	await ctx.ui.custom<void>((tui, theme, _kb, done) => {
 		const container = new Container();
 		container.addChild(

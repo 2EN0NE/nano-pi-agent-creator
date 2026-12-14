@@ -1117,6 +1117,7 @@ export async function showConfirmTree(
 ): Promise<ConfirmTreeDecision | null> {
 	if (!ctx.hasUI) return null;
 
+	// dialog-source: agent 工具拦截链路：是否询问由同扩展 index.ts 的 isEnabled()/isAttended() 分支决定（ADR-0161 A 类）
 	return ctx.ui.custom<ConfirmTreeDecision | null>((tui, theme, _kb, done) => {
 		let settled = false;
 		const finish = (r: ConfirmTreeDecision | null) => {

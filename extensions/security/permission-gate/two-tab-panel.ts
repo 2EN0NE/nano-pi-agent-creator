@@ -1085,6 +1085,7 @@ export class TwoTabPanel {
 
 	/** 删除（确认） */
 	private async deletePattern(p: PatternEntry): Promise<void> {
+		// dialog-source: human 面板内二级询问：仅人类在 permission-gate 面板中触发（ADR-0161 B 类）
 		const result = await showSelect<'yes'>(
 			this.ctx,
 			'删除模式？',
@@ -1102,6 +1103,7 @@ export class TwoTabPanel {
 
 	/** tier 三选一 */
 	private async pickTier(): Promise<DangerTier | null> {
+		// dialog-source: human 面板内二级询问：仅人类在 permission-gate 面板中触发（ADR-0161 B 类）
 		const result = await showSelect<DangerTier>(this.ctx, '选择级别', [
 			{ value: 'critical', label: 'critical（危险）' },
 			{ value: 'warning', label: 'warning（警告）' },
@@ -1254,6 +1256,7 @@ export class TwoTabPanel {
 					this.ctx.ui.notify(`命令已存在：${command}`, 'error');
 					return;
 				}
+				// dialog-source: human 面板内备注输入：仅人类在面板里填写（ADR-0161 B 类）
 				const note = await this.ctx.ui.input('备注说明（可选，解释为何危险）', '');
 				const entry: CommandEntry = { command };
 				if (note !== undefined && note.trim()) entry.note = note.trim();
@@ -1302,6 +1305,7 @@ export class TwoTabPanel {
 
 	/** 删除命令（危险/权限清单） */
 	private async deleteCommand(kind: 'danger' | 'permission', entry: CommandEntry): Promise<void> {
+		// dialog-source: human 面板内二级询问：仅人类在 permission-gate 面板中触发（ADR-0161 B 类）
 		const result = await showSelect<'yes'>(
 			this.ctx,
 			'删除命令？',
@@ -1343,6 +1347,7 @@ export class TwoTabPanel {
 
 	/** 删除路径（当前组） */
 	private async deletePath(path: string): Promise<void> {
+		// dialog-source: human 面板内二级询问：仅人类在 permission-gate 面板中触发（ADR-0161 B 类）
 		const result = await showSelect<'yes'>(
 			this.ctx,
 			'删除路径？',
@@ -1645,6 +1650,7 @@ export class TwoTabPanel {
 
 	private async confirmAndDelete(item: StrategyDisplayItem): Promise<void> {
 		const layerLabel = LAYER_LABEL[this.activeLayer];
+		// dialog-source: human 面板内二级询问：仅人类在 permission-gate 面板中触发（ADR-0161 B 类）
 		const result = await showSelect<'layer' | 'all'>(
 			this.ctx,
 			'删除策略？',
@@ -1703,6 +1709,7 @@ export class TwoTabPanel {
 	private async confirmMoveStrategy(item: StrategyDisplayItem): Promise<void> {
 		const currentLayer = this.activeLayer as ScopeTabId;
 		const scopes: ScopeTabId[] = ['session', 'project', 'user'];
+		// dialog-source: human 面板内二级询问：仅人类在 permission-gate 面板中触发（ADR-0161 B 类）
 		const result = await showSelect<ScopeTabId>(
 			this.ctx,
 			'调整持久化层级',
@@ -2231,6 +2238,7 @@ export class TwoTabPanel {
 			| { kind: 'grant'; key: string; label: string; scope: ScopeTabId }
 			| { kind: 'veto'; key: string; label: string },
 	): Promise<void> {
+		// dialog-source: human 面板内二级询问：仅人类在 permission-gate 面板中触发（ADR-0161 B 类）
 		const result = await showSelect<'delete'>(
 			this.ctx,
 			'删除这条规则？',
@@ -3553,6 +3561,7 @@ export async function showTwoTabPanel(
 	modelToken?: () => string | null,
 	readTakeover?: () => Promise<ModelTakeover>,
 ): Promise<void> {
+	// dialog-source: human 命令入口：两页设置面板，仅人类主动打开（ADR-0161 B 类）
 	await ctx.ui.custom<void>((tui, theme, _kb, done) => {
 		// SAFETY: ctx.ui.custom 回调的 theme 形参在 pi 运行时恒为 Theme 实例，
 		// 此处仅窄化声明类型为 PanelTheme（PanelTheme 是 Theme 的语义色子集），无运行时转换。

@@ -818,6 +818,7 @@ export default function goalExtension(pi: ExtensionAPI) {
 						);
 						return;
 					}
+					// dialog-source: human 命令入口：仅人类主动调用（ADR-0161 B 类）
 					const edited = await ctx.ui.editor('编辑目标描述：', goal.objective);
 					if (edited === undefined) {
 						ctx.ui.notify('目标编辑已取消', 'info');
@@ -855,6 +856,7 @@ export default function goalExtension(pi: ExtensionAPI) {
 					);
 					return;
 				}
+				// dialog-source: human 命令入口：仅人类主动调用（ADR-0161 B 类）
 				const replace = await ctx.ui.confirm('替换目标？', `新目标描述：${objective}`);
 				if (!replace) return;
 			}

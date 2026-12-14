@@ -579,6 +579,7 @@ export default function (pi: ExtensionAPI) {
 		});
 
 		// Run extraction with loader UI
+		// dialog-source: human 命令/快捷键入口：/answer 问答面板，仅人类主动调用（ADR-0161 B 类）
 		const extractionOutcome = await ctx.ui.custom<ExtractionOutcome>(
 			(tui, theme, _kb, done) => {
 				const loader = new BorderedLoader(
@@ -645,6 +646,14 @@ export default function (pi: ExtensionAPI) {
 			},
 		);
 
+		// ADR-0161 D3 约束 2：生效期 `ctx.ui.custom` 立即返回 undefined（面板没渲染），
+		// 不是用户取消。这里不解引用，否则 `/answer` 在带 `--no-agent-confirm` 的会话里直接 TypeError。
+		if (extractionOutcome === undefined) {
+			log.warn('Extraction panel cancelled by no-agent funnel');
+			ctx.ui.notify('面板已被免确认模式取消（/no-agent off 可恢复）', 'warning');
+			return;
+		}
+
 		log.info('Extraction outcome', {
 			status: extractionOutcome.status,
 			questionCount:
@@ -669,6 +678,7 @@ export default function (pi: ExtensionAPI) {
 		}
 
 		// Show the Q&A component
+		// dialog-source: human 命令/快捷键入口：/answer 问答面板，仅人类主动调用（ADR-0161 B 类）
 		const answersResult = await ctx.ui.custom<string | null>(
 			(tui, theme, keybindings, done) => {
 				const qna = new QnAComponent(extractionResult.questions, tui, theme, done);
@@ -676,6 +686,13 @@ export default function (pi: ExtensionAPI) {
 			},
 		);
 
+		// 收口取消（undefined）与用户取消（null）必须分开：混为一谈会把 `undefined`
+		// 拼进下面的回答文本，静默当成人类作答发出去。
+		if (answersResult === undefined) {
+			log.warn('Q&A panel cancelled by no-agent funnel');
+			ctx.ui.notify('面板已被免确认模式取消（/no-agent off 可恢复）', 'warning');
+			return;
+		}
 		if (answersResult === null) {
 			ctx.ui.notify('已取消', 'info');
 			return;

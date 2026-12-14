@@ -1164,7 +1164,7 @@ describe('/pricing 命令入口 — 删除走 selector 的确认闸门（ADR-015
 		rmSync(home, { recursive: true, force: true });
 	});
 
-	it('d 删除自定义规则时调 showConfirmDestructive，并显式传 unattendedDefault:false', async () => {
+	it('d 删除自定义规则时调 showConfirmDestructive，并显式传 noAgentDefault:false', async () => {
 		boot();
 		await handler?.('', ctx);
 		if (!panel) throw new Error('面板未创建');
@@ -1175,11 +1175,11 @@ describe('/pricing 命令入口 — 删除走 selector 的确认闸门（ADR-015
 			unknown,
 			string,
 			string,
-			{ unattendedDefault?: boolean },
+			{ noAgentDefault?: boolean },
 		];
 		expect(title).toBe('删除规则');
 		expect(message).toContain('gone');
-		expect(options).toEqual({ unattendedDefault: false });
+		expect(options).toEqual({ noAgentDefault: false });
 	});
 
 	it('确认返回 false 时不删配置（无人值守 = 取消）', async () => {

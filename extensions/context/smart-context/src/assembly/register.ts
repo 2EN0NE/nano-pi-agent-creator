@@ -279,6 +279,7 @@ export function registerAssembly(pi: ExtensionAPI): void {
 				lines = 0;
 			}
 
+			// dialog-source: human 命令入口：/smart-context 面板，仅人类主动调用（ADR-0161 B 类）
 			await ctx.ui.custom<void>(
 				(_tui, theme, _kb, done) => {
 					let current = config;

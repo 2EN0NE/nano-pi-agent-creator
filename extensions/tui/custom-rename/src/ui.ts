@@ -407,6 +407,7 @@ function availableModelSpecs(ctx: ExtensionContext): string[] {
 
 /** 打开 TUI 配置面板（/auto-rename 无参数入口）。 */
 export function openRenameSettings(ctx: ExtensionContext): void {
+	// dialog-source: human 设置面板入口：仅人类主动打开（ADR-0161 B 类）
 	void ctx.ui.custom<boolean>((tui, theme, _kb, done) => {
 		const panel = new RenameSettingsPanel(tui, theme, {
 			getConfig: () => loadRenameConfig(),

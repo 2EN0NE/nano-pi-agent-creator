@@ -1,7 +1,7 @@
 /**
- * 远端豁免 — 与两个 guard 的集成（ADR-0068 D5/D7）
+ * 免确认模式 — 与两个 guard 的集成（ADR-0068 D5/D7，术语见 ADR-0161 D9）
  *
- * 断言「armed 时程序化发起的会话切换不再弹框、且放行」，以及反向「未 armed 时仍弹框」。
+ * 断言「生效期程序化发起的会话切换不再弹框、且放行」，以及反向「未带 flag 时仍弹框」（ADR-0161）。
  * 走真实的 `confirm-destructive` / `dirty-repo-guard` 事件处理器，只伪造 pi API 与 ctx。
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest';
@@ -53,8 +53,8 @@ async function load(guard: 'confirm-destructive' | 'dirty-repo-guard', licensed:
 	vi.resetModules();
 	const { pi, handlers, flags } = makeFakePi({ gitStdout: ' M a.ts\n M b.ts\n' });
 	const selector = await import('@zenone/pi-selector');
-	selector.initUnattended(pi as never);
-	flags['unattended-confirm'] = licensed;
+	selector.initNoAgent(pi as never);
+	flags['no-agent-confirm'] = licensed;
 	const { ctx } = makeCtx();
 	const start = handlers.get('session_start')?.[0];
 	await start?.({ type: 'session_start', reason: 'startup' }, ctx);
@@ -76,14 +76,13 @@ async function load(guard: 'confirm-destructive' | 'dirty-repo-guard', licensed:
 
 beforeEach(() => {
 	// 闸门状态挂在 globalThis（跨模块实例共享），resetModules 清不掉，需显式清
-	delete (globalThis as Record<string, unknown>).__piUnattendedState;
+	delete (globalThis as Record<string, unknown>).__piNoAgentConfirmState;
 	vi.resetModules();
 });
 
 describe('confirm-destructive — /new 不再阻断', () => {
-	it('armed：不弹框、放行（返回 undefined）', async () => {
-		const { selector, guardHandlers } = await load('confirm-destructive', true);
-		selector.arm('wechat');
+	it('生效期：不弹框、放行（返回 undefined）', async () => {
+		const { guardHandlers } = await load('confirm-destructive', true);
 		const { ctx, custom } = makeCtx();
 		const handler = guardHandlers.get('session_before_switch')?.[0];
 		const r = await handler?.({ type: 'session_before_switch', reason: 'new' }, ctx);
@@ -91,8 +90,8 @@ describe('confirm-destructive — /new 不再阻断', () => {
 		expect(r).toBeUndefined();
 	});
 
-	it('未 arm：仍弹框', async () => {
-		const { guardHandlers } = await load('confirm-destructive', true);
+	it('未带 flag：仍弹框', async () => {
+		const { guardHandlers } = await load('confirm-destructive', false);
 		const { ctx, custom } = makeCtx();
 		const handler = guardHandlers.get('session_before_switch')?.[0];
 		await handler?.({ type: 'session_before_switch', reason: 'new' }, ctx);
@@ -101,9 +100,8 @@ describe('confirm-destructive — /new 不再阻断', () => {
 });
 
 describe('dirty-repo-guard — 脏仓库不再阻断', () => {
-	it('armed：不弹框、放行（返回 undefined）', async () => {
-		const { selector, guardHandlers } = await load('dirty-repo-guard', true);
-		selector.arm('wechat');
+	it('生效期：不弹框、放行（返回 undefined）', async () => {
+		const { guardHandlers } = await load('dirty-repo-guard', true);
 		const { ctx, custom } = makeCtx();
 		const handler = guardHandlers.get('session_before_switch')?.[0];
 		const r = await handler?.({ type: 'session_before_switch', reason: 'new' }, ctx);
@@ -111,8 +109,8 @@ describe('dirty-repo-guard — 脏仓库不再阻断', () => {
 		expect(r).toBeUndefined();
 	});
 
-	it('未 arm：脏仓库仍弹框', async () => {
-		const { guardHandlers } = await load('dirty-repo-guard', true);
+	it('未带 flag：脏仓库仍弹框', async () => {
+		const { guardHandlers } = await load('dirty-repo-guard', false);
 		const { ctx, custom } = makeCtx();
 		const handler = guardHandlers.get('session_before_switch')?.[0];
 		await handler?.({ type: 'session_before_switch', reason: 'new' }, ctx);

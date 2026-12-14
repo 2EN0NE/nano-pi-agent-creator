@@ -187,6 +187,7 @@ export default function todosExtension(pi: ExtensionAPI) {
 
 			let nextPrompt: string | null = null;
 
+			// dialog-source: human 命令入口：/todos 面板，仅人类主动调用（ADR-0161 B 类）
 			await ctx.ui.custom<void>((tui, theme, _kb, done) => {
 				const filteredTodos = searchTerm
 					? allTodos.filter(

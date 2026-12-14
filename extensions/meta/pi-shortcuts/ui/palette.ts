@@ -20,6 +20,7 @@ export function showPalette(
 	registry: ShortcutRegistry,
 	prefixKey: string,
 ): Promise<void> {
+	// dialog-source: human 快捷键入口：命令面板，仅人类按键触发（ADR-0161 B 类）
 	return ctx.ui.custom<void>((tui, theme, _kb, done) => {
 		const container = new Container();
 		const pressed: string[] = [];

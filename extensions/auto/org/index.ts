@@ -1940,6 +1940,7 @@ export default function (pi: ExtensionAPI) {
 					// 看板不再自己从名单反推"我的组织"。`resolveSelf` 已在上面算过。
 					const ownOrgs = me.orgs.map((o) => o.org.name);
 					try {
+						// dialog-source: human 命令入口：/org 看板，仅人类主动调用（ADR-0161 B 类）
 						await ctx.ui.custom<string | null>((tui, theme, _kb, done) => {
 							// theme 官方窄类型与板组件的宽松签名（兼容 headless mock）之间显式桥接
 							const boardTheme = theme as {

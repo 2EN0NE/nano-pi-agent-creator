@@ -113,6 +113,10 @@ jobs:
             - run: npm ci
             - name: Check TUI compliance (blocking)
               run: npm run lint:tui
+            # 弹框声明门禁（ADR-0161 D5）：ctx.ui.* 与 showSelect 的调用点
+            # 必须声明无人应答时怎么办（见 scripts/check-dialog-coverage.ts）。
+            - name: Check dialog coverage (blocking)
+              run: npm run lint:dialog
 
     # ── Config 合规门禁（pi-config 标准化，WARN 不阻塞）──
     # ── Config 合规门禁 + ADR 引用门禁 ──

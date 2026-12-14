@@ -690,6 +690,7 @@ async function confirmRaiseCap(
 		return false;
 	}
 	const continueOption = `继续（上限提到 ${caps.minChunks} 块）`;
+	// dialog-source: human 命令入口：仅人类主动调用（ADR-0161 B 类）
 	const answer = await ctx.ui.select(prompt, [continueOption, '取消']);
 	// 整串比较（与 `askStrategyStep` 一致）：按前缀判会让改文案变成静默取消
 	return answer === continueOption;
@@ -1174,6 +1175,7 @@ async function selectItem(
 		);
 		return null;
 	}
+	// dialog-source: human 命令入口：/doc-review 选择器组件提供者（ADR-0161 B 类）
 	return ctx.ui.custom<string | null>((tui, theme, _kb, done) => {
 		const container = new Container();
 		container.addChild(
@@ -1288,6 +1290,7 @@ async function selectTarget(
 		return resolvePathInput(value, ctx.cwd);
 	}
 
+	// dialog-source: human 命令入口：仅人类主动调用（ADR-0161 B 类）
 	const text = await ctx.ui.editor(
 		'粘贴待评审文稿（Esc 取消；内容会写入 tmp/.doc-review/<session>/input*.md）',
 		ctx.ui.getEditorText(),
@@ -1422,6 +1425,7 @@ export async function askParts(
 
 		const hint = check ? `（${check.errors[0]}）` : '';
 		const minParts = checkEqualParts(text, 1, limits).minParts;
+		// dialog-source: human 命令入口：仅人类主动调用（ADR-0161 B 类）
 		const raw = await ctx.ui.input(
 			`分为几段？当前 ${candidate ?? '未填'}，至少 ${minParts} 段${hint}${context ? `｜${context}` : ''}`,
 		);

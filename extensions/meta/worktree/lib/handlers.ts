@@ -1344,6 +1344,7 @@ export async function handleMerge(
 				sync && sync.behind > 0
 					? `\n注意：本地 ${targetBranch} 落后远端 ${sync.behind} 个提交（push 前建议先同步）`
 					: '';
+			// dialog-source: human 命令入口：仅人类主动调用（ADR-0161 B 类）
 			confirmed = await ctx.ui.confirm(
 				`Merge '${sourceBranch}' -> '${targetBranch}'? (${strategy})`,
 				syncHint,
@@ -1813,6 +1814,7 @@ async function handleClean(
 
 	// P1-1: 确认弹窗
 	if (ctx.hasUI) {
+		// dialog-source: human 命令入口：仅人类主动调用（ADR-0161 B 类）
 		const confirmed = await ctx.ui.confirm(
 			`Delete ${merged.length} merged worktree(s)?`,
 			merged.map((m) => `  ${m.name} (${m.branch})`).join('\n'),

@@ -104,6 +104,7 @@ export async function handlePromotionCommand(
 		return;
 	}
 
+	// dialog-source: human 命令/面板入口：提升建议页，仅人类主动打开（ADR-0161 B 类）
 	const picked = await showSelect<string>(ctx, '提升建议 / 已提升条目', items);
 	if (!picked) return;
 
@@ -140,10 +141,19 @@ export async function handlePromotionCommand(
 	// Ticket 07：确认卡片（台阶选择 + 出处条件勾选 + 证据）
 	// 认不出目标根时 `promotionLevels` 只给两级，卡片自然也只会展示两级（不猜）。
 	const levels = promotionLevels(candidate.dir, cwd);
+	// dialog-source: human 命令/面板入口：提升建议卡片，仅人类主动打开（ADR-0161 B 类）
 	const cardResult = await ctx.ui.custom<PromotionCardResult>(
 		(_tui, theme, _kb, done) =>
 			new PromotionCard(candidate, levels, makeThemeColors(theme), done),
 	);
+
+	// ADR-0161 D3 约束 2：生效期收口让 `custom` 立即返回 undefined（卡片没渲染），
+	// 与「卡片里选了取消」是两件事，必须先挡住 undefined 再解引用。
+	if (cardResult === undefined) {
+		ctx.ui.notify('面板已被免确认模式取消（/no-agent off 可恢复）', 'warning');
+		refreshPromotionStatus(ctx);
+		return;
+	}
 
 	if (cardResult.action === 'cancel') return;
 	if (cardResult.action === 'ignore') {

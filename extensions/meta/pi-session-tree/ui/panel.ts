@@ -1580,6 +1580,7 @@ export function createPanel(
 }
 
 export function openPanel(ctx: ExtensionCommandContext, tree: SessionTreeAPI, sessionId: string) {
+	// dialog-source: human 命令入口：会话树面板组件提供者，仅人类主动调用（ADR-0161 B 类）
 	return ctx.ui.custom<void>((tui, theme, kb, done) =>
 		createPanel(tui, theme, kb, done, tree, sessionId, ctx),
 	);

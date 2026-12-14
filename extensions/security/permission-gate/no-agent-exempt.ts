@@ -1,16 +1,16 @@
 /**
- * permission-gate — 远端豁免判定（ADR-0068 D2/D3）
+ * permission-gate — 免确认模式下的豁免判定（ADR-0068 D2/D3，术语见 ADR-0161 D9）
  *
  * 纯函数：给定命令、cwd 与命中分类，判定该危险命令能否在无人值守时**自动放行**。
  *
  * 只放行一种情况：命令链全是**只解除链接**的文件操作（`rm` / `rmdir` / `unlink`），
  * 且静态解析出的目标**全部**落在 `cwd` 内的字面路径。其余一律不放行，并给出失败类别
- * （供 `UNATTENDED_REMEDY` 产出「怎样合理操作」文案）。
+ * （供 `NO_AGENT_REMEDY` 产出「怎样合理操作」文案）。
  *
  * 刻意保守：`shred` 这类**覆写内容**的命令不在名单内——硬链接与 cwd 外的文件共享 inode，
  * `realpath` 无法识别，`shred -u ./p` 会销毁 cwd 外原文件的数据；变量、通配符、`~user`、
  * `cd` 链、无文件目标、提权/凭证/系统目录命中同样不放行——
- * 这些场景无法证明「只作用于 cwd 内」，而远端模式下没有第二个人复核。
+ * 这些场景无法证明「只作用于 cwd 内」，而免确认模式下没有第二个人复核。
  *
  * 包含关系按**真实路径**判定（realpath），不是词法 `resolve`：cwd 内一个软链就能把
  * `rm -rf ./link/x` 指到 cwd 外，纯词法判定会把它当成 cwd 内目标放行。
@@ -24,7 +24,7 @@ import type { UnattendedDenyReason } from './notes.js';
 import type { TierHit } from './tiering.js';
 import { createLogger } from '@zenone/pi-logger';
 
-const log = createLogger('permission-gate:unattended-exempt');
+const log = createLogger('permission-gate:no-agent-exempt');
 
 /**
  * 允许出现在豁免命令链里的文件操作：只解除目录项，不改写任何已存在内容。
@@ -154,7 +154,7 @@ function isUnresolvable(p: string): boolean {
 }
 
 /**
- * 判定一条危险命令能否在远端豁免模式下自动放行。
+ * 判定一条危险命令能否在免确认模式下自动放行。
  *
  * @param command 完整命令文本
  * @param cwd pi 的启动工作目录（`ctx.cwd`）

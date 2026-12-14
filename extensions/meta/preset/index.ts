@@ -705,6 +705,7 @@ export default function presetExtension(pi: ExtensionAPI) {
 		prefill?: string,
 	): Promise<string | undefined> {
 		if (!ctx.hasUI) return undefined;
+		// dialog-source: human 组件提供者：preset 面板内的文本输入，仅人类主动调用（ADR-0161 B 类）
 		return ctx.ui.custom<string | undefined>(
 			(tui, _theme, _kb, done) =>
 				new ExtensionInputComponent(
@@ -728,8 +729,9 @@ export default function presetExtension(pi: ExtensionAPI) {
 		options: string[],
 		initial: Set<string>,
 		title: string,
-	): Promise<string[]> {
+	): Promise<string[] | undefined> {
 		const selected = new Set(initial);
+		// dialog-source: human 组件提供者：preset 面板内的多选，仅人类主动调用（ADR-0161 B 类）
 		const result = await ctx.ui.custom<string[]>(
 			(tui, theme, _kb, done) => {
 				const items: SettingItem[] = options.map((o) => ({
@@ -824,6 +826,7 @@ export default function presetExtension(pi: ExtensionAPI) {
 			const actions: PresetPanelActions = {
 				addSessionPreset: (name) => addSessionPreset(name),
 				deleteSessionPreset: async (name) => {
+					// dialog-source: human 命令/面板入口：仅人类主动调用（ADR-0161 B 类）
 					const ok = await showConfirm(
 						ctx,
 						'删除会话级 preset?',
@@ -914,6 +917,15 @@ export default function presetExtension(pi: ExtensionAPI) {
 								new Set(initialTools),
 								'选择工具',
 							);
+							// ADR-0161 D3 约束 2：生效期收口让 custom 立即返回 undefined，
+							// 此时**不改写** preset（空集会被误落成「全禁」，EOF 放开也会丢策略）。
+							if (result === undefined) {
+								ctx.ui.notify(
+									'面板已被免确认模式取消（/no-agent off 可恢复）',
+									'warning',
+								);
+								return { preset: current };
+							}
 							// 选择集未变 → 原样返回，避免「打开即退出」改写策略。
 							if (
 								result.length === initialTools.length &&
@@ -938,6 +950,14 @@ export default function presetExtension(pi: ExtensionAPI) {
 								new Set(current.skills ?? allSkills),
 								'选择技能',
 							);
+							// 同 tools：收口取消不得落盘（`[]` 会被读成「禁用全部技能」）
+							if (result === undefined) {
+								ctx.ui.notify(
+									'面板已被免确认模式取消（/no-agent off 可恢复）',
+									'warning',
+								);
+								return { preset: current };
+							}
 							let skills: string[] | undefined;
 							if (result.length === 0) {
 								skills = [];
@@ -968,6 +988,7 @@ export default function presetExtension(pi: ExtensionAPI) {
 					const preset = sessionPresets.get(name);
 					if (!preset) return false;
 					if (projectPresets[name]) {
+						// dialog-source: human 命令/面板入口：仅人类主动调用（ADR-0161 B 类）
 						const ok = await showConfirm(
 							ctx,
 							'覆盖项目级 preset?',
@@ -1007,6 +1028,7 @@ export default function presetExtension(pi: ExtensionAPI) {
 			if (isEditInstructionsRequest(result)) {
 				const scoped = resolveScopedPreset(result.name);
 				if (!scoped) continue;
+				// dialog-source: human 命令/面板入口：仅人类主动调用（ADR-0161 B 类）
 				const newContent = await ctx.ui.editor(
 					`编辑 Instructions: ${result.name}`,
 					scoped.preset.instructions ?? '',
@@ -1188,6 +1210,7 @@ export default function presetExtension(pi: ExtensionAPI) {
 		const detail = issues
 			.map((i) => `${STALE_LABEL[i.dimension]}  ${i.value}  —  ${i.reason}`)
 			.join('\n');
+		// dialog-source: human 命令/面板入口：仅人类主动调用（ADR-0161 B 类）
 		const decision = await showSelect(
 			ctx,
 			`预设 "${name}" 有 ${issues.length} 项在本地已失效`,
@@ -1219,6 +1242,7 @@ export default function presetExtension(pi: ExtensionAPI) {
 					);
 					continue;
 				}
+				// dialog-source: human 命令/面板入口：仅人类主动调用（ADR-0161 B 类）
 				const picked = await showSelect(
 					ctx,
 					`修改${STALE_LABEL[issue.dimension]}：${issue.value}（当前值）`,

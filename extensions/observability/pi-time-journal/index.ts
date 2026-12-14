@@ -574,6 +574,7 @@ async function handlePurge(
 		return;
 	}
 	const scope = args.all ? '全部原始分片' : `${args.before} 之前的原始分片`;
+	// dialog-source: human 命令入口：仅人类主动调用（ADR-0161 B 类）
 	const ok = await ctx.ui.confirm('删除时间账本', `将删除 ${scope}（不可撤销）。继续？`);
 	if (!ok) {
 		ctx.ui.notify('已取消', 'info');
@@ -702,6 +703,7 @@ async function showPanel(
 			return toPanel(loadBand());
 		},
 	});
+	// dialog-source: human 命令入口：时间账本面板组件提供者，仅人类主动调用（ADR-0161 B 类）
 	await ctx.ui.custom<void>((tui, theme, _kb, done) => {
 		const styler: Styler = {
 			accent: (text) => theme.fg('accent', text),

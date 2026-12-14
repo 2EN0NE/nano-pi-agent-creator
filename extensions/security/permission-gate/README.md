@@ -76,24 +76,29 @@ interface PermissionGateApi {
 - **超时/作废归通道**：permission-gate 不管理外部通道的超时与作废（微信端短码过期等由通道自己控制）。
 - **decision 与 TUI 选项对齐**：`confirm` 的取值即 TUI 确认选项，保证外部确认与人工操作语义一致。
 
-## 远端豁免模式（`--unattended-confirm`）
+## Agent 免确认模式（`--no-agent-confirm`）
 
 远端通道（微信等）发起 `session_before_switch` 等动作时，TUI 确认框无人应答会**永久阻塞**。
 本模式让**可询问拦截**在无人在场时按声明处置；**硬拦截**（`protected-paths` / `secret-firewall` / sandbox）
-完全不受影响。完整决策见 [ADR-0068](../../../docs/adr/0068-remote-mode-confirm-exemption-cwd-scoped.md)。
+完全不受影响。完整决策见 [ADR-0161](../../../docs/adr/0161-no-agent-confirm-single-stage.md)
+（它部分修订了 [ADR-0068](../../../docs/adr/0068-remote-mode-confirm-exemption-cwd-scoped.md)；
+「远端豁免模式」是本节的旧称）。
 
-### 状态机（许可 ≠ 生效）
+### 状态机（单段生效 · 三态）
 
-| 状态            | 触发                            | 行为                                             |
-| --------------- | ------------------------------- | ------------------------------------------------ |
-| `off`           | 启动未带 `--unattended-confirm` | 与今天一致：弹框、等待                           |
-| `licensed-idle` | 带 flag，但无通道占用           | 与今天一致（许可只是授权，不自动生效）           |
-| `armed`         | 通道 `arm()` 占用               | 不弹框；需确认的动作按下列规则处置，**全部审计** |
+**带 flag 即生效**，没有 `arm()`、没有通道占用计数、没有 `licensed-idle`（ADR-0161 D2）——
+「许可」与「生效」不再分离。状态只有三态，由是否带 flag 与是否被人工关闭决定：
+
+| 状态        | 触发                          | 行为                                                     |
+| ----------- | ----------------------------- | -------------------------------------------------------- |
+| `off`       | 启动未带 `--no-agent-confirm` | 与普通 pi 一致：弹框、等待                               |
+| `on`        | 带 flag 且未 suspended        | 不弹框；需确认的动作按下列规则处置，**全部审计**         |
+| `suspended` | `/no-agent off` 人工临时关闭  | 恢复弹框；跨 `/new`、`/reload` 都不自行恢复（`on` 恢复） |
 
 ### 豁免规则
 
 - 命中 reason 必须落在白名单 `{destructive, pattern}` 内，且 `pattern` 必须是**内置规则**——
-  **你自己新增的拦截模式不算**（远端模式不代答本机额外声明的确认意图）；
+  **你自己新增的拦截模式不算**（该模式不代答本机额外声明的确认意图）；
 - 静态目标**全部**在 `ctx.cwd` 内 → 放行，审计 `decision: 'allowed-unattended'`（保留 `tier` / `reasons` / 命中叶子）；
   「在 cwd 内」按 **realpath 真实路径**判定：cwd 与目标两侧都归一化，cwd 内软链指到外面 → 判越界；
   写重定向目标同等判定，仅 `/dev/null` 视为丢弃输出。
@@ -113,33 +118,25 @@ interface PermissionGateApi {
 
 ### 给人类
 
-1. 启动命令加 `--unattended-confirm`。**先同步扩展再改命令**——flag 未注册时 pi 会以 `Unknown option` 退出（ADR-0051 `D8`）。
-2. 状态栏 `| unattended` = 生效中；`licensed-idle` 不显示该标记。
-3. 临时恢复确认：`/unattended disarm`（清空**所有** owner，含通道；通道崩溃未及 `disarm()` 时也有效），
-   或让通道 `disarm()`、停用桥。`/unattended status` 可查当前 owner 列表。
+1. 启动命令加 `--no-agent-confirm`。**先同步扩展再改命令**——flag 未注册时 pi 会以 `Unknown option` 退出（ADR-0051 `D8`）。
+2. 状态栏 `| no-agent` = 生效中；`| no-agent:off` = 被 `/no-agent off` 临时关闭。
+3. 临时恢复确认：`/no-agent off`（跨 `/new`、`/reload` 都不自行恢复），`/no-agent on` 恢复生效。
 
 ### 给通道消费方
 
+ADR-0161 起桥是**只读**的（`globalThis.__noAgentConfirmApi`）：通道既开不了也关不掉这个模式。
+
 ```typescript
-interface ConfirmGateApi {
-	hasLicense(): boolean;
-	isArmed(): boolean;
-	owners(): string[];
-	arm(owner: string): (() => void) | undefined; // 无许可 → undefined（fail-soft，不抛错）
-	status(): {
-		license: boolean;
-		armed: boolean;
-		owners: string[];
-		mode: 'off' | 'licensed-idle' | 'armed';
-	};
+interface NoAgentConfirmApi {
+	/** 本机是否处于免确认生效期（通道据此给出「会被挂住」的正确回执） */
+	isEnabled(): boolean;
 }
 ```
 
-1. `session_start` 后读接口；不存在 → `log.warn` + 回执说明「本机未提供豁免接口」，不 `arm`。
-2. `hasLicense() === false` → 不 `arm`，在 `/status` 与回执里提示「未授权：启动命令需加 `--unattended-confirm`」。
-3. 连接就绪 → `arm('wechat')`；断开 / `session_shutdown` / 停用 → `disarm()`（幂等）。
-4. **执行 `/new` 等动作前先自检 `isArmed()`**，未生效即回执拒绝 + 指引，不要让用户等挂起。
-5. 每次 `arm` / `disarm` 与状态变化留日志（通道名 + 结果）。
+1. `session_start` 后读接口；不存在 → `log.warn` + 回执说明「本机未提供该接口」，按未生效处理。
+2. **执行 `/new` 等动作前先自检 `isEnabled()`**，未生效即回执拒绝 + 指引（提示启动参数为 `--no-agent-confirm`），
+   不要让用户等挂起。
+3. 状态变化留日志即可；不再有 `arm` / `disarm`。
 
 ## 模型背书（判定模型单向放宽 · 历史语义）
 
@@ -158,7 +155,7 @@ interface ConfirmGateApi {
 | 退回     | 未达分界线**且拒绝侧关闭** / 调用失败 / 超时 / 未配置 / 豁免类 → **照旧弹确认树**；拒绝侧开启时按该侧拒绝（见「模型裁决的两侧」）                                       |
 | 豁免类   | `credential`、`permission-related` 永不覆盖（读凭证、提权没有「安全版本」）；**用户自加的拦截模式**（`userPattern`）也不覆盖——那是本机显式声明的确认意图（ADR-0068 D2） |
 | 不入沉淀 | 背书放行**不累加** graduated 计数、不产生提升建议（避免一次误判被固化成永久规则）                                                                                       |
-| 生效范围 | 仅**在场**（`ctx.hasUI && !isArmed()`）；armed 与 print 模式完全不参与                                                                                                  |
+| 生效范围 | 仅**在场**（`ctx.hasUI && !isEnabled()`）；`on`（无人应答）与 print 模式完全不参与                                                                                      |
 
 **开启需要真实验证**：在 `/permission-gate` → 设置 → 模型背书 打开开关时，会发一次固定 fixture 的真实请求，
 必须拿到 `stopReason=stop` + bool 概率才算成功（并回显模型 / 延迟 / 概率）；失败自动弹回关闭并给原因。

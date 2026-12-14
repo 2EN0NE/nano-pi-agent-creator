@@ -2606,6 +2606,7 @@ export default function sessionBreakdownExtension(pi: ExtensionAPI) {
 			}
 
 			let aborted = false;
+			// dialog-source: human 命令入口：/session-analytics 面板，仅人类主动调用（ADR-0161 B 类）
 			const data = await ctx.ui.custom<BreakdownData | null>((tui, theme, _kb, done) => {
 				const baseMessage = 'Analyzing sessions (last 90 days)…';
 				const loader = new BorderedLoader(tui, theme, baseMessage);
@@ -2669,6 +2670,7 @@ export default function sessionBreakdownExtension(pi: ExtensionAPI) {
 				return;
 			}
 
+			// dialog-source: human 命令入口：/session-analytics 面板，仅人类主动调用（ADR-0161 B 类）
 			await ctx.ui.custom<void>((tui, theme, _kb, done) => {
 				const panel = new BreakdownComponent(data, tui, done, {
 					// 动态导入：导出层只在用户按键时加载，模块图因此不成环
