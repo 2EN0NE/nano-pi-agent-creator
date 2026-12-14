@@ -2,6 +2,34 @@
 
 All notable changes to nano-pi-agent-creator are documented here.
 
+## Unreleased
+
+### 破坏性变更与语义调整
+
+- **免确认模式改为单段生效，`/unattended` 退役为 `/no-agent`（ADR-0161）**：仅启动 flag 决定开启，任何插件都不能翻转；
+  生效期内就地改写共享 `ctx.ui` 的五个询问方法，放行只能由调用点声明的 `noAgentDefault` 给出（旧名
+  `unattendedDefault` 退役）。`/no-agent off|on|status` 取代专用面板；permission-gate 豁免仍限 `ctx.cwd` 内的文件系统
+  目标。新增 `lint:dialog` 对话框声明门禁与 `ui_prompt_start` 运行期报警，对价「隐式收口」。
+- **`subctx` 状态栏读数改为 `| subctx:P↑/D`（ADR-0152 修订）**：`P` = 本轮 `systemPromptOptions.contextFiles.length`
+  （pi 原生全局 + 各级祖先 + 本插件祖先段），`D` = 后代段已加载份数；箭头各自跟随读数，只在真变时设置并持续到下一轮
+  `before_agent_start` 回落（不用定时器，`/reload` 后必失效）。取消祖先段变化时的 `ui.notify`，并修 `/subpath off`
+  后再 `on` 状态栏空白的既有 bug。
+
+### 新增
+
+- **`ui-decision` 提升为用户级**（ADR-0140 修订）：随 `user-install` 同步、离线整包与 `export:plugins --all` 分发；
+  `project` profile 保留排除以维持两个 profile 互斥。按用户裁定属对 SPEC-0003 C5「推广先于验收」偏差的逐条追认，
+  不构成其它样板或 21 个 A 类面板的推广授权。
+
+### 基座与兼容（pi 1.10.0）
+
+- **基座提升 1.8.0 → 1.10.0**（ADR-0063）：家族四包 devDependency 与 `package-lock.json` 同批抬升；`tsc`
+  （含测试 tsconfig）零错，全量单测 384 文件 / 5781 例通过。
+- **1.10.0 的 Breaking Change 一条核查后零命中**：codemode 的 `reachesTools` 不再返回工具，晚注册的工具须改用
+  `pi.registerPendingNamespace()`——本仓零引用 codemode（`preset` 仅在注释中提及它由内置扩展注册且默认未激活）。
+- **离线包打包解锁**：仓库 devDependency 与源机 `pi` 运行时版本此前错位（声明 1.8.0，本机只有 1.9.1/1.10.0），
+  `scripts/offline.sh` 的「运行时版本必须等于仓库期望」硬校验会直接中止打包；抬到 1.10.0 后打包与载荷断言恢复。
+
 ## v0.4.2 (2026-12-14)
 
 ### 破坏性变更与语义调整
