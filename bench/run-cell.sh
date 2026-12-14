@@ -229,7 +229,7 @@ plugin-*)
 import json,sys
 arms=json.load(open(sys.argv[1])).get('arms') or {}
 meta=arms.get(sys.argv[2]) or {}
-# 键存在即权威：`plugins: []` 表示"这个臂不加载插件"（只做模型覆盖等），
+# 键存在即权威：plugins: [] 表示「这个臂不加载插件」（只做模型覆盖等），
 # 未声明才回退到「按臂名解析」的旧行为。
 if 'plugins' in meta:
     print('+'.join(meta.get('plugins') or []))

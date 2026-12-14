@@ -98,6 +98,10 @@ test_it "expect: 身份块真的进了 btw 会话的 system prompt（模型侧�
   # 这条接线（少接一环，身份块就静默消失）。MOCK_LLM_DUMP_SYSTEM 导出的正是
   # **模型实际收到的 system prompt**，是唯一不靠自证的判据。
   local dump="$ROOT_DIR/tmp/btw-identity-system-$$.txt"
+  # tmp/ 是 gitignore 的本地目录，**干净 checkout（CI）里不存在**：mock-llm 用 appendFileSync
+  # 写 dump，目录缺失会 ENOENT 并被它吞掉 → 导出为空，报错却指向「请求根本没到模型」。
+  # 这里显式建目录，避免把「写不出去」误读成「没请求」（实测 dev CI 因此假红）。
+  mkdir -p "$ROOT_DIR/tmp"
   rm -f "$dump"
   # 任一断言 exit 1 也要收尾：dump 留在仓库里污染工作区，export 的 mock 开关会改掉
   # 同文件后续用例的 mock 行为。
