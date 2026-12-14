@@ -175,9 +175,9 @@ if ! tar -tzf "$BUNDLE" > "$WORK/archive-entries.txt"; then
 	exit 1
 fi
 if grep -Eq '(^|/)source/extensions/meta/ui-decision(/|$)' "$WORK/archive-entries.txt"; then
-	bad "未验收的 ui-decision 不在离线载荷中"
+	ok "ui-decision（user-install）在离线载荷中"
 else
-	ok "未验收的 ui-decision 不在离线载荷中"
+	bad "ui-decision（user-install）在离线载荷中"
 fi
 
 manifest_field() {

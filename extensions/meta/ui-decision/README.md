@@ -6,7 +6,7 @@
 
 ## 安装
 
-首批样板验收前，默认用户／项目同步、离线整包与 `export:plugins --all` 均不包含 `ui-decision`。请在隔离环境通过 `npm run export:plugins -- --ext ui-decision -o <目录>` 或 `npx tsx scripts/sync-to-local-pi.ts --layout package --ext ui-decision --target <目录>` 点名取件，并加载需要验收的消费插件。独立加载不要求两个消费插件同时存在。
+随 `user-install` 同步到 `~/.pi/agent/`，所有项目共用；`project` profile 排除它，避免两个 profile 重复注册。离线整包与 `export:plugins --all` 均包含本插件。仅在隔离环境单独验收时，才需要用 `npm run export:plugins -- --ext ui-decision -o <目录>` 或 `npx tsx scripts/sync-to-local-pi.ts --layout package --ext ui-decision --target <目录>` 点名取件，并加载需要验收的消费插件；独立加载不要求两个消费插件同时存在。
 
 ## 接口
 

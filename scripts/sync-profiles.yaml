@@ -97,6 +97,7 @@ profiles:
             - project-subpath-context # 子路径上下文（双段载体，ADR-0152）
             # ── 元管理 ──
             - preset # preset 管理（聚合 tools/skills 等 4 子模块）⚠ flag: --preset
+            - ui-decision # 判定模型能力总控（/ui-decision，ADR-0140）
             - session-tree-label # 快捷键进行session-tree打标
             - ci-watch
             - worktree # /worktree git worktree 隔离开发管理 ⚠ flag: --worktree
@@ -157,14 +158,13 @@ profiles:
                 # 纯库包（无 `pi` manifest，不被 pi 加载）：只作为 `@zenone/*` 依赖经
                 # 仓库根 node_modules 解析。当成扩展同步进 .pi/extensions/ 会被 pi 当扩展加载。
                 - pi-analytics-export
-                # 样板验收前仅允许内联点名同步；不随默认 profile 推广。
-                - ui-decision
                 # 不常用 / 需特殊 setup（两个 profile 都排除）
                 - pi-rate-limiter
                 - sandbox
                 - file-trigger
                 # 已放 user-install 的全局插件（避免冲突）
                 - _widget-wrangler
+                - ui-decision # 已提升为用户级（原「样板验收前点名安装」）
                 - selector
                 - pi-logger
                 - pi-journal # 已放 user-install（会话事实流水）：漏排除会重复注册
