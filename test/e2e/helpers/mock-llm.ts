@@ -25,8 +25,8 @@ import {
 	getCurrentSystemMessage,
 	getSystemMessageText,
 } from '@earendil-works/pi-ai';
-import { appendFileSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { appendFileSync, mkdirSync, readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import type { ExtensionAPI, ProviderConfig } from '@earendil-works/pi-coding-agent';
 
 const MOCK_PROVIDER = 'mock-llm';
@@ -293,6 +293,21 @@ export default function (pi: ExtensionAPI) {
 	const INVISIBLE_MARKER = 'custom-compaction:invisible-continue';
 
 	/**
+	 * 写一行导出记录。目录不存在时**先建目录**：调用方常写进仓库的 tmp/ 这类
+	 * gitignore 目录，干净 checkout（CI）里根本不存在，而 appendFileSync 的 ENOENT
+	 * 一旦被吞，就会表现为「导出的文件是空的 → 请求根本没到模型」——结论完全相反。
+	 * 写失败仍不阻断请求，但必须喊出来（stderr），否则 e2e 只能看到空文件。
+	 */
+	const appendDump = (file: string, line: string): void => {
+		try {
+			mkdirSync(dirname(file), { recursive: true });
+			appendFileSync(file, line);
+		} catch (error) {
+			console.error(`[mock-llm] 导出失败（${file}）：${String(error)}`);
+		}
+	};
+
+	/**
 	 * 把本次请求的 messages 追加到 `MOCK_LLM_DUMP_PAYLOAD`（一行一个请求）。
 	 *
 	 * 供 e2e 断言「模型实际收到了什么」。**需要导出 payload 的分支都要调**（目前是
@@ -302,20 +317,12 @@ export default function (pi: ExtensionAPI) {
 	 */
 	const dumpMessages = (messages: unknown): void => {
 		if (!dumpPayloadFile || !Array.isArray(messages)) return;
-		try {
-			appendFileSync(dumpPayloadFile, `${JSON.stringify(messages)}\n`);
-		} catch {
-			// 导出失败不阻断请求
-		}
+		appendDump(dumpPayloadFile, `${JSON.stringify(messages)}\n`);
 	};
 
 	const dumpSystem = (context: unknown): void => {
 		if (!dumpSystemFile) return;
-		try {
-			appendFileSync(dumpSystemFile, `${JSON.stringify(currentSystemTextOf(context))}\n`);
-		} catch {
-			// 导出失败不阻断请求
-		}
+		appendDump(dumpSystemFile, `${JSON.stringify(currentSystemTextOf(context))}\n`);
 	};
 
 	// MOCK_LLM_TOOL_SCRIPT：顺序回放脚本（ADR-0045 D3）——多 agent 自主闭环的"外置大脑"。

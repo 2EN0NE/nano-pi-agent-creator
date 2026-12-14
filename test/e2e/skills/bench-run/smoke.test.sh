@@ -245,7 +245,7 @@ test_it "preflight aggregates multiple problems in one run" <<'TEST'
   exit 0
 TEST
 
-# ── 用例 7：preflight 臂校验——已登记 + 可解析通过；未登记 / 解析不到 fail-fast ──
+# ── 用例 7：preflight 臂校验——已登记 + 可解析 + 有触发口径通过；未登记 / 解析不到 / 无口径 fail-fast ──
 test_it "preflight validates config arms against the registry" <<'TEST'
   root=$(_tmpdir)
   _mk_fake_repo "$root"
@@ -253,11 +253,14 @@ test_it "preflight validates config arms against the registry" <<'TEST'
   _mk_model_store "$root/home"
   _mk_zenone "$root"
   _write_stub_find_extension "$root"
+  # 臂必须声明触发口径（triggerTools / triggerMarker / triggerOnCompaction 至少一个），
+  # 否则 plugin_triggered 恒 null、配对不可判定 → preflight 拒绝；norecaliber 专门造这类臂。
   cat >"$root/bench/arms.json" <<'JSON'
 {"baseline": ["bash-timeout"],
  "arms": {"none": {"triggerTools": []},
-          "plugin-known": {"triggerTools": []},
-          "plugin-missing": {"triggerTools": []}}}
+          "plugin-known": {"triggerTools": ["bash"]},
+          "plugin-missing": {"triggerTools": ["bash"]},
+          "plugin-norecaliber": {}}}
 JSON
   fail=""
 
@@ -272,6 +275,10 @@ JSON
   _run_preflight "$root/bin" "$root" --arms plugin-missing
   [ "$PF_RC" -eq 2 ] || fail="$fail unresolved-arm(exit)"
   echo "$PF_ERR" | grep -q "插件未找到" || fail="$fail unresolved-arm(msg)"
+
+  _run_preflight "$root/bin" "$root" --arms plugin-norecaliber
+  [ "$PF_RC" -eq 2 ] || fail="$fail no-caliber-arm(exit)"
+  echo "$PF_ERR" | grep -q "没有触发口径" || fail="$fail no-caliber-arm(msg)"
 
   rm -rf "$root"
   if [ -n "$fail" ]; then echo "arm-validation failures:$fail"; exit 1; fi

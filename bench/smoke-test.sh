@@ -53,14 +53,18 @@ print('\n'.join((json.load(open(sys.argv[1])).get('arms') or {}).keys()))
   exit 2
 }
 
-# 过滤本环境解析不到的臂（warn+skip）。冒烟遍历 arms.json 的全部臂，但某些臂依赖
-# 第三方 npm 包（如 plugin-@ff-labs/pi-fff 只在装了该包的环境可解析）；CI 的 HOME
-# 无此包，不应让整个冒烟在跑任何 cell 之前失败（见测试分析发现 P0）。
+# 过滤本环境跑不了的臂（warn+skip）。冒烟遍历 arms.json 的全部臂，但两类臂在本环境可能不可用：
+#   ① 依赖第三方 npm 包（如 plugin-@ff-labs/pi-fff 只在装了该包的环境可解析）；CI 的 HOME
+#     无此包，不应让整个冒烟在跑任何 cell 之前失败（见测试分析发现 P0）。
+#   ② 声明了 extensionsData 夹具但夹具目录不存在（夹具是本地占位/实验配置，不入库）——
+#      run-cell.sh 会 fail-fast，冒烟里同性质跳过，不让缺夹具堵住整轮。
 #   - none 臂始终保留；非 plugin- 前缀的臂不做解析检查
 #   - 真实评测的 run-matrix.sh 语义不放宽：--configs 明确要求的臂缺失仍 fail-fast
 RESOLVED_ARMS=()
 SKIPPED_ARMS=()
+SKIPPED_FIXTURE_ARMS=()
 for arm in ${SMOKE_ARMS[@]+"${SMOKE_ARMS[@]}"}; do
+  _arm_fixture_missing=""
   if [[ "$arm" != plugin-* ]]; then
     RESOLVED_ARMS+=("$arm")
     continue
@@ -81,13 +85,30 @@ print('+'.join(meta.get('plugins') or sys.argv[2][len('plugin-'):].split('+')))
     }
   done
   if [[ "$arm_ok" -eq 1 ]]; then
+    _arm_ext_data=$(python3 -c "
+import json,sys
+arms=json.load(open(sys.argv[1])).get('arms') or {}
+print((arms.get(sys.argv[2]) or {}).get('extensionsData') or '')
+" "$BENCH/arms.json" "$arm") || _arm_ext_data=""
+    if [[ -n "$_arm_ext_data" && ! -d "$BENCH/$_arm_ext_data" ]]; then
+      arm_ok=0
+      _arm_fixture_missing="$BENCH/$_arm_ext_data"
+    fi
+  fi
+  if [[ "$arm_ok" -eq 1 ]]; then
     RESOLVED_ARMS+=("$arm")
+  elif [[ -n "$_arm_fixture_missing" ]]; then
+    SKIPPED_FIXTURE_ARMS+=("${arm}（${_arm_fixture_missing} 不存在）")
   else
     SKIPPED_ARMS+=("$arm")
   fi
 done
 if [[ "${#SKIPPED_ARMS[@]}" -gt 0 ]]; then
   echo "⚠️  跳过本环境解析不到的臂（插件未安装）：${SKIPPED_ARMS[*]}" >&2
+fi
+if [[ "${#SKIPPED_FIXTURE_ARMS[@]}" -gt 0 ]]; then
+  echo "⚠️  跳过夹具缺失的臂（arms.json 声明的 extensionsData 目录不存在；把夹具放进去就会自动纳入）：" >&2
+  printf '    - %s\n' "${SKIPPED_FIXTURE_ARMS[@]}" >&2
 fi
 SMOKE_ARMS=(${RESOLVED_ARMS[@]+"${RESOLVED_ARMS[@]}"})
 [[ "${#SMOKE_ARMS[@]}" -gt 0 ]] || {
