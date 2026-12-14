@@ -599,6 +599,11 @@ run_pi_and_check() {
 				cp -r "$ROOT_DIR/extensions/$dn" "$test_home/.pi/extensions/$dn"
 			elif [[ -f "$ROOT_DIR/extensions/$dn.ts" ]]; then
 				copy_extension_entry_with_siblings "$ROOT_DIR/extensions/$dn.ts" "$test_home/.pi/extensions" "$dn"
+			elif compgen -G "$ROOT_DIR/test/e2e/extensions/*/helpers/$dn.ts" >/dev/null; then
+				# 按插件的测试辅助扩展（AGENTS.md 约定：test/e2e/extensions/<target>/helpers/）
+				local per_target=("$ROOT_DIR/test/e2e/extensions/"*/"helpers/$dn.ts")
+				mkdir -p "$test_home/.pi/extensions/$dn"
+				cp "${per_target[0]}" "$test_home/.pi/extensions/$dn/index.ts"
 			elif [[ -f "$ROOT_DIR/test/e2e/helpers/$dn.ts" ]]; then
 				# test/e2e/helpers/ 扩展：如 mock-llm，拷贝为目录扩展
 				mkdir -p "$test_home/.pi/extensions/$dn"
@@ -1111,6 +1116,11 @@ run_exp_file() {
 				cp -r "$ROOT_DIR/extensions/$dn" "$ext_dir/$dn"
 			elif [[ -f "$ROOT_DIR/extensions/$dn.ts" ]]; then
 				cp "$ROOT_DIR/extensions/$dn.ts" "$ext_dir/$dn.ts"
+			elif compgen -G "$ROOT_DIR/test/e2e/extensions/*/helpers/$dn.ts" >/dev/null; then
+				# 按插件的测试辅助扩展（AGENTS.md 约定：test/e2e/extensions/<target>/helpers/）
+				local per_target=("$ROOT_DIR/test/e2e/extensions/"*/"helpers/$dn.ts")
+				mkdir -p "$ext_dir/$dn"
+				cp "${per_target[0]}" "$ext_dir/$dn/index.ts"
 			elif [[ -f "$ROOT_DIR/test/e2e/helpers/$dn.ts" ]]; then
 				mkdir -p "$ext_dir/$dn"
 				cp "$ROOT_DIR/test/e2e/helpers/$dn.ts" "$ext_dir/$dn/index.ts"

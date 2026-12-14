@@ -2,7 +2,6 @@
  * Todo extension -- file-based todo management with TUI panel, widget, and tool support.
  */
 import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent';
-import { appendFact, makeFact } from '@zenone/pi-journal';
 import { createLogger } from '@zenone/pi-logger';
 import { withPluginHelp } from '@zenone/pi-tui-helpers';
 import { todosCommands } from './commands.js';
@@ -19,9 +18,11 @@ import { getConfig } from './config.js';
 import { truncateToWidth } from '@earendil-works/pi-tui';
 import type { TodoFrontMatter } from './types.js';
 import { buildWidgetContent } from './widget.js';
-import { buildCompletionReminder, extractLastAssistantText } from './completion-detector.js';
+import { createCompletionFlow } from './completion-flow.js';
+import { createJudgeTokenReader, registerJudgeCapability } from './completion-judge.js';
 import { registerTool } from './tool-registration.js';
 import { TodoPanel } from './ui/panel.js';
+import { readJudgeTakeover } from './ui/settings.js';
 
 const log = createLogger('todos');
 
@@ -60,11 +61,6 @@ export default function todosExtension(pi: ExtensionAPI) {
 		renderWidget(ctx, allTodos);
 	}
 
-	function updateWidgetWithTodos(ctx: ExtensionContext, allTodos: TodoFrontMatter[]) {
-		if (!ctx.hasUI) return;
-		renderWidget(ctx, allTodos);
-	}
-
 	function renderWidget(ctx: ExtensionContext, allTodos: TodoFrontMatter[]) {
 		const cfg = getConfig();
 		if (!cfg.widgetShow) {
@@ -93,82 +89,24 @@ export default function todosExtension(pi: ExtensionAPI) {
 		});
 	}
 
-	// ── Agent-end completion detection (passive) ───────
-	// Cache the last assistant text on agent_end, then check on agent_settled
-	// (agent_settled is the only event that guarantees the agent is truly idle,
-	//  unlike agent_end which may fire mid tool-calling loop).
+	// ── 完成判定流程（ADR-0162）───────────────────────
+	// 判定与副作用都在 completion-flow.ts；这里只做事件转发、配置读取与总控接入。
+	const readJudgeToken = createJudgeTokenReader(pi);
 
-	let reminderCooldown = false; // 上一轮已提醒 → 本轮冷却跳过（至少隔一轮）
-	let sessionShuttingDown = false;
-	let lastAssistantText: string | null = null;
+	// 登记到 /ui-decision（ADR-0140 D1/D2）：总控只管「允许不允许用模型」。
+	// 判据只有一份（`readJudgeTakeover`，设置页的状态标签也用它），避免两处慢慢分叉。
+	registerJudgeCapability(pi, (ctx) => readJudgeTakeover(ctx, readJudgeToken));
 
-	// 新 session 重置冷却
-	pi.on('session_start', () => {
-		reminderCooldown = false;
+	const completionFlow = createCompletionFlow(pi, {
+		refreshWidget: async (ctx) => updateWidget(ctx),
+		readToken: readJudgeToken,
 	});
 
-	pi.on('agent_start', () => {
-		lastAssistantText = null;
-	});
-
-	pi.on('session_shutdown', () => {
-		sessionShuttingDown = true;
-	});
-
-	// Cache the last assistant response text from agent_end for use in agent_settled
-	pi.on('agent_end', async (event, ctx) => {
-		// Update widget with current todos
-		const allTodos = await listAllTodos(ctx.cwd);
-		updateWidgetWithTodos(ctx, allTodos);
-
-		if (sessionShuttingDown) return;
-
-		if (reminderCooldown) {
-			// 上一轮已提醒：本轮跳过检测（不缓存文本），并解除冷却 → 下一轮可再问
-			reminderCooldown = false;
-			return;
-		}
-
-		// SAFETY: agent_end 事件的 payload 含 messages 数组（内部事件结构，未在公开类型中暴露）；
-		// 此处仅读取 messages 用于提取最后一条 assistant 文本，缺失时回退空数组。
-		const response = extractLastAssistantText(
-			(event as unknown as { messages?: Array<{ role?: string; content?: unknown }> })
-				.messages ?? [],
-		);
-		if (response) lastAssistantText = response;
-	});
-
-	// On agent_settled (truly idle), check if completion reminder should be sent
-	pi.on('agent_settled', async (_event, ctx) => {
-		if (sessionShuttingDown || !lastAssistantText) return;
-
-		const allTodos = await listAllTodos(ctx.cwd);
-		const sessionId = ctx.sessionManager.getSessionId();
-		// Only consider todos assigned to the current session
-		const sessionTodos = sessionId
-			? allTodos.filter((t) => t.assigned_to_session === sessionId)
-			: [];
-		if (sessionTodos.length === 0) return;
-
-		const reminder = buildCompletionReminder(
-			lastAssistantText,
-			sessionTodos.map((t: any) => ({ id: t.id, title: t.title, status: t.status })),
-		);
-		if (reminder) {
-			reminderCooldown = true; // 本轮已提醒 → 下一轮冷却
-			log.info('completion hint sent: %s', reminder.substring(0, 100));
-			appendFact(
-				pi,
-				makeFact({
-					kind: 'inject',
-					writer: 'todos',
-					channel: 'event:agent_settled',
-					detail: { route: 'completion-reminder', count: sessionTodos.length },
-				}),
-			);
-			await pi.sendUserMessage(reminder, { deliverAs: 'followUp' });
-		}
-	});
+	pi.on('session_start', () => completionFlow.reset());
+	pi.on('agent_start', () => completionFlow.handleAgentStart());
+	pi.on('session_shutdown', () => completionFlow.handleShutdown());
+	pi.on('agent_end', (event, ctx) => completionFlow.handleAgentEnd(event, ctx));
+	pi.on('agent_settled', (event, ctx) => completionFlow.handleSettled(event, ctx));
 
 	// ── /todos command ────────────────────────────────
 
@@ -214,6 +152,7 @@ export default function todosExtension(pi: ExtensionAPI) {
 						onClose: () => done(),
 						onConfigChanged: () => updateWidget(ctx),
 						onDataChanged: () => updateWidget(ctx),
+						readJudgeGate: readJudgeToken,
 					},
 					filteredTodos,
 					currentSessionId,

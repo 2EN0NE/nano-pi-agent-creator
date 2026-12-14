@@ -25,6 +25,7 @@ import {
 	deleteTodo,
 	listAllTodos,
 	todoStatusLabel,
+	resolvedSourceSuffix,
 	sortFieldLabel,
 	sortDirectionLabel,
 	scopeLabel,
@@ -38,6 +39,8 @@ export interface PanelHandlers {
 	onClose: () => void;
 	onConfigChanged?: () => void;
 	onDataChanged?: () => void;
+	/** 读总控令牌（null = `/ui-decision` 已禁用或状态不可读），供设置页说明原因 */
+	readJudgeGate?: () => string | null;
 }
 
 type PanelMode = 'list' | 'action-menu' | 'delete-confirm' | 'settings' | 'detail';
@@ -136,12 +139,23 @@ export class TodoPanel implements Component {
 		if (tabId === 'settings') {
 			this.mode = 'settings';
 			this.tabBar.setOptions({ activeTab: 'settings' });
-			this.settingsPanel = new SettingsPanel(this.theme, {
-				onClose: () => this.exitSettings(),
-			});
+			// 重入设置会新建实例：旧实例的接管状态轮询必须先释放，否则每进一次多一个定时器
+			this.settingsPanel?.dispose();
+			this.settingsPanel = new SettingsPanel(
+				this.theme,
+				{
+					onClose: () => this.exitSettings(),
+					requestRender: () => this.tui.requestRender(),
+					readGate: this.handlers.readJudgeGate,
+				},
+				this.ctx,
+			);
 		} else {
 			this.activeTab = tabId;
 			this.mode = 'list';
+			// 离开设置页 = 离开设置实例：接管轮询与动效不跟着进列表页（ADR-0162 D7）
+			this.settingsPanel?.dispose();
+			this.settingsPanel = null;
 			this.tabBar.setOptions({ activeTab: tabId });
 			this.selectedIndex = 0;
 			this.searchInput.setValue('');
@@ -153,6 +167,8 @@ export class TodoPanel implements Component {
 
 	private exitSettings(): void {
 		this.mode = 'list';
+		this.settingsPanel?.dispose();
+		this.settingsPanel = null;
 		this.tabBar.setOptions({ activeTab: this.activeTab });
 		reloadConfig();
 		const cfg = getConfig();
@@ -252,7 +268,14 @@ export class TodoPanel implements Component {
 		if (action === 'close' || action === 'reopen' || action === 'done') {
 			const todosDir = getTodosDir(this.ctx.cwd);
 			const nextStatus = action === 'done' ? 'done' : action === 'close' ? 'close' : 'open';
-			const result = await updateTodoStatus(todosDir, record.id, nextStatus, this.ctx);
+			// 面板操作 = 人类标的（ADR-0162 D4）；恢复会清空三项留痕
+			const result = await updateTodoStatus(
+				todosDir,
+				record.id,
+				nextStatus,
+				this.ctx,
+				'human',
+			);
 			if ('error' in result) {
 				this.ctx.ui.notify(result.error, 'error');
 			} else {
@@ -352,7 +375,9 @@ export class TodoPanel implements Component {
 			// 修复应用模式（DECCKM）终端发 \x1bOC/\x1bOD 时左右键无反应的问题。
 			const key = parseKey(keyData) ?? keyData;
 			if (key === 'escape') {
-				this.exitSettings();
+				// 逐级返回（ADR-0162 D7）：层级由设置面板决定 —— 二级页 → 设置主页 →
+				// 退出设置。这里直接 exitSettings 会让二级页的「Esc 返回」跳级到列表。
+				this.settingsPanel?.handleInput('\x1b');
 				return;
 			}
 			if (key === 'right') {
@@ -370,6 +395,15 @@ export class TodoPanel implements Component {
 	/** 帮助入口让位：搜索输入中 `?` 是文字（ADR-0139 D6）。 */
 	helpAvailable(): boolean {
 		return !this.searchMode && (this.mode === 'list' || this.mode === 'detail');
+	}
+
+	/**
+	 * 卸载回调（pi 在 overlay 被替换 / 关闭时调用 `component.dispose?.()`）。
+	 * 设置页的接管轮询与动效必须在这里释放，否则整块面板关掉后 500ms 定时器会活到进程结束。
+	 */
+	dispose(): void {
+		this.settingsPanel?.dispose();
+		this.settingsPanel = null;
 	}
 
 	private moveSelection(delta: number): void {
@@ -542,6 +576,7 @@ export class TodoPanel implements Component {
 				this.theme.fg('accent', formatTodoId(rec.id)) +
 					this.theme.fg('muted', ' | ') +
 					this.theme.fg(resolved ? 'dim' : 'success', todoStatusLabel(rec.status)) +
+					this.theme.fg('dim', resolvedSourceSuffix(rec)) +
 					this.theme.fg('muted', ' | ') +
 					this.theme.fg('muted', rec.tags.length ? rec.tags.join(', ') : '无标签'),
 				width,
@@ -646,6 +681,7 @@ export class TodoPanel implements Component {
 				this.theme.fg('accent', todo.id) +
 				' ' +
 				this.theme.fg(statusColor, todoStatusLabel(todo.status)) +
+				this.theme.fg('dim', resolvedSourceSuffix(todo)) +
 				' ' +
 				this.theme.fg(titleColor, todo.title || '(无标题)') +
 				this.theme.fg('muted', tagText) +

@@ -129,7 +129,7 @@ tui_copy_entry_with_siblings() {
 
 # 复制依赖扩展到指定目录（pi 自动发现的位置）。
 # 参数：$1 = ext_dir（目标目录）  $2 = 逗号分隔扩展列表
-# 查找逻辑：extensions/ 目录/单文件 → test/e2e/helpers/ 测试辅助扩展 → 递归搜索 extensions/ 子目录
+# 查找逻辑：extensions/ 目录/单文件 → test/e2e/extensions/<target>/helpers/ → test/e2e/helpers/ 测试辅助扩展 → 递归搜索 extensions/ 子目录
 tui_copy_extensions() {
 	local ext_dir="$1"
 	local extensions="$2"
@@ -144,6 +144,11 @@ tui_copy_extensions() {
 			cp -r "$ROOT_DIR/extensions/$dn" "$ext_dir/$dn"
 		elif [[ -f "$ROOT_DIR/extensions/$dn.ts" ]]; then
 			cp "$ROOT_DIR/extensions/$dn.ts" "$ext_dir/$dn.ts"
+		elif compgen -G "$ROOT_DIR/test/e2e/extensions/*/helpers/$dn.ts" >/dev/null; then
+			# 按插件的测试辅助扩展（AGENTS.md 约定：test/e2e/extensions/<target>/helpers/）
+			local per_target=("$ROOT_DIR/test/e2e/extensions/"*/"helpers/$dn.ts")
+			mkdir -p "$ext_dir/$dn"
+			cp "${per_target[0]}" "$ext_dir/$dn/index.ts"
 		elif [[ -f "$ROOT_DIR/test/e2e/helpers/$dn.ts" ]]; then
 			# test/e2e/helpers/ 扩展：拷贝为目录扩展
 			mkdir -p "$ext_dir/$dn"
