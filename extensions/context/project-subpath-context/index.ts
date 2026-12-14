@@ -58,6 +58,21 @@ export default function projectSubpathContext(pi: ExtensionAPI): void {
 	let descendantMisses: MissedRule[] = [];
 	/** 落空告警每会话只打一次，避免每条工具结果刷屏。 */
 	let warnedMisses = false;
+	/**
+	 * 状态栏上一次渲染的两个读数（ADR-0152「修订」）：`parent` = 上一轮 system prompt 里父级上下文的
+	 * 份数，`child` = 上一轮的后代段已加载份数。箭头就是「本次 vs 这两个值」，渲染后立刻被覆盖。
+	 */
+	let statusParent: number | undefined;
+	let statusChild: number | undefined;
+	/** 上一轮真正写进状态栏的文本，用于避免无变化也调一次 `setStatus`。 */
+	let statusText: string | undefined;
+	/**
+	 * 当前这一轮要显示的箭头（ADR-0152「修订」）。在读数**真的变了**时设置，在下一轮请求开始时
+	 * （`before_agent_start` 开头就地清空）回落。不能渲染即清：同一轮里「加载完成」与「注入完成」
+	 * 是两次 `updateStatus`，第一次的箭头会被第二次吃掉，用户只看得到无箭头的最终数字。
+	 */
+	let arrowParent: '↑' | '↓' | undefined;
+	let arrowChild: '↑' | '↓' | undefined;
 
 	const reset = (): void => {
 		registry = new Registry();
@@ -71,6 +86,11 @@ export default function projectSubpathContext(pi: ExtensionAPI): void {
 		ancestorMisses = [];
 		descendantMisses = [];
 		warnedMisses = false;
+		statusParent = undefined;
+		statusChild = undefined;
+		statusText = undefined;
+		arrowParent = undefined;
+		arrowChild = undefined;
 	};
 
 	/** 落空规则：面板与文本报告都要看到，日志每会话只提醒一次。 */
@@ -90,6 +110,9 @@ export default function projectSubpathContext(pi: ExtensionAPI): void {
 	 */
 	pi.on('before_agent_start', async (event, ctx) => {
 		const config = store.get();
+		// 新的一轮：上一轮的箭头到此为止（ADR-0152「修订」）。先清再算，本轮若真变了会立刻重新设上。
+		arrowParent = undefined;
+		arrowChild = undefined;
 		const options = event.systemPromptOptions as {
 			contextFiles?: { path: string; content: string }[];
 		};
@@ -103,38 +126,43 @@ export default function projectSubpathContext(pi: ExtensionAPI): void {
 		ancestorOwned = new Set();
 		ancestorPaths = new Set();
 
-		if (!config.enabled || config.ancestorFiles.length === 0) return;
+		// 扫描失败或本段未声明时，`P` 仍然要更新：它数的是 system prompt 里父级上下文的全部份数，
+		// 与 `ancestorFiles` 有没有配无关（配空时 P 也常 ≥1，来自 pi 原生的全局与各级祖先）。
+		if (config.enabled && config.ancestorFiles.length > 0) {
+			const exclude = new Set(kept.map((file) => resolve(file.path)));
+			let scan;
+			try {
+				scan = await scanAncestors({
+					cwd: ctx.cwd,
+					patterns: config.ancestorFiles,
+					maxFileSizeBytes: config.maxFileSizeBytes,
+					exclude,
+					listingCache: ancestorListingCache,
+				});
+			} catch {
+				log.warn('祖先段扫描失败，本轮不注入（ancestor-scan-failed）');
+				updateStatus(ctx, kept.length);
+				return;
+			}
 
-		const exclude = new Set(kept.map((file) => resolve(file.path)));
-		let scan;
-		try {
-			scan = await scanAncestors({
-				cwd: ctx.cwd,
-				patterns: config.ancestorFiles,
-				maxFileSizeBytes: config.maxFileSizeBytes,
-				exclude,
-				listingCache: ancestorListingCache,
-			});
-		} catch {
-			log.warn('祖先段扫描失败，本轮不注入（ancestor-scan-failed）');
-			return;
+			ancestorMisses = scan.misses;
+			noteMisses();
+			for (const file of scan.files) {
+				kept.push({ path: file.path, content: file.content });
+				ancestorOwned.add(file.path);
+				ancestorPaths.add(file.path);
+			}
+
+			const added = [...ancestorPaths].filter((path) => !previousPaths.has(path)).length;
+			const removed = [...previousPaths].filter((path) => !ancestorPaths.has(path)).length;
+			// 只落日志：变化量已由状态栏的 `↑`/`↓` 承担（ADR-0152「修订」），再弹一次通知等于同一件事说两遍。
+			if (ancestorScans > 0 && added + removed > 0)
+				log.info(`祖先规则命中变化 +${added} -${removed}`);
+			ancestorScans += 1;
 		}
 
-		ancestorMisses = scan.misses;
-		noteMisses();
-		for (const file of scan.files) {
-			kept.push({ path: file.path, content: file.content });
-			ancestorOwned.add(file.path);
-			ancestorPaths.add(file.path);
-		}
-
-		const added = [...ancestorPaths].filter((path) => !previousPaths.has(path)).length;
-		const removed = [...previousPaths].filter((path) => !ancestorPaths.has(path)).length;
-		if (ancestorScans > 0 && added + removed > 0) {
-			log.info(`祖先规则命中变化 +${added} -${removed}`);
-			if (ctx.hasUI) ctx.ui.notify(`祖先规则命中变化 +${added} -${removed}`, 'info');
-		}
-		ancestorScans += 1;
+		// `kept` 此刻 = 本轮 system prompt 将注入的全部父级上下文（pi 原生 + 本插件祖先段）。
+		updateStatus(ctx, kept.length);
 	});
 
 	/**
@@ -253,16 +281,67 @@ export default function projectSubpathContext(pi: ExtensionAPI): void {
 		return saved ? { saved } : { saved, reason: `${scope} 层可能不可写` };
 	};
 
-	const updateStatus = (ctx: ExtensionContext): void => {
+	/**
+	 * 状态栏 `| subctx:P↑/D`（ADR-0152「修订」翻转了 D7 末句：状态栏**承载**瞬时变化）。
+	 *
+	 * - `P` = 当前 system prompt 里父级上下文的份数（pi 原生全局 `agentDir` + 各级祖先 + 本插件祖先段）。
+	 *   取 `systemPromptOptions.contextFiles.length`，正是模型这一轮真正看到的父级份数——也是
+	 *   「为什么父级 AGENTS.md 没进来」这类问题的直接答案。
+	 * - `D` = 后代段注册表里**已加载**的份数（与面板「已加载」同口径，不是已注入数）。
+	 * - `↑` / `↓` 各自跟随 `P` / `D`，只在读数真的变了时设上，**持续到下一轮请求开始**（`before_agent_start`
+	 *   开头清空）才回落。不是「渲染即消费」——同一条 `tool_result` 里「加载完成」与「注入成功」是两次
+	 *   `updateStatus`，渲染即清会让第一次的箭头被第二次吃掉。也不用定时器：`/reload` 会让所有闭包与
+	 *   定时器失效（AGENTS.md 第 8 条），而 `before_agent_start` 每轮必触发，本身就是天然的「下一拍」。
+	 *
+	 * `parentCount` 缺省时沿用上一轮 `before_agent_start` 记下的值：`tool_result` 只改 `D`，
+	 * 此刻 `P` 的真值仍是那一轮请求 system prompt 里的份数。
+	 *
+	 * `force` 用于命令面（`/subpath on|off`）：这两条命令要的是「屏幕现在就对」，所以绕过文本去重
+	 * 与空态跳过，即使本次读数与上次一致也重设一遍。
+	 */
+	const updateStatus = (ctx: ExtensionContext, parentCount?: number, force = false): void => {
 		if (!ctx.hasUI) return;
-		const { instructions } = registry.counts();
-		ctx.ui.setStatus(STATUS_KEY, instructions > 0 ? `| subctx:${instructions}` : undefined);
+		// 关闭后不该留下任何读数（`/subpath off` 的语义），也别让下一次 on 带着旧箭头回来。
+		if (!store.get().enabled) {
+			const wasVisible = statusText !== undefined || statusChild !== undefined;
+			statusParent = undefined;
+			statusChild = undefined;
+			statusText = undefined;
+			arrowParent = undefined;
+			arrowChild = undefined;
+			if (wasVisible || force) ctx.ui.setStatus(STATUS_KEY, undefined);
+			return;
+		}
+
+		const parent = parentCount ?? statusParent ?? 0;
+		const child = registry.counts().instructions;
+		// 首次（`undefined`）是基线，不是变化——否则每次启动都会误报一次 `2↑`。
+		if (statusParent !== undefined && parent !== statusParent)
+			arrowParent = parent > statusParent ? '↑' : '↓';
+		if (statusChild !== undefined && child !== statusChild)
+			arrowChild = child > statusChild ? '↑' : '↓';
+		statusParent = parent;
+		statusChild = child;
+		const text =
+			parent === 0 && child === 0
+				? undefined
+				: `| subctx:${parent}${arrowParent ?? ''}/${child}${arrowChild ?? ''}`;
+
+		if (text === statusText && !force) return;
+		statusText = text;
+		ctx.ui.setStatus(STATUS_KEY, text);
 	};
 
 	pi.on('session_start', (_event, ctx) => {
 		store.reload();
 		reset();
+		// `reset()` 把 statusText 清成 undefined，若本轮读数也是 0/0，去重会让 `updateStatus` 直接返回，
+		// 旧会话留在屏幕上的状态栏就摘不掉。会话替换时先无条件清一次，再交给读数重建。
+		if (ctx.hasUI) ctx.ui.setStatus(STATUS_KEY, undefined);
 		updateStatus(ctx);
+		// 这里 `P` 只能是占位的 0（pi 尚未组装 system prompt）：把它当基线会让启动后首条请求
+		// 误报一次 `↑`。丢弃这个基线，让首条请求自己当基线（ADR-0152「修订」判据 ①）。
+		statusParent = undefined;
 	});
 
 	// 压缩会把早先的 reminder 摘要掉；下一条工具结果重发全部在用指令。
@@ -535,12 +614,9 @@ export default function projectSubpathContext(pi: ExtensionAPI): void {
 				}
 				store.reload();
 				// 关闭后状态栏不该继续显示已加载数量；重新打开时按注册表重建（否则要等下一条
-				// 新发现才会回来，中间状态栏与 `/subpath` 输出不一致）。
-				if (action === 'off') {
-					if (ctx.hasUI) ctx.ui.setStatus(STATUS_KEY, undefined);
-				} else {
-					updateStatus(ctx);
-				}
+				// 新发现才会回来，中间状态栏与 `/subpath` 输出不一致）。两条路径都走 `updateStatus`：
+				// 它内部判 `enabled` 并维护 `statusText`，直接 `setStatus` 会让去重状态与屏幕不一致。
+				updateStatus(ctx, undefined, true);
 				log.info(`/subpath ${action} → files=${registry.counts().instructions}`);
 				if (ctx.hasUI) ctx.ui.notify(reportText(), 'info');
 				else log.info(reportText());

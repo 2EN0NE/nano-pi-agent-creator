@@ -143,8 +143,9 @@ export function createSubpathPanel(deps: PanelDeps): SubpathPanel {
 		// 空态用设计稿的措辞（docs/ui/project-subpath-context.md「空态与异常态」）：
 		// 「0 已注入 · 0 未发」只把两个 0 摆出来，读的人仍分不清「没访问过文件」和「加载失败」。
 		if (total === 0) return 'subctx:0 · 尚无子路径上下文';
-		// `subctx:N` 的 N 与状态栏同口径 = 已加载份数（README「命令与状态」）。把 N 换成 sent
-		// 会让同一标签在两处给出不同读数；已注入/未发另列，避免「3 已注入 · 2 未发」的自相矛盾。
+		// 这里的 `subctx:N` 是**后代段**已加载份数，对应状态栏 `| subctx:P/D` 里斜杠后的 `D`
+		// （ADR-0152「修订」）。把 N 换成 sent 会让同一标签在两处给出不同读数；
+		// 已注入/未发另列，避免「3 已注入 · 2 未发」的自相矛盾。
 		return `subctx:${total} 已加载 · ${sent} 已注入 · ${total - sent} 未发${stale > 0 ? ` · ${stale} stale` : ''}`;
 	}
 
