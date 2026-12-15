@@ -31,6 +31,8 @@ interface Manifest {
 	arch: string;
 	localDev: boolean;
 	extensions: ManifestEntry[];
+	skills: ManifestEntry[];
+	prompts: ManifestEntry[];
 	zenoneLinks: { name: string; dir: string }[];
 }
 
@@ -91,6 +93,25 @@ describe('offline collect 清单', () => {
 			}
 		}
 		expect([...missing]).toEqual([]);
+	});
+
+	it('扩展自带技能进清单（内嵌），运行期贡献式（"skills": []）不进', () => {
+		const names = manifest.skills.map((s) => s.name);
+		expect(names).toContain('preset');
+		expect(manifest.skills.find((s) => s.name === 'preset')?.source).toMatch(
+			/^extensions\/.*\/skills\/preset$/,
+		);
+		expect(names).not.toContain('org-chief');
+	});
+
+	it('prompts 恒为数组（插件 prompt 走 pi.prompts 声明）', () => {
+		expect(Array.isArray(manifest.prompts)).toBe(true);
+		for (const p of manifest.prompts) expect(p.source, `${p.name} 缺 source`).toBeTruthy();
+	});
+
+	it('技能名全清单唯一（顶层 + 内嵌不重名）', () => {
+		const names = manifest.skills.map((s) => s.name);
+		expect(new Set(names).size).toBe(names.length);
 	});
 
 	it('library 条目不声明入口桥接，非 library 条目有源码', () => {

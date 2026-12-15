@@ -120,7 +120,7 @@ touch extensions/auto/my-watcher/index.ts
 所有扩展必须用 `@zenone/pi-config` 的 `createConfigStore<T>()`（双层合并 + 缓存 + 原子写），禁止手写路径拼接与自造 deepMerge。
 完整 API 表见 [`extensions/meta/pi-config/README.md`](extensions/meta/pi-config/README.md)。
 
-扩展自带技能放 `skills/<name>/SKILL.md` 并在 `package.json` 的 `pi.skills` 声明（安装式）；运行期贡献（`resources_discover`）是例外。
+扩展自带资源：技能放 `skills/<name>/SKILL.md`、prompt 模板放 `prompts/<命令>.md`，并在 `package.json` 的 `pi.skills` / `pi.prompts` 声明（安装式，`npm run lint:plugin` 强制）；运行期贡献（`resources_discover`）是例外，须写 `"skills": []` 关闭目录约定回退。见 ADR-0164 / `docs/extension-authoring.md`。
 见 [`docs/extension-authoring.md`](docs/extension-authoring.md)。
 
 快捷键用 `alt` + 插件英文首字母/关联字母；功能多时用二级组合键，一个插件不占太多键。

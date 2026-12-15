@@ -3,13 +3,20 @@
  * 插件安装设计门禁（SPEC-0002 C15 / ADR-0137 D1·D6·D13）
  *
  * 判「一个分发单元能不能被单独取走并在离线机上自证依赖」，全部在**源侧**判定，
- * 不需要产物、不需要目标机。四组判据：
+ * 不需要产物、不需要目标机。六组判据：
  *
  *   1. 身份  — manifest 完整（name / semver version / pi.extensions），不是 private，
  *              入口不指向不存在的 dist/（历史残留）。
  *   2. 边界  — 源码 import 不得逃出单元目录（跨扩展共享只能走 `@zenone/*` 包名）。
  *   3. 闭包  — 源码引用的每个 `@zenone/*` 都必须在本仓解析到（防幽灵依赖）。
  *   4. 可副本化 — 会被拷进宿主 `node_modules` 的库必须显式声明 `piCopySafe`（D13）。
+ *   5. 资源声明 — 插件自带的 skills / prompts 必须声明在 `pi.skills` / `pi.prompts`
+ *              （ADR-0164），且目录、frontmatter、命名与撞名合规；否则包以字符串源
+ *              安装时资源静默不加载。运行期贡献式（`resources_discover`，ADR-0042 D4）
+ *              同样必须显式写 `[]`——门禁不做任何字符串豁免。
+ *   6. 命令面撞名 — prompt 模板（`/<stem>`）与扩展 `registerCommand`、内建 `/` 命令
+ *              共用同一个命名面（pi 不互检，同名时展开顺序决定生效者）；动态拼接
+ *              的命令名静态判不了，只 warn。
  *
  * 单元发现与闭包计算复用物化器（D11：闭包只有一份实现），本文件不另写扫描。
  *
@@ -19,10 +26,16 @@
  *   node scripts/check-plugin-design.mjs --strict     # 连 warn 一起阻塞
  *   node scripts/check-plugin-design.mjs --root=<dir> # 换个仓根（门禁自测用）
  */
-import { readFileSync, readdirSync, statSync } from 'node:fs';
-import { dirname, relative, resolve, sep } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { dirname, join, relative, resolve, sep } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
+import { parseFrontmatter } from '@earendil-works/pi-coding-agent';
+import {
+	listBundledPrompts,
+	listBundledSkills,
+	readBundledDeclarations,
+} from './lib/bundled-resources.mjs';
 import { discoverUnits, isVersion, libraryClosure } from './lib/materialize.mjs';
 
 const rootArg = process.argv.find((a) => a.startsWith('--root='));
@@ -166,6 +179,226 @@ for (const [name, unit] of libraries) {
 			'copy-unsafe',
 			`${name} 会被拷进宿主 node_modules，但未声明 piCopySafe: true（ADR-0137 D13）`,
 		);
+}
+
+// ── 5. 资源声明（ADR-0164）：插件自带 skills / prompts ──────
+const PROMPT_NAME_RE = /^[a-z0-9][a-z0-9-]*$/;
+const isDir = (path) => {
+	try {
+		return statSync(path).isDirectory();
+	} catch {
+		return false;
+	}
+};
+const frontmatterOf = (file) => {
+	try {
+		const { frontmatter } = parseFrontmatter(readFileSync(file, 'utf8'));
+		return frontmatter && typeof frontmatter === 'object' ? frontmatter : {};
+	} catch (cause) {
+		return { __error: cause.message };
+	}
+};
+const owners = { skills: new Map(), prompts: new Map() };
+const claim = (kind, name, owner) => {
+	const previous = owners[kind].get(name);
+	if (previous === undefined) owners[kind].set(name, owner);
+	else if (previous === owner)
+		add(
+			'error',
+			owner,
+			'resource-name-conflict',
+			`${kind} '${name}' 在 ${owner} 内有多个不同路径同名（发现实现已按路径去重，这里是真实重名）`,
+		);
+	else add('error', owner, 'resource-name-conflict', `${kind} '${name}' 与 ${previous} 重名`);
+};
+// 顶层 skills/（已由 discoverSkillUnits 产出）与 prompts/
+for (const unit of units) if (unit.kind === 'skill') claim('skills', unit.id, '顶层 skills/');
+const promptsDir = resolve(REPO_ROOT, 'prompts');
+if (existsSync(promptsDir))
+	for (const entry of readdirSync(promptsDir)) claim('prompts', entry, '顶层 prompts/');
+
+// ── 6. 命令面撞名（ADR-0164 D6）：`/` 命名面共享，pi 不互检 ──
+// 内建命令名从 pi 自身模块读（从脚本所在仓的 node_modules 解析，夹具仓也能拿到）。
+const SCRIPT_ROOT = fileURLToPath(new URL('../', import.meta.url));
+const BUILTIN_COMMANDS_MODULE = resolve(
+	SCRIPT_ROOT,
+	'node_modules/@earendil-works/pi-coding-agent/dist/core/slash-commands.js',
+);
+const commandOwners = new Map();
+try {
+	const { BUILTIN_SLASH_COMMANDS } = await import(pathToFileURL(BUILTIN_COMMANDS_MODULE).href);
+	if (!Array.isArray(BUILTIN_SLASH_COMMANDS))
+		throw new Error('模块未导出 BUILTIN_SLASH_COMMANDS 数组');
+	for (const cmd of BUILTIN_SLASH_COMMANDS) commandOwners.set(cmd.name, '内建命令');
+} catch (error) {
+	// ADR-0164 D6 允许降级为「只比扩展命令」，但降级必须可观测：pi 是内部 dist 路径，
+	// 升级改名时整条「与内建命令撞名」判据会消失，不打印 warn 就等于静默失效。
+	add(
+		'warn',
+		'全局',
+		'builtin-commands-unavailable',
+		`读不到内建命令名（${BUILTIN_COMMANDS_MODULE}: ${error.message}），本次只比扩展 registerCommand 的命令名`,
+	);
+}
+const COMMAND_CALL_RE = /registerCommand\(/g;
+/**
+ * 取一次 `registerCommand(...)` 调用的命令名：只认选项对象**顶层**的字面 `name:`
+ *（或首位字符串字面量），嵌套对象（handler 里的 `{ name: 'x' }` 之类）不算——
+ * 否则会在 commandOwners 里制造假命令名，导致误报 command-name-conflict。
+ * 判不了返回 undefined（调用方计入 unresolved）。
+ */
+function commandNameAt(text, start) {
+	let i = start + 'registerCommand('.length;
+	while (i < text.length && /\s/.test(text[i])) i++;
+	if (text[i] === "'" || text[i] === '"') {
+		const literal = /^(['"])([^'"]+)\1/.exec(text.slice(i, i + 200));
+		return literal?.[2];
+	}
+	if (text[i] !== '{') return undefined;
+	let depth = 0;
+	let quote;
+	let flat = '';
+	for (; i < text.length; i++) {
+		const ch = text[i];
+		if (quote !== undefined) {
+			if (ch === '\\') i++;
+			else if (ch === quote) quote = undefined;
+			if (depth === 1) flat += ch;
+			continue;
+		}
+		if (ch === "'" || ch === '"' || ch === '`') {
+			quote = ch;
+			if (depth === 1) flat += ch;
+		} else if (ch === '{') {
+			depth++;
+			if (depth === 1) flat += ch;
+		} else if (ch === '}') {
+			if (--depth === 0) break;
+		} else if (depth === 1) {
+			flat += ch;
+		}
+	}
+	if (depth !== 0) return undefined; // 对象字面量没闭合：交给 unresolved
+	return /(?:^|[,{\s])name\s*:\s*['"]([^'"]+)['"]/.exec(flat)?.[1];
+}
+for (const unit of units) {
+	if (unit.kind !== 'extension') continue;
+	for (const file of walk(unit.dir)) {
+		// 测试里的 registerCommand 是夹具/桩，不算真实命令面
+		const rel = relative(unit.dir, file).split(sep).join('/');
+		if (/(^|\/)test\//.test(rel) || /\.test\./.test(rel)) continue;
+		const text = readFileSync(file, 'utf8');
+		let unresolved = 0;
+		for (const call of text.matchAll(COMMAND_CALL_RE)) {
+			const name = commandNameAt(text, call.index);
+			if (name === undefined) {
+				unresolved++;
+				continue;
+			}
+			const previous = commandOwners.get(name);
+			if (previous === undefined) commandOwners.set(name, unit.id);
+			else if (previous !== unit.id)
+				add(
+					'error',
+					unit.id,
+					'command-name-conflict',
+					`命令 '${name}' 与 ${previous} 重名（共用 / 命名面）`,
+				);
+		}
+		if (unresolved > 0)
+			add(
+				'warn',
+				unit.id,
+				'command-name-unresolved',
+				`${relative(REPO_ROOT, file)} 有 ${unresolved} 个动态命令名，静态判定跳过`,
+			);
+	}
+}
+
+for (const unit of units) {
+	if (unit.kind !== 'extension') continue;
+	let declared;
+	try {
+		declared = readBundledDeclarations(unit.dir);
+	} catch (error) {
+		add('error', unit.id, 'resources-declaration', error.message);
+		continue;
+	}
+	// 声明是唯一形态：有目录就必须声明，运行期贡献式（ADR-0042 D4，如 org）
+	// 写 `"pi.<kind>": []` 显式关闭。不设 `resources_discover` 字符串豁免——
+	// 子串匹配会被注释/日志绕过，判不出真实形态。
+	for (const kind of ['skills', 'prompts']) {
+		if (declared[kind] === undefined && isDir(resolve(unit.dir, kind))) {
+			add(
+				'error',
+				unit.id,
+				'resources-undeclared',
+				`存在 ${kind}/ 目录但未声明 pi.${kind}（字符串源包会静默不加载；运行期贡献式请显式写 "${kind}": []）`,
+			);
+			continue;
+		}
+		const items =
+			kind === 'skills' ? listBundledSkills(unit.dir) : listBundledPrompts(unit.dir);
+		if (declared[kind]?.length && items.length === 0)
+			add(
+				'error',
+				unit.id,
+				'resources-declared-empty',
+				`pi.${kind} 声明了 ${JSON.stringify(declared[kind])} 但找不到任何${kind === 'skills' ? '含 SKILL.md 的目录' : ' .md 文件'}`,
+			);
+		for (const item of items) {
+			claim(kind, item.name, unit.id);
+			if (kind === 'skills') {
+				const fm = frontmatterOf(join(item.path, 'SKILL.md'));
+				if (fm.__error)
+					add(
+						'error',
+						unit.id,
+						'skill-frontmatter',
+						`${item.name}/SKILL.md frontmatter 解析失败：${fm.__error}`,
+					);
+				else if (!fm.name || !fm.description)
+					add(
+						'error',
+						unit.id,
+						'skill-frontmatter',
+						`${item.name}/SKILL.md frontmatter 缺 name 或 description`,
+					);
+			} else {
+				const stem = item.name.slice(0, -3);
+				if (!PROMPT_NAME_RE.test(stem))
+					add(
+						'error',
+						unit.id,
+						'prompt-filename',
+						`${item.name} 命令名必须是 kebab-case（^[a-z0-9][a-z0-9-]*$）`,
+					);
+				const commandOwner = commandOwners.get(stem);
+				if (commandOwner !== undefined)
+					add(
+						'error',
+						unit.id,
+						'prompt-command-collision',
+						`prompt 命令 /${stem} 与 ${commandOwner} 撞名（共用 / 命名面，pi 不互检）`,
+					);
+				const fm = frontmatterOf(item.path);
+				if (fm.__error)
+					add(
+						'warn',
+						unit.id,
+						'prompt-description',
+						`${item.name} frontmatter 解析失败：${fm.__error}`,
+					);
+				else if (!fm.description)
+					add(
+						'warn',
+						unit.id,
+						'prompt-description',
+						`${item.name} 缺 frontmatter description`,
+					);
+			}
+		}
+	}
 }
 
 // ── 输出 ────────────────────────────────────────────────────

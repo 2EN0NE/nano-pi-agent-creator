@@ -23,6 +23,8 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'nod
 import { fileURLToPath } from 'node:url';
 import { CONFIG_DIR_NAME, getAgentDir, parseFrontmatter } from '@earendil-works/pi-coding-agent';
 
+import { listBundledSkills } from './bundled-resources.mjs';
+
 const SOURCE_EXCLUDES = new Set([
 	'node_modules',
 	'dist',
@@ -475,6 +477,14 @@ function localReferences(settings, target, keys) {
 	});
 }
 
+/**
+ * 模拟 pi 对**已安装本地包**实际会加载哪些技能（双加载预检用）。
+ *
+ * ⚠️ 刻意与 `listBundledSkills`（ADR-0164，sync/门禁的「我们装什么」）不同源：
+ * 这里问的是「pi 实际加载什么」，所以必须保留对象源的目录约定回退与 settings
+ * filter/override 语义（pi 的 `localPackageSkills` 等价物）。要改后者请先确认
+ * pi 本体的 `collectPackageResources` 分支语义。
+ */
 function localPackageSkills(ref, ids) {
 	const { path, entry } = ref;
 	const pi = readJson(join(path, 'package.json'), true)?.pi;
@@ -1105,14 +1115,13 @@ export function sourceSkillNames(repoRoot, extensions = discoverExtensionUnits(r
 	];
 }
 
+// 内嵌技能的发现与 sync/门禁共用一份实现（ADR-0164）：只认 `pi.skills` 声明，
+// 未声明 = 不提供内嵌技能（不回退 `skills/` 目录约定）。返回单元内相对路径
+//（`skills/<name>` 形态）。
 function listEmbeddedSkills(dir) {
-	const root = join(dir, 'skills');
-	return stat(root)?.isDirectory()
-		? readdirSync(root)
-				.sort()
-				.filter((name) => stat(join(root, name, 'SKILL.md'))?.isFile())
-				.map((name) => `skills/${name}`)
-		: [];
+	return listBundledSkills(dir)
+		.map(({ path }) => relative(dir, path).split(sep).join('/'))
+		.sort();
 }
 
 function manifestEntry(pkg, path) {

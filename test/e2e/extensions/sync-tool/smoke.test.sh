@@ -218,6 +218,49 @@ test_it "inline syncs embedded skill declared via pi.skills" <<'TEST'
   clean_test_dir
 TEST
 
+# ── 用例 14b：内嵌 prompt 随扩展同步（ADR-0164）＋包布局不平铺＋撞名 fail-fast ──
+test_it "embedded prompts sync flat, stay inside package, and conflict fails fast" <<'TEST'
+  tmp_root=$(mktemp -d)
+  probe_a="$ROOT_DIR/extensions/auto/zz-prompt-probe-a"
+  probe_b="$ROOT_DIR/extensions/auto/zz-prompt-probe-b"
+  trap 'rm -rf "$tmp_root" "$probe_a" "$probe_b"' EXIT
+  for p in "$probe_a" "$probe_b"; do
+    mkdir -p "$p/prompts"
+    printf '%s' '{"name":"@zenone/zz-prompt-probe","version":"1.0.0","pi":{"extensions":["./index.ts"],"prompts":["./prompts"],"skills":[]}}' > "$p/package.json"
+    echo 'export default 1;' > "$p/index.ts"
+    printf -- '---\ndescription: probe\n---\nbody\n' > "$p/prompts/zz-prompt-probe.md"
+  done
+
+  # ① flat 布局：声明的内嵌 prompt 装进目标 prompts/
+  sync_flat --ext zz-prompt-probe-a --target "$tmp_root/flat" 2>&1
+  [[ -f "$tmp_root/flat/prompts/zz-prompt-probe.md" ]] || { echo "embedded prompt not synced flat"; exit 1; }
+
+  # ② 包布局（默认）：prompt 只随包落盘，不得再平铺到 <target>/prompts/（ADR-0164 D3）
+  npx tsx "$SYNC_SCRIPT" --ext zz-prompt-probe-a --target "$tmp_root/pkg" 2>&1
+  pkg_prompt=$(find "$tmp_root/pkg" -path '*/zz-prompt-probe-a/prompts/zz-prompt-probe.md' -print | head -1)
+  [[ -n "$pkg_prompt" ]] || { echo "prompt missing inside package dir"; exit 1; }
+  [[ ! -e "$tmp_root/pkg/prompts" ]] || { echo "embedded prompt duplicated to <target>/prompts/ in package layout"; exit 1; }
+
+  # ③ 两个扩展的同名 prompt 撞名 → fail-fast（退出码非 0）
+  cfg="$tmp_root/sync-profiles.yaml"
+  cat > "$cfg" <<YAML
+profiles:
+  conflict:
+    target: '$tmp_root/conflict'
+    extensions: ['zz-prompt-probe-a', 'zz-prompt-probe-b']
+    skills: []
+    themes: []
+    prompts: []
+YAML
+  set +e
+  out=$(sync_flat --config "$cfg" --profile conflict 2>&1)
+  code=$?
+  set -e
+  [[ $code -ne 0 ]] || { echo "expected non-zero exit on prompt name conflict: $out"; exit 1; }
+  [[ "$out" == *"conflicts with"* ]] || { echo "missing conflict message: $out"; exit 1; }
+  echo "Verified: embedded prompt flat sync, package layout, conflict fail-fast"
+TEST
+
 # ── 用例 15：默认安全模式保留 stale（不加 --purge 不删除） ──
 test_it "default sync keeps stale files (no --purge)" <<'TEST'
   clean_test_dir

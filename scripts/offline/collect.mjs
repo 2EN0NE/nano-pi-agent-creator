@@ -11,6 +11,8 @@ import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 
+import { listBundledPrompts, listBundledSkills } from '../lib/bundled-resources.mjs';
+
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(HERE, '..', '..');
 
@@ -248,6 +250,36 @@ for (const name of wantSkills) {
 	else skills.push({ name, source: path.relative(REPO_ROOT, hits[0]) });
 }
 
+// ── 5b. 插件自带资源（ADR-0164）：与 sync / lint:plugin 共用一份发现逻辑 ──
+// 扩展的内嵌 skills / prompts 不随平铺安装生效（pi 只从包清单或 `<agent>/skills`、
+// `<agent>/prompts` 加载），离线安装必须把它们列进清单并落盘，否则离线机静默缺技能。
+const prompts = [];
+const skillOwners = new Map(skills.map((s) => [s.name, '顶层 skills/']));
+const promptOwners = new Map();
+for (const ext of extensions) {
+	if (!ext.source) continue;
+	const dir = path.join(REPO_ROOT, ext.source);
+	if (!fs.existsSync(dir) || fs.statSync(dir).isDirectory() === false) continue;
+	for (const skill of listBundledSkills(dir)) {
+		const owner = skillOwners.get(skill.name);
+		if (owner !== undefined) {
+			problems.push(`扩展 ${ext.name} 的内嵌技能 "${skill.name}" 与 ${owner} 重名`);
+			continue;
+		}
+		skillOwners.set(skill.name, `扩展 ${ext.name}`);
+		skills.push({ name: skill.name, source: path.relative(REPO_ROOT, skill.path) });
+	}
+	for (const prompt of listBundledPrompts(dir)) {
+		const owner = promptOwners.get(prompt.name);
+		if (owner !== undefined) {
+			problems.push(`扩展 ${ext.name} 的内嵌 prompt "${prompt.name}" 与 ${owner} 重名`);
+			continue;
+		}
+		promptOwners.set(prompt.name, `扩展 ${ext.name}`);
+		prompts.push({ name: prompt.name, source: path.relative(REPO_ROOT, prompt.path) });
+	}
+}
+
 const themesRoot = path.join(REPO_ROOT, 'themes');
 const themes = [];
 if (fs.existsSync(themesRoot)) {
@@ -404,7 +436,7 @@ const manifest = {
 	extensions,
 	skills,
 	themes,
-	prompts: [],
+	prompts,
 	zenoneLinks: extensions
 		.filter((e) => e.packageName && e.packageName.startsWith('@zenone/'))
 		.map((e) => ({ name: e.packageName, dir: e.name })),

@@ -33,7 +33,9 @@ bash scripts/offline.sh pack --arch x64
 5. 下载 **linux 原生包**替换 darwin-only 依赖，并**实测每个包的 glibc 下限**
 6. 下载 **rg / fd**（linux musl 静态），校验 ELF 头；`rg` 用上游发布的 `.sha256` 校验来源
    （`fd` 上游没有 per-asset 校验和 → 只记录实测 sha256；`--skip-verify` 可跳过校验，仅调试用）
-7. 产出 manifest（bundle 版本、repo commit、pi 版本、逐包 glibc 下限、工具 sha256）
+7. 产出 manifest（bundle 版本、repo commit、pi 版本、逐包 glibc 下限、工具 sha256；
+   `skills` / `prompts` 按 `pi.skills` / `pi.prompts` 声明收录**插件自带**的技能与 prompt
+   模板，`"skills": []` 的运行期贡献式扩展如 `org` 不进清单——见 ADR-0164 D7）
 
 常用选项：
 

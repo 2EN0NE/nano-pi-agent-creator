@@ -134,3 +134,365 @@ describe('lint:plugin 门禁', () => {
 		expect(out).toMatch(/manifest-pi/);
 	});
 });
+
+describe('资源声明门禁（ADR-0164）', () => {
+	const skillMd = (fm: string) => `---\n${fm}\n---\nbody\n`;
+	const promptMd = (fm: string) => `---\n${fm}\n---\nhello\n`;
+
+	it('声明齐备且合规 → 通过', () => {
+		const root = makeRepo({
+			cat: {
+				demo: {
+					pkg: {
+						...okPkg(),
+						pi: {
+							extensions: ['./index.ts'],
+							skills: ['./skills'],
+							prompts: ['./prompts'],
+						},
+					},
+					files: {
+						'index.ts': 'export default 1;\n',
+						'skills/demo/SKILL.md': skillMd('name: demo\ndescription: demo'),
+						'prompts/demo-cmd.md': promptMd('description: demo'),
+					},
+				},
+			},
+		});
+		const { code, out } = run(root);
+		expect(out).toContain('无违规');
+		expect(code).toBe(0);
+	});
+
+	it('有 skills/ 目录但未声明 pi.skills → resources-undeclared', () => {
+		const root = makeRepo({
+			cat: {
+				demo: {
+					pkg: okPkg(),
+					files: {
+						'index.ts': 'export default 1;\n',
+						'skills/demo/SKILL.md': skillMd('name: demo\ndescription: demo'),
+					},
+				},
+			},
+		});
+		const { code, out } = run(root);
+		expect(code).toBe(1);
+		expect(out).toMatch(/resources-undeclared/);
+		expect(out).toMatch(/pi\.skills/);
+	});
+
+	it('有 prompts/ 目录但未声明 pi.prompts → resources-undeclared', () => {
+		const root = makeRepo({
+			cat: {
+				demo: {
+					pkg: okPkg(),
+					files: {
+						'index.ts': 'export default 1;\n',
+						'prompts/demo-cmd.md': promptMd('description: demo'),
+					},
+				},
+			},
+		});
+		const { code, out } = run(root);
+		expect(code).toBe(1);
+		expect(out).toMatch(/resources-undeclared/);
+		expect(out).toMatch(/pi\.prompts/);
+	});
+
+	it('声明了路径但无命中 → resources-declared-empty', () => {
+		const root = makeRepo({
+			cat: {
+				demo: {
+					pkg: { ...okPkg(), pi: { extensions: ['./index.ts'], prompts: ['./prompts'] } },
+					files: { 'index.ts': 'export default 1;\n' },
+				},
+			},
+		});
+		const { code, out } = run(root);
+		expect(code).toBe(1);
+		expect(out).toMatch(/resources-declared-empty/);
+	});
+
+	it('内嵌技能 frontmatter 缺 description → skill-frontmatter', () => {
+		const root = makeRepo({
+			cat: {
+				demo: {
+					pkg: { ...okPkg(), pi: { extensions: ['./index.ts'], skills: ['./skills'] } },
+					files: {
+						'index.ts': 'export default 1;\n',
+						'skills/demo/SKILL.md': skillMd('name: demo'),
+					},
+				},
+			},
+		});
+		const { code, out } = run(root);
+		expect(code).toBe(1);
+		expect(out).toMatch(/skill-frontmatter/);
+	});
+
+	it('prompt 文件名不合 kebab-case → prompt-filename', () => {
+		const root = makeRepo({
+			cat: {
+				demo: {
+					pkg: { ...okPkg(), pi: { extensions: ['./index.ts'], prompts: ['./prompts'] } },
+					files: {
+						'index.ts': 'export default 1;\n',
+						'prompts/DemoCmd.md': promptMd('description: demo'),
+					},
+				},
+			},
+		});
+		const { code, out } = run(root);
+		expect(code).toBe(1);
+		expect(out).toMatch(/prompt-filename/);
+	});
+
+	it('prompt 缺 description 只 warn，不阻塞', () => {
+		const root = makeRepo({
+			cat: {
+				demo: {
+					pkg: { ...okPkg(), pi: { extensions: ['./index.ts'], prompts: ['./prompts'] } },
+					files: {
+						'index.ts': 'export default 1;\n',
+						'prompts/demo-cmd.md': 'hello without frontmatter\n',
+					},
+				},
+			},
+		});
+		const { code, out } = run(root);
+		expect(out).toMatch(/prompt-description/);
+		expect(code).toBe(0);
+	});
+
+	it('两个扩展内嵌同名资源 → resource-name-conflict', () => {
+		const root = makeRepo({
+			cat: {
+				a: {
+					pkg: { ...okPkg(), pi: { extensions: ['./index.ts'], skills: ['./skills'] } },
+					files: {
+						'index.ts': 'export default 1;\n',
+						'skills/dup/SKILL.md': skillMd('name: dup\ndescription: dup'),
+					},
+				},
+				b: {
+					pkg: { ...okPkg(), pi: { extensions: ['./index.ts'], skills: ['./skills'] } },
+					files: {
+						'index.ts': 'export default 1;\n',
+						'skills/dup/SKILL.md': skillMd('name: dup\ndescription: dup'),
+					},
+				},
+			},
+		});
+		const { code, out } = run(root);
+		expect(code).toBe(1);
+		expect(out).toMatch(/resource-name-conflict/);
+	});
+
+	it('运行期贡献式（有目录 + 显式 []）→ 通过', () => {
+		const root = makeRepo({
+			cat: {
+				org: {
+					pkg: {
+						...okPkg(),
+						pi: { extensions: ['./index.ts'], skills: [] },
+					},
+					files: {
+						'index.ts': "pi.on('resources_discover', () => {});\n",
+						'skills/org-chief/SKILL.md': skillMd(
+							'name: org-chief\ndescription: org 在岗技能',
+						),
+					},
+				},
+			},
+		});
+		const { code, out } = run(root);
+		expect(out).toContain('无违规');
+		expect(code).toBe(0);
+	});
+
+	it('源码提到 resources_discover 不豁免未声明（prompts/ 漏声明仍报错）', () => {
+		const root = makeRepo({
+			cat: {
+				org: {
+					pkg: { ...okPkg(), pi: { extensions: ['./index.ts'], skills: [] } },
+					files: {
+						'index.ts':
+							"// 运行期用 resources_discover 贡献技能\npi.on('resources_discover', () => {});\n",
+						'skills/org-chief/SKILL.md': skillMd(
+							'name: org-chief\ndescription: org 在岗技能',
+						),
+						'prompts/org-cmd.md': promptMd('description: demo'),
+					},
+				},
+			},
+		});
+		const { code, out } = run(root);
+		expect(code).toBe(1);
+		expect(out).toMatch(/resources-undeclared/);
+		expect(out).toMatch(/pi\.prompts/);
+	});
+
+	it('frontmatter 语法坏 → 单独报解析失败（而非「缺 name/description」）', () => {
+		const root = makeRepo({
+			cat: {
+				demo: {
+					pkg: { ...okPkg(), pi: { extensions: ['./index.ts'], skills: ['./skills'] } },
+					files: {
+						'index.ts': 'export default 1;\n',
+						'skills/demo/SKILL.md':
+							'---\nname: [unclosed\ndescription: demo\n---\nbody\n',
+					},
+				},
+			},
+		});
+		const { code, out } = run(root);
+		expect(code).toBe(1);
+		expect(out).toMatch(/skill-frontmatter.*解析失败/);
+	});
+});
+
+describe('命令面撞名门禁（ADR-0164 D6）', () => {
+	const promptMd = '---\ndescription: demo\n---\nhello\n';
+
+	it('prompt 与内建命令同名 → prompt-command-collision', () => {
+		const root = makeRepo({
+			cat: {
+				demo: {
+					pkg: { ...okPkg(), pi: { extensions: ['./index.ts'], prompts: ['./prompts'] } },
+					files: {
+						'index.ts': 'export default 1;\n',
+						'prompts/reload.md': promptMd,
+					},
+				},
+			},
+		});
+		const { code, out } = run(root);
+		expect(code).toBe(1);
+		expect(out).toMatch(/prompt-command-collision/);
+		expect(out).toMatch(/内建命令/);
+	});
+
+	it('prompt 与扩展 registerCommand 同名 → prompt-command-collision', () => {
+		const root = makeRepo({
+			cat: {
+				host: {
+					pkg: { ...okPkg(), pi: { extensions: ['./index.ts'], prompts: ['./prompts'] } },
+					files: {
+						'index.ts':
+							"export default function (pi) { pi.registerCommand({ name: 'demo-cmd', handler: () => {} }); }\n",
+						'prompts/demo-cmd.md': promptMd,
+					},
+				},
+			},
+		});
+		const { code, out } = run(root);
+		expect(code).toBe(1);
+		expect(out).toMatch(/prompt-command-collision/);
+		expect(out).toMatch(/host/);
+	});
+
+	it('两个扩展注册同名命令 → command-name-conflict', () => {
+		const root = makeRepo({
+			cat: {
+				a: {
+					pkg: okPkg(),
+					files: {
+						'index.ts':
+							"export default function (pi) { pi.registerCommand({ name: 'dup', handler: () => {} }); }\n",
+					},
+				},
+				b: {
+					pkg: okPkg(),
+					files: {
+						'index.ts':
+							"export default function (pi) { pi.registerCommand({ name: 'dup', handler: () => {} }); }\n",
+					},
+				},
+			},
+		});
+		const { code, out } = run(root);
+		expect(code).toBe(1);
+		expect(out).toMatch(/command-name-conflict/);
+	});
+
+	it('动态拼接的命令名静态判不了 → 只 warn，不阻塞', () => {
+		const root = makeRepo({
+			cat: {
+				demo: {
+					pkg: okPkg(),
+					files: {
+						'index.ts':
+							"export default function (pi) { const n = ['a','b'].join(''); pi.registerCommand({ name: n, handler: () => {} }); }\n",
+					},
+				},
+			},
+		});
+		const { code, out } = run(root);
+		expect(out).toMatch(/command-name-unresolved/);
+		expect(code).toBe(0);
+	});
+
+	it('handler 内嵌套对象的 name 不算命令名（只取选项对象顶层字面量）', () => {
+		const root = makeRepo({
+			cat: {
+				host: {
+					pkg: { ...okPkg(), pi: { extensions: ['./index.ts'], prompts: ['./prompts'] } },
+					files: {
+						'index.ts':
+							"export default function (pi) { pi.registerCommand({ name: dynamicName, handler: (a, ctx) => ctx.ui.custom({ name: 'demo-cmd' }) }); }\n",
+						'prompts/demo-cmd.md': promptMd,
+					},
+				},
+			},
+		});
+		const { code, out } = run(root);
+		expect(out).toMatch(/command-name-unresolved/);
+		expect(out).not.toMatch(/prompt-command-collision/);
+		expect(code).toBe(0);
+	});
+});
+
+describe('资源声明边界（ADR-0164 审查修复）', () => {
+	const promptMd = '---\ndescription: demo\n---\nhello\n';
+
+	it('重叠声明（./prompts + ./prompts/*.md）不误报自相冲突', () => {
+		const root = makeRepo({
+			cat: {
+				demo: {
+					pkg: {
+						...okPkg(),
+						pi: {
+							extensions: ['./index.ts'],
+							prompts: ['./prompts', './prompts/*.md'],
+						},
+					},
+					files: {
+						'index.ts': 'export default 1;\n',
+						'prompts/demo-cmd.md': promptMd,
+					},
+				},
+			},
+		});
+		const { code, out } = run(root);
+		expect(out).toContain('无违规');
+		expect(code).toBe(0);
+	});
+
+	it('声明逃出单元目录（../ 或绝对路径）→ resources-declaration', () => {
+		for (const bad of ['../shared', '/abs/shared']) {
+			const root = makeRepo({
+				cat: {
+					demo: {
+						pkg: { ...okPkg(), pi: { extensions: ['./index.ts'], skills: [bad] } },
+						files: { 'index.ts': 'export default 1;\n' },
+					},
+				},
+			});
+			const { code, out } = run(root);
+			expect(code).toBe(1);
+			expect(out).toMatch(/resources-declaration/);
+			expect(out).toMatch(/单元内相对路径/);
+		}
+	});
+});

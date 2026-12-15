@@ -43,7 +43,7 @@ spec 落地前如实记录（落地过程中逐条划掉）：
 - C3、C5、C11、C12：`scripts/check-distribution.mjs` 已落地（`--verify` / `--verify-catalog` / `--verify-deps` / `--verify-legacy`），**尚未在真实目标机上跑过**（迁移脚本 `scripts/migrate-to-package-layout.mjs` 默认只报告；显式 `--yes` 才移走已确认归属的旧扩展，完整副本保留在目标下的 `.package-layout-backup-*`，具体路径由脚本输出）。
 - C4：`sync --layout package` 已不再调 npm install。按 2026-12 修订，C4 不再要求断网实验，改为四条结构性断言，**尚缺 ② 的代码级回归用例与 ④ 的 pi 版本升级核对项**（工单 09）。
 - C14：已达成（2026-12-09）。三源合并（目录 ∪ `packages[]` 本地路径 ∪ `packages[]` `npm:`）、同 id 去重、相对路径按 settings 文件目录解析、`file://` 与 scoped `npm:@scope/pkg@v` 形态、同一命名空间共用一个来源标签（启动头按来源分组而非按单元膨胀）。用例：`test/vitest/extensions/resources-tree-scanner.test.ts`（10 例，含两布局渲染比对）。
-- C15：已达成（2026-12-09）。`npm run lint:plugin`（`scripts/check-plugin-design.mjs`）覆盖身份/边界/闭包/可副本化四组；88 单元 0 违规，并已接入 CI 的 `config-compliance` job 与本地 `npm run check`。门禁自测：`test/vitest/scripts/plugin-design-gate.test.ts`（5 例，四类违规各命中）。
+- C15：已达成（2026-12-09；2026-12-14 扩至六组，见 ADR-0164）。`npm run lint:plugin`（`scripts/check-plugin-design.mjs`）覆盖身份/边界/闭包/可副本化/资源声明/命令面撞名六组；89 单元 0 违规，并已接入 CI 的 `config-compliance` job 与本地 `npm run check`。门禁自测：`test/vitest/scripts/plugin-design-gate.test.ts`（5 例初始四类违规 + 「资源声明门禁 / 命令面撞名门禁」用例，各类违规各命中）。
 - C6：`org` 已声明 `pi.requires` 指向 `control`，导出缺失硬依赖会失败。README 中的运行时依赖说明仍未纳入机器校验。
 - C7：已达成（`scripts/check-version-sources.mjs` + 22 个顶层技能 `version`）。
 - C9：门禁与公式已落地（`lint:readme` + 基线棘轮），**基线已清零**（`scripts/plugin-readme-baseline.json` 的 `missing: []`，66 个单元全部通过 `npm run lint:readme`）；后续只剩「新增单元必须自带合规 README」的日常维护，基线不再提供缓冲。

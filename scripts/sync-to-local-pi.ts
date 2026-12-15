@@ -54,6 +54,7 @@ import {
 import { PackageManager } from './lib/package-manager.js';
 import type { LinkReconcileSummary } from './lib/package-manager.js';
 import { BridgeBuilder } from './lib/bridge-builder.js';
+import { listBundledPrompts, listBundledSkills } from './lib/bundled-resources.mjs';
 import {
 	distributionScopeNote,
 	distributionScopes,
@@ -158,6 +159,8 @@ interface ResolvedResource {
 	sourcePath: string; // absolute path in source project
 	targetPath: string; // absolute path in target directory
 	isDirectory: boolean; // true for dir-based extensions, skills, etc.
+	/** 来自扩展声明的内嵌资源（ADR-0164）：包布局下随包落盘，不得再平铺到 <target>/ */
+	embedded?: boolean;
 }
 
 type SyncAction = 'NEW' | 'UPDATE' | 'SKIP';
@@ -932,8 +935,8 @@ function resolveResources(
 		}
 	}
 
-	// 内嵌技能（ADR-0022）：随扩展一起同步，见 collectEmbeddedSkills。
-	resources.push(...collectEmbeddedSkills(resources, targetDir));
+	// 内嵌技能 / prompt 模板（ADR-0022 / ADR-0164）：随扩展一起同步。
+	resources.push(...collectEmbeddedResources(resources, targetDir));
 
 	return resources;
 }
@@ -1006,84 +1009,76 @@ function validateProfileDeclaration(name: string, profile: ProfileConfig, opts: 
 	}
 }
 
-function collectSkillDirs(dir: string, depth: number, out: string[]): void {
-	if (depth > 6) return;
-	let entries: Dirent[];
-	try {
-		entries = readdirSync(dir, { withFileTypes: true });
-	} catch {
-		return;
-	}
-	for (const entry of entries) {
-		if (entry.name.startsWith('.')) continue;
-		if (entry.name === 'node_modules') continue;
-		if (!entry.isDirectory()) continue;
-		const fullPath = join(dir, entry.name);
-		if (existsSync(join(fullPath, 'SKILL.md'))) {
-			out.push(fullPath);
-		} else {
-			collectSkillDirs(fullPath, depth + 1, out);
-		}
-	}
-}
-
 /**
- * 收集内嵌技能（ADR-0022）：目录型扩展根 package.json 的 pi.skills 声明的
- * 目录，递归查找含 SKILL.md 的子目录，作为技能随扩展一起同步——无需在
- * sync-profiles.yaml 的 skills 列表中再列一遍。
+ * 收集内嵌资源（ADR-0022 / ADR-0164）：目录型扩展根 package.json 的
+ * `pi.skills` / `pi.prompts` 声明的技能目录与 prompt 模板（只认声明，
+ * 该字段未声明 = 不提供内嵌资源，**不**回退 `skills/`、`prompts/` 目录约定），
+ * 随扩展一起同步——无需在 sync-profiles.yaml 的 skills/prompts 列表中再列一遍。
  *
- * 命名：技能名 = 目录名（N1）。与顶层 skills/ 或另一扩展的内嵌技能同名时
- * fail-fast 报错，不静默覆盖。
+ * 命名：技能名 = 目录名（N1）；prompt 名 = 文件名（含 `.md`，与顶层 prompts/ 一致）。
+ * 与顶层目录或另一扩展的内嵌资源同名时 fail-fast 报错，不静默覆盖。
  */
-function collectEmbeddedSkills(
+function collectEmbeddedResources(
 	resources: ResolvedResource[],
 	targetDir: string,
 ): ResolvedResource[] {
 	const embedded: ResolvedResource[] = [];
-	// 已解析的顶层技能名（来自 skills/ 源）
-	const skillNames = new Set(resources.flatMap((r) => (r.type === 'skills' ? [r.name] : [])));
+	const taken: Record<'skills' | 'prompts', Map<string, string>> = {
+		skills: new Map(),
+		prompts: new Map(),
+	};
+	for (const r of resources) {
+		if (r.type === 'skills' || r.type === 'prompts') taken[r.type].set(r.name, '顶层目录');
+	}
 
 	for (const r of resources) {
 		if (r.type !== 'extensions' || !r.isDirectory) continue;
-		const pkgPath = join(r.sourcePath, 'package.json');
-		if (!existsSync(pkgPath)) continue;
-
-		let pkg: { pi?: { skills?: string[] } };
-		try {
-			pkg = JSON.parse(readFileSync(pkgPath, 'utf8'));
-		} catch {
-			continue;
-		}
-		const specs = pkg.pi?.skills;
-		if (!Array.isArray(specs)) continue;
-
-		for (const spec of specs) {
-			const skillRoot = resolve(r.sourcePath, spec);
-			const dirs: string[] = [];
-			collectSkillDirs(skillRoot, 0, dirs);
-
-			for (const dir of dirs) {
-				const skillName = basename(dir);
-				if (skillNames.has(skillName)) {
+		const bundled: Array<'skills' | 'prompts'> = ['skills', 'prompts'];
+		for (const type of bundled) {
+			const items =
+				type === 'skills'
+					? listBundledSkills(r.sourcePath)
+					: listBundledPrompts(r.sourcePath);
+			for (const item of items) {
+				const owner = taken[type].get(item.name);
+				if (owner !== undefined) {
 					console.error(
-						`  ERROR: embedded skill '${skillName}' (from extension '${r.name}') ` +
-							`conflicts with an existing skill. Remove the duplicate from skills/ or rename the embedded skill directory.`,
+						`  ERROR: embedded ${type} '${item.name}' (from extension '${r.name}') ` +
+							`conflicts with ${owner}${owner === '顶层目录' ? '/' : ''}. Rename the embedded resource or remove the duplicate.`,
 					);
 					process.exit(1);
 				}
-				skillNames.add(skillName);
+				taken[type].set(item.name, `extension '${r.name}'`);
 				embedded.push({
-					type: 'skills',
-					name: skillName,
-					sourcePath: dir,
-					targetPath: join(targetDir, 'skills', skillName),
-					isDirectory: true,
+					type,
+					name: item.name,
+					sourcePath: item.path,
+					targetPath: join(targetDir, type, item.name),
+					isDirectory: type === 'skills',
+					embedded: true,
 				});
 			}
 		}
 	}
 
 	return embedded;
+}
+
+/**
+ * 本仓全部扩展自带资源名（skills / prompts）——并入「受管资产」清单（ADR-0037），
+ * 否则内嵌资源从目标移出后会按第三方资产永久保留。
+ */
+function collectBundledInventory(projectRoot: string): Record<'skills' | 'prompts', string[]> {
+	const inventory = { skills: [] as string[], prompts: [] as string[] };
+	const extDir = join(projectRoot, 'extensions');
+	if (!existsSync(extDir)) return inventory;
+	for (const info of buildExtensionIndex(extDir).values()) {
+		if (!info.isDirectory) continue;
+		const dir = join(extDir, info.relativePath);
+		inventory.skills.push(...listBundledSkills(dir).map(({ name }) => name));
+		inventory.prompts.push(...listBundledPrompts(dir).map(({ name }) => name));
+	}
+	return inventory;
 }
 
 // ══════════════════════════════════════════════════════════════════════════════
@@ -1349,7 +1344,11 @@ async function processProfilePackageLayout(
 		if (profile.skills !== undefined) pruneKinds.push('skill');
 	}
 
-	const assets = resources.filter((r) => r.type === 'themes' || r.type === 'prompts');
+	// 内嵌资源已随包目录落盘（ADR-0164 D3）：平铺一份到 <target>/prompts/ 会让 pi 双加载
+	// （同 /命令 报 "name collision"），且落在命名空间外无法被包布局剪枝回收。
+	const assets = resources.filter(
+		(r) => r.type === 'themes' || (r.type === 'prompts' && !r.embedded),
+	);
 
 	console.log(`  📦 [${name}] layout=package → ${namespace}/ (${ids.length} 个单元)`);
 	writeLog('INFO', distributionScopeNote(targetDir));
@@ -1633,6 +1632,9 @@ async function processProfile(
 			...(retiredAssets[t] ?? []),
 		]);
 	}
+	const bundledInventory = collectBundledInventory(PROJECT_ROOT);
+	for (const t of ['skills', 'prompts'] as const)
+		for (const name of bundledInventory[t]) sourceInventory[t].add(name);
 
 	// 源扩展形态索引（name -> isDirectory）——用于识别「同名单文件 vs 目录」残留（形态冲突）
 	const extSourceForm = new Map<string, boolean>();

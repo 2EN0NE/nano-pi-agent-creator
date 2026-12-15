@@ -8,7 +8,8 @@
 		],
 		"extensions": [
 			"./index.ts"
-		]
+		],
+		"skills": []
 	},
 	"scripts": {
 		"clean": "echo 'nothing to clean'",

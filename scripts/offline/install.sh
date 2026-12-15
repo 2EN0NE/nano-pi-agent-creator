@@ -463,11 +463,13 @@ PREV_BUNDLE=""
 MANAGED_EXT_JSON="[]"
 MANAGED_SKILL_JSON="[]"
 MANAGED_THEME_JSON="[]"
+MANAGED_PROMPT_JSON="[]"
 if [ -f "$AGENT_DIR/installed-bundle.json" ]; then
 	PREV_BUNDLE="$(node -p "require('$AGENT_DIR/installed-bundle.json').bundleVersion" 2>/dev/null || echo unknown)"
 	MANAGED_EXT_JSON="$(node -p "JSON.stringify(require('$AGENT_DIR/installed-bundle.json').managedExtensions||[])" 2>/dev/null || echo '[]')"
 	MANAGED_SKILL_JSON="$(node -p "JSON.stringify(require('$AGENT_DIR/installed-bundle.json').managedSkills||[])" 2>/dev/null || echo '[]')"
 	MANAGED_THEME_JSON="$(node -p "JSON.stringify(require('$AGENT_DIR/installed-bundle.json').managedThemes||[])" 2>/dev/null || echo '[]')"
+	MANAGED_PROMPT_JSON="$(node -p "JSON.stringify(require('$AGENT_DIR/installed-bundle.json').managedPrompts||[])" 2>/dev/null || echo '[]')"
 fi
 
 # 判据不能只看 installed-bundle.json：旧版 restore 布局（0.7x 老机器、README 在
@@ -798,13 +800,46 @@ while IFS="$TAB" read -r name src; do
 done <"$STAGE/.want-skills.txt"
 say "已安装技能：$SKILLS_INSTALLED 个"
 
-# 剪枝：上个包提供、新包已下架的技能/主题（与扩展剪枝对齐）。
+# prompt 模板（插件自带，ADR-0164）：manifest.prompts 由 collect.mjs 从扩展的
+# pi.prompts 声明收集；平铺安装下 pi 只读 <agent>/prompts，必须落盘到那里。
+node -e '
+const fs=require("fs");
+const m=JSON.parse(fs.readFileSync(process.argv[1],"utf8"));
+process.stdout.write((m.prompts||[]).map(p=>[p.name,p.source].join("\t")).join("\n")+"\n");
+' "$PAYLOAD/manifest.json" >"$STAGE/.want-prompts.txt"
+mkdir -p "$AGENT_DIR/prompts"
+PROMPTS_INSTALLED=0
+while IFS="$TAB" read -r name src; do
+	[ -n "$name" ] || continue
+	rm -f "${AGENT_DIR:?}/prompts/$name"
+	cp "$PAYLOAD/source/$src" "$AGENT_DIR/prompts/$name" || die "prompt 安装失败：$name"
+	PROMPTS_INSTALLED=$((PROMPTS_INSTALLED + 1))
+done <"$STAGE/.want-prompts.txt"
+say "已安装 prompt 模板：$PROMPTS_INSTALLED 个"
+
+# 剪枝：上个包提供、新包已下架的技能/主题/prompt（与扩展剪枝对齐）。
 # 只在配置已备份时执行——保证被删的东西一定能从 .config-backup-<ts>/ 捞回来。
 PRUNED_SKILLS=0
 PRUNED_THEMES=0
+PRUNED_PROMPTS=0
 if [ -n "$BACKUP_DIR" ]; then
 	printf '%s' "$MANAGED_SKILL_JSON" >"$STAGE/.prev-skills.json"
 	printf '%s' "$MANAGED_THEME_JSON" >"$STAGE/.prev-themes.json"
+	printf '%s' "$MANAGED_PROMPT_JSON" >"$STAGE/.prev-prompts.json"
+	node -e '
+const fs=require("fs");
+const prev=JSON.parse(fs.readFileSync(process.argv[1],"utf8")||"[]");
+const m=JSON.parse(fs.readFileSync(process.argv[2],"utf8"));
+const want=new Set((m.prompts||[]).map(p=>p.name));
+process.stdout.write(prev.filter(n=>!want.has(n)).join("\n")+"\n");
+' "$STAGE/.prev-prompts.json" "$PAYLOAD/manifest.json" >"$STAGE/.prune-prompts.txt"
+	while IFS= read -r name; do
+		[ -n "$name" ] || continue
+		[ -f "$AGENT_DIR/prompts/$name" ] || continue
+		rm -f "${AGENT_DIR:?}/prompts/$name"
+		PRUNED_PROMPTS=$((PRUNED_PROMPTS + 1))
+		say "  剪枝已下架 prompt：${name}（备份中有）"
+	done <"$STAGE/.prune-prompts.txt"
 	node -e '
 const fs=require("fs");
 const prev=JSON.parse(fs.readFileSync(process.argv[1],"utf8")||"[]");
@@ -824,7 +859,7 @@ const fs=require("fs");
 const prev=JSON.parse(fs.readFileSync(process.argv[1],"utf8")||"[]");
 const m=JSON.parse(fs.readFileSync(process.argv[2],"utf8"));
 const want=new Set((m.themes||[]).map(t=>t.name));
-process.stdout.write(prev.filter(n=>!want.has(n)).join("\n"));
+process.stdout.write(prev.filter(n=>!want.has(n)).join("\n")+"\n");
 ' "$STAGE/.prev-themes.json" "$PAYLOAD/manifest.json" >"$STAGE/.prune-themes.txt"
 	while IFS= read -r name; do
 		[ -n "$name" ] || continue
@@ -1102,6 +1137,7 @@ const rec={
   managedExtensions:(m.extensions||[]).map(e=>e.name),
   managedSkills:(m.skills||[]).map(s=>s.name),
   managedThemes:(m.themes||[]).map(t=>t.name),
+  managedPrompts:(m.prompts||[]).map(p=>p.name),
   rollback:"拿上一版 bundle 重跑 install.sh（本文件记录了版本与 sha256，便于追溯）",
 };
 fs.writeFileSync(outPath,JSON.stringify(rec,null,2)+"\n");
@@ -1202,6 +1238,7 @@ printf '  agent       : %s\n' "$AGENT_DIR"
 printf '  启动器      : %s/pi\n' "$BIN_DIR"
 printf '  扩展        : %s 个（剪枝 %s 个）\n' "$INSTALLED" "$PRUNED"
 printf '  技能/主题   : %s / %s 个（剪枝 %s / %s 个）\n' "$SKILLS_INSTALLED" "$THEMES_INSTALLED" "$PRUNED_SKILLS" "$PRUNED_THEMES"
+printf '  prompt 模板 : %s 个（剪枝 %s 个）\n' "$PROMPTS_INSTALLED" "$PRUNED_PROMPTS"
 printf '  隔离的扩展  : %s 个\n' "$(printf '%s' "$DISABLED_JSON" | node -p "JSON.parse(require('fs').readFileSync(0,'utf8')||'[]').length" 2>/dev/null || echo 0)"
 [ -n "$BACKUP_DIR" ] && printf '  配置备份    : %s\n' "$BACKUP_DIR"
 printf '  安装日志    : %s\n' "$LOG"
