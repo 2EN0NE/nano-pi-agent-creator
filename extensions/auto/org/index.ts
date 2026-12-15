@@ -9,13 +9,7 @@ import { fileURLToPath } from 'node:url';
 import type { ClassifierApi, ClassifierModel } from '@earendil-works/pi-ai';
 import { factDetails, makeFact } from '@zenone/pi-journal';
 import { createLogger } from '@zenone/pi-logger';
-import {
-	animateModelTakeover,
-	modelTakeoverLabel,
-	watchModelTakeover,
-	withPluginHelp,
-	type ModelTakeover,
-} from '@zenone/pi-tui-helpers';
+import { withPluginHelp, type ModelTakeover } from '@zenone/pi-tui-helpers';
 import type {
 	ExtensionAPI,
 	ExtensionCommandContext,
@@ -27,6 +21,7 @@ import {
 	gateSkipReason,
 	finalizeAdvice,
 	resolveAdvisorSettings,
+	takeoverCause,
 	takeoverStatus,
 	type AdvisorOutcome,
 	smokeAdvisor,
@@ -211,34 +206,50 @@ export default function (pi: ExtensionAPI) {
 	};
 	const routeAllowed = () => routeToken() !== null;
 	/**
-	 * 能力位上报的「是否真的接管」：ADR-0140 D4 要求按**生效档位**判定，不能只看配置档位。
-	 * 派活链路（`DISPATCH_CHAIN_TOOLS`，见 `advisor.ts`）被工具白名单/预设遮掉时，顾问按 ADR-0132 D7
-	 * 整体降级为只记录，此时配置写着 `remind` 也**不算接管**，标签必须显示降级原因。
-	 * 判定本身是纯函数（{@link takeoverStatus}），这里只负责把本机事实采出来。
+	 * 采**本机/本会话**的派活顾问事实（纯读，不调用模型）。
+	 *
+	 * 两个消费方共用这一份事实与判序：`/ui-decision` 要共享联合类型的 `ModelTakeover`，
+	 * 看板运行态要能区分「未上岗/档位关/仅记录/非负责人/缺工具/未选模型/模型不可用」。
 	 */
-	async function routeTakeover(ctx: ExtensionContext): Promise<ModelTakeover> {
+	async function advisorFacts(ctx: ExtensionContext) {
 		const settings = resolveAdvisorSettings(orgConfigStore.get());
-		// 前两条与 `takeoverStatus` 的头两级一致：命中就不必读 org 文件、也不必碰判定模型
-		if (!onDutyActive || settings.memberRoute === 'off') return '本地关闭';
-		if (settings.memberRoute === 'observe') return '仅记录';
+		const base = {
+			onDuty: onDutyActive,
+			memberRoute: settings.memberRoute,
+			missingTools: checkOrgToolAvailability('ui-decision'),
+			isChief: false,
+			modelConfigured: false,
+			modelAvailable: false,
+		};
+		// 与 `takeoverCause` 的判序一致：未上岗 / 档位关时不必读 org 文件、更不必碰判定模型
+		if (!onDutyActive || settings.memberRoute === 'off') return base;
 		const me = await resolveSelf();
 		const isChief = me.orgs.some(({ member }) => member.role === 'chief');
-		// 非负责人：顾问不在本机跑（判序与 `takeoverStatus` 一致）。必须在碰 registry 之前返回——
-		// 本方法被 `watchModelTakeover` 每 500ms 轮询一次，非负责人白读 classifier 目录/凭证没有意义。
-		if (!isChief) return '本地关闭';
+		// 非负责人：顾问不在本机跑。必须在碰 registry 之前返回——本方法每秒级轮询，
+		// 非负责人白读 classifier 目录/凭证没有意义。**也必须在 observe 没算清之前**算出来：
+		// 否则非负责人 + 默认档位 observe 会被报成「仅记录」（真实原因是「非负责人」）。
+		if (!isChief) return { ...base, isChief };
+		if (settings.memberRoute !== 'remind') return { ...base, isChief };
 		const modelConfigured = Boolean(settings.provider && settings.id);
 		// 只查可用性，不调用模型（`pick()` 不产生分类请求）
 		const picked = modelConfigured
 			? await advisorPort(ctx.modelRegistry, settings).pick()
 			: undefined;
-		return takeoverStatus({
-			onDuty: onDutyActive,
-			memberRoute: settings.memberRoute,
-			missingTools: checkOrgToolAvailability('ui-decision'),
+		return {
+			...base,
 			isChief,
 			modelConfigured,
 			modelAvailable: picked !== undefined && !('error' in picked),
-		});
+		};
+	}
+
+	/**
+	 * 能力位上报的「是否真的接管」：ADR-0140 D4 要求按**生效档位**判定，不能只看配置档位。
+	 * 派活链路（`DISPATCH_CHAIN_TOOLS`，见 `advisor.ts`）被工具白名单/预设遮掉时，顾问按 ADR-0132 D7
+	 * 整体降级为只记录，此时配置写着 `remind` 也**不算接管**，标签必须显示降级原因。
+	 */
+	async function routeTakeover(ctx: ExtensionContext): Promise<ModelTakeover> {
+		return takeoverStatus(await advisorFacts(ctx));
 	}
 	const respond = async (text: string): Promise<void> => {
 		// 入口可能是别的 agent 的消息、也可能是人敲命令的回执——源头不可判定，
@@ -1948,11 +1959,6 @@ export default function (pi: ExtensionAPI) {
 								bold: (text: string) => string;
 								bg?: (color: unknown, text: string) => string;
 							};
-							const redraw = () => {
-								board.invalidate();
-								tui.requestRender();
-							};
-							const animation = animateModelTakeover(redraw);
 							const board = new OrgBoard(
 								meName0,
 								tui,
@@ -1985,16 +1991,12 @@ export default function (pi: ExtensionAPI) {
 									// 派活顾问的判定模型清单（ADR-0132 D3）：看板不持有 modelRegistry，由这里注入。
 									// provider 取自**插件配置**（本机偏好，跨全部所属 org 一致），故不需要 org 参数。
 									advisorRouteAllowed: routeAllowed,
-									advisorRouteBadge: () => {
-										const value = routeAllowed()
-											? monitor.get()
-											: '总控禁用或不可读取';
-										shown = value === '模型接管';
-										return modelTakeoverLabel(
-											value,
-											performance.now(),
-											theme.getColorMode?.(),
-										);
+									// 运行态三行里「本会话」那一行：只报原因，不报「模型接管」字样
+									// （ADR-0140 D4 的接管标签属于消费方自身界面，不放进组织设置页）
+									advisorCause: async () => {
+										// 总控门**先于**本机判序（ADR-0140 D4：总控禁用的能力不算接管）
+										if (!routeAllowed()) return 'route-disabled';
+										return takeoverCause(await advisorFacts(ctx));
 									},
 									advisorModels: {
 										list: async () => {
@@ -2051,33 +2053,14 @@ export default function (pi: ExtensionAPI) {
 								},
 								ownOrgs,
 							);
-							// 监视器可重建：`dispose()` 是终止性的（alive=false），打开一次
-							// 面板内帮助后就再也读不到新状态 → 标签永久冻结。故只在关闭时
-							// dispose，回到面板时重建。
-							// 读不到状态 ≠ 模型不可用：错误交给 logger 留痕，标签显示「状态不可读取」
-							const logTakeoverError = (error: unknown) =>
-								log.warn('成员路由接管状态读取失败', {
-									err: error instanceof Error ? error.message : String(error),
-								});
-							let monitor = watchModelTakeover(
-								() => routeTakeover(ctx),
-								redraw,
-								logTakeoverError,
-							);
-							let shown = false;
 							const shell = {
 								render(width: number) {
-									shown = false;
 									board.invalidate();
-									const lines = board.render(width);
-									animation.set(shown && !!theme.getColorMode?.());
-									return lines;
+									return board.render(width);
 								},
 								invalidate: () => board.invalidate(),
 								handleInput: (key: string) => board.handleInput(key),
 								dispose() {
-									monitor.dispose();
-									animation.stop();
 									board.dispose();
 								},
 							};
@@ -2091,18 +2074,6 @@ export default function (pi: ExtensionAPI) {
 								accent: (text) => theme.fg('accent', text),
 								ui: ctx.ui,
 								close: () => done(null),
-								visibility: (visible) => {
-									if (visible) {
-										monitor = watchModelTakeover(
-											() => routeTakeover(ctx),
-											redraw,
-											logTakeoverError,
-										);
-										return;
-									}
-									monitor.dispose();
-									animation.stop();
-								},
 							});
 						});
 					} catch (e) {

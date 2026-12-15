@@ -247,7 +247,7 @@ describe('派活顾问子页（ADR-0132 D3）', () => {
 		expect(view(board)).toContain('标签划分');
 		board.handleInput('\u001b');
 		await sleep(20);
-		expect(view(board)).toContain('设置（界面项存用户级 config.json');
+		expect(view(board)).toContain('设置 —— 每行末尾标作用域');
 		expect(view(board)).not.toContain('标签划分');
 	});
 

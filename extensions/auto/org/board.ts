@@ -18,6 +18,7 @@ import {
 } from './config.js';
 import * as path from 'node:path';
 import { createLogger } from '@zenone/pi-logger';
+import { animateModelTakeover, modelTakeoverLabel } from '@zenone/pi-tui-helpers';
 import {
 	type Component,
 	type TUI,
@@ -28,7 +29,7 @@ import {
 	wrapTextWithAnsi,
 } from '@earendil-works/pi-tui';
 import type { ExpertiseTag, OrgFile, ReminderMode, Task } from './types.js';
-import { resolveAdvisorSettings } from './advisor.js';
+import { resolveAdvisorSettings, TAKEOVER_CAUSE_WORDS, type TakeoverCause } from './advisor.js';
 import { readRecentAudit, type AdvisorAuditEntry } from './advisor-audit.js';
 import { loadManifest, writeMemberProfile } from './manifest.js';
 import { readDeclaredTerritory } from './territory.js';
@@ -187,7 +188,13 @@ export interface BoardHooks {
 	 */
 	advisorModels?: { list: () => Promise<{ provider: string; id: string }[]> };
 	advisorRouteAllowed?: () => boolean;
-	advisorRouteBadge?: () => string;
+	/**
+	 * **本会话**（当前 pi 进程）里派活顾问没生效/在生效的原因（进程事实，org 侧采）。
+	 *
+	 * 看板不显示「模型接管」字样：那是本进程的实际生效状态（ADR-0140 D4），不是组织设置状态。
+	 * 这里只用来回答「为什么本会话没在跑顾问」——原因词见 `TAKEOVER_CAUSE_WORDS`。
+	 */
+	advisorCause?: () => Promise<TakeoverCause>;
 	/**
 	 * 看板里改动了影响「配置不足」判据的数据（词表/档位/简介/派活策略）后回调。
 	 *
@@ -292,6 +299,8 @@ export class OrgBoard implements Component {
 	/** 各 org 的在岗人数（D7/D8）：当前 org 走权威判据，其余走廉价判据 */
 	private onlineByOrg = new Map<string, number>();
 	private view: BoardView = 'tasks';
+	/** 运行态区「本会话」那一行：派活顾问没在跑/在跑的原因（进程事实，随巡检刷新） */
+	private advisorCause: TakeoverCause | null = null;
 	private taskTab: TaskTabIdx = 0;
 	private selIdx = 0; // 当前列表选中行
 	private filterActive = false; // / 进入过滤输入态（与 filter 空串区分）
@@ -390,6 +399,10 @@ export class OrgBoard implements Component {
 	// 渲染缓存
 	private cachedWidth?: number;
 	private cachedLines?: string[];
+	/** 终端色彩能力（由命令层主题透传；无 = 纯文字，不播动效） */
+	private colorModeOf?: () => unknown;
+	/** 「模型接管」流动彩色动效（只在运行态该行可见且真接管时跑；ADR-0140 D4） */
+	private animation?: ReturnType<typeof animateModelTakeover>;
 
 	constructor(
 		meName: string,
@@ -398,6 +411,8 @@ export class OrgBoard implements Component {
 			fg: (color: any, text: string) => string;
 			bold: (text: string) => string;
 			bg?: (color: any, text: string) => string;
+			/** 终端色彩能力（无它就退化成纯文字，不播动效；ADR-0140 D4） */
+			getColorMode?: () => unknown;
 		},
 		done: (result: string | null) => void,
 		hooks: BoardHooks = {},
@@ -414,6 +429,12 @@ export class OrgBoard implements Component {
 		this.th = makeBoardTheme(theme);
 		this.done = done;
 		this.hooks = hooks;
+		this.colorModeOf = theme.getColorMode ? () => theme.getColorMode?.() : undefined;
+		this.animation = animateModelTakeover(() => {
+			if (this.closed) return;
+			this.invalidate();
+			this.tui.requestRender();
+		});
 		this.loadPrefs()
 			.then(() => this.initialize())
 			.catch((e) => this.fail(e));
@@ -452,6 +473,7 @@ export class OrgBoard implements Component {
 			if (this.orgNames.length > 0) {
 				await this.loadCurrentOrg();
 				await this.refreshOnlineCounts();
+				void this.refreshAdvisorCause();
 			}
 			this.loading = false;
 			this.invalidate();
@@ -630,6 +652,23 @@ export class OrgBoard implements Component {
 		return changed;
 	}
 
+	/**
+	 * 刷新运行态「本会话」原因（只读；失败静默，下一拍重试）。
+	 * 与在岗巡检同一节奏——它是进程事实，不是给人改的设置。
+	 */
+	private async refreshAdvisorCause(): Promise<void> {
+		const read = this.hooks.advisorCause;
+		if (!read) return;
+		try {
+			const next = await read();
+			if (next === this.advisorCause) return;
+			this.advisorCause = next;
+			this.refresh();
+		} catch (e) {
+			log.debug('派活顾问运行态读取失败（忽略，下一轮重试）', { err: String(e) });
+		}
+	}
+
 	/** 巡检用的刷新（快照已在内存） */
 	private async refreshPresence(opts?: { sweep?: boolean }): Promise<boolean> {
 		const name = this.orgNames[this.orgIdx];
@@ -783,6 +822,7 @@ export class OrgBoard implements Component {
 				.catch((e: unknown) => {
 					log.debug('巡检失败（忽略，下一轮重试）', { err: String(e) });
 				});
+			void this.refreshAdvisorCause();
 			// 成员动态：独立于状态巡检；失败静默（见 refreshActivity）
 			// 执行槽：谁在跑什么（ADR-0055 `D2`/`D5`）；只读、失败静默
 			void this.refreshSlots().catch(() => {});
@@ -810,6 +850,7 @@ export class OrgBoard implements Component {
 	dispose(): void {
 		this.closed = true;
 		this.stopPresencePolling();
+		this.animation?.stop();
 	}
 
 	private close(): void {
@@ -885,6 +926,14 @@ export class OrgBoard implements Component {
 	}
 
 	render(width: number): string[] {
+		// 动效只在「本会话：模型接管」那行可见时跑（ADR-0140 D4：仅标签可见时播放）
+		this.animation?.set(
+			!this.closed &&
+				this.view === 'settings' &&
+				this.inputMode === null &&
+				this.advisorPage === 'main' &&
+				this.advisorCause === 'takeover',
+		);
 		if (this.cachedWidth === width && this.cachedLines) return this.cachedLines;
 		const th = this.th;
 		const L = (s: string, style?: (x: string) => string) => {
@@ -1296,7 +1345,7 @@ export class OrgBoard implements Component {
 			const hasDelivered = t.subTasks.some((su) =>
 				su.assignees.some((a) => a.status === 'delivered'),
 			);
-			marks.push(`a 验收${this.meName === t.dispatcher ? '' : '(人类强制)'}`);
+			marks.push(`a 验收${this.currentMeName() === t.dispatcher ? '' : '(人类强制)'}`);
 			if (hasDelivered) marks.push('r 打回');
 			marks.push('x 取消');
 			if (this.detailFocus >= 0) {
@@ -1590,7 +1639,7 @@ export class OrgBoard implements Component {
 			if (m.role === 'chief') {
 				tag = th.accent(th.bold('[负责人]'));
 				plainTag = '[负责人]';
-			} else if (m.name === this.meName) {
+			} else if (m.name === this.currentMeName()) {
 				tag = th.muted('（我）');
 				plainTag = '（我）';
 			}
@@ -1757,7 +1806,10 @@ export class OrgBoard implements Component {
 		const rows = this.settingsRows();
 		if (this.selIdx >= rows.length) this.selIdx = rows.length - 1;
 		out.push(
-			L('  设置（界面项存用户级 config.json，带「本组织」的项存本组织 org.json）', th.bold),
+			L(
+				'  设置 —— 每行末尾标作用域：[本机] 全组织共用 · [本组织] 写本组织 org.json · [本会话] 当前进程',
+				th.bold,
+			),
 		);
 		for (let i = 0; i < rows.length; i++) {
 			out.push(
@@ -1767,12 +1819,62 @@ export class OrgBoard implements Component {
 				),
 			);
 		}
+		out.push(...this.runtimeLines(width));
 		return this.withFooter(
 			out,
 			`↑↓ 选择 · Enter 进入 · Space 开关 · r 刷新 · ←→ 视角 · Esc 关闭${this.tabHint()}`,
 			width,
 			this.dutyMark(),
 		);
+	}
+
+	/**
+	 * 设置页「运行态」区（只读、不可选）——三个问题分开答，不混成一句：
+	 * ① 本目录在本组织是什么身份；② 本组织负责人**进程**在不在岗（跨进程：runtime + socket 探活）；
+	 * ③ 本会话里派活顾问为什么没在跑（进程事实，原因词见 `TAKEOVER_CAUSE_WORDS`）。
+	 *
+	 * 只有原因确实是 `takeover`（本进程真在参与判定）时才渲染**流动彩色**的「模型接管」标签
+	 * （ADR-0140 D4：真生效才彩色）；其余原因一律文字说明，不冒充生效。
+	 */
+	private runtimeLines(width: number): string[] {
+		const th = this.th;
+		const L = (s: string, style?: (x: string) => string) =>
+			truncateToWidth(style ? style(s) : s, Math.max(8, width));
+		const snap = this.currentOrg();
+		if (!snap) return [];
+		const out: string[] = [];
+		const meMember = this.cwdMemberInOrg();
+		const meWord = meMember
+			? `${meMember.name}（${meMember.role === 'chief' ? '负责人' : '成员'}）`
+			: '未加入本组织名册（人类操作台）';
+		out.push(L('  运行态（只读）', th.bold));
+		out.push(L(`    本目录：${meWord}`, th.dim));
+		const chief = snap.org.members.find((m) => m.role === 'chief')?.name;
+		const chiefPresence = chief ? this.presence.get(chief) : undefined;
+		const chiefWord = !chief
+			? '（本组织无负责人）'
+			: `${chief} · ${chiefPresence ? PRESENCE_WORDS[chiefPresence.state] : '探测中'}`;
+		out.push(L(`    负责人进程：${chiefWord}`, th.dim));
+		if (this.advisorCause === 'takeover') {
+			// 真接管（ADR-0140 D4）：流动彩色 + 文字兜底（无色终端仍读得出「模型接管」）
+			out.push(
+				L(
+					`    本会话：${modelTakeoverLabel(
+						'模型接管',
+						performance.now(),
+						this.colorModeOf?.() as never,
+					)}`,
+				),
+			);
+		} else {
+			out.push(
+				L(
+					`    本会话：${this.advisorCause ? TAKEOVER_CAUSE_WORDS[this.advisorCause] : '探测中'}`,
+					th.dim,
+				),
+			);
+		}
+		return out;
 	}
 
 	private beginInput(mode: 'create' | 'rename'): void {
@@ -2147,37 +2249,37 @@ export class OrgBoard implements Component {
 			enter?: () => void;
 		}[] = [
 			{
-				label: `${onOff(this.prefs.sortNewFirst)} 任务排序：${this.prefs.sortNewFirst ? '新→旧' : '旧→新'}`,
+				label: `${onOff(this.prefs.sortNewFirst)} 任务排序：${this.prefs.sortNewFirst ? '新→旧' : '旧→新'} [本机]`,
 				sub: 'Space 切换',
 				kind: 'toggle',
 				toggle: () => void this.togglePref('sortNewFirst'),
 			},
 			{
-				label: `${onOff(this.prefs.annotate)} 行尾标注`,
+				label: `${onOff(this.prefs.annotate)} 行尾标注 [本机]`,
 				sub: 'Space 切换',
 				kind: 'toggle',
 				toggle: () => void this.togglePref('annotate'),
 			},
 			{
-				label: `${onOff(this.autoWakeOn())} 自动唤醒（本组织）`,
+				label: `${onOff(this.autoWakeOn())} 自动唤醒 [本组织]`,
 				sub: '负责人派活时自动拉起睡眠成员（存本组织 org.json）',
 				kind: 'toggle',
 				toggle: () => void this.toggleAutoWake(),
 			},
 			{
-				label: '派活顾问（本组织）',
+				label: '派活顾问 [本机/本组织]',
 				sub: this.advisorSummary(),
 				kind: 'enter',
 				enter: () => this.openAdvisorPage(),
 			},
 			{
-				label: '派活策略（本组织）',
+				label: '派活策略 [本组织]',
 				sub: this.policySummary(),
 				kind: 'enter',
 				enter: () => this.beginPolicyInput(),
 			},
 			{
-				label: '组织背景（本组织）',
+				label: '组织背景 [本组织]',
 				sub: this.backgroundSummary(),
 				kind: 'enter',
 				enter: () => this.beginBackgroundInput(),
@@ -2212,7 +2314,7 @@ export class OrgBoard implements Component {
 		if (this.hooks.duty) {
 			const on = this.hooks.duty.state() === 'on';
 			rows.unshift({
-				label: `${on ? '[x]' : '[ ]'} 上岗状态：${this.dutyWord()}`,
+				label: `${on ? '[x]' : '[ ]'} 上岗状态：${this.dutyWord()} [本会话/本组织]`,
 				sub: this.dutySub(),
 				kind: 'toggle',
 				toggle: () => void this.runToggleDuty(),
@@ -2274,27 +2376,20 @@ export class OrgBoard implements Component {
 		).length;
 		return [
 			{
-				label: `标签划分：${reminderModeLabel(settings.tagClassify)}`,
+				label: `标签划分：${reminderModeLabel(settings.tagClassify)} [本机]`,
 				sub: 'Space 切档（关 / 只记录 / 提醒）',
 				kind: 'toggle',
 				toggle: () => void this.cycleAdvisorMode('tagClassify'),
 			},
 			{
-				label: `成员路由：${routeAllowed ? reminderModeLabel(settings.memberRoute) : '不可用'}`,
-				sub: routeAllowed
-					? [
-							this.hooks.advisorRouteBadge?.(),
-							'标签落「无」时按成员介绍兜底（Space 切档）',
-						]
-							.filter(Boolean)
-							.join(' · ')
-					: '',
+				label: `成员路由：${routeAllowed ? reminderModeLabel(settings.memberRoute) : '不可用'} [本机]`,
+				sub: routeAllowed ? '标签落「无」时按成员介绍兜底（Space 切档）' : '',
 				kind: 'toggle',
 				disabled: !routeAllowed,
 				toggle: routeAllowed ? () => void this.cycleAdvisorMode('memberRoute') : undefined,
 			},
 			{
-				label: `标签词表：${this.advisorTags().length} 个标签`,
+				label: `标签词表：${this.advisorTags().length} 个标签 [本组织]`,
 				sub: `${holders} 名成员已标 · Enter 编辑（成员视角按 t 勾选）`,
 				kind: 'enter',
 				enter: () => this.openTagPage(),
@@ -2304,13 +2399,13 @@ export class OrgBoard implements Component {
 					settings.provider && settings.id
 						? `${settings.provider}/${settings.id}`
 						: '未选择（顾问不调用判定模型）'
-				}`,
+				} [本机]`,
 				sub: 'Enter 选择（未选择时一次模型调用都不发；ADR-0132 D3）',
 				kind: 'enter',
 				enter: () => void this.openModelPage(),
 			},
 			{
-				label: `提醒阈值：${settings.minConfidence.toFixed(2)}`,
+				label: `提醒阈值：${settings.minConfidence.toFixed(2)} [本机]`,
 				sub: 'Space 循环 0.40 / 0.50 / 0.60 / 0.70 / 0.80',
 				kind: 'toggle',
 				toggle: () => void this.cycleConfidence(),
@@ -2332,7 +2427,8 @@ export class OrgBoard implements Component {
 		const rows = this.advisorRows();
 		if (this.selIdx >= rows.length) this.selIdx = rows.length - 1;
 		const out: string[] = [];
-		out.push(L('  派活顾问（本组织）', th.bold));
+		out.push(L('  派活顾问', th.bold));
+		out.push(L('  档位/阈值/模型=[本机]（全部组织共用）· 词表=[本组织]', th.dim));
 		if (rows.some((row) => row.disabled)) {
 			out.push(L('  成员路由不可用；可手动派活', th.warning));
 			out.push(L('  检查 /ui-decision，恢复允许后手动重试', th.warning));
@@ -2660,6 +2756,25 @@ export class OrgBoard implements Component {
 		);
 	}
 
+	/** cwd 在当前展示组织名册里的成员条目（严格按 cwd 命中，无回退） */
+	private cwdMemberInOrg(): OrgFile['members'][number] | undefined {
+		const snap = this.currentOrg();
+		if (!snap) return undefined;
+		const cwd = process.cwd();
+		return snap.org.members.find((m) => sameDir(m.dir, cwd));
+	}
+
+	/**
+	 * 当前展示组织里，「我」是谁（标在成员行尾的「（我）」）。
+	 *
+	 * **按当前 tab 现算**，且**只认目录命中**：一个 cwd 可以属于多个组织且各组织成员名不同，
+	 * 拿「第一个所属 org 的 member.name」或按名字回退都会在切 tab 后标错（同名成员可能不是本目录）。
+	 * 未命中 = 人类操作台，没有「我」。
+	 */
+	private currentMeName(): string {
+		return this.cwdMemberInOrg()?.name ?? '';
+	}
+
 	/**
 	 * 本机在当前展示的组织里是不是「成员视角」——即 cwd 是否命中**该组织名册**。
 	 *
@@ -2668,10 +2783,7 @@ export class OrgBoard implements Component {
 	 * 而 ADR-0051 D4 的措辞本来就是「cwd 不在本组织名册」（提示文案也是这么写的）。
 	 */
 	private isMemberView(): boolean {
-		const snap = this.snap.get(this.orgNames[this.orgIdx]);
-		if (!snap) return false;
-		const cwd = process.cwd();
-		return snap.org.members.some((m) => sameDir(m.dir, cwd));
+		return this.cwdMemberInOrg() !== undefined;
 	}
 
 	/** 成员面板底部提示：仅人类操作台显示（ADR-0051 D4） */
