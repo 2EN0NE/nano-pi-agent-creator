@@ -31,20 +31,26 @@ TUI 看板 `/org` 是人的操作台：查看/验收/踢退/负责人转移/公�
 
 ## 2. 公司 / 成员 CRUD 操作矩阵
 
-| 实体 | 操作     | 入口                                                    | 触及文件                                                                            |
-| ---- | -------- | ------------------------------------------------------- | ----------------------------------------------------------------------------------- |
-| 公司 | **C** 建 | `/org create <名>`、TUI 设置「新建公司」                | 新建 `<名>/org.json`                                                                |
-| 公司 | **R** 查 | `/org orgs｜status｜fleet｜tasks｜my-tasks`、TUI 三视角 | 读整棵树                                                                            |
-| 公司 | **U** 改 | TUI 设置「重命名公司」                                  | 目录 rename + `org.json.name` + 全部 `tasks/*.org` + `todo-map.json` 的 `entry.org` |
-| 公司 | **D** 删 | `/org delete <名>`、TUI 设置「删除公司」                | 整树 → `.trash/<名>-<时间戳>/`（可恢复）                                            |
-| 成员 | **C** 加 | `/org join <名>`、TUI 设置「加入公司」（用当前目录）    | `org.json.members`（+ 有历史时回归档案）                                            |
-| 成员 | **R** 查 | TUI 成员视角、`/org fleet｜status`                      | `org.json` + `runtime/`                                                             |
-| 成员 | **U** 改 | TUI 成员视角 `m` 负责人转移                             | `org.json`（两人 role + chiefName/chiefDir）                                        |
-| 成员 | **D** 踢 | `/org leave`（自退）、TUI 成员视角 `d` 踢退（人类强制） | `org.json.members` 移除；**history 档案保留**                                       |
+| 实体 | 操作     | 入口                                                                                                                               | 触及文件                                                                                                |
+| ---- | -------- | ---------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| 公司 | **C** 建 | `/org create <名>`、TUI 设置「新建公司」                                                                                           | 新建 `<名>/org.json`                                                                                    |
+| 公司 | **R** 查 | `/org orgs｜list｜status｜fleet｜tasks｜my-tasks｜task`、TUI 三视角                                                                | 读整棵树                                                                                                |
+| 公司 | **U** 改 | TUI 设置「重命名公司」、`/org settings`（查）、`/org set background｜policy｜auto-wake｜tags`                                      | 目录 rename + `org.json.name` + 全部 `tasks/*.org` + `todo-map.json` 的 `entry.org`                     |
+| 公司 | **D** 删 | `/org delete <名>`、TUI 设置「删除公司」                                                                                           | 整树 → `.trash/<名>-<时间戳>/`（可恢复）                                                                |
+| 成员 | **C** 加 | `/org join <名>`、TUI 设置「加入公司」（用当前目录）                                                                               | `org.json.members`（+ 有历史时回归档案）                                                                |
+| 成员 | **R** 查 | TUI 成员视角、`/org fleet｜status｜settings`                                                                                       | `org.json` + `runtime/`                                                                                 |
+| 成员 | **U** 改 | TUI 成员视角 `m` 负责人转移、`/org transfer <新负责人> [org名] --confirm`、`/org set member-tags｜launch-args｜profile｜territory` | `org.json`（role / chiefName / chiefDir / 成员简档）；`profile｜territory` 另写该成员的 `pi.agent.json` |
+| 成员 | **D** 踢 | `/org leave`（自退）、`/org kick <成员> [org名] --confirm`、TUI 成员视角 `d` 踢退（人类强制）                                      | `org.json.members` 移除；**history 档案保留**                                                           |
 
-**保护规则**：负责人不可踢退（先 `m` 转移）；最后一名成员不可踢退；被指负责人直接上任、原负责人自动降为普通成员（人类强制，不可拒绝）。
+**保护规则**：负责人不可踢退（先 `m` 或 `/org transfer` 转移）；最后一名成员不可踢退；被指负责人直接上任、原负责人自动降为普通成员（人类强制，不可拒绝）。`kick` / `transfer` 必须带 `--confirm`（不带只回显确认指引）。
 
-**明确不做**：成员 `label/描述` 编辑（一次定死）；连历史一起删的「除名」——要彻底抹掉历史，请人工删除 `history/<成员名>.json`。
+**身份校验口径（有意为之）**：命令面 = 人类操作台（ADR-0053 D2），`/org delete｜set｜kick｜transfer` **不校验**本目录是否属于目标 org（只要该 org 在本机存在即可操作，与既有 `/org delete` 同口径）；唯一例外是 `/org dispatch`——它要把派发人写进账本，必须有身份（「你在 org「X」中没有身份，不能派发」）。
+
+**明确不做**：成员 `label` 编辑（一次定死）；连历史一起删的「除名」——要彻底抹掉历史，请人工删除 `history/<成员名>.json`。
+
+> 成员 `description` / `territory` 可由 TUI 成员视角或 `/org set profile|territory <成员> <值…|--clear>` 改写（ADR-0157 D1；人写即清 `draft`，领地只收绝对路径）。
+>
+> 任务侧同理：`/org dispatch <标题> --to <成员>:<描述> [--item …] [--bg …] [--due …] [--org …]` 从命令行派活（负责人单方生效，非负责人走握手），`/org task <任务号> [org名]` 看详情（子任务 / 交付 / 验收 / 最近动态）。顾问偏好（`tag-mode｜route-mode｜advisor-model｜min-confidence`）走 `/org set`，落**本机**配置 `extensions-data/org/config.json`，不进 `org.json`。
 
 ## 3. 公司改名：为什么要动这些文件
 

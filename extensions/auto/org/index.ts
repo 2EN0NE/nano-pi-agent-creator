@@ -35,7 +35,7 @@ import { appendAuditEntry } from './advisor-audit.js';
 import { orgCommands, renderOrgHelpText } from './commands.js';
 import type { AgentManifest, AgentRole, OrgFile, OrgMember, Task } from './types.js';
 import { dirExists, ensureDir, nowIso, readJson, writeJsonAtomic } from './util.js';
-import { ensureManifestDraft, loadManifest } from './manifest.js';
+import { ensureManifestDraft, loadManifest, writeMemberProfile } from './manifest.js';
 import { collectHealth, renderHealthReport, type HealthFinding } from './health.js';
 import {
 	blockReason,
@@ -68,7 +68,14 @@ import {
 	readDutyIntent,
 	readOrg,
 	refreshMemberManifest,
+	setAdvisorTags,
+	setAutoWake,
+	setBackground,
+	setChiefPolicy,
 	setDutyIntent,
+	setMemberLaunchArgs,
+	setMemberTags,
+	transferChief,
 	removeOrg,
 	runtimeDir,
 	runtimeFile,
@@ -79,6 +86,7 @@ import {
 	manualStartHint,
 	orgConfigStore,
 	resolveMemberQueueCap,
+	saveDispatchAdvisorConfig,
 } from './config.js';
 import {
 	approveWithAdoption,
@@ -103,7 +111,7 @@ import {
 	reassignSubTask,
 	retrySubTask,
 } from './dispatch.js';
-import { isSocketAlive } from './util.js';
+import { isSocketAlive, realDir } from './util.js';
 import { projectTask, reconcileOrg } from './todoproj.js';
 import { collectStartupNotes, pendingHandshakeNote } from './startup.js';
 import { OrgBoard } from './board.js';
@@ -140,7 +148,7 @@ import {
 	type PresenceState,
 } from './presence.js';
 import { ACTIVITY_FAIL_TEXT, interruptMember } from './activity.js';
-import { commitInboxFlush, planContent, planInboxFlush } from './inbox.js';
+import { commitInboxFlush, peekInbox, planContent, planInboxFlush } from './inbox.js';
 import {
 	claimSlot,
 	readSlot,
@@ -727,6 +735,305 @@ export default function (pi: ExtensionAPI) {
 	async function memberNames(orgName: string): Promise<string[]> {
 		const org = await readOrg(orgName);
 		return org.members.map((m) => m.name);
+	}
+
+	/**
+	 * 未上岗告知行的收窄条件（ADR-0156「修订记录」2026-12-15）：
+	 * 本目录就是负责人、**或**本目录有等着它消化的东西（未读 inbox / 待确认握手）、
+	 * **或**所属 org 的负责人此刻在岗时才提示；负责人休眠且无事可做的成员目录不再每轮刷一行。
+	 *
+	 * 「有等着消化的东西」这条不能省：非负责人也能派活（握手派发对未在岗目标落 inbox，
+	 * 上岗时才补投），抑掉这一行会让那份请求在远端**完全静默**——正是 ADR-0156 D7 要防的事。
+	 *
+	 * 探活异常**不吞**：`readRuntime` / `isSocketAlive` 内部已在 `readJson` 与自身 catch 里
+	 * 留痕并降级，能冒到这里的只有真正的意外 —— 交给 `input` 边界处理，
+	 * 不把它伪装成「负责人睡眠」（那会静默抹掉用户可见的降级提示）。
+	 */
+	async function shouldAnnounceOffDuty(me: MeState): Promise<boolean> {
+		const checks = await Promise.all(
+			me.orgs.map(async ({ org, member }) => {
+				if (member.role === 'chief') return true;
+				if (await hasPendingWorkForMember(org.name, member.name)) return true;
+				const chiefName =
+					org.chiefName ?? org.members.find((m) => m.role === 'chief')?.name;
+				if (!chiefName) return false;
+				return chiefAwake(org.name, chiefName);
+			}),
+		);
+		return checks.some(Boolean);
+	}
+
+	/** 本目录成员是否有等着它消化的东西：未读 inbox（未在岗期间的投递落点）或待确认握手 */
+	async function hasPendingWorkForMember(orgName: string, memberName: string): Promise<boolean> {
+		const [inbox, handshake] = await Promise.all([
+			peekInbox(orgName, memberName),
+			pendingHandshakeNote(orgName, memberName),
+		]);
+		return inbox.length > 0 || handshake !== null;
+	}
+
+	/**
+	 * 负责人此刻是否在岗（判据 = socket 可连，ADR-0043 D2），带 **短超时 + TTL 缓存**。
+	 *
+	 * 这一行拼在每条人类输入前，不能让它变成输入路径上的秒级阻塞：负责人的 runtime
+	 * 残留而 socket 半开（连上但不回 response —— 幽灵 socket 形态）时，`inspectMember`
+	 * 的 1.2s 超时会给每条消息各加上一次。这里只回答「够不够拼那一行」，故用自己的
+	 * 短超时，缓存 TTL 取 `PRESENCE_POLL_MS`（与看板巡检同量级）。
+	 */
+	const CHIEF_PROBE_TIMEOUT_MS = 400;
+	const CHIEF_PROBE_TTL_MS = PRESENCE_POLL_MS;
+	const chiefAwakeCache = new Map<string, { at: number; awake: boolean }>();
+	async function chiefAwake(orgName: string, chiefName: string): Promise<boolean> {
+		const key = `${orgName}/${chiefName}`;
+		const now = Date.now();
+		const cached = chiefAwakeCache.get(key);
+		if (cached && now - cached.at < CHIEF_PROBE_TTL_MS) return cached.awake;
+		const runtime = await readRuntime(orgName, chiefName);
+		const awake = runtime?.socketPath
+			? await isSocketAlive(runtime.socketPath, CHIEF_PROBE_TIMEOUT_MS)
+			: false;
+		chiefAwakeCache.set(key, { at: now, awake });
+		return awake;
+	}
+
+	/** 提取 `--org <名>` 标志；其余 token 原样保留（launch-args 里的 --xxx 不会被误吃） */
+	function extractOrgFlag(tokens: string[]): { org?: string; rest: string[] } {
+		const rest: string[] = [];
+		let org: string | undefined;
+		for (let i = 0; i < tokens.length; i++) {
+			if (tokens[i] === '--org' && i + 1 < tokens.length) {
+				org = tokens[i + 1];
+				i++;
+				continue;
+			}
+			rest.push(tokens[i]);
+		}
+		return { org, rest };
+	}
+
+	const DISPATCH_FLAGS = new Set([
+		'--org',
+		'--title',
+		'--to',
+		'--item',
+		'--bg',
+		'--background',
+		'--due',
+	]);
+
+	/** 解析 `/org dispatch`：值可跨多个 token（直到下一个已知 flag），所以标题/描述可含空格 */
+	function parseDispatchTokens(tokens: string[]): {
+		org?: string;
+		title: string;
+		background: string;
+		items: string[];
+		dueAt?: string;
+		targets: { agent: string; description: string }[];
+	} {
+		const segments: { flag: string; tokens: string[] }[] = [];
+		const positionals: string[] = [];
+		for (const tok of tokens) {
+			if (DISPATCH_FLAGS.has(tok)) {
+				segments.push({ flag: tok, tokens: [] });
+			} else if (segments.length === 0) {
+				positionals.push(tok);
+			} else {
+				segments[segments.length - 1].tokens.push(tok);
+			}
+		}
+		const valueOf = (flag: string): string => {
+			const seg = segments.find((s) => s.flag === flag);
+			return seg ? seg.tokens.join(' ').trim() : '';
+		};
+		const title = valueOf('--title') || positionals.join(' ').trim();
+		const background = valueOf('--bg') || valueOf('--background');
+		const dueAt = valueOf('--due') || undefined;
+		const items = segments
+			.filter((s) => s.flag === '--item')
+			.map((s) => s.tokens.join(' ').trim())
+			.filter(Boolean);
+		const targets: { agent: string; description: string }[] = [];
+		for (const seg of segments.filter((s) => s.flag === '--to')) {
+			const raw = seg.tokens.join(' ').trim();
+			const idx = raw.search(/[:：]/);
+			if (idx <= 0) {
+				throw new Error(`--to 需要 <成员>:<子任务描述>（收到：${raw || '空'}）`);
+			}
+			const agents = raw
+				.slice(0, idx)
+				.split(/[,，]/)
+				.map((s) => s.trim())
+				.filter(Boolean);
+			const description = raw.slice(idx + 1).trim();
+			if (agents.length === 0 || !description) {
+				throw new Error(`--to 需要 <成员>:<子任务描述>（收到：${raw}）`);
+			}
+			for (const agent of agents) targets.push({ agent, description });
+		}
+		return {
+			org: valueOf('--org') || undefined,
+			title,
+			background,
+			items,
+			dueAt,
+			targets,
+		};
+	}
+
+	async function orgNameForCommand(me: MeState, orgFlag?: string): Promise<string> {
+		if (orgFlag) {
+			if (!(await orgExists(orgFlag))) throw new Error(`org「${orgFlag}」不存在。`);
+			return orgFlag;
+		}
+		return (await pickOrg(me, [])).orgName;
+	}
+
+	/**
+	 * `<成员名> [org名]` 型命令（kick / transfer）的 org 解析。
+	 *
+	 * 不能走 `pickOrg(me, rest)`：它只认**首参**是 org 名，于是 `kick worker dev-team`
+	 * 里的 `dev-team` 会被当成"成员名之后的噪声"——单 org 目录下静默忽略（写错 org 就踢错了
+	 * 组织的同名成员），多 org 目录下则抛「请指定要操作的 org（在命令首参传入 org 名）」，
+	 * 与命令用法自相矛盾。
+	 */
+	async function orgNameForMemberOp(me: MeState, explicitOrg?: string): Promise<string> {
+		if (explicitOrg) {
+			if (!(await orgExists(explicitOrg))) throw new Error(`org「${explicitOrg}」不存在。`);
+			return explicitOrg;
+		}
+		if (me.orgs.length === 1) return me.orgs[0].org.name;
+		if (me.orgs.length === 0) {
+			throw new Error('本目录未加入任何 org。');
+		}
+		throw new Error(
+			`本目录加入了多个 org（${me.orgs.map((o) => o.org.name).join('、')}），请补上 org 名（写在成员名之后）。`,
+		);
+	}
+
+	/**
+	 * 解析 `<id>:<标签>,…` 词表。省略 id 的条目按**本次列表**的位置生成 `tag-N`
+	 * （编号取自最终列表，不取被覆盖的旧词表）；生成/显式 id 撞车或重复一律抛错
+	 * ——词表 id 是成员 `tags` 与判定候选项的引用键，重了就没法唯一指认。
+	 */
+	function parseTagListArg(input: string): { id: string; label: string }[] {
+		if (!input || input === '--clear') return [];
+		const parts = input
+			.split(/[,，]/)
+			.map((s) => s.trim())
+			.filter(Boolean);
+		const used = new Set<string>();
+		const out: { id: string; label: string }[] = [];
+		parts.forEach((part, i) => {
+			const idx = part.search(/[:=：]/);
+			let id: string;
+			let label: string;
+			if (idx > 0) {
+				id = part.slice(0, idx).trim();
+				label = part.slice(idx + 1).trim();
+				if (!id || !label) throw new Error(`标签格式应为 <id>:<标签>（收到：${part}）`);
+			} else {
+				let n = i + 1;
+				while (used.has(`tag-${n}`)) n++;
+				id = `tag-${n}`;
+				label = part;
+			}
+			if (used.has(id)) {
+				throw new Error(
+					`标签 id 重复：${id}（省略 id 的标签会生成 tag-N，与显式 id 撞车时请给它也写上 id）`,
+				);
+			}
+			used.add(id);
+			out.push({ id, label });
+		});
+		return out;
+	}
+
+	function renderTaskDetail(orgName: string, task: Task): string {
+		const lines: string[] = [];
+		lines.push(`## 任务 ${task.id} · ${task.title}`);
+		lines.push(`- org：${orgName}`);
+		lines.push(`- 状态：${taskStatusLabel(task)}`);
+		lines.push(
+			`- 派发人：${task.dispatcher}（${task.dispatcherRole === 'chief' ? '负责人' : '成员'}）`,
+		);
+		if (task.dueAt) lines.push(`- 期望完成：${task.dueAt}`);
+		lines.push(`- 创建：${task.createdAt}`);
+		if (task.background) lines.push(`- 背景：${task.background}`);
+		if (task.items.length) {
+			lines.push('- 任务清单：');
+			task.items.forEach((it, i) => lines.push(`  ${i + 1}. ${it}`));
+		}
+		lines.push(`- 子任务（${task.subTasks.length}）：`);
+		for (const sub of task.subTasks) {
+			lines.push(
+				`  - ${sub.id}：${sub.description}${sub.dueAt ? `（期望 ${sub.dueAt}）` : ''}`,
+			);
+			for (const a of sub.assignees) {
+				const stopped = a.stopped ? '（已叫停）' : '';
+				lines.push(
+					`    - ${a.agent}：${assigneeStatusLabel(a.status)}${a.round > 0 ? ` ×${a.round}` : ''}${stopped}`,
+				);
+				for (const d of a.deliveries) {
+					const files = d.files
+						.map((f) => (f.lines ? `${f.path}:${f.lines}` : f.path))
+						.join('，');
+					lines.push(
+						`      交付 ${d.at}：${d.summary}${files ? `（产出：${files}）` : ''}`,
+					);
+				}
+			}
+		}
+		if (task.acceptance) {
+			lines.push(
+				`- 验收：${task.acceptance.result === 'accepted' ? '通过' : '打回'}（by ${task.acceptance.by}，第 ${task.acceptance.round} 轮）${task.acceptance.note ? `：${task.acceptance.note}` : ''}`,
+			);
+		}
+		if (task.history.length) {
+			lines.push('- 最近动态：');
+			for (const h of task.history.slice(-5)) {
+				lines.push(`  - ${h.at} ${h.event} by ${h.by}${h.note ? `：${h.note}` : ''}`);
+			}
+		}
+		return lines.join('\n');
+	}
+
+	function orgSettingsText(orgName: string, org: OrgFile): string {
+		const adv = resolveAdvisorSettings(orgConfigStore.get());
+		const vocab = org.settings?.dispatchAdvisor?.tags ?? [];
+		const lines = [
+			`## org「${orgName}」设置`,
+			`- 负责人：${org.chiefName ?? '未指定'}`,
+			`- 自动唤醒：${autoWakeEnabled(org) ? '开' : '关'}`,
+			`- 组织背景：${org.background ?? '（未填写）'}`,
+			`- 派活策略：${org.settings?.chiefPolicy ?? '（未填写）'}`,
+			`- 标签词表：${vocab.length ? vocab.map((t) => `${t.id}=${t.label}`).join('，') : '（空）'}`,
+			`- 派活顾问（本机偏好）：标签档位=${adv.tagClassify}，成员路由=${adv.memberRoute}，最低置信度=${adv.minConfidence}，判定模型=${adv.provider && adv.id ? `${adv.provider}/${adv.id}` : '（未选择）'}`,
+			`- 成员（${org.members.length}）：`,
+		];
+		for (const m of org.members) {
+			const tags = (m.tags ?? []).join(',') || '—';
+			const desc = (m.manifest?.description ?? '').trim() || '（无简介）';
+			lines.push(
+				`  - ${m.name} [${m.role === 'chief' ? '负责人' : '成员'}] 标签=${tags} 启动参数=${m.launchArgs ?? '（无）'} 简介=${desc} 目录=${m.dir}`,
+			);
+		}
+		return lines.join('\n');
+	}
+
+	/** 派发投递状态文案（命令行与 dispatch_task 工具共用一份，避免两处漂移） */
+	function formatDeliveryModes(
+		deliveries: readonly {
+			agent: string;
+			mode: 'online' | 'uncertain' | 'inbox' | 'unreachable';
+		}[],
+	): string {
+		const label = (mode: 'online' | 'uncertain' | 'inbox' | 'unreachable'): string => {
+			if (mode === 'online') return '在岗送达';
+			if (mode === 'uncertain') return '送达存疑（未收到成员回报）';
+			if (mode === 'inbox') return '已入收件箱（未在岗）';
+			return '已入收件箱（进程残留）';
+		};
+		return deliveries.map((d) => `${d.agent}:${label(d.mode)}`).join('，');
 	}
 
 	// ── 在岗注册（多 org）────────────────────────────────────────────────────
@@ -1339,6 +1646,12 @@ export default function (pi: ExtensionAPI) {
 		}
 	}
 
+	/** 顾问偏好是本机全局设置：变更后重采本进程所属全部 org 的健康项（ADR-0158 D2 补全后同行消失） */
+	async function refreshOwnOrgHealth(): Promise<void> {
+		const me = await resolveSelf();
+		await Promise.all(me.orgs.map(async ({ org }) => refreshOrgHealth(org.name)));
+	}
+
 	/**
 	 * 顾问这一轮的失败/降级原因（ADR-0158 D2 来源①）：只在**真出错**时给一条。
 	 *
@@ -1705,6 +2018,9 @@ export default function (pi: ExtensionAPI) {
 			try {
 				const me = await resolveSelf();
 				if (me.orgs.length === 0) return { action: 'continue' as const };
+				// 只有本目录是负责人、或所属 org 的负责人此刻在岗时才提示
+				// （负责人休眠时对成员目录不再每轮刷未上岗行；例外登记见 ADR-0156「修订记录」2026-12-15）。
+				if (!(await shouldAnnounceOffDuty(me))) return { action: 'continue' as const };
 				// 原因优先：被另一个在岗进程挡住时，「先 /control on」是**错的**出路；
 				// 但这个原因可能已不成立（那个进程已退出）——先重探，不拿旧话说事（ADR-0156 D5）。
 				await clearStaleDutyRefusal(me);
@@ -1712,7 +2028,11 @@ export default function (pi: ExtensionAPI) {
 				const next = socketUp ? '`/org on`' : '先 `/control on` 再 `/org on`';
 				const line = `[org] 本会话未上岗：${dutyRefusalReason ?? next}（未上岗时收不到成员消息，也没有 org 工具与在岗简报）`;
 				return { action: 'transform' as const, text: `${event.text}\n\n${line}` };
-			} catch {
+			} catch (e) {
+				// 边界留痕：`shouldAnnounceOffDuty` 里的探活/读账本异常不得被静默当作「无事可报」
+				log.warn('未上岗告知行计算失败（本轮不提示）', {
+					err: e instanceof Error ? e.message : String(e),
+				});
 				return { action: 'continue' as const };
 			}
 		}
@@ -1952,130 +2272,146 @@ export default function (pi: ExtensionAPI) {
 					const ownOrgs = me.orgs.map((o) => o.org.name);
 					try {
 						// dialog-source: human 命令入口：/org 看板，仅人类主动调用（ADR-0161 B 类）
-						await ctx.ui.custom<string | null>((tui, theme, _kb, done) => {
-							// theme 官方窄类型与板组件的宽松签名（兼容 headless mock）之间显式桥接
-							const boardTheme = theme as {
-								fg: (color: unknown, text: string) => string;
-								bold: (text: string) => string;
-								bg?: (color: unknown, text: string) => string;
-							};
-							const board = new OrgBoard(
-								meName0,
-								tui,
-								boardTheme,
-								done,
-								{
-									onAction: (orgName, taskId, action, detail) =>
-										log.info('board action', {
-											org: orgName,
-											task: taskId,
-											action,
-											detail,
-										}),
-									// 上岗入口（ADR-0046 D3）：看板设置行 + `o` 键共用 setDuty
-									duty: {
-										state: () => dutyState({ onDuty: onDutyActive, socketUp }),
-										// 意愿来源（ADR-0156 D6）：看板是唯一能同时看到「意愿 + 谁改的」的地方
-										originWord: () => dutyOriginWordCache,
-										toggle: async (on: boolean) => {
-											const c = liveCtx;
-											if (!c)
+						const panelResult = await ctx.ui.custom<string | null>(
+							(tui, theme, _kb, done) => {
+								// theme 官方窄类型与板组件的宽松签名（兼容 headless mock）之间显式桥接
+								const boardTheme = theme as {
+									fg: (color: unknown, text: string) => string;
+									bold: (text: string) => string;
+									bg?: (color: unknown, text: string) => string;
+								};
+								const board = new OrgBoard(
+									meName0,
+									tui,
+									boardTheme,
+									done,
+									{
+										onAction: (orgName, taskId, action, detail) =>
+											log.info('board action', {
+												org: orgName,
+												task: taskId,
+												action,
+												detail,
+											}),
+										// 上岗入口（ADR-0046 D3）：看板设置行 + `o` 键共用 setDuty
+										duty: {
+											state: () =>
+												dutyState({ onDuty: onDutyActive, socketUp }),
+											// 意愿来源（ADR-0156 D6）：看板是唯一能同时看到「意愿 + 谁改的」的地方
+											originWord: () => dutyOriginWordCache,
+											toggle: async (on: boolean) => {
+												const c = liveCtx;
+												if (!c)
+													return {
+														ok: false,
+														message: '会话尚未就绪，请稍后重试',
+													};
+												// `by: 'board'` = 从看板触发（org.json 的 updatedBy 留痕据此区分命令面与操作台）
+												return setDuty(on, c, 'board');
+											},
+										},
+										// 派活顾问的判定模型清单（ADR-0132 D3）：看板不持有 modelRegistry，由这里注入。
+										// provider 取自**插件配置**（本机偏好，跨全部所属 org 一致），故不需要 org 参数。
+										advisorRouteAllowed: routeAllowed,
+										// 运行态三行里「本会话」那一行：只报原因，不报「模型接管」字样
+										// （ADR-0140 D4 的接管标签属于消费方自身界面，不放进组织设置页）
+										advisorCause: async () => {
+											// 总控门**先于**本机判序（ADR-0140 D4：总控禁用的能力不算接管）
+											if (!routeAllowed()) return 'route-disabled';
+											return takeoverCause(await advisorFacts(ctx));
+										},
+										advisorModels: {
+											list: async () => {
+												const c = liveCtx;
+												if (!c) return [];
+												try {
+													const settings = resolveAdvisorSettings(
+														orgConfigStore.get(),
+													);
+													const available =
+														await c.modelRegistry.getAvailableOfType(
+															'classifier',
+															settings.provider,
+														);
+													return available.map((m) => ({
+														provider: m.provider,
+														id: m.id,
+													}));
+												} catch (e) {
+													log.warn('判定模型清单读取失败', {
+														err:
+															e instanceof Error
+																? e.message
+																: String(e),
+													});
+													return [];
+												}
+											},
+										},
+										// 开 remind 之前的真实冲烟（ADR-0132 D3）：真打一次 classify，失败则保持 observe。
+										// 判定编排与「有没有真调用」的判据都在 `advisor.smokeAdvisor()`（可单测）；
+										// 这里只负责拿到 modelRegistry 并注入端口。
+										advisorSmoke: async (which) => {
+											const token =
+												which === 'memberRoute' ? routeToken() : undefined;
+											if (token === null)
 												return {
 													ok: false,
-													message: '会话尚未就绪，请稍后重试',
+													reason: '由 /ui-decision 禁用或状态不可读取；恢复允许后手动重试',
 												};
-											// `by: 'board'` = 从看板触发（org.json 的 updatedBy 留痕据此区分命令面与操作台）
-											return setDuty(on, c, 'board');
-										},
-									},
-									// 派活顾问的判定模型清单（ADR-0132 D3）：看板不持有 modelRegistry，由这里注入。
-									// provider 取自**插件配置**（本机偏好，跨全部所属 org 一致），故不需要 org 参数。
-									advisorRouteAllowed: routeAllowed,
-									// 运行态三行里「本会话」那一行：只报原因，不报「模型接管」字样
-									// （ADR-0140 D4 的接管标签属于消费方自身界面，不放进组织设置页）
-									advisorCause: async () => {
-										// 总控门**先于**本机判序（ADR-0140 D4：总控禁用的能力不算接管）
-										if (!routeAllowed()) return 'route-disabled';
-										return takeoverCause(await advisorFacts(ctx));
-									},
-									advisorModels: {
-										list: async () => {
 											const c = liveCtx;
-											if (!c) return [];
-											try {
-												const settings = resolveAdvisorSettings(
-													orgConfigStore.get(),
-												);
-												const available =
-													await c.modelRegistry.getAvailableOfType(
-														'classifier',
-														settings.provider,
-													);
-												return available.map((m) => ({
-													provider: m.provider,
-													id: m.id,
-												}));
-											} catch (e) {
-												log.warn('判定模型清单读取失败', {
-													err: e instanceof Error ? e.message : String(e),
-												});
-												return [];
-											}
+											if (!c) return { ok: false, reason: '会话尚未就绪' };
+											const settings = resolveAdvisorSettings(
+												orgConfigStore.get(),
+											);
+											return smokeAdvisor(
+												advisorPort(c.modelRegistry, settings),
+												settings,
+												undefined,
+												() => token === undefined || routeToken() === token,
+											);
 										},
+										// 看板里补全了配置（词表/环节/简介/策略）→ 立即重采健康项。
+										// 否则「配置不足」那一行会挂到下次上岗，而「补全后同一行必须消失」
+										// 是 ADR-0158 D2 唯一的验收判据。
+										onConfigChanged: (orgName) =>
+											void refreshOrgHealth(orgName),
 									},
-									// 开 remind 之前的真实冲烟（ADR-0132 D3）：真打一次 classify，失败则保持 observe。
-									// 判定编排与「有没有真调用」的判据都在 `advisor.smokeAdvisor()`（可单测）；
-									// 这里只负责拿到 modelRegistry 并注入端口。
-									advisorSmoke: async (which) => {
-										const token =
-											which === 'memberRoute' ? routeToken() : undefined;
-										if (token === null)
-											return {
-												ok: false,
-												reason: '由 /ui-decision 禁用或状态不可读取；恢复允许后手动重试',
-											};
-										const c = liveCtx;
-										if (!c) return { ok: false, reason: '会话尚未就绪' };
-										const settings = resolveAdvisorSettings(
-											orgConfigStore.get(),
-										);
-										return smokeAdvisor(
-											advisorPort(c.modelRegistry, settings),
-											settings,
-											undefined,
-											() => token === undefined || routeToken() === token,
-										);
+									ownOrgs,
+								);
+								const shell = {
+									render(width: number) {
+										board.invalidate();
+										return board.render(width);
 									},
-									// 看板里补全了配置（词表/环节/简介/策略）→ 立即重采健康项。
-									// 否则「配置不足」那一行会挂到下次上岗，而「补全后同一行必须消失」
-									// 是 ADR-0158 D2 唯一的验收判据。
-									onConfigChanged: (orgName) => void refreshOrgHealth(orgName),
-								},
-								ownOrgs,
+									invalidate: () => board.invalidate(),
+									handleInput: (key: string) => board.handleInput(key),
+									dispose() {
+										board.dispose();
+									},
+								};
+								return withPluginHelp(shell, {
+									commands: orgCommands,
+									title: 'org',
+									canOpenWhen: () => board.helpAvailable(),
+									hintStyle: (text) => theme.fg('muted', text),
+									rows: () => tui.terminal.rows,
+									refresh: () => tui.requestRender(),
+									accent: (text) => theme.fg('accent', text),
+									ui: ctx.ui,
+									close: () => done(null),
+								});
+							},
+						);
+						// Agent 免确认模式（--no-agent-confirm）的 UI 收口会让 custom 立刻返回 undefined：
+						// 不静默失败，给出原因、恢复面板的办法与同源文本帮助。
+						if (panelResult === undefined) {
+							await respond(
+								'[org] 面板未打开：当前会话启用了 Agent 免确认模式（--no-agent-confirm），' +
+									'UI 收口会跳过所有交互面板。要打开组织看板，先执行 `/no-agent off` 再 `/org`。\n\n' +
+									HELP,
 							);
-							const shell = {
-								render(width: number) {
-									board.invalidate();
-									return board.render(width);
-								},
-								invalidate: () => board.invalidate(),
-								handleInput: (key: string) => board.handleInput(key),
-								dispose() {
-									board.dispose();
-								},
-							};
-							return withPluginHelp(shell, {
-								commands: orgCommands,
-								title: 'org',
-								canOpenWhen: () => board.helpAvailable(),
-								hintStyle: (text) => theme.fg('muted', text),
-								rows: () => tui.terminal.rows,
-								refresh: () => tui.requestRender(),
-								accent: (text) => theme.fg('accent', text),
-								ui: ctx.ui,
-								close: () => done(null),
-							});
-						});
+						}
 					} catch (e) {
 						log.warn('/org 面板关闭或异常', {
 							err: e instanceof Error ? e.message : String(e),
@@ -2102,6 +2438,39 @@ export default function (pi: ExtensionAPI) {
 				const mine = me.orgs.map((o) => o.org.name);
 				const lines = all.map((n) => `- ${n}${mine.includes(n) ? '（我所属）' : ''}`);
 				await respond(`## 本机 org\n${lines.join('\n') || '（无）'}`);
+				return;
+			}
+			case 'list': {
+				if (rest.length === 0) {
+					const all = await listOrgNames();
+					if (all.length === 0) {
+						await respond('## 本机 org\n（无）');
+						return;
+					}
+					const mine = new Set(me.orgs.map((o) => o.org.name));
+					const rows = await Promise.all(
+						all.map(async (n) => {
+							try {
+								const org = await readOrg(n);
+								const tasks = await listTasks(n);
+								const open = tasks.filter((t) => t.status !== 'closed').length;
+								const chief =
+									org.members.find((m) => m.role === 'chief')?.name ??
+									org.chiefName ??
+									'未指定';
+								return `- ${n}${mine.has(n) ? '（我所属）' : ''} · 负责人 ${chief} · 成员 ${org.members.length} · 未关闭任务 ${open}`;
+							} catch (e) {
+								return `- ${n}（读取失败：${e instanceof Error ? e.message : String(e)}）`;
+							}
+						}),
+					);
+					await respond(`## 本机 org（${all.length}）\n${rows.join('\n')}`);
+					return;
+				}
+				const { orgName } = await pickOrg(me, rest);
+				const fleet = await fleetText(orgName);
+				const tasks = await taskListText(orgName);
+				await respond(`${fleet}\n\n${tasks}`);
 				return;
 			}
 			case 'create': {
@@ -2194,6 +2563,84 @@ export default function (pi: ExtensionAPI) {
 					: '你名下没有未结任务。';
 				await respond(
 					`[org] 确认退出 org「${orgName}」？\n${head}\n执行：/org leave ${orgName} --confirm`,
+				);
+				return;
+			}
+			case 'kick': {
+				const confirm = rest.includes('--confirm');
+				const pos = rest.filter((x) => x !== '--confirm');
+				const targetName = pos[0];
+				if (!targetName) {
+					await respond('[org] 用法：/org kick <成员名> [org名] [--confirm]');
+					return;
+				}
+				const orgName = await orgNameForMemberOp(me, pos[1]);
+				const org = await readOrg(orgName);
+				const member = org.members.find((m) => m.name === targetName);
+				if (!member) {
+					await respond(`[org] 成员「${targetName}」不在 org「${orgName}」中。`);
+					return;
+				}
+				if (member.role === 'chief') {
+					await respond(
+						`[org] 「${targetName}」是负责人，不可踢退；先 /org transfer <新负责人> ${orgName}`,
+					);
+					return;
+				}
+				if (org.members.length <= 1) {
+					await respond(`[org] 最后一名成员不可踢退（org「${orgName}」会无主）。`);
+					return;
+				}
+				const tasks = await listTasks(orgName);
+				const open = tasks.filter(
+					(t) => t.status !== 'closed' && findMemberOpenWork(t, targetName),
+				);
+				if (!confirm) {
+					const head = open.length
+						? `${targetName} 名下有 ${open.length} 个未结任务（${open.map((t) => t.id).join('、')}），踢退后它们会留在任务池待改派。`
+						: `${targetName} 名下没有未结任务。`;
+					await respond(
+						`[org] 确认把成员「${targetName}」移出 org「${orgName}」？\n${head}\n执行：/org kick ${targetName} ${orgName} --confirm`,
+					);
+					return;
+				}
+				await leaveOrg(orgName, member.dir, '人类踢退（命令行）');
+				await respond(
+					`[org] 已将成员「${targetName}」移出 org「${orgName}」（历史档案保留，可指认；未结任务待改派）。`,
+				);
+				if (realDir(member.dir) === realDir(me.dir)) await afterMembershipChange(ctx);
+				return;
+			}
+			case 'transfer': {
+				const confirm = rest.includes('--confirm');
+				const pos = rest.filter((x) => x !== '--confirm');
+				const newChief = pos[0];
+				if (!newChief) {
+					await respond('[org] 用法：/org transfer <新负责人名> [org名] [--confirm]');
+					return;
+				}
+				const orgName = await orgNameForMemberOp(me, pos[1]);
+				if (!confirm) {
+					const org = await readOrg(orgName);
+					const next = org.members.find((m) => m.name === newChief);
+					if (!next) {
+						await respond(`[org] 成员「${newChief}」不在 org「${orgName}」中。`);
+						return;
+					}
+					if (org.chiefName === newChief) {
+						await respond(`[org] 「${newChief}」已经是负责人。`);
+						return;
+					}
+					await respond(
+						`[org] 确认把 org「${orgName}」负责人由 ${org.chiefName ?? '（未指定）'} 转给「${newChief}」？\n` +
+							`原负责人将降为普通成员。\n` +
+							`执行：/org transfer ${newChief} ${orgName} --confirm`,
+					);
+					return;
+				}
+				await transferChief(orgName, newChief);
+				await respond(
+					`[org] org「${orgName}」负责人已转给「${newChief}」，原负责人降为普通成员。`,
 				);
 				return;
 			}
@@ -2384,6 +2831,369 @@ export default function (pi: ExtensionAPI) {
 					? `\n\n需处理（${res.issues.length}）：\n${res.issues.map((i) => `- [${i.agent}] ${i.message}`).join('\n')}`
 					: '';
 				await respond(head + body);
+				return;
+			}
+			case 'dispatch': {
+				const parsed = parseDispatchTokens(rest);
+				let orgName: string;
+				if (parsed.org) {
+					if (!(await orgExists(parsed.org))) {
+						await respond(`[org] org「${parsed.org}」不存在。`);
+						return;
+					}
+					orgName = parsed.org;
+				} else {
+					orgName = (await pickOrg(me, [])).orgName;
+				}
+				const mine = me.orgs.find((o) => o.org.name === orgName);
+				if (!mine) {
+					await respond(`[org] 你在 org「${orgName}」中没有身份，不能派发。`);
+					return;
+				}
+				if (!parsed.title) {
+					await respond(
+						'[org] 用法：/org dispatch <标题> --to <成员>:<描述> [--item <清单项>]… [--bg <背景>] [--due <时间>] [--org <org名>]',
+					);
+					return;
+				}
+				if (parsed.targets.length === 0) {
+					await respond('[org] 至少需要一个 --to <成员>:<子任务描述>。');
+					return;
+				}
+				const names = await memberNames(orgName);
+				const unknown = parsed.targets.filter((t) => !names.includes(t.agent));
+				if (unknown.length > 0) {
+					await respond(
+						`[org] 处理人「${unknown.map((t) => t.agent).join('、')}」不是 org「${orgName}」的成员（成员：${names.join('、')}）。`,
+					);
+					return;
+				}
+				try {
+					const res = await dispatchTask({
+						org: orgName,
+						dispatcher: mine.member.name,
+						dispatcherRole: mine.member.role,
+						title: parsed.title,
+						background: parsed.background,
+						items: parsed.items,
+						dueAt: parsed.dueAt ?? null,
+						targets: parsed.targets.map((t) => ({
+							agent: t.agent,
+							description: t.description,
+							dueAt: null,
+						})),
+					});
+					const modeInfo = formatDeliveryModes(res.deliveries);
+					await respond(
+						`[org] 任务 ${res.task.id} 已创建并投递（${modeInfo}）。\n` +
+							`${mine.member.role === 'chief' ? '你是负责人，任务单方生效。' : '你是普通成员派发，已发握手请求，处理人确认后生效。'}\n` +
+							`详情：/org task ${res.task.id} ${orgName}`,
+					);
+				} catch (error) {
+					await respond(
+						`[org] 派发失败：${error instanceof Error ? error.message : String(error)}`,
+					);
+				}
+				return;
+			}
+			case 'task':
+			case 'show': {
+				const taskId = rest[0];
+				if (!taskId) {
+					await respond('[org] 用法：/org task <任务号> [org名]');
+					return;
+				}
+				const explicitOrg = rest[1];
+				let found: { orgName: string; task: Task } | null = null;
+				if (explicitOrg) {
+					if (!(await orgExists(explicitOrg))) {
+						await respond(`[org] org「${explicitOrg}」不存在。`);
+						return;
+					}
+					const task = await readTask(explicitOrg, taskId);
+					if (task) found = { orgName: explicitOrg, task };
+				} else {
+					for (const { org } of me.orgs) {
+						const task = await readTask(org.name, taskId);
+						if (task) {
+							found = { orgName: org.name, task };
+							break;
+						}
+					}
+					if (!found) {
+						for (const n of await listOrgNames()) {
+							const task = await readTask(n, taskId);
+							if (task) {
+								found = { orgName: n, task };
+								break;
+							}
+						}
+					}
+				}
+				if (!found) {
+					await respond(`[org] 任务 ${taskId} 不存在。`);
+					return;
+				}
+				await respond(renderTaskDetail(found.orgName, found.task));
+				return;
+			}
+			case 'settings': {
+				const { orgName } = await pickOrg(me, rest);
+				const org = await readOrg(orgName);
+				await respond(orgSettingsText(orgName, org));
+				return;
+			}
+			case 'set': {
+				const { org: orgFlag, rest: kv } = extractOrgFlag(rest);
+				const key = kv[0];
+				const args = kv.slice(1);
+				const valueText = args.join(' ').trim();
+				if (!key) {
+					await respond(
+						'[org] 用法：/org set <键> <值…> [--org <org名>]\n键：auto-wake | background | policy | tags | member-tags | launch-args | profile | territory | tag-mode | route-mode | advisor-model | min-confidence',
+					);
+					return;
+				}
+				const applyOrg = async (
+					fn: (orgName: string) => Promise<string>,
+				): Promise<void> => {
+					const orgName = await orgNameForCommand(me, orgFlag);
+					const msg = await fn(orgName);
+					await refreshOrgHealth(orgName);
+					await respond(msg);
+				};
+				switch (key) {
+					case 'auto-wake': {
+						if (
+							valueText !== 'on' &&
+							valueText !== 'off' &&
+							valueText !== 'true' &&
+							valueText !== 'false'
+						) {
+							await respond('[org] 用法：/org set auto-wake on|off [--org <org名>]');
+							return;
+						}
+						const enabled = valueText === 'on' || valueText === 'true';
+						await applyOrg(async (orgName) => {
+							await setAutoWake(orgName, enabled);
+							return `[org] org「${orgName}」自动唤醒已${enabled ? '开启' : '关闭'}。`;
+						});
+						return;
+					}
+					case 'background': {
+						if (!valueText) {
+							await respond(
+								'[org] 用法：/org set background <背景文本…|--clear> [--org <org名>]',
+							);
+							return;
+						}
+						const text = valueText === '--clear' ? '' : valueText;
+						await applyOrg(async (orgName) => {
+							await setBackground(orgName, text);
+							return text
+								? `[org] org「${orgName}」组织背景已更新（${text.length} 字）。`
+								: `[org] org「${orgName}」组织背景已清除。`;
+						});
+						return;
+					}
+					case 'policy': {
+						if (!valueText) {
+							await respond(
+								'[org] 用法：/org set policy <策略文本…|--clear> [--org <org名>]',
+							);
+							return;
+						}
+						const text = valueText === '--clear' ? '' : valueText;
+						await applyOrg(async (orgName) => {
+							await setChiefPolicy(orgName, text);
+							return text
+								? `[org] org「${orgName}」派活策略已更新（${text.length} 字）。`
+								: `[org] org「${orgName}」派活策略已清除。`;
+						});
+						return;
+					}
+					case 'tags': {
+						if (!valueText) {
+							await respond(
+								'[org] 用法：/org set tags <id:标签,...|--clear> [--org <org名>]',
+							);
+							return;
+						}
+						await applyOrg(async (orgName) => {
+							const tags = parseTagListArg(valueText);
+							await setAdvisorTags(orgName, tags.length > 0 ? tags : null);
+							return tags.length > 0
+								? `[org] org「${orgName}」标签词表已更新：${tags.map((t) => `${t.id}=${t.label}`).join('，')}`
+								: `[org] org「${orgName}」标签词表已清空。`;
+						});
+						return;
+					}
+					case 'member-tags': {
+						const memberName = args[0];
+						if (!memberName) {
+							await respond(
+								'[org] 用法：/org set member-tags <成员> <id,...|--clear> [--org <org名>]',
+							);
+							return;
+						}
+						const raw = args.slice(1).join(' ').trim();
+						if (!raw) {
+							await respond(
+								'[org] 用法：/org set member-tags <成员> <id,...|--clear> [--org <org名>]',
+							);
+							return;
+						}
+						const tags =
+							raw === '--clear'
+								? []
+								: raw
+										.split(/[,，]/)
+										.map((s) => s.trim())
+										.filter(Boolean);
+						await applyOrg(async (orgName) => {
+							await setMemberTags(orgName, memberName, tags);
+							return tags.length > 0
+								? `[org] 成员 ${memberName} 标签已更新：${tags.join(',')}`
+								: `[org] 成员 ${memberName} 标签已清除。`;
+						});
+						return;
+					}
+					case 'launch-args': {
+						const memberName = args[0];
+						if (!memberName) {
+							await respond(
+								'[org] 用法：/org set launch-args <成员> <参数…|--clear> [--org <org名>]',
+							);
+							return;
+						}
+						const raw = args.slice(1).join(' ').trim();
+						if (!raw) {
+							await respond(
+								'[org] 用法：/org set launch-args <成员> <参数…|--clear> [--org <org名>]',
+							);
+							return;
+						}
+						const launchArgs = raw === '--clear' ? '' : raw;
+						await applyOrg(async (orgName) => {
+							const member = await setMemberLaunchArgs(
+								orgName,
+								memberName,
+								launchArgs,
+							);
+							return `[org] 成员 ${member.name} 启动参数已更新：${member.launchArgs ?? '（无）'}`;
+						});
+						return;
+					}
+					case 'profile':
+					case 'territory': {
+						const memberName = args[0];
+						if (!memberName) {
+							await respond(
+								`[org] 用法：/org set ${key} <成员> <值…|--clear> [--org <org名>]`,
+							);
+							return;
+						}
+						const raw = args.slice(1).join(' ').trim();
+						if (!raw) {
+							await respond(
+								`[org] 用法：/org set ${key} <成员> <值…|--clear> [--org <org名>]`,
+							);
+							return;
+						}
+						await applyOrg(async (orgName) => {
+							const org = await readOrg(orgName);
+							const member = org.members.find((m) => m.name === memberName);
+							if (!member) {
+								throw new Error(`成员「${memberName}」不在 org「${orgName}」中。`);
+							}
+							if (key === 'profile') {
+								const description = raw === '--clear' ? '' : raw;
+								await writeMemberProfile(member.dir, { description });
+							} else {
+								const dirs =
+									!raw || raw === '--clear'
+										? []
+										: raw
+												.split(/[,，]/)
+												.map((s) => s.trim())
+												.filter(Boolean);
+								const bad = dirs.filter((d) => !d.startsWith('/'));
+								if (bad.length > 0) {
+									throw new Error(`领地只收绝对路径（收到：${bad.join('、')}）`);
+								}
+								await writeMemberProfile(member.dir, { territory: dirs });
+							}
+							const fresh = await loadManifest(member.dir);
+							if (fresh) await refreshMemberManifest(orgName, member.dir, fresh);
+							return key === 'profile'
+								? `[org] 成员 ${memberName} 简介已${raw === '--clear' ? '清除' : '更新'}。`
+								: `[org] 成员 ${memberName} 领地已${raw === '--clear' ? '清除' : '更新'}。`;
+						});
+						return;
+					}
+					case 'tag-mode':
+					case 'route-mode': {
+						const mode = valueText as 'off' | 'observe' | 'remind';
+						if (!['off', 'observe', 'remind'].includes(mode)) {
+							await respond(`[org] 用法：/org set ${key} off|observe|remind`);
+							return;
+						}
+						saveDispatchAdvisorConfig(
+							key === 'tag-mode' ? { tagClassify: mode } : { memberRoute: mode },
+						);
+						await refreshOwnOrgHealth();
+						await respond(
+							`[org] 派活顾问「${key === 'tag-mode' ? '标签档位' : '成员路由'}」已设为 ${mode}。`,
+						);
+						return;
+					}
+					case 'advisor-model': {
+						if (valueText === '') {
+							await respond(
+								'[org] 用法：/org set advisor-model <provider> <id> | --clear',
+							);
+							return;
+						}
+						if (valueText === '--clear') {
+							saveDispatchAdvisorConfig({ provider: null, id: null });
+							await refreshOwnOrgHealth();
+							await respond('[org] 判定模型已清除（零调用）。');
+							return;
+						}
+						const [provider, id] = valueText.split(/\s+/);
+						if (!provider || !id) {
+							await respond(
+								'[org] 用法：/org set advisor-model <provider> <id> | --clear',
+							);
+							return;
+						}
+						saveDispatchAdvisorConfig({ provider, id });
+						await refreshOwnOrgHealth();
+						await respond(`[org] 判定模型已设为 ${provider}/${id}。`);
+						return;
+					}
+					case 'min-confidence': {
+						if (!valueText) {
+							await respond('[org] 用法：/org set min-confidence <0–1>');
+							return;
+						}
+						const n = Number(valueText);
+						if (!Number.isFinite(n) || n < 0 || n > 1) {
+							await respond('[org] 用法：/org set min-confidence <0–1>');
+							return;
+						}
+						saveDispatchAdvisorConfig({ minConfidence: n });
+						await refreshOwnOrgHealth();
+						await respond(`[org] 派活顾问最低置信度已设为 ${n}。`);
+						return;
+					}
+					default: {
+						await respond(
+							`[org] 未知设置键「${key}」。可用键：auto-wake | background | policy | tags | member-tags | launch-args | profile | territory | tag-mode | route-mode | advisor-model | min-confidence`,
+						);
+						return;
+					}
+				}
 				return;
 			}
 			case 'accept':
@@ -2802,20 +3612,7 @@ export default function (pi: ExtensionAPI) {
 							dueAt: t.dueAt ?? null,
 						})),
 					});
-					const modeInfo = res.deliveries
-						.map(
-							(d) =>
-								`${d.agent}:${
-									d.mode === 'online'
-										? '在岗送达'
-										: d.mode === 'uncertain'
-											? '送达存疑（未收到成员回报）'
-											: d.mode === 'inbox'
-												? '已入收件箱（未在岗）'
-												: '未在岗'
-								}`,
-						)
-						.join('，');
+					const modeInfo = formatDeliveryModes(res.deliveries);
 					return textResult(
 						`[org] 任务 ${res.task.id} 已创建并投递（${modeInfo}）。\n` +
 							`${member.role === 'chief' ? '你是负责人，任务单方生效。' : '你是普通成员派发，已发握手请求，处理人确认后生效。'}\n` +

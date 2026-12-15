@@ -31,12 +31,24 @@ export const orgCommands: readonly OrgCommand[] = [
 		description: '重新投递给尚未交付的参与者',
 	},
 	{ usage: '/org orgs', description: '列出本机全部组织及我所属' },
+	{
+		usage: '/org list [org名]',
+		description: '列出组织概览；指定 org 时列出成员与任务清单',
+	},
 	{ usage: '/org create <org名>', description: '创建组织（登记本目录为负责人）' },
 	{
 		usage: '/org join <org名> [--inherit|--fresh|--exit]',
 		description: '加入组织（历史同名回归需三选一）',
 	},
 	{ usage: '/org leave <org名> [--confirm]', description: '退出组织（确认后离开）' },
+	{
+		usage: '/org kick <成员名> [org名] [--confirm]',
+		description: '踢退成员（保留历史档案；负责人不可踢）',
+	},
+	{
+		usage: '/org transfer <新负责人名> [org名] [--confirm]',
+		description: '转移负责人（需 --confirm；原负责人降为普通成员）',
+	},
 	{ usage: '/org delete <org名>', description: '删除组织（先归档，人类操作）' },
 	{ usage: '/org rename <旧名> <新名>', description: '公司改名（目录与账本同步迁移）' },
 	{
@@ -51,8 +63,28 @@ export const orgCommands: readonly OrgCommand[] = [
 		description: '配置检查（缺失项 + 怎么补）',
 		lead: '组织视角：',
 	},
+	{
+		usage: '/org settings [org]',
+		description: '查看组织设置（背景/策略/自动唤醒/词表/成员信息）',
+		lead: '组织视角：',
+	},
+	{
+		usage: '/org set <键> <值…> [--org <org名>]',
+		description:
+			'改设置：auto-wake|background|policy|tags|member-tags|launch-args|profile|territory|tag-mode|route-mode|advisor-model|min-confidence',
+	},
 	{ usage: '/org tasks [org]', description: '组织视角：任务清单', lead: '组织视角：' },
 	{ usage: '/org my-tasks [org]', description: '组织视角：我参与的任务', lead: '组织视角：' },
+	{
+		usage: '/org task|show <任务号> [org名]',
+		description: '查看任务详情（子任务/交付/验收/动态）',
+		lead: '组织视角：',
+	},
+	{
+		usage: '/org dispatch <标题> --to <成员>:<描述> [--item <清单项>]… [--bg <背景>] [--due <时间>] [--org <org名>]',
+		description: '创建并派发任务（负责人单方生效；非负责人走握手）',
+		lead: '派发人侧：',
+	},
 	{ usage: '/org reconcile [org]', description: '补投影 + 完成未交付提醒 + 超期弱提示' },
 	{ usage: '/org accept <任务号> <子任务号>', description: '握手同意', lead: '处理人侧：' },
 	{
