@@ -281,9 +281,12 @@ describe('session-analytics 导出 — CSV', () => {
 		expect(daily.join('\n') + breakdown.join('\n')).not.toMatch(/\r/);
 		for (const line of breakdown.slice(1)) {
 			const cells = line.split(',');
-			expect(cells).toHaveLength(5);
+			expect(cells).toHaveLength(6);
 			expect(cells[0]).toMatch(/^\d+$/);
-			expect(cells[4]).toMatch(/^-?\d+(\.\d{6})?$/);
+			// version 列：非能力视图留空；能力视图显式填版本桶
+			if (cells[1] === 'tool' || cells[1] === 'skill') expect(cells[3]).not.toBe('');
+			else expect(cells[3]).toBe('');
+			expect(cells[5]).toMatch(/^-?\d+(\.\d{6})?$/);
 		}
 	});
 
@@ -669,10 +672,10 @@ describe('session-analytics 导出 — 静态 HTML 报告', () => {
 			.map((l) => l.split(','))
 			.find(
 				(c) =>
-					c[0] === '30' && c[1] === 'model' && c[3] === 'tokens' && (c[4] ?? '0') !== '0',
+					c[0] === '30' && c[1] === 'model' && c[4] === 'tokens' && (c[5] ?? '0') !== '0',
 			);
 		expect(target).toBeDefined();
-		const [, , key, , value] = target!;
+		const [, , key, , , value] = target!;
 
 		const modelTable = html
 			.split('<table data-window="30" data-view="model">')[1]!

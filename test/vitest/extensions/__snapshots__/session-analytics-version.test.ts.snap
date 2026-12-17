@@ -1,0 +1,94 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`session-analytics — 版本维度：窄屏提示与渲染快照 > 折叠与展开的完整渲染入 snapshot（80 / 120 列） 1`] = `
+"### tool / collapsed / 80
+── Session breakdown ───────────────────────────────────────────────────────────
+   7d [30d] 90d    calls [sess]   model  cwd  dow  tod [tool] skill 
+←/→ range · ↑/↓ view · tab metric · s sort · space 展开 · q to close
+
+Last 30 days: 2 sessions · $0.0000   (graph: tool sessions/day)
+
+一   ███ ███ ███ ███ ███  Top tools (30d palette):
+    ███ ███ ███ ███ ███   █ foo
+三   ███ ███ ███ ███      █ bash
+    ███ ███ ███ ███       █ bar
+五   ███ ███ ███ ███      █ other
+    ███ ███ ███ ███       
+    ███ ███ ███ ███       
+
+tool      calls    sess   err%   share  first
+-----  --------  ------  -----  ------  -----
++ foo         4       2    25%    100%  10-26
+bash          2       2     0%    100%  10-26
+bar           1       1     0%     50%  11-02
+  rows 1-3 of 3 · sort: sess desc · share of 2 tool sessions
+### tool / collapsed / 120
+── Session breakdown ───────────────────────────────────────────────────────────────────────────────────────────────────
+   7d [30d] 90d    calls [sess]   model  cwd  dow  tod [tool] skill 
+←/→ range · ↑/↓ view · tab metric · s sort · space 展开 · q to close
+
+Last 30 days: 2 sessions · $0.0000   (graph: tool sessions/day)
+
+一   ███ ███ ███ ███ ███  Top tools (30d palette):
+    ███ ███ ███ ███ ███   █ foo
+三   ███ ███ ███ ███      █ bash
+    ███ ███ ███ ███       █ bar
+五   ███ ███ ███ ███      █ other
+    ███ ███ ███ ███       
+    ███ ███ ███ ███       
+
+tool      calls    sess   err%   share  first
+-----  --------  ------  -----  ------  -----
++ foo         4       2    25%    100%  10-26
+bash          2       2     0%    100%  10-26
+bar           1       1     0%     50%  11-02
+  rows 1-3 of 3 · sort: sess desc · share of 2 tool sessions
+### tool / expanded / 80
+── Session breakdown ───────────────────────────────────────────────────────────
+   7d [30d] 90d    calls [sess]   model  cwd  dow  tod [tool] skill 
+←/→ range · ↑/↓ view · tab metric · s sort · space 收起 · q to close
+
+Last 30 days: 2 sessions · $0.0000   (graph: tool sessions/day)
+
+一   ███ ███ ███ ███ ███  Top tools (30d palette):
+    ███ ███ ███ ███ ███   █ foo
+三   ███ ███ ███ ███      █ bash
+    ███ ███ ███ ███       █ bar
+五   ███ ███ ███ ███      █ other
+    ███ ███ ███ ███       
+    ███ ███ ███ ███       
+
+tool           calls    sess   err%   share  first
+----------  --------  ------  -----  ------  -----
+- foo              4       2    25%    100%  10-26
+  @1.0.0           2       1    50%     50%  11-02
+  @2.0.0           1       1     0%     50%  11-02
+  @unknown         1       1     0%     50%  10-26
+bash               2       2     0%    100%  10-26
+bar                1       1     0%     50%  11-02
+  rows 1-6 of 6 · sort: sess desc · share of 2 tool sessions
+### tool / expanded / 120
+── Session breakdown ───────────────────────────────────────────────────────────────────────────────────────────────────
+   7d [30d] 90d    calls [sess]   model  cwd  dow  tod [tool] skill 
+←/→ range · ↑/↓ view · tab metric · s sort · space 收起 · q to close
+
+Last 30 days: 2 sessions · $0.0000   (graph: tool sessions/day)
+
+一   ███ ███ ███ ███ ███  Top tools (30d palette):
+    ███ ███ ███ ███ ███   █ foo
+三   ███ ███ ███ ███      █ bash
+    ███ ███ ███ ███       █ bar
+五   ███ ███ ███ ███      █ other
+    ███ ███ ███ ███       
+    ███ ███ ███ ███       
+
+tool           calls    sess   err%   share  first
+----------  --------  ------  -----  ------  -----
+- foo              4       2    25%    100%  10-26
+  @1.0.0           2       1    50%     50%  11-02
+  @2.0.0           1       1     0%     50%  11-02
+  @unknown         1       1     0%     50%  10-26
+bash               2       2     0%    100%  10-26
+bar                1       1     0%     50%  11-02
+  rows 1-6 of 6 · sort: sess desc · share of 2 tool sessions"
+`;

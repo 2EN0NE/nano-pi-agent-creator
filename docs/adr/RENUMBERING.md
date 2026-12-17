@@ -325,3 +325,16 @@ whimsical 与 project-subpath-context 的 vitest / e2e 共 12 个测试文件。
 | 0162   | 0163   | 沙箱：sandbox-runtime 单后端 + cwd 锚定的分层单调策略 | `0163-sandbox-backend-and-cwd-anchored-policy.md` |
 
 合并完成后 `0162`（dev 侧） 由 `dev` 侧 todos ADR 占用，编号无空洞，故 `RETIRED.md` 不登记墓碑。
+
+## 第六批（2026-12-17，`wt/observability` → `dev` 合并前）
+
+`wt/observability` 取号 `0162`（会话内版本快照与工具/技能版本维度），与 `dev` 上并行的 `0162`
+（todos 完成判定，`0162-todos-completion-judge.md`）撞号。按「后合入侧让号」顺延：`0162` → `0165`，
+同步替换 `wt/observability` 侧文件的 `ADR-0162` 文本引用与文件名。本批只改 `wt/observability` 侧文件，
+**不碰** todos 的 `0162` 引用。
+
+| 旧编号 | 新编号 | 主题                              | 文件                               |
+| ------ | ------ | --------------------------------- | ---------------------------------- |
+| 0162   | 0165   | 会话内版本快照与工具/技能版本维度 | `0165-session-version-snapshot.md` |
+
+合并完成后 `0162`（dev 侧）由 `dev` 侧 todos ADR 占用，编号无空洞，故 `RETIRED.md` 不登记墓碑。

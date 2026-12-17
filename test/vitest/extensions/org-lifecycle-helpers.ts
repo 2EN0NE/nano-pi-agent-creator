@@ -11,7 +11,7 @@ import { writeFileSync } from 'node:fs';
 import { isSocketAlive } from '../../../extensions/auto/org/util.js';
 import { runtimeFile } from '../../../extensions/auto/org/orgstore.js';
 import { writeJsonAtomic } from '../../../extensions/auto/org/util.js';
-import type { RuntimeRecord } from '../../../extensions/auto/org/presence.js';
+import { isPidAlive, type RuntimeRecord } from '../../../extensions/auto/org/presence.js';
 
 /** 启动假 control socket；返回的 server 由调用方在 afterEach 关闭 */
 export async function listenFakeControl(socketPath: string): Promise<net.Server> {
@@ -61,6 +61,18 @@ export interface RuntimeOverrides {
  * 该成员在名册里的真实目录**——`stopMember` 会用 `runtime.dir` 核对 pid 归属（防陈旧记录里
  * 被复用的 pid 被误杀），不符即拒绝停止；占位值会让「睡眠」路径静默不生效。
  */
+/**
+ * 取一个当前确实不存在的占位 PID。
+ * 不能写死常量：真实环境里该 PID 可能被系统进程占用，`isPidAlive` 会误判存活，
+ * 让「已死进程的 stale runtime 应被清理」等用例平白失败。
+ */
+function placeholderPid(): number {
+	for (let pid = 99_999; pid > 90_000; pid--) {
+		if (!isPidAlive(pid)) return pid;
+	}
+	return 99_999;
+}
+
 export async function writeRuntimeFile(
 	org: string,
 	name: string,
@@ -70,7 +82,7 @@ export async function writeRuntimeFile(
 		schemaVersion: 1,
 		name,
 		dir: over.dir ?? `/tmp/${name}`,
-		pid: over.pid ?? 4242,
+		pid: over.pid ?? placeholderPid(),
 		socketPath: over.socketPath,
 		sessionId: over.sessionId ?? `sess-${name}`,
 		busy: over.busy ?? false,

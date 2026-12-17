@@ -383,3 +383,78 @@ PY
   rm -rf "$preset"
   tui_cleanup
 TEST
+
+# ──────────────────────────────────────────────────────────────────────────────
+# 版本快照（ADR-0165 D2）：session_start 把「工具/技能 → 版本」写进会话文件
+#
+# 这个用例**故意不加 `--no-session`**：它验证的正是会话持久化产物 —— 沙箱 HOME 的
+# 会话 jsonl 里必须出现 `session-analytics:versions` 快照条目；且 `/reload` 后版本
+# 未变时不重复追加（去重）。这正是「调试/测试默认 --no-session」的唯一例外场景。
+# ──────────────────────────────────────────────────────────────────────────────
+test_it "expect: session_start 写入版本快照，/reload 同版本不重复写" <<'TEST'
+  tui_expect_test "pi-logger,session-analytics" '
+    puts "STEP_BEGIN 01-boot 启动并打开面板"
+    send "/session-analytics\r"
+    wait_for {Session breakdown}
+    drain_pty 80
+    send "q"
+    sleep 0.5
+    puts "STEP_OK 01-boot"
+
+    puts "STEP_BEGIN 01b-turn 发一条消息（会话文件在一次真实轮次后落盘）"
+    send "hi\r"
+    wait_for {Mock LLM is ready}
+    puts "STEP_OK 01b-turn"
+
+    puts "STEP_BEGIN 02-reload /reload 触发 session_start 重放"
+    send "/reload\r"
+    wait_for {Reloaded keybindings}
+    sleep 1
+    drain_pty 40
+    puts "STEP_OK 02-reload"
+  ' 40 120 "" "" ""
+
+  if [[ "$TUI_EXIT_CODE" -ne 0 ]]; then
+    echo "FAIL_MARKER step=expect reason=TUI_EXIT_CODE=$TUI_EXIT_CODE"
+    grep -aE "STEP_BEGIN|STEP_OK|FAIL_MARKER" "$TUI_OUTPUT_FILE" 2>/dev/null | tail -10
+    echo "FAIL: session-analytics 版本快照用例 TUI 退出码 $TUI_EXIT_CODE"; exit 1
+  fi
+
+  local sess_file
+  sess_file=$(find "$TUI_TEST_HOME/home/.pi/agent/sessions" -name '*.jsonl' -type f 2>/dev/null | head -1)
+  if [[ -z "$sess_file" ]]; then
+    echo "FAIL_MARKER step=01-boot reason=沙箱会话文件不存在"
+    find "$TUI_TEST_HOME/home/.pi" -maxdepth 4 2>/dev/null | head -20 || true
+    exit 1
+  fi
+
+  if ! python3 - "$sess_file" <<'PY'
+import json
+import sys
+
+snaps = []
+for line in open(sys.argv[1], encoding="utf-8"):
+    try:
+        obj = json.loads(line)
+    except Exception:
+        continue
+    if obj.get("type") == "custom" and obj.get("customType") == "session-analytics:versions":
+        snaps.append(obj.get("data") or {})
+
+assert len(snaps) == 1, f"版本未变时 /reload 不应重复写快照，实际 {len(snaps)} 条"
+snap = snaps[0]
+assert snap.get("v") == 1, snap
+assert isinstance(snap.get("tools"), dict), snap
+assert isinstance(snap.get("skills"), dict), snap
+assert isinstance(snap.get("builtins"), list), snap
+print("snapshot tools=%d skills=%d builtins=%d" % (
+    len(snap["tools"]), len(snap["skills"]), len(snap["builtins"])))
+PY
+  then
+    echo "FAIL_MARKER step=01-boot reason=版本快照内容不符"
+    exit 1
+  fi
+  echo "PASS: session_start 写出 session-analytics:versions 快照，且 /reload 同版本不重复写"
+
+  tui_cleanup
+TEST

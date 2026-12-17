@@ -544,6 +544,7 @@ run_pi_and_check() {
 	local extensions=""
 	local prompt=""
 	local expect_no_error=false
+	local keep_session=false # 可选：保留会话文件（不加 --no-session），供验证会话持久化产物
 	local run_cwd="" # 可选：指定 pi 的运行 cwd（如多仓库用例需要在特定目录下加载）
 
 	while [[ $# -gt 0 ]]; do
@@ -558,6 +559,10 @@ run_pi_and_check() {
 			;;
 		--expect-no-error)
 			expect_no_error=true
+			shift
+			;;
+		--keep-session)
+			keep_session=true
 			shift
 			;;
 		--cwd)
@@ -707,7 +712,9 @@ run_pi_and_check() {
 	# 表现为 "No API key found for the selected model"。
 	cd "${run_cwd:-$test_home}"
 	set +e
-	HOME="$isolated_home" pi -a --no-session -p "$prompt" 2>&1 >"$pi_stdout_file"
+	local session_flag="--no-session"
+	[[ "$keep_session" == true ]] && session_flag=""
+	HOME="$isolated_home" pi -a $session_flag -p "$prompt" 2>&1 >"$pi_stdout_file"
 	local pi_exit=$?
 	set -e
 	cd "$ROOT_DIR"
@@ -717,6 +724,11 @@ run_pi_and_check() {
 	fi
 	if [[ -d "$pi_logs_dir_legacy" ]]; then
 		cp -r "$pi_logs_dir_legacy"/. "$CASE_DIR/${padded}-logs" 2>/dev/null || true
+	fi
+	# 保留会话持久化产物（--keep-session 时）：拷出沙箱再删 test_home，供用例断言会话 jsonl
+	if [[ "$keep_session" == true && -d "$isolated_home/.pi/agent/sessions" ]]; then
+		rm -rf "$CASE_DIR/${padded}-sessions"
+		cp -r "$isolated_home/.pi/agent/sessions" "$CASE_DIR/${padded}-sessions"
 	fi
 	rm -rf "$test_home"
 
@@ -736,6 +748,8 @@ run_pi_and_check() {
 	PI_STDOUT_FILE=$pi_stdout_file
 	# shellcheck disable=SC2034
 	PI_LOG_DIR="$CASE_DIR/${padded}-logs"
+	# shellcheck disable=SC2034
+	PI_SESSIONS_DIR="$CASE_DIR/${padded}-sessions"
 	$pi_exit_ok && ! $log_has_error && return 0 || return 1
 }
 
