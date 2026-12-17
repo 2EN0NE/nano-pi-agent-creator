@@ -21,7 +21,7 @@
  */
 
 import { lstatSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
-import { join, relative, resolve } from 'node:path';
+import { join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isRegistrationSource, scanFile } from './extract-extension-docs.ts';
 import { discoverExtensionUnits } from './lib/materialize.mjs';
@@ -155,6 +155,19 @@ async function checkUnit(
 	return { errors, warnings, passed: errors.length === 0 };
 }
 
+/**
+ * 扫描时要跳过的目录名。
+ *
+ * 只有逐字节上游快照（`upstream/`）才按「测试目录不算接口面」跳过 `tests`/`fixtures`：上游夹具会注册假命令
+ * 与假工具（如 `cost-view-extension.ts`），算进接口表会逼 README 列出测试专用的名字。本仓自己的扩展没有
+ * 这条豁免——它们在 `tests/` 里注册的东西仍要如实文档化。
+ */
+function skippedEntryName(unitDir: string, parent: string, name: string): boolean {
+	if (name === 'node_modules' || name === 'dist' || name === 'skills') return true;
+	if (name !== 'tests' && name !== 'fixtures' && name !== '__fixtures__') return false;
+	return relative(unitDir, parent).split(sep).includes('upstream');
+}
+
 async function registrationsOf(dir: string) {
 	const registrations = {
 		工具: new Set<string>(),
@@ -166,7 +179,7 @@ async function registrationsOf(dir: string) {
 	const walk = (p: string): void => {
 		if (isDir(p)) {
 			for (const n of readdirSync(p)) {
-				if (n === 'node_modules' || n === 'dist' || n === 'skills') continue;
+				if (skippedEntryName(dir, p, n)) continue;
 				walk(join(p, n));
 			}
 		} else if (isRegistrationSource(p)) {

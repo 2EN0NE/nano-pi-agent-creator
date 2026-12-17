@@ -1,0 +1,2993 @@
+import {
+  assertCommandRoutes,
+  BIFROST_COMMAND_OPTIONS,
+  DASHBOARD_LIMIT,
+  bifrostModePhrase,
+  commandSurface,
+  matchesCommand,
+  PREVIEW_SUB,
+  type CommandSpec,
+} from "./modules/commands/catalog.ts";
+import { presetTakesOverModel } from "./preset-bridge.ts";
+export { BIFROST_COMMAND_OPTIONS, getBifrostCommandCompletions } from "./modules/commands/catalog.ts";
+import {
+  BIFROST_JSON_PREFIX,
+} from "./ui/preview-report.ts";
+export {
+  BIFROST_JSON_PREFIX,
+  buildPreviewFailure,
+  buildPreviewReport,
+  buildTracePreview,
+  parsePreviewArgs,
+  renderPreviewFailureReport,
+  renderPreviewReport,
+  renderTracePreview,
+  serializePreviewReport,
+  type BifrostPreviewFailure,
+  type BifrostPreviewReport,
+  type BifrostPreviewSuccess,
+  type BifrostTracePreview,
+} from "./ui/preview-report.ts";
+import { logError } from "./logging.ts";
+import { runtimeFile } from "./router-paths.ts";
+import { loadModelProfiles } from "./model-profiles.ts";
+import { stripConfigMetadata } from "./config-schema.ts";
+import { log as logNotice } from "./ui/notice.ts";
+import {
+  clearProbeProgress,
+  setProbeProgress,
+  withProgressCancellation,
+} from "./ui/probe-progress.ts";
+import {
+  CONFIG_DIR_NAME,
+  ModelSelectorComponent,
+  getAgentDir,
+  type ExtensionContext,
+  type ModelRuntime,
+} from "@earendil-works/pi-coding-agent";
+import { type SelectItem } from "@earendil-works/pi-tui";
+import { searchableSelect } from "./ui/searchable-select.ts";
+import { createHash } from "node:crypto";
+import { initClassifierSummary, initSavePreviewLines, initSaveSummary } from "./ui/init-save-summary.ts";
+import {
+  constants,
+  closeSync,
+  existsSync,
+  fstatSync,
+  lstatSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  readSync,
+  writeFileSync,
+} from "node:fs";
+import { dirname, join } from "node:path";
+import {
+  loadRuntimeState,
+  runtimeStatePath,
+} from "./runtime-state.ts";
+import type { BifrostConfig, ClassifierConfig } from "./config.ts";
+import {
+  BUNDLED_PUBLIC_INIT_DEFAULTS,
+  DEFAULT_CLASSIFIER_CRITERIA,
+  DEFAULT_RULES,
+  MAX_CONFIG_SOURCE_BYTES,
+  PROMPT_ONLY_FIELDS,
+  classifierTotalTimeoutIssue,
+  validateConfig,
+  validateEconomicConfig,
+  validateTierPolicyConfig,
+} from "./config.ts";
+import {
+  configLayerPaths,
+  loadConfigForReload,
+  readBoundedConfigText,
+  type ConfigLoadDiagnostic,
+} from "./config-load.ts";
+import {
+  cachePath,
+  loadCache,
+  DEFAULT_MAX_ENTRIES,
+  DEFAULT_THRESHOLD,
+} from "./cache.ts";
+import { setupDebug, debug, debugLogInfo, debugMeasure } from "./debug.ts";
+import {
+  runProbe,
+  probeOptionsFromConfig,
+  PROBE_PROMPT_TEXT,
+  readRecentCompleteProbeReportCacheHit,
+  describeProbeReportCacheAge,
+} from "./probe.ts";
+import { REGISTRY_REFRESH_TTL_MS } from "./ux-status.ts";
+import {
+  findCandidates,
+  resolveConfiguredTier,
+  guessTier,
+  modelKey,
+  type HealthyModelResolution,
+  type RoutedModelResolution,
+  type RoutingStrategy,
+  type AffinityRoutingContext,
+} from "./routing.ts";
+import { reasonLabel } from "./virtual-routing.ts";
+import { projectProviderCooldownsForRouting } from "./provider-cooldowns.ts";
+import {
+  getCircuitState,
+  reliabilityView,
+  resolveReliabilityConfig,
+} from "./reliability.ts";
+import { classifierMetricsEnabled } from "./classifier-metrics.ts";
+import {
+  CLASSIFIER_BACKEND_IDS,
+  TYPE_SAFE_API_KEY_ENV,
+  TYPE_SAFE_MODEL,
+  type ClassifierBackend,
+} from "./classifier-backends.ts";
+import { piClassificationSupported } from "./classifier-pi-native.ts";
+import { resolveTypeSafeApiKey } from "./typesafe-classifier.ts";
+import { isRuntimeEconomicSource, retireRuntimeEconomicSource } from "./modules/economics/immutability.ts";
+import { reconcileComposedEconomics } from "./economic-composition.ts";
+import type { DimoutIntent } from "./modules/dimout/projection.ts";
+import { affinityObservationEnabled, resolvePiAffinityMode } from "./modules/affinity/mode.ts";
+import {
+  buildInitOwnershipReceipt,
+  buildInitMembershipPlan,
+  parseReconciliationCommandArgs,
+  runReconciliationCommand,
+  type ReconciliationCommandReport,
+  type ReconciliationCommandRequest,
+  type ReconciliationConfigSource,
+  type ReconciliationSourceSnapshot,
+} from "./reconciliation-command.ts";
+import {
+  applyReconciliationTransaction,
+  assertOwnershipPayload,
+  createReconciliationOwnershipReceipt,
+  recoverReconciliationTransaction,
+  ReconciliationStoreError,
+} from "./reconciliation-store.ts";
+import { projectProviderRefreshEvidence, waitForRegistryRefresh } from "./registry-refresh.ts";
+import { isBifrostAuto, isVirtualModel } from "./virtual-model.ts";
+import { hasExplicitExtensionRoutingFile, hasUserBootstrapFiles } from "./auto-setup.ts";
+
+// ── Mutable state shared across commands ────────────────────
+
+// The runtime state contract is owned by modules/pi/state.ts so Pi adapters can
+// share it without importing this command adapter.
+export type { BifrostState } from "./modules/pi/state.ts";
+import type { BifrostState } from "./modules/pi/state.ts";
+
+// Shared command host operations (output, widgets, mode status) live in the Pi
+// command adapter; pure text formatters live in ui/format. Re-exported here for
+// existing consumers.
+export {
+  clearBifrostWidgets,
+  classifierEnablementFor,
+  log,
+  syncBifrostModeStatus,
+  uiBusy,
+  uiDone,
+  uiOutput,
+  uiResult,
+  uiSummary,
+} from "./modules/pi/commands/host-ops.ts";
+export { displayPath, formatDiagnosticTimestamp } from "./ui/format.ts";
+import {
+  clearBifrostWidgets,
+  classifierEnablementFor,
+  log,
+  syncBifrostModeStatus,
+  uiBusy,
+  uiDone,
+  uiOutput,
+} from "./modules/pi/commands/host-ops.ts";
+import { displayPath } from "./ui/format.ts";
+import { handleModeOff, handleModeOn, handleModePin, handleModeUnpin } from "./modules/pi/commands/session.ts";
+import { handleCacheClear, handleCacheStats } from "./modules/pi/commands/cache.ts";
+import { handleProviders } from "./modules/pi/commands/providers.ts";
+import { handleCost } from "./modules/pi/commands/cost.ts";
+import { handleDiagnosticsCommand } from "./modules/pi/commands/diagnostics.ts";
+import { handlePreview } from "./modules/pi/commands/preview.ts";
+import { handleReliabilityCommand } from "./modules/pi/commands/reliability.ts";
+import { handleBenchmark, renderProbeResults } from "./modules/pi/commands/probe-benchmark.ts";
+import {
+  classifierConfigPath,
+  handleConfigMigrationCommand,
+  prospectiveConfigInstallable,
+  prospectiveConfigValidation,
+  reconciliationPaths,
+  reconciliationRegistrySnapshot,
+  setRegistryProviderEvidence,
+} from "./modules/pi/commands/config.ts";
+// `dimoutInspectFields` was exported from here before the #525 extraction;
+// re-exported for compatibility (see modules/pi/commands/diagnostics.ts).
+export { dimoutInspectFields } from "./modules/pi/commands/diagnostics.ts";
+import {
+  classifierHistoryNotice,
+  handleClassifierInherit,
+  handleClassifierOff,
+  handleClassifierOn,
+  handleClassifierStatus,
+  handleClassifierTest,
+} from "./modules/pi/commands/classifier.ts";
+export { buildClassifierTestReport } from "./ui/classifier-test-report.ts";
+
+function installConfigIfTierPoliciesValid(
+  state: BifrostState,
+  config: BifrostConfig,
+  ctx: ExtensionContext,
+  validatedReload = false,
+  reloadLog: typeof log = log,
+): boolean {
+  const errors = validateTierPolicyConfig(config).filter((issue) => issue.severity === "error");
+  errors.push(
+    ...validateConfig(config).filter(
+      (issue) =>
+        issue.severity === "error" &&
+        (issue.code?.startsWith("config.reliability_") ||
+          issue.code?.startsWith("config.affinity_")),
+    ),
+  );
+  const totalTimeoutIssue = classifierTotalTimeoutIssue(config);
+  if (totalTimeoutIssue) errors.push(totalTimeoutIssue);
+  if (errors.length > 0) {
+    debug("config", "reload_rejected", {
+      category: "validation_failed",
+      issueCount: errors.length,
+    });
+    reloadLog(
+      ctx,
+      `Bifrost config reload rejected: ${errors.map((issue) => issue.message).join(" ")}`,
+      "error",
+    );
+    return false;
+  }
+  const previousConfig = state.config;
+  const reconciled = reconcileComposedEconomics(
+    state.economicSnapshot,
+    state.economicHistoryPolicy ?? state.economicPolicy,
+    config.economics,
+    config.models ?? {},
+    state.economicQuarantinedSourceRevisions,
+  );
+  for (const source of state.economicPolicy?.sources ?? []) {
+    if (isRuntimeEconomicSource(source)) retireRuntimeEconomicSource(source);
+  }
+  state.config = config;
+  state.tierPolicyValid = true;
+  state.affinityConfigValid = true;
+  state.economicSnapshot = reconciled.snapshot;
+  state.economicPolicy = reconciled.policy;
+  state.economicHistoryPolicy = reconciled.historyPolicy;
+  state.dimoutPolicy = reconciled.dimout;
+  const economicIssues = validateEconomicConfig(config);
+  state.economicPolicyValid = economicIssues.every((issue) => issue.severity !== "error");
+  state.economicDiagnostics = reconciled.diagnostics;
+  state.economicQuarantinedSourceRevisions = reconciled.quarantinedSourceRevisions;
+  state.onConfigInstalled?.(config, previousConfig, validatedReload, ctx);
+  state.invalidatePipeline();
+  for (const issue of economicIssues.filter(({ code }) => ["config.dimout_authority_unsupported", "config.dimout_no_structural_alternative"].includes(code ?? ""))) {
+    reloadLog(ctx, issue.message, "warning");
+  }
+  return true;
+}
+
+function installReloadedConfig(
+  state: BifrostState,
+  loaded: ReturnType<typeof loadConfigForReload>,
+  ctx: ExtensionContext,
+  reloadLog: typeof log = log,
+): boolean {
+  if (loaded.diagnostics.length > 0) {
+    debug("config", "reload_rejected", {
+      category: "source_invalid",
+      issueCount: loaded.diagnostics.length,
+    });
+    reloadLog(
+      ctx,
+      `Bifrost config reload rejected: ${loaded.diagnostics.map(({ message }) => message).join(" ")}`,
+      "error",
+    );
+    revokeClassifierContext(state, ctx, reloadLog);
+    return false;
+  }
+  const installed = installConfigIfTierPoliciesValid(state, loaded.config, ctx, true, reloadLog);
+  if (!installed) revokeClassifierContext(state, ctx, reloadLog);
+  if (installed && loaded.warnings.length > 0) {
+    reloadLog(
+      ctx,
+      `Bifrost config loaded with warnings: ${loaded.warnings.map(({ message }) => message).join(" ")}`,
+      "warning",
+    );
+  }
+  return installed;
+}
+
+function promptClassifierModelAvailable(
+  ctx: ExtensionContext,
+  model: ClassifierConfig["model"],
+): boolean {
+  return findCandidates(ctx, model).length > 0;
+}
+
+async function requestPromptClassifierModel(ctx: ExtensionContext): Promise<string | null> {
+  const modelRuntime = {
+    getAvailableSnapshot: () => ctx.modelRegistry.getAvailable(),
+    getModel: (provider: string, id: string) => ctx.modelRegistry.find(provider, id),
+    getError: () => ctx.modelRegistry.getError(),
+    refresh: async (options?: { signal?: AbortSignal }) => {
+      return ctx.modelRegistry.refresh(options);
+    },
+  };
+  // dialog-source: human /model-router 模型选择器：仅人类键入命令后交互
+  const selected = await ctx.ui.custom<string | null>((tui, _theme, _keybindings, done) => {
+    const onSelect = (model: { provider: string; id: string }) =>
+      done(`${model.provider}/${model.id}`);
+    const onCancel = () => done(null);
+    return new ModelSelectorComponent(
+      tui,
+      ctx.model,
+      // The extension facade exposes only registry methods; this adapter
+      // implements the subset ModelSelectorComponent consumes.
+      modelRuntime as unknown as ModelRuntime,
+      ctx.scopedModels,
+      onSelect,
+      onCancel,
+    );
+  });
+  return selected;
+}
+
+function openCircuitCount(state: BifrostState, now = Date.now()): number {
+  if (state.config.reliability?.enabled === false) return 0;
+  const view = reliabilityView(state.reliabilityV2Store, state.config.reliability, now);
+  return Object.keys(view.models).filter((key) => getCircuitState(view, key, now, state.config.reliability).open).length;
+}
+
+function formatCandidateLines(
+  resolution: HealthyModelResolution,
+  selectedKey: string | undefined,
+): string[] {
+  const skipped = new Map(resolution.skipped.map((item) => [item.key, item]));
+  const reserves = new Map((resolution.economic ?? []).map((item) => [item.key, item.evaluation]));
+  return resolution.candidates.map((m) => {
+    const key = modelKey(m);
+    const skippedCandidate = skipped.get(key);
+    const reserve = reserves.get(key);
+    if (skippedCandidate) {
+      if (skippedCandidate.reason === "provider_not_allowed")
+        return `xx ${key} (${reasonLabel("provider_not_allowed")})`;
+      // Sign-in and every other non-circuit skip carry no openUntil; printing
+      // "open circuit until unknown" for them was a lie in the old code.
+      if (skippedCandidate.reason === "sign_in_unavailable" || skippedCandidate.reason === "request_attempted")
+        return `xx ${key} (${reasonLabel(skippedCandidate.reason)})`;
+      const until = skippedCandidate.openUntil
+        ? new Date(skippedCandidate.openUntil).toISOString()
+        : "unknown";
+      return `xx ${key} (open circuit until ${until})`;
+    }
+    if (reserve?.mode === "policy" && reserve.disposition === "rejected")
+      return `xx ${key} (reserve policy)`;
+    const marker = key === selectedKey ? "=>" : "  ";
+    const reserveNote =
+      reserve?.mode === "observe" && reserve.wouldReject ? "; reserve would reject" : "";
+    return `${marker} ${key} ($${(m.cost.input + m.cost.output).toFixed(2)}/1M tokens, ctx ${m.contextWindow}${reserveNote})`;
+  });
+}
+
+// ── Shared tier-resolution + display ───────────────────────
+
+/**
+ * A tier resolution projected for display. `selected` and `selectedTier` are
+ * absent when nothing resolved — never the string "none", which is also a legal
+ * tier name. Renderers substitute their own "none" placeholder themselves.
+ */
+export type BifrostTierDisplay = {
+  strategy: string;
+  selected?: string;
+  selectedTier?: string;
+  fallbackReason?: string;
+  requestedCandidateLines: string[];
+  fallbackCandidateLines: string[];
+  /** Set when the configured sign-in check has no session result to apply. */
+  signInNote?: string;
+  defaultTier?: string;
+  explicitBoundary?: true;
+  attemptedTiers?: Array<{ tier: string; strategy: string; candidates: string[] }>;
+};
+
+type ResolvedTierDisplay = BifrostTierDisplay & { resolution: RoutedModelResolution };
+
+
+
+export function resolveTierDisplay(
+  tier: string,
+  state: BifrostState,
+  ctx: ExtensionContext,
+  intrinsicOrigin: string = "automatic",
+  dimoutIntent?: DimoutIntent,
+  prompt?: string,
+): ResolvedTierDisplay {
+  const surface = isBifrostAuto(ctx.model) && state.enabled && !state.pinned ? "auto" : "physical";
+  const affinityMode = resolvePiAffinityMode(state.config.affinity?.mode, surface);
+  const anchor = affinityObservationEnabled(affinityMode.mode) ? state.getAffinityAnchor?.(ctx) : undefined;
+  const affinity: AffinityRoutingContext = {
+    intrinsicOrigin,
+    effectiveMode: affinityMode.mode,
+    modeSource: affinityMode.source,
+    ...(anchor ? { anchor } : {}),
+  };
+  let reliabilityState = reliabilityView(state.reliabilityV2Store, state.config.reliability);
+  if (state.enabled && state.config.reliability?.enabled !== false && state.providerCooldownStore) {
+    const registryModels =
+      typeof ctx.modelRegistry.getAll === "function"
+        ? ctx.modelRegistry.getAll()
+        : ctx.modelRegistry.getAvailable();
+    reliabilityState = projectProviderCooldownsForRouting(
+      reliabilityState,
+      state.providerCooldownStore,
+      registryModels,
+      state.config.reliability?.cooldownOnAllowanceExhausted !== false &&
+        state.config.reliability?.allowanceCooldownScope !== "model",
+    );
+  }
+  // Preview reuses the session's cached exclusions instead of resolving auth
+  // again: the command stays offline, and the model it names is the model the
+  // next Auto turn would actually select.
+  const signInMode = state.enabled && state.config.signInEligibility === "exclude";
+  const signInExcluded = signInMode ? state.getSignInExclusions?.(ctx) : undefined;
+  const excludedBySignIn =
+    signInExcluded && signInExcluded.size > 0
+      ? (model: { readonly provider: string }) => signInExcluded.has(model.provider)
+      : undefined;
+  const signInNote =
+    signInMode && signInExcluded === undefined
+      ? "sign-in eligibility is enabled but has not been resolved in this session; this view may name a provider the next Auto turn skips"
+      : undefined;
+  const { options, resolution: resolved } = resolveConfiguredTier(
+    ctx,
+    tier,
+    state.config,
+    reliabilityState,
+    state.config.reliability,
+    undefined,
+    state.config.economics &&
+      state.economicPolicyValid &&
+      state.economicPolicy &&
+      state.economicSnapshot
+      ? { policy: state.economicPolicy, snapshot: state.economicSnapshot, dimout: state.dimoutPolicy, dimoutIntent }
+      : undefined,
+    undefined,
+    affinity,
+    excludedBySignIn,
+    undefined,
+    { profiles: loadModelProfiles(process.cwd()), ...(prompt !== undefined ? { prompt } : {}) },
+  );
+  const explicitBoundary = resolved.explicitBoundary === true;
+  const defaultTier = explicitBoundary ? undefined : options.defaultTier;
+  const strategy = explicitBoundary ? resolved.strategy : options.requestedStrategy;
+
+  const selectedKey = resolved.selected ? modelKey(resolved.selected) : undefined;
+  const requestedCandidateLines = formatCandidateLines(
+    resolved.primary,
+    resolved.selectedTier === tier ? selectedKey : undefined,
+  );
+  const fallbackResolution = explicitBoundary
+    ? resolved.attemptedTiers?.[1]?.resolution
+    : resolved.fallback;
+  const fallbackCandidateLines = fallbackResolution
+    ? formatCandidateLines(
+        fallbackResolution,
+        resolved.selectedTier && resolved.selectedTier !== tier ? selectedKey : undefined,
+      )
+    : [];
+
+  return {
+    strategy,
+    selected: selectedKey,
+    selectedTier: resolved.selectedTier,
+    fallbackReason: resolved.fallbackReason,
+    requestedCandidateLines,
+    fallbackCandidateLines,
+    ...(signInNote ? { signInNote } : {}),
+    defaultTier,
+    ...(explicitBoundary
+      ? {
+          explicitBoundary: true as const,
+          attemptedTiers: (resolved.attemptedTiers ?? []).map((attempt) => ({
+            tier: attempt.tier,
+            strategy: attempt.strategy,
+            candidates: formatCandidateLines(
+              attempt.resolution,
+              resolved.selectedTier === attempt.tier ? selectedKey : undefined,
+            ),
+          })),
+        }
+      : {}),
+    resolution: resolved,
+  };
+}
+
+// ── Init proposal builder (exported for tests) ──────────────
+
+/** Default strategy per tier when generating init proposals. */
+const PROPOSAL_STRATEGIES: Record<string, RoutingStrategy> = {
+  quick: "random",
+  general: "first",
+  frontier: "first",
+  economical: "cheapest",
+};
+
+export function buildInitProposal(
+  models: Record<string, string[]>,
+  classifierModel: string | undefined,
+  extensionDir: string,
+  classifierBackend?: ClassifierBackend,
+): Record<string, unknown> {
+  const tierKeys = Object.keys(models);
+  const firstPopulatedTier = Object.entries(models).find(
+    ([, candidates]) => candidates.length > 0,
+  )?.[0];
+  // Prefer general regardless of discovery order; otherwise use first populated tier.
+  const defaultTier =
+    (models.general?.length ?? 0) > 0
+      ? "general"
+      : (firstPopulatedTier ??
+        (tierKeys.includes("general") ? "general" : (tierKeys[0] ?? "general")));
+  const categoryStrategies: Record<string, RoutingStrategy> = {};
+  for (const t of tierKeys) {
+    categoryStrategies[t] = PROPOSAL_STRATEGIES[t] ?? "first";
+  }
+  return {
+    $schema: `${extensionDir.replace(/\/$/, "")}/schema.json`,
+    enabled: true,
+    default: defaultTier,
+    strategy: "first" as RoutingStrategy,
+    categoryStrategies,
+    classifier: {
+      enabled: true,
+      ...(classifierBackend ? { backend: classifierBackend } : {}),
+      ...(classifierBackend !== CLASSIFIER_BACKEND_IDS.typesafe && classifierModel
+        ? { model: classifierModel, method: "auto" as const }
+        : {}),
+      ...(classifierBackend === CLASSIFIER_BACKEND_IDS.typesafe
+        ? { typesafe: { model: TYPE_SAFE_MODEL }, criteria: DEFAULT_CLASSIFIER_CRITERIA }
+        : {}),
+    },
+    models,
+    rules: DEFAULT_RULES,
+  };
+}
+
+// ── Command handlers ────────────────────────────────────────
+
+const isForced = (args: string): boolean => args?.split(/\s+/).includes("-f");
+
+async function runInitProbe(
+  ctx: ExtensionContext,
+  initConfig: BifrostConfig,
+  available: readonly { provider: string; id: string }[],
+  initLog: typeof log,
+): Promise<
+  | {
+      workingModels: {
+        provider: string;
+        model: string;
+        cost: { input: number; output: number };
+        duration_ms: number;
+      }[];
+    }
+  | undefined
+> {
+  let okCount = 0;
+  let errCount = 0;
+  uiBusy(ctx, `Probing ${available.length} models...`);
+  let probeRun: Awaited<ReturnType<typeof runProbe>>;
+  let probeSignal = ctx.signal;
+  try {
+    probeRun = await withProgressCancellation(ctx, (signal, cancellable) => {
+      probeSignal = signal;
+      setProbeProgress(ctx, { done: 0, total: available.length, okCount, errCount }, cancellable);
+      return runProbe(ctx, {
+        ...probeOptionsFromConfig(initConfig.probe),
+        signal,
+        onProgress: (done, total, last) => {
+          if (last.status === "ok") okCount++;
+          else if (last.status === "error" || last.status === "timeout") errCount++;
+          setProbeProgress(ctx, { done, total, okCount, errCount }, cancellable);
+        },
+      });
+    });
+  } catch {
+    initLog(
+      ctx,
+      probeSignal?.aborted
+        ? "Init probing was cancelled; no configuration was changed."
+        : "Init probing failed; no configuration was changed.",
+      probeSignal?.aborted ? "warning" : "error",
+    );
+    return undefined;
+  } finally {
+    uiDone(ctx);
+    clearProbeProgress(ctx);
+  }
+  if (probeRun.cancelled || ctx.signal?.aborted) {
+    initLog(ctx, "Init probing was cancelled; no configuration was changed.", "warning");
+    return undefined;
+  }
+  const { results } = probeRun;
+  const ok = results.filter((r) => r.status === "ok").length;
+  const errors = results.filter((r) => r.status === "error").length;
+  const timeouts = results.filter((r) => r.status === "timeout").length;
+  const skipped = results.filter((r) => r.status === "skipped").length;
+  initLog(ctx, `${ok} model${ok === 1 ? "" : "s"} worked; ${errors} failed${timeouts ? `; ${timeouts} timed out` : ""}${skipped ? `; ${skipped} skipped` : ""}.`);
+  return {
+    workingModels: results
+      .filter((r) => r.status === "ok")
+      .map((r) => ({
+        provider: r.provider,
+        model: r.model,
+        cost: { input: r.cost_input ?? 0, output: r.cost_output ?? 0 },
+        duration_ms: r.duration_ms ?? 0,
+      })),
+  };
+}
+
+const MAX_RECONCILIATION_OWNERSHIP_BYTES = 5_000_000;
+
+type InitCommitFailureContext = {
+  readonly locked: boolean;
+  readonly receiptOnly: boolean;
+  readonly configPath: string;
+  readonly nextConfigBytes: Uint8Array;
+  readonly ownershipPath: string;
+  readonly nextOwnershipBytes: Uint8Array;
+  readonly journalPath: string;
+  readonly target: string;
+  readonly recoveryCommand: string;
+};
+
+/** "unknown" means the file/journal could not be inspected safely; it is not the same as absent/different. */
+type InstalledFileState = "matches" | "differs" | "unknown";
+type JournalState = "present" | "absent" | "unknown" | "not_inspected";
+
+interface InitCommitFailureDiagnosis {
+  readonly journal: JournalState;
+  readonly config: InstalledFileState;
+  readonly ownership: InstalledFileState | "not_inspected";
+}
+
+const INIT_LOCK_FAILURE_MESSAGE =
+  "Init could not acquire reconciliation locks. Verify no Bifrost writer is active and repair only exact stale lock files before retrying.";
+const INIT_PRESERVED_MESSAGE =
+  "Init could not safely commit the reviewed membership update; existing files were preserved.";
+
+function inspectJournalState(path: string): JournalState {
+  try {
+    lstatSync(path);
+    return "present";
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ENOENT" ? "absent" : "unknown";
+  }
+}
+
+/**
+ * Compare an installed file to the expected bytes using a bounded, regular-file snapshot.
+ * Missing files are `differs` because they cannot contain the planned bytes; callers
+ * interpret that fact based on reconciliation phase evidence.
+ */
+function inspectInstalledFile(
+  path: string,
+  nextBytes: Uint8Array,
+  maxBytes: number,
+): InstalledFileState {
+  let installed: Buffer | undefined;
+  try {
+    installed = readBoundedRegularSnapshot(path, maxBytes);
+  } catch {
+    return "unknown";
+  }
+  if (installed === undefined) return "differs";
+  if (installed.byteLength > maxBytes) return "unknown";
+  return installed.equals(Buffer.from(nextBytes)) ? "matches" : "differs";
+}
+
+function inspectInstalledConfig(
+  configPath: string,
+  nextConfigBytes: Uint8Array,
+): InstalledFileState {
+  return inspectInstalledFile(configPath, nextConfigBytes, MAX_CONFIG_SOURCE_BYTES);
+}
+
+function inspectInstalledOwnership(
+  ownershipPath: string,
+  nextOwnershipBytes: Uint8Array,
+): InstalledFileState {
+  return inspectInstalledFile(
+    ownershipPath,
+    nextOwnershipBytes,
+    MAX_RECONCILIATION_OWNERSHIP_BYTES,
+  );
+}
+
+function initRecoveryAdvice(recoveryCommand: string): string {
+  return `Run ${recoveryCommand} before you retry; it reports nothing to recover when no journal exists.`;
+}
+
+function describeAbsentJournalFailure(
+  failure: InitCommitFailureContext,
+  config: InstalledFileState,
+  ownership: InstalledFileState | "not_inspected",
+): { message: string; ownership: InstalledFileState | "not_inspected" } {
+  if (config !== "matches") {
+    if (config === "unknown") {
+      return {
+        ownership,
+        // Unreadable proves nothing either way; promise neither outcome.
+        message:
+          ownership === "matches"
+            ? `Init could not finish the reviewed membership update and could not read ${failure.target} to check what it now holds. No reconciliation journal is currently present, but the ownership record matches the planned update. Inspect that file and Init's status before retrying; rerunning Init may report that no files were changed.`
+            : ownership === "unknown"
+              ? `Init could not finish the reviewed membership update and could not read ${failure.target} to check what it now holds. No reconciliation journal is currently present and the ownership record could not be checked. Inspect that file and its ownership record before you retry.`
+              : `Init could not finish the reviewed membership update and could not read ${failure.target} to check what it now holds. No reconciliation journal is currently present; inspect that file before you retry.`,
+      };
+    }
+    if (ownership === "matches") {
+      return {
+        ownership,
+        message: `Init could not finish the reviewed membership update. ${failure.target} does not hold the planned configuration, but the ownership record matches the planned update and no reconciliation journal is currently present. Inspect ${failure.target} and its ownership record before you retry; rerunning Init may report that no files were changed.`,
+      };
+    }
+    if (ownership === "unknown") {
+      return {
+        ownership,
+        message: `Init could not finish the reviewed membership update. ${failure.target} does not hold the planned configuration, no reconciliation journal is currently present, and the ownership record could not be checked. Inspect ${failure.target} and its ownership record before you retry.`,
+      };
+    }
+    // No journal and no planned ownership bytes on disk: no reconciliation rename started.
+    return { ownership, message: INIT_PRESERVED_MESSAGE };
+  }
+
+  // Config matches the planned bytes and no journal exists. That can mean a completed save whose
+  // post-commit lock check failed, or an ownership-only update that never wrote a journal. Inspect
+  // ownership before telling the user to retry Init.
+  if (ownership === "matches") {
+    return {
+      ownership,
+      message: `Init could not confirm the reviewed membership update completed. ${failure.target} already holds the planned configuration, the ownership record matches the planned update, and no reconciliation journal is currently present. Inspect Init's status before retrying; rerunning Init may report that no files were changed.`,
+    };
+  }
+  if (ownership === "unknown") {
+    return {
+      ownership,
+      message: `Init could not finish the reviewed membership update. ${failure.target} already holds the planned configuration, but no reconciliation journal is currently present and the ownership record could not be checked. Inspect ${failure.target} and its ownership record before you retry.`,
+    };
+  }
+  return {
+    ownership,
+    message: `Init could not finish the reviewed membership update. ${failure.target} already holds the planned configuration, but no reconciliation journal is currently present and the ownership record does not hold the planned update. Inspect ${failure.target} and its ownership record before you retry.`,
+  };
+}
+
+function describeUnknownJournalFailure(
+  failure: InitCommitFailureContext,
+  config: InstalledFileState,
+): string {
+  // A failed journal check cannot be reported as absence: recovery degrades to
+  // `nothing_to_recover`, so asking for it first is safe even with no journal.
+  const advice = initRecoveryAdvice(failure.recoveryCommand);
+  if (config === "matches") {
+    return `Init could not finish the reviewed membership update. ${failure.target} already holds the planned configuration, but Init could not check whether a reconciliation journal is pending. ${advice}`;
+  }
+  if (config === "unknown") {
+    return `Init could not finish the reviewed membership update, and could not read ${failure.target} or check whether a reconciliation journal is pending. Inspect that file. ${advice}`;
+  }
+  return `Init could not finish the reviewed membership update. ${failure.target} does not hold the planned configuration, and Init could not check whether a reconciliation journal is pending, so the new memberships may already be partly installed. ${advice}`;
+}
+
+function describePresentJournalFailure(
+  failure: InitCommitFailureContext,
+  config: InstalledFileState,
+): string {
+  if (config === "matches") {
+    return `Init could not finish the reviewed membership update. ${failure.target} already holds the planned configuration and a reconciliation journal is pending. Run ${failure.recoveryCommand} before you retry.`;
+  }
+  if (config === "unknown") {
+    return `Init could not finish the reviewed membership update and could not read ${failure.target} to check what it now holds. A reconciliation journal is pending; inspect that file, then run ${failure.recoveryCommand} before you retry.`;
+  }
+  // The journal can reach `config_installed` before a later conflict throws, so
+  // differing bytes no longer prove the rename did not happen.
+  return `Init could not finish the reviewed membership update. ${failure.target} does not hold the planned configuration, but a reconciliation journal is pending, so the new memberships may already be partly installed. Run ${failure.recoveryCommand} before you retry.`;
+}
+
+function describeReceiptOnlyPresentJournalFailure(
+  failure: InitCommitFailureContext,
+  config: InstalledFileState,
+): string {
+  if (config === "matches") {
+    return `Init could not finish recording the ownership receipt. ${failure.target} already holds the planned configuration and a reconciliation journal is pending. Run ${failure.recoveryCommand} before you retry.`;
+  }
+  if (config === "unknown") {
+    return `Init could not finish recording the ownership receipt and could not read ${failure.target} to check what it now holds. A reconciliation journal is pending; inspect that file, then run ${failure.recoveryCommand} before you retry.`;
+  }
+  return `Init could not finish recording the ownership receipt. ${failure.target} does not hold the planned configuration, but a reconciliation journal is pending, so the new memberships may already be partly installed. Run ${failure.recoveryCommand} before you retry.`;
+}
+
+function describeReceiptOnlyUnknownJournalFailure(
+  failure: InitCommitFailureContext,
+  config: InstalledFileState,
+): string {
+  const recoveryAdvice = initRecoveryAdvice(failure.recoveryCommand);
+  if (config === "matches") {
+    return `Init could not finish recording the ownership receipt. ${failure.target} already holds the planned configuration, but Init could not check whether a reconciliation journal is pending. ${recoveryAdvice}`;
+  }
+  if (config === "unknown") {
+    return `Init could not finish recording the ownership receipt, and could not read ${failure.target} or check whether a reconciliation journal is pending. Inspect that file. ${recoveryAdvice}`;
+  }
+  return `Init could not finish recording the ownership receipt. ${failure.target} does not hold the planned configuration, and Init could not check whether a reconciliation journal is pending, so the new memberships may already be partly installed. ${recoveryAdvice}`;
+}
+
+function describeReceiptOnlyAbsentJournalFailure(
+  failure: InitCommitFailureContext,
+  config: InstalledFileState,
+  ownership: InstalledFileState,
+): string {
+  if (ownership === "matches") {
+    if (config === "matches") {
+      return `Init could not confirm the ownership receipt was recorded. ${failure.target} already holds the planned configuration, the ownership record matches the planned update, and no reconciliation journal is currently present. Inspect Init's status before retrying; rerunning Init may report that no files were changed.`;
+    }
+    if (config === "unknown") {
+      return `Init could not finish recording the ownership receipt and could not read ${failure.target} to check what it now holds. No reconciliation journal is currently present, but the ownership record matches the planned update. Inspect that file and Init's status before retrying; rerunning Init may report that no files were changed.`;
+    }
+    return `Init could not finish recording the ownership receipt. ${failure.target} does not hold the planned configuration, but the ownership record matches the planned update and no reconciliation journal is currently present. Inspect ${failure.target} and its ownership record before you retry; rerunning Init may report that no files were changed.`;
+  }
+
+  if (ownership === "unknown") {
+    if (config === "matches") {
+      return `Init could not finish recording the ownership receipt. ${failure.target} already holds the planned configuration, but the ownership record could not be checked and no reconciliation journal is currently present. Inspect ${failure.target} and its ownership record before you retry.`;
+    }
+    if (config === "unknown") {
+      return `Init could not finish recording the ownership receipt and could not read ${failure.target} to check what it now holds. No reconciliation journal is currently present, but the ownership record could not be checked. Inspect that file and its ownership record before you retry.`;
+    }
+    return `Init could not finish recording the ownership receipt. ${failure.target} does not hold the planned configuration, no reconciliation journal is currently present, and the ownership record could not be checked. Inspect ${failure.target} and its ownership record before you retry.`;
+  }
+
+  if (config === "unknown") {
+    return `Init could not finish recording the ownership receipt and could not read ${failure.target} to check what it now holds. No reconciliation journal is currently present and the ownership record does not hold the planned update. Inspect that file and its ownership record before you retry.`;
+  }
+  if (config === "matches") {
+    return `Init could not finish recording the ownership receipt. ${failure.target} already holds the planned configuration, but no reconciliation journal is currently present and the ownership record does not hold the planned update. Inspect ${failure.target} and its ownership record before you retry.`;
+  }
+  return INIT_PRESERVED_MESSAGE;
+}
+
+interface InitCommitEvidence {
+  readonly journal: JournalState;
+  readonly config: InstalledFileState;
+  readonly ownership: InstalledFileState | "not_inspected";
+}
+
+/**
+ * Bounded filesystem evidence for an Init commit failure. Reads stay
+ * conditional, in the same order as the diagnosis: the journal first decides
+ * which later reads are meaningful, and ownership is read only where the
+ * message depends on it.
+ */
+function collectInitCommitEvidence(failure: InitCommitFailureContext): InitCommitEvidence {
+  const journal = inspectJournalState(failure.journalPath);
+  const config = inspectInstalledConfig(failure.configPath, failure.nextConfigBytes);
+  if (failure.receiptOnly || journal === "absent") {
+    return {
+      journal,
+      config,
+      ownership: inspectInstalledOwnership(failure.ownershipPath, failure.nextOwnershipBytes),
+    };
+  }
+  return { journal, config, ownership: "not_inspected" };
+}
+
+function classifyInitCommitFailure(failure: InitCommitFailureContext): {
+  message: string;
+  diagnosis: InitCommitFailureDiagnosis;
+} {
+  if (failure.locked) {
+    return {
+      message: INIT_LOCK_FAILURE_MESSAGE,
+      diagnosis: { journal: "not_inspected", config: "unknown", ownership: "not_inspected" },
+    };
+  }
+
+  const { journal, config, ownership } = collectInitCommitEvidence(failure);
+
+  if (failure.receiptOnly) {
+    // Receipt-only init never writes a reconciliation journal and never rewrites config.
+    // A pending journal or unreadable journal/config state still needs inspection/recovery;
+    // ownership bytes alone cannot prove config/journal state.
+    if (journal === "present") {
+      return {
+        message: describeReceiptOnlyPresentJournalFailure(failure, config),
+        diagnosis: { journal, config, ownership },
+      };
+    }
+    if (journal === "unknown") {
+      return {
+        message: describeReceiptOnlyUnknownJournalFailure(failure, config),
+        diagnosis: { journal, config, ownership },
+      };
+    }
+    return {
+      message: describeReceiptOnlyAbsentJournalFailure(failure, config, ownership as InstalledFileState),
+      diagnosis: { journal, config, ownership },
+    };
+  }
+
+  // `applyReconciliationTransaction` writes the journal before it renames either
+  // target. A journal therefore means a rename may already have happened, while
+  // an absent journal means no config/ownership rename started from that journal.
+  // Config bytes alone do not prove preservation: the journal is removed before the
+  // final lock check, and external edits can also change bytes after a committed
+  // ownership-only update.
+  if (journal === "absent") {
+    const { message, ownership: ownershipState } = describeAbsentJournalFailure(failure, config, ownership);
+    return { message, diagnosis: { journal, config, ownership: ownershipState } };
+  }
+  if (journal === "unknown") {
+    return {
+      message: describeUnknownJournalFailure(failure, config),
+      diagnosis: { journal, config, ownership: "not_inspected" },
+    };
+  }
+  return {
+    message: describePresentJournalFailure(failure, config),
+    diagnosis: { journal, config, ownership: "not_inspected" },
+  };
+}
+
+/**
+ * Describe an Init commit failure without claiming the files were preserved.
+ *
+ * `applyReconciliationTransaction` installs the staged config before it writes the
+ * ownership sidecar and the final journal records, so a failure after that rename
+ * leaves the reviewed memberships on disk.
+ */
+export function describeInitCommitFailure(failure: InitCommitFailureContext): string {
+  return classifyInitCommitFailure(failure).message;
+}
+
+export function initRecoveryCommand(source: ReconciliationConfigSource): string {
+  return source === "project"
+    ? "/model-router config reconcile --recover"
+    : `/model-router config reconcile --source ${source} --recover`;
+}
+
+function logInitCommitFailure(
+  ctx: ExtensionContext,
+  error: unknown,
+  failure: InitCommitFailureContext,
+  initLog: typeof log,
+): void {
+  const { message, diagnosis } = classifyInitCommitFailure(failure);
+  debug("command", "init_commit_failure", {
+    locked: failure.locked,
+    receiptOnly: failure.receiptOnly,
+    errorCode: error instanceof ReconciliationStoreError ? error.code : "unexpected",
+    journal: diagnosis.journal,
+    config: diagnosis.config,
+    ownership: diagnosis.ownership,
+    target: failure.target,
+  });
+  initLog(ctx, message, "error");
+}
+
+function readReconciliationSource(
+  source: ReconciliationConfigSource,
+): ReconciliationSourceSnapshot {
+  const paths = reconciliationPaths(source);
+  const configBytes = readBoundedRegularSnapshot(paths.configPath) ?? null;
+  const ownershipBytes = readBoundedRegularSnapshot(paths.ownershipPath) ?? null;
+  if (
+    (configBytes && configBytes.byteLength > MAX_CONFIG_SOURCE_BYTES) ||
+    (ownershipBytes && ownershipBytes.byteLength > MAX_RECONCILIATION_OWNERSHIP_BYTES)
+  ) {
+    throw new Error("source exceeds reconciliation bounds");
+  }
+  return { ...paths, source, configBytes, ownershipBytes };
+}
+
+function readInheritedConfigSnapshot(path: string): string | null {
+  if (!existsSync(path)) return null;
+  const { text } = readBoundedConfigText(path);
+  if (text === undefined) throw new Error("unsafe inherited config");
+  return text;
+}
+
+/** An unreadable receipt provides no ownership coverage; every pool stays protected as handwritten. */
+function readInheritedReceiptSnapshot(path: string): string | null {
+  try {
+    return readInheritedConfigSnapshot(path);
+  } catch {
+    return null;
+  }
+}
+
+interface InheritedTierPool {
+  readonly pool: readonly string[];
+  /** Model keys this layer's ownership receipt generated; everything else is handwritten. */
+  readonly receiptGenerated: ReadonlySet<string>;
+}
+
+interface InheritedPoolSnapshot {
+  readonly path: string;
+  readonly text: string | null;
+}
+
+interface InheritedPools {
+  /** Per-layer config snapshots, kept for the confirmation-time change re-check. */
+  readonly snapshots: readonly InheritedPoolSnapshot[];
+  readonly tierNames: ReadonlySet<string>;
+  /** tier -> pool and receipt coverage; a later layer replaces an earlier one. */
+  readonly effective: ReadonlyMap<string, InheritedTierPool>;
+}
+
+function isJsonObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function normalizeModelPool(value: unknown): readonly string[] {
+  if (typeof value === "string") return [value];
+  return Array.isArray(value)
+    ? value.filter((entry): entry is string => typeof entry === "string")
+    : [];
+}
+
+function mergeTierKeys(byTier: Map<string, Set<string>>, tier: string, keys: unknown): void {
+  const existing = byTier.get(tier) ?? new Set<string>();
+  for (const key of normalizeModelPool(keys)) existing.add(key);
+  byTier.set(tier, existing);
+}
+
+/** Receipt-generated model keys per tier; an unreadable or invalid receipt protects every pool as handwritten. */
+function receiptGeneratedKeys(text: string | null): ReadonlyMap<string, ReadonlySet<string>> {
+  const byTier = new Map<string, Set<string>>();
+  if (text === null) return byTier;
+  try {
+    assertOwnershipPayload(Buffer.from(text, "utf8"));
+    const receipt = JSON.parse(text) as { sources?: unknown };
+    if (!isJsonObject(receipt.sources)) return byTier;
+    for (const source of Object.values(receipt.sources)) {
+      if (!isJsonObject(source) || !isJsonObject(source.generated)) continue;
+      for (const [tier, keys] of Object.entries(source.generated))
+        mergeTierKeys(byTier, tier, keys);
+    }
+  } catch {
+    /* fail safe toward treating pools as handwritten */
+  }
+  return byTier;
+}
+
+function parseInheritedConfig(text: string): Record<string, unknown> {
+  const parsed: unknown = JSON.parse(text);
+  if (!isJsonObject(parsed)) throw new Error("invalid inherited config");
+  return parsed;
+}
+
+function readInheritedLayerPools(layer: ReconciliationConfigSource): {
+  path: string;
+  text: string | null;
+  receiptSnapshot: InheritedPoolSnapshot | null;
+  tiers: ReadonlyMap<string, InheritedTierPool>;
+} {
+  const paths = reconciliationPaths(layer);
+  const text = readInheritedConfigSnapshot(paths.configPath);
+  const parsed = text === null ? {} : parseInheritedConfig(text);
+  const rawPools = isJsonObject(parsed.models) ? parsed.models : {};
+  // No pools to protect, so the receipt cannot change the decision and is not read or tracked.
+  const hasPools = Object.keys(rawPools).length > 0;
+  const receiptText = hasPools ? readInheritedReceiptSnapshot(paths.ownershipPath) : null;
+  const receiptKeys = receiptGeneratedKeys(receiptText);
+  const tiers = new Map(
+    Object.entries(rawPools).map(([tier, raw]) => [
+      tier,
+      {
+        pool: normalizeModelPool(raw),
+        receiptGenerated: receiptKeys.get(tier) ?? new Set<string>(),
+      },
+    ]),
+  );
+  return {
+    path: paths.configPath,
+    text,
+    receiptSnapshot: hasPools ? { path: paths.ownershipPath, text: receiptText } : null,
+    tiers,
+  };
+}
+
+function readInheritedPools(layers: readonly ReconciliationConfigSource[]): InheritedPools {
+  const layerPools = layers.map(readInheritedLayerPools);
+  return {
+    snapshots: layerPools.flatMap(({ path, text, receiptSnapshot }) =>
+      receiptSnapshot ? [{ path, text }, receiptSnapshot] : [{ path, text }],
+    ),
+    tierNames: new Set(layerPools.flatMap(({ tiers }) => [...tiers.keys()])),
+    effective: new Map(layerPools.flatMap(({ tiers }) => [...tiers])),
+  };
+}
+
+function sameMembership(left: readonly string[], right: readonly string[]): boolean {
+  return left.length === right.length && left.every((key, index) => key === right[index]);
+}
+
+/** Init shadows a tier when it would replace a different pool that still holds handwritten models. */
+function isShadowedTier(proposed: readonly string[], inherited: InheritedTierPool): boolean {
+  const hasHandwrittenModel = inherited.pool.some((key) => !inherited.receiptGenerated.has(key));
+  return hasHandwrittenModel && !sameMembership(proposed, inherited.pool);
+}
+
+function findShadowedTiers(
+  proposed: Readonly<Record<string, readonly string[]>>,
+  ownedTiers: Readonly<Record<string, unknown>>,
+  inherited: ReadonlyMap<string, InheritedTierPool>,
+): string[] {
+  return Object.keys(proposed)
+    .filter((tier) => !Object.hasOwn(ownedTiers, tier) && inherited.has(tier))
+    .filter((tier) => isShadowedTier(proposed[tier], inherited.get(tier)!));
+}
+
+function selectInitSource(): ReconciliationSourceSnapshot {
+  const project = readReconciliationSource("project");
+  if (project.configBytes !== null || project.ownershipBytes !== null) return project;
+  const workspace = readReconciliationSource("workspace");
+  if (workspace.configBytes !== null || workspace.ownershipBytes !== null) return workspace;
+  const user = readReconciliationSource("user");
+  return user.configBytes !== null || user.ownershipBytes !== null ? user : project;
+}
+
+function initSourceLabel(source: ReconciliationSourceSnapshot): string {
+  return source.source === "workspace"
+    ? "workspace (bifrost.json)"
+    : source.source === "user"
+      ? `user (${source.configPath})`
+      : process.env.PI_MODEL_ROUTER_LEGACY_CONFIG_WRITES === "1"
+        ? "project (.pi/bifrost.json)"
+        : `project (${source.configPath})`;
+}
+
+function reconciliationReportLines(report: ReconciliationCommandReport): string[] {
+  const lines = [
+    "--- config reconcile ---",
+    `source: ${report.source}`,
+    `status: ${report.status}`,
+  ];
+  if (report.provider) lines.push(`provider: ${report.provider}`);
+  if (report.tier) lines.push(`tier: ${report.tier}`);
+  if (report.inventoryStatus) lines.push(`inventory: ${report.inventoryStatus}`);
+  if (report.reason) lines.push(`reason: ${report.reason}`);
+  if (report.proposalDigest) lines.push(`proposal: ${report.proposalDigest}`);
+  if (report.changes.length) {
+    lines.push(
+      "changes:",
+      ...report.changes.map(
+        (change) => `  ${change.disposition} ${change.kind} ${change.tier}: ${change.modelKey}`,
+      ),
+    );
+  } else lines.push("changes: none");
+  if (report.warnings.length) lines.push(`warnings: ${report.warnings.join(", ")}`);
+  if (report.applyResult?.configBackupPath)
+    lines.push(`config backup: ${report.applyResult.configBackupPath}`);
+  if (report.applyResult?.ownershipBackupPath)
+    lines.push(`ownership backup: ${report.applyResult.ownershipBackupPath}`);
+  if (report.reason === "operator_repair_required") {
+    lines.push(
+      "repair: verify no Bifrost writer is active, inspect and remove only its exact stale reconciliation lock files, then retry recover.",
+    );
+  }
+  lines.push("-----------------------");
+  return lines;
+}
+
+function emitReconciliationReport(
+  ctx: ExtensionContext,
+  report: ReconciliationCommandReport,
+  json: boolean,
+): void {
+  if (json) {
+    logError(
+      `${BIFROST_JSON_PREFIX}${JSON.stringify({
+        ...report,
+        ...(report.reason === "operator_repair_required"
+          ? {
+              operatorGuidance:
+                "verify_no_active_writer_remove_exact_stale_locks_then_retry_recover",
+            }
+          : {}),
+      })}`,
+    );
+  } else {
+    uiOutput(ctx, reconciliationReportLines(report));
+  }
+}
+
+function blockedReconciliationReport(
+  request: ReconciliationCommandRequest,
+  reason: "source_invalid" | "store_io_failure",
+): ReconciliationCommandReport {
+  return {
+    action: request.action,
+    source: request.source,
+    status: "blocked",
+    reason,
+    changes: [],
+    warnings: [],
+  };
+}
+
+async function handleReconciliationCommand(
+  args: string,
+  ctx: ExtensionContext,
+  state: BifrostState,
+): Promise<void> {
+  const commandArgs = args.replace(/^config\s+reconcile(?:\s+|$)/iu, "");
+  const parsed = parseReconciliationCommandArgs(commandArgs);
+  if (!parsed.ok) {
+    log(
+      ctx,
+      "usage: /model-router config reconcile [--source project|workspace|user] [--tier <tier> --provider <provider>] [--refresh | --apply --proposal <digest> | --recover] [--json]",
+      "warning",
+    );
+    return;
+  }
+  const request = parsed.request;
+  let source: ReconciliationSourceSnapshot;
+  try {
+    if (request.action === "recover") {
+      source = {
+        ...reconciliationPaths(request.source),
+        source: request.source,
+        configBytes: null,
+        ownershipBytes: null,
+      };
+    } else source = readReconciliationSource(request.source);
+  } catch {
+    emitReconciliationReport(
+      ctx,
+      blockedReconciliationReport(request, "source_invalid"),
+      request.json,
+    );
+    return;
+  }
+
+  if (request.action === "preview" && request.refresh) {
+    const initial = reconciliationRegistrySnapshot(ctx, state, request.provider);
+    if (!initial.knownProviders.includes(request.provider)) {
+      const { refresh: _refresh, ...previewRequest } = request;
+      const report = runReconciliationCommand(
+        previewRequest,
+        { source, registry: initial },
+        {
+          validateMergedConfig: () => false,
+          apply: applyReconciliationTransaction,
+          recover: recoverReconciliationTransaction,
+        },
+      );
+      emitReconciliationReport(ctx, report, request.json);
+      return;
+    }
+    if (
+      ctx.hasUI &&
+      // dialog-source: human /model-router 确认框：仅人类键入命令后交互
+      !(await ctx.ui.confirm(
+        "Refresh provider model catalog?",
+        `Contact ${request.provider} to refresh its model catalog before previewing. This will not apply config changes.`,
+      ))
+    ) {
+      log(ctx, "catalog refresh cancelled; no config proposal was made");
+      return;
+    }
+    uiBusy(ctx, `Refreshing ${request.provider} model catalog...`);
+    try {
+      const outcome = await waitForRegistryRefresh(
+        (signal) =>
+          ctx.modelRegistry.refresh({
+            allowNetwork: true,
+            force: true,
+            providers: [request.provider],
+            signal,
+          }),
+        ctx.signal,
+        (result) =>
+          setRegistryProviderEvidence(
+            state,
+            request.provider,
+            projectProviderRefreshEvidence(
+              result,
+              request.provider,
+              initial.knownProviders,
+              Date.now(),
+            ),
+          ),
+      );
+      if (outcome === "aborted") {
+        setRegistryProviderEvidence(state, request.provider, {
+          status: "stale",
+          refreshedAt: Date.now(),
+        });
+        emitReconciliationReport(
+          ctx,
+          {
+            action: "preview",
+            source: request.source,
+            status: "aborted",
+            reason: "inventory_stale",
+            provider: request.provider,
+            tier: request.tier,
+            changes: [],
+            warnings: [],
+          },
+          request.json,
+        );
+        return;
+      }
+    } catch {
+      setRegistryProviderEvidence(state, request.provider, {
+        status: "stale",
+        refreshedAt: Date.now(),
+      });
+    } finally {
+      uiDone(ctx);
+    }
+  }
+
+  const registry =
+    request.action === "recover"
+      ? reconciliationRegistrySnapshot(ctx, state, "")
+      : reconciliationRegistrySnapshot(ctx, state, request.provider);
+  // A planned change that would load with structural warnings must say so
+  // before the user commits it; the committed case reloads, which reports them.
+  let prospectiveWarnings: readonly ConfigLoadDiagnostic[] = [];
+  const dependencies = {
+    validateMergedConfig: (selected: ReconciliationConfigSource, bytes: Uint8Array) => {
+      const validation = prospectiveConfigValidation(selected, bytes, state);
+      prospectiveWarnings = validation.warnings;
+      return validation.installable;
+    },
+    apply: applyReconciliationTransaction,
+    recover: recoverReconciliationTransaction,
+  };
+  const planRequest: ReconciliationCommandRequest =
+    request.action === "preview" && request.refresh
+      ? (({ refresh: _refresh, ...previewRequest }) => previewRequest)(request)
+      : request;
+  const report = runReconciliationCommand(planRequest, { source, registry }, dependencies);
+  if (report.status === "ready" && prospectiveWarnings.length > 0) {
+    log(
+      ctx,
+      `Bifrost config would load with warnings: ${prospectiveWarnings.map(({ message }) => message).join(" ")}`,
+      "warning",
+    );
+  }
+  if (report.status === "committed") {
+    const loaded = loadConfigForReload(process.cwd(), state.extensionDir);
+    if (!installReloadedConfig(state, loaded, ctx)) {
+      emitReconciliationReport(ctx, report, request.json);
+      return;
+    }
+    syncBifrostModeStatus(ctx, state);
+    clearBifrostWidgets(ctx);
+  }
+  emitReconciliationReport(ctx, report, request.json);
+}
+
+async function handleConfigCommand(
+  args: string,
+  ctx: ExtensionContext,
+  state: BifrostState,
+): Promise<void> {
+  if (/^config\s+migrate(?:\s|$)/iu.test(args.trim())) {
+    await handleConfigMigrationCommand(args, ctx, state);
+    return;
+  }
+  await handleReconciliationCommand(args, ctx, state);
+}
+
+async function handleInit(args: string, ctx: ExtensionContext, state: BifrostState): Promise<void> {
+  const outcome: { messages: string[]; type?: "info" | "warning" | "error" } = { messages: [] };
+  const initLog: typeof log = (_ctx, message, type) => {
+    outcome.messages.push(message);
+    if (type === "error" || (type === "warning" && outcome.type !== "error")) outcome.type = type;
+  };
+  try {
+    await handleInitInner(args, ctx, state, initLog);
+  } catch {
+    outcome.messages = ["Init failed unexpectedly; check the configuration before retrying."];
+    outcome.type = "error";
+  } finally {
+    clearBifrostWidgets(ctx);
+    logNotice(
+      ctx,
+      "Init",
+      outcome.messages.join("\n") || "Init did not complete.",
+      outcome.type ?? "info",
+    );
+  }
+}
+
+function initMembershipFailureMessage(status: string, reason: string | undefined): string {
+  return status === "advisory"
+    ? "Pi's model inventory is incomplete or stale, so Init cannot safely change memberships. Refresh the catalog and retry; no files were changed."
+    : reason === "no_changes"
+      ? "No changes to apply from this check. Your config was kept."
+      : "Init could not safely prepare a membership update (" +
+        (reason ?? "unknown source state") +
+        "); no files were changed.";
+}
+
+function installInitReloadedConfig(
+  state: BifrostState,
+  ctx: ExtensionContext,
+  initLog: typeof log,
+  receiptOnly: boolean,
+): boolean {
+  const loaded = loadConfigForReload(process.cwd(), state.extensionDir);
+  if (installReloadedConfig(state, loaded, ctx, initLog)) return true;
+  initLog(
+    ctx,
+    receiptOnly
+      ? "Setup information was saved, but configuration could not be activated."
+      : "Configuration was saved, but could not be activated.",
+    "error",
+  );
+  return false;
+}
+
+async function handleInitInner(
+  args: string,
+  ctx: ExtensionContext,
+  state: BifrostState,
+  initLog: typeof log,
+): Promise<void> {
+  const tokens = args.trim().split(/\s+/).slice(1);
+  if (tokens.some((token) => !["-f", "--write", "-g"].includes(token))) {
+    initLog(ctx, "usage: /model-router init [-f] [--write] [-g]", "warning");
+    return;
+  }
+  const selectedSource: ReconciliationConfigSource = tokens.includes("-g") ? "user" : "project";
+  const bootstrapOriginalConfig = state.onInitStarted?.(ctx.sessionManager);
+  const initConfig = bootstrapOriginalConfig ?? state.config;
+  clearBifrostWidgets(ctx);
+  let initRefreshReceipt: { catalogKeys: string[]; evidence: Map<string, object> } | undefined;
+  let refreshedCatalogKeys: string[] | undefined;
+  let refreshedProviders: string[] = [];
+  if (typeof ctx.modelRegistry.refresh === "function") {
+    state.registryInventoryEvidence = Object.freeze(
+      Object.fromEntries(
+        Object.entries(state.registryInventoryEvidence ?? {}).map(([provider, evidence]) => [
+          provider,
+          { ...evidence, status: "stale" as const },
+        ]),
+      ),
+    );
+    uiBusy(ctx, "Refreshing Pi's model catalog...");
+    try {
+      const outcome = await withProgressCancellation(ctx, (cancelSignal, cancellable) => {
+        setProbeProgress(ctx, { phase: "preparing" }, cancellable);
+        return waitForRegistryRefresh(
+          (signal) =>
+            ctx.modelRegistry.refresh({
+              allowNetwork: true,
+              force: true,
+              ...(signal ? { signal } : {}),
+            }),
+          cancelSignal,
+          (result) => {
+            let knownProviders: string[] = [];
+            try {
+              const catalog = ctx.modelRegistry.getAll().filter((model) => !isBifrostAuto(model));
+              knownProviders = [...new Set(catalog.map((model) => model.provider))];
+              refreshedProviders = knownProviders;
+              refreshedCatalogKeys = catalog.map(modelKey).sort();
+            } catch {
+              /* failed catalog snapshots stay stale */
+            }
+            const refreshedAt = Date.now();
+            for (const provider of knownProviders) {
+              const evidence = projectProviderRefreshEvidence(
+                result,
+                provider,
+                knownProviders,
+                refreshedAt,
+              );
+              state.registryInventoryEvidence = Object.freeze({
+                ...state.registryInventoryEvidence,
+                [provider]: Object.freeze(evidence),
+              });
+            }
+          },
+        );
+      });
+      if (outcome === "aborted") {
+        state.forceRegistryRefresh = true;
+        initLog(
+          ctx,
+          "Model catalog refresh was cancelled; no configuration was changed.",
+          "warning",
+        );
+        return;
+      }
+      state.forceRegistryRefresh = false;
+      if (refreshedCatalogKeys) {
+        initRefreshReceipt = {
+          catalogKeys: refreshedCatalogKeys,
+          evidence: new Map(
+            refreshedProviders.flatMap((provider) => {
+              const evidence = state.registryInventoryEvidence?.[provider];
+              return evidence ? [[provider, evidence] as const] : [];
+            }),
+          ),
+        };
+      }
+    } catch {
+      state.forceRegistryRefresh = true;
+      initLog(
+        ctx,
+        "Pi's model catalog could not be refreshed; using the available catalog snapshot.",
+        "warning",
+      );
+    } finally {
+      uiDone(ctx);
+      clearProbeProgress(ctx);
+    }
+  } else {
+    clearProbeProgress(ctx);
+  }
+  // Reuse recent probe data; otherwise manual init probes before proposing model pools.
+  const probePath = runtimeFile("probe.json", process.cwd(), "bifrost-probe.json");
+  const available = ctx.modelRegistry.getAvailable().filter((model) => !isVirtualModel(model));
+  const forced = isForced(args);
+  const reused = forced ? undefined : readRecentCompleteProbeReportCacheHit(probePath, available);
+  let workingModels = reused
+    ? reused.results
+        .filter((r) => r.status === "ok")
+        .map((r) => ({
+          provider: r.provider,
+          model: r.model,
+          cost: { input: r.cost_input ?? 0, output: r.cost_output ?? 0 },
+          duration_ms: r.duration_ms ?? 0,
+        }))
+    : [];
+  let ranProbe = false;
+  const probeAge = reused ? describeProbeReportCacheAge(reused) : "";
+
+  if (!reused) {
+    ranProbe = true;
+    const probeRun = await runInitProbe(ctx, initConfig, available, initLog);
+    if (!probeRun) return;
+    workingModels = probeRun.workingModels;
+  }
+
+  if (workingModels.length === 0) {
+    const source = ranProbe ? "this check" : `saved probe results (${probeAge} old)`;
+    const action = ranProbe
+      ? "Check API keys, network, and credits; no configuration was changed."
+      : "Run /model-router init -f after checking access. Configuration unchanged.";
+    initLog(ctx, `No usable models found in ${source}. ${action}`, "error");
+    return;
+  }
+
+  let refreshRemainsCurrent = false;
+  if (ranProbe && initRefreshReceipt && !ctx.signal?.aborted && !state.forceRegistryRefresh) {
+    try {
+      const currentKeys = ctx.modelRegistry
+        .getAll()
+        .filter((model) => !isBifrostAuto(model))
+        .map(modelKey)
+        .sort();
+      refreshRemainsCurrent =
+        currentKeys.length === initRefreshReceipt.catalogKeys.length &&
+        currentKeys.every((key, index) => key === initRefreshReceipt!.catalogKeys[index]) &&
+        [...initRefreshReceipt.evidence].every(
+          ([provider, evidence]) => state.registryInventoryEvidence?.[provider] === evidence,
+        );
+    } catch {
+      /* an unreadable catalog cannot extend this command's refresh evidence */
+    }
+  }
+
+  if (!ranProbe) {
+    initLog(
+      ctx,
+      `Using model check from ${probeAge} ago: ${workingModels.length} worked. Run /model-router init -f to check again.`,
+    );
+  }
+
+  const models: Record<string, string[]> = {};
+  const uncategorized: string[] = [];
+
+  for (const m of available) {
+    const key = `${m.provider}/${m.id}`;
+
+    // If probe data is loaded, skip models that failed or timed out.
+    const working = workingModels.find((w) => w.provider === m.provider && w.model === m.id);
+    if (!working) continue;
+
+    const tier = guessTier(m);
+    if (tier) {
+      models[tier] = models[tier] ?? [];
+      models[tier].push(key);
+    } else {
+      uncategorized.push(key);
+    }
+  }
+
+  if (Object.values(models).every((pool) => pool.length === 0)) {
+    initLog(
+      ctx,
+      "No usable models remain in Pi's current catalog; no configuration was changed.",
+      "error",
+    );
+    return;
+  }
+  const probeVerified = new Set(Object.values(models).flat());
+
+  // Sort each tier by probe response time (fastest first) so "first"
+  // strategy picks the fastest model.
+  const speedMap = new Map(workingModels.map((w) => [`${w.provider}/${w.model}`, w.duration_ms]));
+  for (const tier of Object.keys(models)) {
+    models[tier].sort((a, b) => (speedMap.get(a) ?? Infinity) - (speedMap.get(b) ?? Infinity));
+  }
+
+  let source: ReconciliationSourceSnapshot;
+  try {
+    source = readReconciliationSource(selectedSource);
+  } catch {
+    initLog(
+      ctx,
+      "Init could not safely snapshot the current config; no files were changed.",
+      "error",
+    );
+    return;
+  }
+  let sourceConfig: Record<string, unknown> = {};
+  if (source.configBytes !== null) {
+    try {
+      const parsed: unknown = JSON.parse(Buffer.from(source.configBytes).toString("utf8"));
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed))
+        throw new Error("invalid config root");
+      sourceConfig = parsed as Record<string, unknown>;
+    } catch {
+      initLog(
+        ctx,
+        "Init could not safely read the selected config; no files were changed.",
+        "error",
+      );
+      return;
+    }
+  }
+  const semanticSource = stripConfigMetadata(sourceConfig);
+  const sourceModels =
+    semanticSource.models &&
+    typeof semanticSource.models === "object" &&
+    !Array.isArray(semanticSource.models)
+      ? (semanticSource.models as Record<string, unknown>)
+      : {};
+  let inheritedSources: readonly InheritedPoolSnapshot[] = [];
+  if (selectedSource === "project") {
+    try {
+      const inherited = readInheritedPools(["user", "workspace"]);
+      inheritedSources = inherited.snapshots;
+      const shadowedTiers = findShadowedTiers(models, sourceModels, inherited.effective);
+      if (shadowedTiers.length > 0) {
+        initLog(
+          ctx,
+          `Init would shadow inherited model pools (${shadowedTiers.join(", ")}); no configuration was changed. Edit the existing source, use /model-router init -g for global config, or review /model-router config reconcile --source workspace.`,
+          "warning",
+        );
+        return;
+      }
+    } catch {
+      initLog(
+        ctx,
+        "Init could not safely read inherited config; no configuration was changed.",
+        "error",
+      );
+      return;
+    }
+  }
+  const sourceClassifier =
+    sourceConfig.classifier &&
+    typeof sourceConfig.classifier === "object" &&
+    !Array.isArray(sourceConfig.classifier)
+      ? (sourceConfig.classifier as Record<string, unknown>)
+      : {};
+  const configLayers = loadConfigForReload(process.cwd(), state.extensionDir);
+  const publicDefaults = BUNDLED_PUBLIC_INIT_DEFAULTS as unknown as Record<string, unknown>;
+  const layerOrder = ["global", "workspace", "project"] as const;
+  const targetLayer =
+    source.source === "project"
+      ? "project"
+      : source.source === "workspace"
+        ? "workspace"
+        : "global";
+  const targetLayerIndex = layerOrder.indexOf(targetLayer);
+  const inheritedSourceLayers = [
+    ...new Set(
+      configLayers.sourceFields
+        .filter(
+          ({ layer, fields }) =>
+            fields.length > 0 &&
+            layer !== "effective" &&
+            layerOrder.indexOf(layer as (typeof layerOrder)[number]) < targetLayerIndex,
+        )
+        .map(({ layer }) => layer),
+    ),
+  ];
+  const inheritedFields = new Set(
+    configLayers.sourceFields
+      .filter(
+        ({ layer }) =>
+          layer !== "effective" &&
+          layerOrder.indexOf(layer as (typeof layerOrder)[number]) < targetLayerIndex,
+      )
+      .flatMap(({ fields }) => fields),
+  );
+  const detectedClassifier = state.effectiveClassifierBackend(initConfig, ctx);
+  const classifierEnabled = classifierEnablementFor(state, ctx, initConfig).enabled;
+  const needsDetectedPromptModel =
+    classifierEnabled &&
+    detectedClassifier.backend === CLASSIFIER_BACKEND_IDS.prompt &&
+    initConfig.classifier?.model === undefined;
+  let classifierModel: string | undefined;
+  if (needsDetectedPromptModel) {
+    const reliability = reliabilityView(state.reliabilityV2Store, initConfig.reliability);
+    const eligible = [...available]
+      .filter((model) => !isBifrostAuto(model))
+      .sort((left, right) => modelKey(left).localeCompare(modelKey(right)))
+      .filter((model) => {
+        const key = modelKey(model);
+        const circuit = getCircuitState(reliability, key, Date.now(), initConfig.reliability);
+        return !circuit.open;
+      });
+    const eligibleKeys = new Set(eligible.map(modelKey));
+    const probeChoices = workingModels
+      .filter(
+        (model) =>
+          eligibleKeys.has(`${model.provider}/${model.model}`) &&
+          model.cost.input + model.cost.output < 2,
+      )
+      .sort((left, right) => left.duration_ms - right.duration_ms);
+    classifierModel = probeChoices[0]
+      ? `${probeChoices[0].provider}/${probeChoices[0].model}`
+      : undefined;
+    if (!classifierModel) {
+      initLog(
+        ctx,
+        "No working models found for classifier. Init will omit classifier.model; regex fallback remains available.",
+        "warning",
+      );
+    }
+  }
+  const effectiveClassifierSummary = initClassifierSummary(
+    classifierEnabled, detectedClassifier, initConfig.classifier?.model, classifierModel,
+  );
+
+  const proposal = buildInitProposal(
+    models,
+    inheritedFields.has("classifier") || sourceConfig.classifier !== undefined
+      ? undefined
+      : classifierModel,
+    state.extensionDir,
+    sourceClassifier.backend as ClassifierBackend | undefined,
+  ) as Record<string, unknown> & { classifier: Record<string, unknown> };
+  proposal.cache = publicDefaults.cache ?? {
+    enabled: true,
+    maxEntries: DEFAULT_MAX_ENTRIES,
+    threshold: DEFAULT_THRESHOLD,
+  };
+  proposal.classifier = {
+    ...(publicDefaults.classifier as Record<string, unknown> | undefined),
+    ...proposal.classifier,
+  };
+  proposal.reliability = publicDefaults.reliability ?? resolveReliabilityConfig(undefined);
+  proposal.debug = publicDefaults.debug ?? { enabled: false };
+  for (const key of [
+    "schemaVersion",
+    "tierPolicies",
+    "economics",
+    "affinity",
+    "routingScope",
+    "probe",
+  ] as const) {
+    if (sourceConfig[key] !== undefined) proposal[key] = sourceConfig[key];
+    else if (publicDefaults[key] !== undefined) proposal[key] = publicDefaults[key];
+  }
+  proposal.enabled = sourceConfig.enabled ?? publicDefaults.enabled ?? true;
+  proposal.strategy = sourceConfig.strategy ?? publicDefaults.strategy ?? "first";
+  const proposedStrategies = proposal.categoryStrategies as Record<string, RoutingStrategy>;
+  proposal.categoryStrategies = Object.fromEntries(
+    Object.keys(models).map((tier) => [
+      tier,
+      (sourceConfig.categoryStrategies as Record<string, RoutingStrategy> | undefined)?.[tier] ??
+        (publicDefaults.categoryStrategies as Record<string, RoutingStrategy> | undefined)?.[
+          tier
+        ] ??
+        proposedStrategies[tier] ??
+        "first",
+    ]),
+  );
+  if (sourceConfig.rules !== undefined) proposal.rules = sourceConfig.rules;
+  else delete proposal.rules;
+  const defaultTier = sourceConfig.default ?? publicDefaults.default;
+  if (typeof defaultTier === "string" && models[defaultTier]?.length)
+    proposal.default = defaultTier;
+  let transaction: Parameters<typeof applyReconciliationTransaction>[0];
+  let receiptOnly = false;
+  if (source.configBytes !== null) {
+    const byProvider = new Map<string, Record<string, string[]>>();
+    for (const model of available) {
+      if (isBifrostAuto(model)) continue;
+      const tier = guessTier(model);
+      const key = modelKey(model);
+      const byTier = byProvider.get(model.provider) ?? {};
+      byProvider.set(model.provider, byTier);
+      if (!tier) continue;
+      if (!probeVerified.has(key)) continue;
+      byTier[tier] = [...(byTier[tier] ?? []), key];
+    }
+    const inventories = [...byProvider.entries()].map(([provider, modelsByTier]) => {
+      const evidence = state.registryInventoryEvidence?.[provider];
+      let authConfigured: boolean | undefined;
+      try {
+        authConfigured = ctx.modelRegistry.getProviderAuthStatus(provider)?.configured;
+      } catch {
+        authConfigured = undefined;
+      }
+      const now = Date.now();
+      const fresh =
+        evidence?.status === "complete" &&
+        now >= evidence.refreshedAt &&
+        (now - evidence.refreshedAt < REGISTRY_REFRESH_TTL_MS ||
+          (refreshRemainsCurrent && initRefreshReceipt?.evidence.get(provider) === evidence));
+      const status = state.forceRegistryRefresh
+        ? ("stale" as const)
+        : authConfigured === false
+          ? ("auth_failed" as const)
+          : fresh && authConfigured === true
+            ? ("complete" as const)
+            : ("stale" as const);
+      return { provider, status, modelsByTier };
+    });
+    const plan = buildInitMembershipPlan(
+      source,
+      inventories,
+      (selected, bytes) => prospectiveConfigInstallable(selected, bytes, state),
+      source.source === "workspace" ? initConfig.models : undefined,
+    );
+    if (plan.status !== "ready" || !plan.transaction) {
+      if (plan.reason === "no_changes" && plan.status === "blocked") {
+        const existing = JSON.parse(Buffer.from(source.configBytes!).toString("utf8")) as Record<
+          string,
+          unknown
+        >;
+        let addedSetting = false;
+        const addSchemaPointer = Object.keys(existing).length === 0;
+        for (const [key, value] of Object.entries(proposal)) {
+          if (
+            (key === "$schema" ? addSchemaPointer : key === "models" || !inheritedFields.has(key)) &&
+            existing[key] === undefined
+          ) {
+            existing[key] = value;
+            addedSetting = true;
+          }
+        }
+        if (addedSetting) {
+          const nextConfigBytes = Buffer.from(JSON.stringify(existing, null, 2) + "\n", "utf8");
+          const ownershipBytes =
+            source.ownershipBytes ??
+            Buffer.from(JSON.stringify({ version: 1, sources: {} }, null, 2) + "\n", "utf8");
+          if (
+            nextConfigBytes.byteLength > MAX_CONFIG_SOURCE_BYTES ||
+            !prospectiveConfigInstallable(source.source, nextConfigBytes, state)
+          ) {
+            initLog(
+              ctx,
+              "Init's proposed config is invalid or exceeds the safe write limit; no files were changed.",
+              "error",
+            );
+            return;
+          }
+          transaction = {
+            configPath: source.configPath,
+            ownershipPath: source.ownershipPath,
+            journalPath: source.journalPath,
+            expectedConfigDigest: createHash("sha256").update(source.configBytes!).digest("hex"),
+            expectedOwnershipDigest: source.ownershipBytes
+              ? createHash("sha256").update(source.ownershipBytes).digest("hex")
+              : null,
+            nextConfigBytes,
+            nextOwnershipBytes: ownershipBytes,
+          };
+        } else {
+          if (source.ownershipBytes !== null) {
+            initLog(
+              ctx,
+              "No changes to apply from this check. Your config was kept.",
+            );
+            return;
+          }
+          // Empty ownership claims make existing entries explicitly manual without rewriting config.
+          receiptOnly = true;
+          transaction = {
+            configPath: source.configPath,
+            ownershipPath: source.ownershipPath,
+            journalPath: source.journalPath,
+            expectedConfigDigest: createHash("sha256").update(source.configBytes!).digest("hex"),
+            expectedOwnershipDigest: null,
+            nextConfigBytes: source.configBytes!,
+            nextOwnershipBytes: Buffer.from(
+              JSON.stringify({ version: 1, sources: {} }, null, 2) + "\n",
+              "utf8",
+            ),
+          };
+        }
+      } else {
+        initLog(
+          ctx,
+          initMembershipFailureMessage(plan.status, plan.reason),
+          plan.reason === "no_changes" ? undefined : "warning",
+        );
+        return;
+      }
+    } else {
+      const reconciled = JSON.parse(
+        Buffer.from(plan.transaction.nextConfigBytes).toString("utf8"),
+      ) as Record<string, unknown>;
+      const sourceConfig = JSON.parse(Buffer.from(source.configBytes!).toString("utf8")) as Record<string, unknown>;
+      const addSchemaPointer = Object.keys(sourceConfig).length === 0;
+      for (const [key, value] of Object.entries(proposal)) {
+        if (
+          (key === "$schema" ? addSchemaPointer : key === "models" || !inheritedFields.has(key)) &&
+          reconciled[key] === undefined
+        ) {
+          reconciled[key] = value;
+        }
+      }
+      const nextConfigBytes = Buffer.from(JSON.stringify(reconciled, null, 2) + "\n", "utf8");
+      if (
+        nextConfigBytes.byteLength > MAX_CONFIG_SOURCE_BYTES ||
+        !prospectiveConfigInstallable(source.source, nextConfigBytes, state)
+      ) {
+        initLog(
+          ctx,
+          "Init's proposed config is invalid or exceeds the safe write limit; no files were changed.",
+          "error",
+        );
+        return;
+      }
+      transaction = { ...plan.transaction, nextConfigBytes };
+    }
+  } else {
+    if (source.ownershipBytes !== null) {
+      initLog(
+        ctx,
+        "Init found an ownership receipt without its config and cannot safely replace it.",
+        "error",
+      );
+      return;
+    }
+    const ownership = buildInitOwnershipReceipt(models);
+    if (!ownership) {
+      initLog(
+        ctx,
+        "Init could not create a safe exact-membership ownership receipt; no files were changed.",
+        "error",
+      );
+      return;
+    }
+    const installProposal = Object.fromEntries(
+      Object.entries(proposal).filter(
+        ([key]) => key === "$schema" || key === "models" || !inheritedFields.has(key),
+      ),
+    );
+    const configBytes = Buffer.from(JSON.stringify(installProposal, null, 2) + "\n", "utf8");
+    const ownershipBytes = Buffer.from(JSON.stringify(ownership, null, 2) + "\n", "utf8");
+    if (
+      configBytes.byteLength > MAX_CONFIG_SOURCE_BYTES ||
+      ownershipBytes.byteLength > 5_000_000 ||
+      !prospectiveConfigInstallable(source.source, configBytes, state)
+    ) {
+      initLog(
+        ctx,
+        "Init's proposed config is invalid or exceeds the safe write limit; no files were changed.",
+        "error",
+      );
+      return;
+    }
+    transaction = {
+      configPath: source.configPath,
+      ownershipPath: source.ownershipPath,
+      journalPath: source.journalPath,
+      expectedConfigDigest: null,
+      expectedOwnershipDigest: null,
+      nextConfigBytes: configBytes,
+      nextOwnershipBytes: ownershipBytes,
+    };
+  }
+  const summary = initSaveSummary(source.configBytes, transaction.nextConfigBytes, probeVerified);
+  const inheritedLines = configLayerPaths(process.cwd(), state.extensionDir)
+    .filter(([layer]) => inheritedSourceLayers.includes(layer))
+    .map(([layer, path], index) => `${index === 0 ? "Lower layers" : "            "}    ${layer} (${displayPath(path)})`);
+  const previewLines = initSavePreviewLines({
+    sourceLabel: initSourceLabel(source), workingCount: workingModels.length, ranProbe, probeAge,
+    summary, receiptOnly, classifier: effectiveClassifierSummary, inheritedLines,
+    uncategorizedCount: uncategorized.length,
+  });
+  uiOutput(ctx, previewLines, true);
+
+  if (uncategorized.length > 0) {
+    initLog(
+      ctx,
+      `${uncategorized.length} model(s) uncategorized — edit ${source.configPath} to assign them.`,
+    );
+  }
+
+  const writeWithoutPrompt = args.trim().split(/\s+/).includes("--write");
+  if (!ctx.hasUI && !writeWithoutPrompt) {
+    initLog(ctx, "run in TUI or use --write to persist", "warning");
+    return;
+  }
+
+  const ok =
+    writeWithoutPrompt ||
+    // dialog-source: human /model-router 确认框：仅人类键入命令后交互
+    (await ctx.ui.confirm(
+      "Apply this configuration?",
+      ctx.mode === "tui" ? "" : previewLines.join("\n"),
+    ));
+  if (!ok) {
+    initLog(ctx, "config not written");
+    return;
+  }
+
+  if (ctx.signal?.aborted) {
+    initLog(ctx, "Init was cancelled before the reviewed update could be saved.", "warning");
+    return;
+  }
+  const currentKeys = ctx.modelRegistry
+    .getAvailable()
+    .filter((model) => !isBifrostAuto(model))
+    .map(modelKey)
+    .sort();
+  const plannedKeys = available
+    .filter((model) => !isBifrostAuto(model))
+    .map(modelKey)
+    .sort();
+  let refreshReceiptChanged = false;
+  if (refreshRemainsCurrent && initRefreshReceipt) {
+    try {
+      const currentCatalogKeys = ctx.modelRegistry
+        .getAll()
+        .filter((model) => !isBifrostAuto(model))
+        .map(modelKey)
+        .sort();
+      refreshReceiptChanged =
+        state.forceRegistryRefresh === true ||
+        currentCatalogKeys.length !== initRefreshReceipt.catalogKeys.length ||
+        currentCatalogKeys.some((key, index) => key !== initRefreshReceipt!.catalogKeys[index]) ||
+        [...initRefreshReceipt.evidence].some(
+          ([provider, evidence]) => state.registryInventoryEvidence?.[provider] !== evidence,
+        );
+    } catch {
+      refreshReceiptChanged = true;
+    }
+  }
+  if (
+    refreshReceiptChanged ||
+    currentKeys.length !== plannedKeys.length ||
+    currentKeys.some((key, index) => key !== plannedKeys[index])
+  ) {
+    initLog(
+      ctx,
+      "Pi's model inventory changed while Init was awaiting confirmation; no files were changed. Retry to review the new memberships.",
+      "warning",
+    );
+    return;
+  }
+  let currentSource: ReconciliationSourceSnapshot;
+  try {
+    currentSource = readReconciliationSource(selectedSource);
+  } catch {
+    initLog(
+      ctx,
+      "The config destination changed while Init was awaiting confirmation; no files were changed.",
+      "warning",
+    );
+    return;
+  }
+  try {
+    for (const { path, text } of inheritedSources) {
+      if (readInheritedConfigSnapshot(path) !== text) {
+        initLog(
+          ctx,
+          "Inherited config changed while Init was awaiting confirmation; no files were changed. Retry to review the new configuration.",
+          "warning",
+        );
+        return;
+      }
+    }
+  } catch {
+    initLog(ctx, "Inherited config could not be checked; no files were changed.", "warning");
+    return;
+  }
+  if (currentSource.source !== source.source || currentSource.configPath !== source.configPath) {
+    initLog(
+      ctx,
+      "The config destination changed while Init was awaiting confirmation; no files were changed.",
+      "warning",
+    );
+    return;
+  }
+  const targetDirectory = dirname(source.configPath);
+  if (!existsSync(targetDirectory)) mkdirSync(targetDirectory, { recursive: true });
+  const ownershipDirectory = dirname(source.ownershipPath);
+  if (!existsSync(ownershipDirectory)) mkdirSync(ownershipDirectory, { recursive: true });
+  try {
+    if (receiptOnly) {
+      createReconciliationOwnershipReceipt({
+        configPath: transaction.configPath,
+        ownershipPath: transaction.ownershipPath,
+        journalPath: transaction.journalPath,
+        expectedConfigDigest: transaction.expectedConfigDigest!,
+        ownershipBytes: transaction.nextOwnershipBytes,
+      });
+    } else {
+      applyReconciliationTransaction(transaction);
+    }
+  } catch (error) {
+    const locked = error instanceof ReconciliationStoreError && error.code === "locked";
+    logInitCommitFailure(
+      ctx,
+      error,
+      {
+        locked,
+        receiptOnly,
+        configPath: transaction.configPath,
+        nextConfigBytes: transaction.nextConfigBytes,
+        ownershipPath: transaction.ownershipPath,
+        nextOwnershipBytes: transaction.nextOwnershipBytes,
+        journalPath: transaction.journalPath,
+        target: initSourceLabel(source),
+        recoveryCommand: initRecoveryCommand(source.source),
+      },
+      initLog,
+    );
+    return;
+  }
+
+  // Auto-reload so the extension picks up the new config immediately.
+  if (!installInitReloadedConfig(state, ctx, initLog, receiptOnly)) return;
+  const runtimeState = loadRuntimeState(runtimeStatePath(process.cwd()), {
+    enabled: state.config.enabled ?? true,
+    pinned: false,
+    classifierEnabled: state.config.classifier?.enabled ?? true,
+    classifierSource: "configuration",
+  });
+  state.enabled = runtimeState.enabled;
+  state.legacyClassifierEnabled = runtimeState.legacyClassifierEnabled;
+  state.classifierRuntimeStateIssue = runtimeState.runtimeStateIssue;
+  state.classifierMetricsStore.reload({
+    cwd: process.cwd(),
+    enabled: classifierMetricsEnabled(
+      state.config,
+      state.effectiveClassifierBackend(state.config).backend,
+    ),
+  });
+  const classifier = state.effectiveClassifierBackend(state.config, ctx);
+  const classifierStatus = classifierEnablementFor(state, ctx).enabled
+    ? `${classifier.backend} (${classifier.auto ? "detected default" : "configured"})`
+    : "off";
+  initLog(
+    ctx,
+    `${receiptOnly ? "Setup information saved" : `Configuration saved to ${initSourceLabel(source)}`}. Routing ${state.enabled ? "enabled" : "disabled"}. Classifier: ${classifierStatus}.`,
+  );
+
+  // Clear the init widget so it doesn't persist in the TUI.
+  if (ctx.hasUI) {
+    ctx.ui.setWidget("bifrost-output", []);
+  }
+}
+
+// ── Preview report ─────────────────────────────────────────
+
+// The machine-readable preview report types, builders and renderers live in
+// ui/preview-report.ts; the /model-router preview handler lives in
+// modules/pi/commands/preview.ts and receives tier display from resolveTierDisplay.
+
+// ── Command type ────────────────────────────────────────────
+
+type CommandFn = (args: string, ctx: ExtensionContext) => void | Promise<void>;
+
+export async function runBifrostCommand(
+  args: string,
+  ctx: ExtensionContext,
+  handler: CommandFn,
+): Promise<void> {
+  if (ctx.mode === "tui" && ctx.hasUI) ctx.ui.setEditorText("");
+  await handler(args, ctx);
+}
+
+interface CommandEntry {
+  readonly value: string;
+  readonly match: (sub: string) => boolean;
+  readonly handler: CommandFn;
+}
+
+function exact(word: string, handler: CommandFn): CommandEntry {
+  return { value: word, match: (sub) => matchesCommand("exact", word, sub), handler };
+}
+
+// Bare prefix, no word boundary: benchmark and preview take free-text prompts,
+// so "/model-router previewXYZ" must keep dispatching with prompt "XYZ".
+function prefix(word: string, handler: CommandFn): CommandEntry {
+  return { value: word, match: (sub) => matchesCommand("prefix", word, sub), handler };
+}
+
+// Space-bounded: init takes flags ("init -f", "init --write") but
+// "/model-router initialize" must not match, which bare prefix would allow.
+function spaced(word: string, handler: CommandFn): CommandEntry {
+  return { value: word, match: (sub) => matchesCommand("spaced", word, sub), handler };
+}
+
+function formatBifrostCommandChoice(command: CommandSpec): string {
+  const hint = command.argumentHint ? ` ${command.argumentHint}` : "";
+  return `/model-router ${command.value}${hint} — ${command.description}`;
+}
+
+const MAX_RELIABILITY_MIGRATION_SOURCE_BYTES = 16 * 1024 * 1024;
+
+function readBoundedRegularSnapshot(
+  path: string,
+  maxBytes = MAX_RELIABILITY_MIGRATION_SOURCE_BYTES,
+): Buffer | undefined {
+  let pathStat;
+  try {
+    pathStat = lstatSync(path);
+  } catch (error) {
+    if (typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT")
+      return undefined;
+    throw new Error("unsafe source");
+  }
+  if (!pathStat.isFile() || pathStat.isSymbolicLink()) throw new Error("unsafe source");
+  let fd: number | undefined;
+  try {
+    fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+    const before = fstatSync(fd);
+    if (
+      !before.isFile() ||
+      before.dev !== pathStat.dev ||
+      before.ino !== pathStat.ino ||
+      before.size > maxBytes
+    )
+      throw new Error("unsafe source");
+    const bytes = Buffer.alloc(maxBytes + 1);
+    let offset = 0;
+    while (offset < bytes.length) {
+      const count = readSync(fd, bytes, offset, bytes.length - offset, offset);
+      if (count === 0) break;
+      offset += count;
+    }
+    if (offset > maxBytes) throw new Error("source too large");
+    const after = fstatSync(fd);
+    if (
+      after.dev !== before.dev ||
+      after.ino !== before.ino ||
+      after.size !== before.size ||
+      after.mtimeMs !== before.mtimeMs ||
+      after.ctimeMs !== before.ctimeMs ||
+      offset !== before.size
+    ) {
+      throw new Error("source changed");
+    }
+    return Buffer.from(bytes.subarray(0, offset));
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
+}
+
+
+
+
+
+
+
+/**
+ * [pi-model-router patch-13] 接管方短句：谁在决定这一轮的模型。
+ * preset 声明 model 时，限制权属于 preset，router 退避（ADR-0171 D4）。
+ */
+function authorityPhrase(state: Pick<BifrostState, "enabled" | "pinned">, ctx: ExtensionContext): string {
+  if (state.enabled === false) return "off";
+  const preset = presetTakesOverModel();
+  if (preset) return `preset:${preset.label ?? preset.name}`;
+  if (state.pinned) return "pinned";
+  return isBifrostAuto(ctx.model) ? "auto" : "physical";
+}
+
+function dashboardCommands(state: Pick<BifrostState, "enabled" | "pinned">): CommandSpec[] {
+  // 票 19：可见集 ≤ 10 行；被截掉的命令仍按完整名执行（dashboard 只是入口，不是白名单）。
+  return commandSurface(state)
+    .slice(0, DASHBOARD_LIMIT)
+    .map(({ spec, note }) =>
+      note ? { ...spec, description: spec.description + "（" + note + "）" } : spec,
+    );
+}
+
+async function pickBifrostCommand(
+  ctx: ExtensionContext,
+  title = "模型路由器命令",
+  options: readonly CommandSpec[] = BIFROST_COMMAND_OPTIONS,
+): Promise<CommandSpec | undefined> {
+  if (!ctx.hasUI) return undefined;
+  // dialog-source: human /model-router 选择器：仅人类键入命令后交互
+  const selected = await ctx.ui.select(title, options.map(formatBifrostCommandChoice));
+  if (!selected) return undefined;
+  return options.find((command) => formatBifrostCommandChoice(command) === selected);
+}
+
+export function nextClassifierConfig(
+  current: Record<string, unknown>,
+  choice: {
+    backend: ClassifierBackend;
+    promptModel?: string | null;
+    piNativeModel?: string | null;
+  },
+): Record<string, unknown> {
+  const next: Record<string, unknown> = { ...current, backend: choice.backend };
+  if (choice.backend === CLASSIFIER_BACKEND_IDS.prompt) {
+    if (choice.promptModel === null) delete next.model;
+    else if (choice.promptModel !== undefined) next.model = choice.promptModel;
+    return next;
+  }
+  for (const field of PROMPT_ONLY_FIELDS) delete next[field];
+  if (choice.backend === CLASSIFIER_BACKEND_IDS.typesafe) {
+    const existing =
+      next.typesafe && typeof next.typesafe === "object" && !Array.isArray(next.typesafe)
+        ? (next.typesafe as Record<string, unknown>)
+        : {};
+    next.typesafe = { ...existing, model: TYPE_SAFE_MODEL };
+  } else {
+    const existing =
+      next.piNative && typeof next.piNative === "object" && !Array.isArray(next.piNative)
+        ? (next.piNative as Record<string, unknown>)
+        : {};
+    const piNative = { ...existing };
+    if (choice.piNativeModel === null) delete piNative.model;
+    else if (choice.piNativeModel !== undefined) piNative.model = choice.piNativeModel;
+    next.piNative = piNative;
+  }
+  next.criteria ??= DEFAULT_CLASSIFIER_CRITERIA;
+  next.fallback ??= next.model ? "prompt" : "regex";
+  return next;
+}
+
+function persistBootstrapConfig(
+  ctx: ExtensionContext,
+  state: BifrostState,
+  sourceAtStart: ReconciliationSourceSnapshot,
+  classifierChoice?: {
+    backend: ClassifierBackend;
+    promptModel?: string | null;
+    piNativeModel?: string | null;
+  },
+  configGenerationAtStart = state.configGeneration ?? 0,
+): boolean {
+  if (!state.bootstrapModelsInMemory) return true;
+  let source: ReconciliationSourceSnapshot;
+  try {
+    source = selectInitSource();
+  } catch {
+    log(
+      ctx,
+      "Cannot safely save Bifrost's in-memory model setup because a config source is invalid.",
+      "error",
+    );
+    return false;
+  }
+  const userFiles = hasUserBootstrapFiles(
+    process.cwd(),
+    getAgentDir(),
+    CONFIG_DIR_NAME,
+    join(state.extensionDir, "bifrost.json"),
+  );
+  const isEmptyConfig = (bytes: Uint8Array | null): boolean => {
+    if (!bytes) return false;
+    try {
+      const parsed: unknown = JSON.parse(Buffer.from(bytes).toString("utf8"));
+      return Boolean(
+        parsed &&
+        typeof parsed === "object" &&
+        !Array.isArray(parsed) &&
+        Object.getPrototypeOf(parsed) === Object.prototype &&
+        Object.keys(parsed).length === 0,
+      );
+    } catch {
+      return false;
+    }
+  };
+  const freshEmptyConfig =
+    isEmptyConfig(sourceAtStart.configBytes) &&
+    isEmptyConfig(source.configBytes) &&
+    Buffer.from(sourceAtStart.configBytes!).equals(Buffer.from(source.configBytes!));
+  const stillFresh =
+    ((sourceAtStart.configBytes === null && source.configBytes === null) || freshEmptyConfig) &&
+    sourceAtStart.ownershipBytes === null &&
+    source.ownershipBytes === null &&
+    sourceAtStart.source === source.source &&
+    state.bootstrapModelsInMemory &&
+    (state.configGeneration ?? 0) === configGenerationAtStart &&
+    !userFiles.userConfig &&
+    !userFiles.routeFile &&
+    !hasExplicitExtensionRoutingFile(join(state.extensionDir, "bifrost.json"));
+  if (!stillFresh && !classifierChoice) {
+    state.bootstrapModelsInMemory = false;
+    return true;
+  }
+  let current: Record<string, unknown> = {};
+  if (source.configBytes !== null) {
+    try {
+      const parsed: unknown = JSON.parse(Buffer.from(source.configBytes).toString("utf8"));
+      if (
+        !parsed ||
+        typeof parsed !== "object" ||
+        Array.isArray(parsed) ||
+        Object.getPrototypeOf(parsed) !== Object.prototype
+      )
+        throw new Error("invalid config object");
+      current = parsed as Record<string, unknown>;
+    } catch {
+      log(
+        ctx,
+        "Cannot safely update the classifier because the selected config is invalid JSON.",
+        "error",
+      );
+      return false;
+    }
+  } else if (source.ownershipBytes !== null) {
+    log(
+      ctx,
+      "Cannot save Bifrost's starter setup because an ownership receipt exists without its config.",
+      "error",
+    );
+    return false;
+  }
+  const currentClassifier =
+    current.classifier &&
+    typeof current.classifier === "object" &&
+    !Array.isArray(current.classifier)
+      ? (current.classifier as Record<string, unknown>)
+      : source.configBytes === null && state.config.classifier
+        ? (state.config.classifier as unknown as Record<string, unknown>)
+        : {};
+  if (classifierChoice)
+    current.classifier = nextClassifierConfig(currentClassifier, classifierChoice);
+  const generatedModels = Object.fromEntries(
+    Object.entries(state.config.models ?? {}).map(([tier, pool]) => [
+      tier,
+      typeof pool === "string" ? [pool] : pool,
+    ]),
+  ) as Record<string, readonly string[]>;
+  if (stillFresh) {
+    const generatedDefault = state.config.default;
+    if (!generatedDefault || Object.keys(generatedModels).length === 0) {
+      if (!classifierChoice) {
+        state.bootstrapModelsInMemory = false;
+        return true;
+      }
+    } else {
+      const receipt = buildInitOwnershipReceipt(generatedModels);
+      if (!receipt) {
+        log(
+          ctx,
+          "Cannot safely save Bifrost's generated model pools and default; no files were changed.",
+          "error",
+        );
+        return false;
+      }
+      current.models = generatedModels;
+      current.default = generatedDefault;
+    }
+  }
+  if (!stillFresh && source.configBytes === null && !classifierChoice) {
+    state.bootstrapModelsInMemory = false;
+    return true;
+  }
+  if (stillFresh) {
+    if (!Object.hasOwn(current, "$schema"))
+      current.$schema = `${state.extensionDir.replace(/\/$/, "")}/schema.json`;
+  }
+  const configBytes = Buffer.from(JSON.stringify(current, null, 2) + "\n", "utf8");
+  const ownership = stillFresh
+    ? buildInitOwnershipReceipt(generatedModels)
+    : source.ownershipBytes
+      ? undefined
+      : buildInitOwnershipReceipt({});
+  const ownershipBytes = ownership
+    ? Buffer.from(JSON.stringify(ownership, null, 2) + "\n", "utf8")
+    : source.ownershipBytes
+      ? Buffer.from(source.ownershipBytes)
+      : undefined;
+  if (
+    !ownershipBytes ||
+    configBytes.byteLength > MAX_CONFIG_SOURCE_BYTES ||
+    ownershipBytes.byteLength > MAX_RECONCILIATION_OWNERSHIP_BYTES ||
+    !prospectiveConfigInstallable(source.source, configBytes, state)
+  ) {
+    log(
+      ctx,
+      "The requested classifier config is invalid or exceeds a safe write limit; no files were changed.",
+      "error",
+    );
+    return false;
+  }
+  const expectedConfigDigest = source.configBytes
+    ? createHash("sha256").update(source.configBytes).digest("hex")
+    : null;
+  const expectedOwnershipDigest = source.ownershipBytes
+    ? createHash("sha256").update(source.ownershipBytes).digest("hex")
+    : null;
+  const targetDirectory = dirname(source.configPath);
+  if (!existsSync(targetDirectory)) mkdirSync(targetDirectory, { recursive: true });
+  const ownershipDirectory = dirname(source.ownershipPath);
+  if (!existsSync(ownershipDirectory)) mkdirSync(ownershipDirectory, { recursive: true });
+  try {
+    applyReconciliationTransaction({
+      configPath: source.configPath,
+      ownershipPath: source.ownershipPath,
+      journalPath: source.journalPath,
+      expectedConfigDigest,
+      expectedOwnershipDigest,
+      nextConfigBytes: configBytes,
+      nextOwnershipBytes: ownershipBytes,
+    });
+  } catch {
+    log(
+      ctx,
+      "Could not safely save the classifier and starter model setup; existing files were preserved.",
+      "error",
+    );
+    return false;
+  }
+  state.bootstrapModelsInMemory = false;
+  if (stillFresh)
+    log(ctx, "Saving Bifrost's detected starter model pools with your classifier choice.");
+  return true;
+}
+
+async function selectPiNativeClassifierModel(
+  ctx: ExtensionContext,
+  models: SelectItem[],
+): Promise<string | undefined> {
+  return searchableSelect(ctx, {
+    title: "Select classifier model",
+    noMatch: "No matching models",
+    items: models,
+  });
+}
+
+async function handleClassifierChoose(ctx: ExtensionContext, state: BifrostState): Promise<void> {
+  if (!ctx.hasUI) {
+    log(ctx, "Choose classifier backend in Pi UI: prompt, typesafe, or pi-native", "warning");
+    return;
+  }
+  let bootstrapSourceAtStart: ReconciliationSourceSnapshot | undefined;
+  const configGenerationAtStart = state.configGeneration ?? 0;
+  if (state.bootstrapModelsInMemory) {
+    try {
+      bootstrapSourceAtStart = selectInitSource();
+    } catch {
+      log(ctx, "Cannot safely change the classifier because a config source is invalid.", "error");
+      return;
+    }
+  }
+  const backendOptions = [
+    "prompt — choose a Pi model",
+    `${CLASSIFIER_BACKEND_IDS.typesafe} — use Jev (requires Pi auth.json or ${TYPE_SAFE_API_KEY_ENV})`,
+  ];
+  if (piClassificationSupported(ctx.modelRegistry)) {
+    backendOptions.push(
+      `${CLASSIFIER_BACKEND_IDS.piNative} — use Pi native classify (requires provider credentials)`,
+    );
+  }
+  // dialog-source: human /model-router 选择器：仅人类键入命令后交互
+  const selected = await ctx.ui.select("Classifier backend", backendOptions);
+  if (!selected) return;
+  const backend = selected.startsWith(CLASSIFIER_BACKEND_IDS.typesafe)
+    ? CLASSIFIER_BACKEND_IDS.typesafe
+    : selected.startsWith(CLASSIFIER_BACKEND_IDS.piNative)
+      ? CLASSIFIER_BACKEND_IDS.piNative
+      : CLASSIFIER_BACKEND_IDS.prompt;
+  let selectedPromptModel: string | undefined;
+  const needsPromptModel =
+    backend === CLASSIFIER_BACKEND_IDS.prompt &&
+    !promptClassifierModelAvailable(ctx, state.config.classifier?.model);
+  if (needsPromptModel) {
+    if (ctx.modelRegistry.getAvailable().length === 0) {
+      log(
+        ctx,
+        "No Pi models available for prompt classifier; regex fallback remains active.",
+        "warning",
+      );
+    } else {
+      selectedPromptModel = (await requestPromptClassifierModel(ctx)) ?? undefined;
+      if (!selectedPromptModel) {
+        log(ctx, "Prompt classifier model selection cancelled", "warning");
+        return;
+      }
+    }
+  }
+  let selectedPiNativeModel: string | null | undefined;
+  if (backend === CLASSIFIER_BACKEND_IDS.piNative) {
+    let catalogModels: string[] | undefined;
+    try {
+      catalogModels = (await ctx.modelRegistry.getAvailableOfType("classifier")).map(
+        (model) => `${model.provider}/${model.id}`,
+      );
+    } catch {
+      log(
+        ctx,
+        "Pi classifier catalog could not be loaded; Auto-pick availability is unknown. Restore catalog access and retry /model-router classifier.",
+        "warning",
+      );
+    }
+    if (catalogModels?.length === 0) {
+      log(
+        ctx,
+        "Pi classifier catalog loaded but has no available models; sign in or check provider access.",
+        "warning",
+      );
+    }
+    const options: SelectItem[] = [
+      { value: "", label: "Auto-pick", description: "Auto-pick · Uses first model in Pi's catalog" },
+      ...(catalogModels ?? []).map((model) => {
+        const slash = model.indexOf("/");
+        const provider = model.slice(0, slash);
+        const id = model.slice(slash + 1);
+        return { value: model, label: `${id} [${provider}]`, description: `Model name: ${id}` };
+      }),
+    ];
+    const picked = await selectPiNativeClassifierModel(ctx, options);
+    if (picked === undefined) return;
+    selectedPiNativeModel = picked || null;
+  }
+  const path = classifierConfigPath();
+  let current: Record<string, unknown> = {};
+  try {
+    current = existsSync(path)
+      ? (JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>)
+      : {};
+  } catch {
+    log(ctx, `Cannot update classifier: ${path} is invalid JSON`, "error");
+    return;
+  }
+  const classifier =
+    current.classifier &&
+    typeof current.classifier === "object" &&
+    !Array.isArray(current.classifier)
+      ? (current.classifier as Record<string, unknown>)
+      : {};
+  const choice = {
+    backend,
+    promptModel:
+      backend === CLASSIFIER_BACKEND_IDS.prompt
+        ? (selectedPromptModel ?? (needsPromptModel ? null : undefined))
+        : undefined,
+    piNativeModel: selectedPiNativeModel,
+  };
+  if (bootstrapSourceAtStart) {
+    if (
+      !persistBootstrapConfig(ctx, state, bootstrapSourceAtStart, choice, configGenerationAtStart)
+    )
+      return;
+    const loadedConfig = loadConfigForReload(process.cwd(), state.extensionDir);
+    if (!installReloadedConfig(state, loadedConfig, ctx)) return;
+    state.classifierMetricsStore.reload({
+      cwd: process.cwd(),
+      enabled: classifierMetricsEnabled(
+        state.config,
+        state.effectiveClassifierBackend(state.config).backend,
+      ),
+    });
+    log(ctx, `classifier backend set to ${backend}; config reloaded`);
+    if (
+      backend === CLASSIFIER_BACKEND_IDS.typesafe &&
+      resolveTypeSafeApiKey().source === "missing"
+    ) {
+      log(
+        ctx,
+        `TypeSafe credential missing; use ~/.pi/agent/auth.json or ${TYPE_SAFE_API_KEY_ENV}`,
+        "warning",
+      );
+    }
+    return;
+  }
+  current.classifier = nextClassifierConfig(classifier, choice);
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, JSON.stringify(current, null, 2) + "\n");
+  const loadedConfig = loadConfigForReload(process.cwd(), state.extensionDir);
+  if (!installReloadedConfig(state, loadedConfig, ctx)) return;
+  state.classifierMetricsStore.reload({
+    cwd: process.cwd(),
+    enabled: classifierMetricsEnabled(
+      state.config,
+      state.effectiveClassifierBackend(state.config).backend,
+    ),
+  });
+  log(ctx, `classifier backend set to ${backend}; config reloaded`);
+  if (backend === CLASSIFIER_BACKEND_IDS.typesafe && resolveTypeSafeApiKey().source === "missing") {
+    log(
+      ctx,
+      `TypeSafe credential missing; use ~/.pi/agent/auth.json or ${TYPE_SAFE_API_KEY_ENV}`,
+      "warning",
+    );
+  }
+}
+
+// ── Route table ─────────────────────────────────────────────
+
+/**
+ * Re-read every config layer and install the result through Bifrost's runtime
+ * reload path. Shared by `/model-router reload` and by an approved agent apply, so
+ * both activate a saved configuration exactly the same way.
+ */
+function revokeClassifierContext(state: BifrostState, ctx: ExtensionContext, reloadLog: typeof log): void {
+  if (state.config.classifier?.context?.enabled !== true) return;
+  state.config = { ...state.config, classifier: { ...state.config.classifier, context: { enabled: false } } };
+  state.invalidatePipeline();
+  debug("classifier-context", "permission_revoked", { reason: "activation_rejected" });
+  reloadLog(ctx, "Classifier history disabled. Repair the configuration and run /model-router reload.", "warning");
+}
+
+export function reloadBifrostConfig(state: BifrostState, ctx: ExtensionContext): boolean {
+  const done = debugMeasure("command", "reload");
+  const loadedConfig = loadConfigForReload(process.cwd(), state.extensionDir);
+  if (!installReloadedConfig(state, loadedConfig, ctx)) {
+    done({ accepted: false });
+    return false;
+  }
+  // Re-init debug — user may have updated debug config since startup.
+  setupDebug(state.config.debug ?? { enabled: false }, process.cwd());
+  const runtimeState = loadRuntimeState(runtimeStatePath(process.cwd()), {
+    enabled: state.config.enabled ?? true,
+    pinned: false,
+    classifierEnabled: state.config.classifier?.enabled ?? true,
+    classifierSource: "configuration",
+  });
+  state.enabled = runtimeState.enabled;
+  state.legacyClassifierEnabled = runtimeState.legacyClassifierEnabled;
+  state.classifierRuntimeStateIssue = runtimeState.runtimeStateIssue;
+  state.cacheEntries = loadCache(
+    cachePath(process.cwd(), state.config.cache?.path),
+    (state.config.cache?.ttlHours ?? 720) * 60 * 60 * 1000,
+  );
+  state.classifierMetricsStore.reload({
+    cwd: process.cwd(),
+    enabled: classifierMetricsEnabled(
+      state.config,
+      state.effectiveClassifierBackend(state.config).backend,
+    ),
+  });
+  syncBifrostModeStatus(ctx, state);
+  clearBifrostWidgets(ctx);
+  done();
+  debug("command", "reloaded", {
+    enabled: state.enabled,
+    classifierEnabled: classifierEnablementFor(state, ctx).enabled,
+    tiers: Object.keys(state.config.models ?? {}).join(","),
+  });
+  return true;
+}
+
+export function createCommandRouter(
+  state: BifrostState,
+): (args: string, ctx: ExtensionContext) => Promise<void> {
+  const routes: CommandEntry[] = [
+    exact("cost", (_args, ctx) => handleCost(ctx)),
+    exact("on", (_args, ctx) => handleModeOn(ctx, state)),
+    exact("off", (_args, ctx) => handleModeOff(ctx, state)),
+    exact("pin", (_args, ctx) => handleModePin(ctx, state)),
+    exact("unpin", (_args, ctx) => handleModeUnpin(ctx, state)),
+    exact("reload", (_, ctx) => {
+      if (!reloadBifrostConfig(state, ctx)) return;
+      log(ctx, `Bifrost config reloaded. ${classifierHistoryNotice(state, ctx)}`);
+    }),
+
+    spaced("validate", (args, ctx) => handleDiagnosticsCommand("validate", args, ctx, state)),
+    spaced("inspect", (args, ctx) => handleDiagnosticsCommand("inspect", args, ctx, state)),
+    spaced("config", (args, ctx) => handleConfigCommand(args, ctx, state)),
+    spaced("reliability", (args, ctx) => handleReliabilityCommand(args, ctx, state)),
+    // Providers
+    exact("providers", (_args, ctx) => handleProviders(ctx)),
+
+    // Probe — test every model with a tiny prompt
+    exact("probe", async (_, ctx) => {
+      const available = ctx.modelRegistry.getAvailable();
+      if (available.length === 0) {
+        log(ctx, "No models available in registry.", "warning");
+        return;
+      }
+      clearBifrostWidgets(ctx);
+      uiBusy(ctx, `Probing ${available.length} models...`);
+      log(ctx, `Probing ${available.length} model(s) with "${PROBE_PROMPT_TEXT}"...`);
+
+      let okCount = 0;
+      let errCount = 0;
+      let probeRun: Awaited<ReturnType<typeof runProbe>>;
+      let probeSignal = ctx.signal;
+      try {
+        probeRun = await withProgressCancellation(ctx, (signal, cancellable) => {
+          probeSignal = signal;
+          setProbeProgress(
+            ctx,
+            { done: 0, total: available.length, okCount, errCount },
+            cancellable,
+          );
+          return runProbe(ctx, {
+            ...probeOptionsFromConfig(state.config.probe),
+            signal,
+            onProgress: (done, total, last) => {
+              if (last.status === "ok") okCount++;
+              else if (last.status === "error" || last.status === "timeout") errCount++;
+              setProbeProgress(ctx, { done, total, okCount, errCount }, cancellable);
+            },
+          });
+        });
+      } catch {
+        logNotice(
+          ctx,
+          probeSignal?.aborted ? "Probe was cancelled." : "Probe failed unexpectedly",
+          probeSignal?.aborted
+            ? "partial results were not saved."
+            : "check the configuration before retrying.",
+          probeSignal?.aborted ? "warning" : "error",
+        );
+        return;
+      } finally {
+        uiDone(ctx);
+        clearProbeProgress(ctx);
+      }
+      if (probeRun.cancelled || ctx.signal?.aborted) {
+        logNotice(ctx, "Probe was cancelled", "partial results were not saved.", "warning");
+        return;
+      }
+      const { results, path, persisted } = probeRun;
+
+      renderProbeResults(ctx, results, path, persisted);
+
+      // Clear the probe widget so results don't persist in the TUI.
+      if (ctx.hasUI) {
+        ctx.ui.setWidget("bifrost-probe", []);
+        ctx.ui.setWidget("bifrost-output", []);
+      }
+    }),
+
+    // Init
+    spaced("init", (args, ctx) => handleInit(args, ctx, state)),
+
+    // Benchmark
+    prefix("benchmark", (args, ctx) =>
+      handleBenchmark(args, ctx, state, (tier) => resolveTierDisplay(tier, state, ctx)),
+    ),
+
+    // Cache
+    exact("cache stats", (_args, ctx) => handleCacheStats(ctx, state)),
+    exact("cache clear", (_args, ctx) => handleCacheClear(ctx, state)),
+
+    // Classifier
+    exact("classifier test context", (_args, ctx) => handleClassifierTest(ctx, state, "context")),
+    exact("classifier test", (_args, ctx) => handleClassifierTest(ctx, state)),
+    exact("classifier", (_, ctx) => handleClassifierChoose(ctx, state)),
+    exact("classifier on", (_args, ctx) => handleClassifierOn(ctx, state)),
+    exact("classifier off", (_args, ctx) => handleClassifierOff(ctx, state)),
+    exact("classifier inherit", (_args, ctx) => handleClassifierInherit(ctx, state)),
+    exact("classifier status", (_args, ctx) => handleClassifierStatus(ctx, state)),
+
+    // Debug — show loaded config state
+    exact("debug", (_, ctx) => {
+      const rules = state.config.rules ?? [];
+      const tiers = Object.keys(state.config.models ?? {});
+      const debugLog = debugLogInfo();
+      const lines = [
+        "--- config ---",
+        `cwd: ${process.cwd()}`,
+        `enabled: ${state.enabled}`,
+        `pinned: ${state.pinned}`,
+        `classifierEnabled: ${classifierEnablementFor(state, ctx).enabled}`,
+        `default: ${state.config.default}`,
+        `strategy: ${state.config.strategy}`,
+        `tiers: ${tiers.join(", ")}`,
+        `debug: ${debugLog.enabled ? "on" : "off"}`,
+        `debugLog: ${debugLog.path ? displayPath(debugLog.path) : "(not initialized)"}`,
+        `debugRotation: ${debugLog.maxBytes / (1024 * 1024)} MiB per file${debugLog.rotatedPath ? ` → ${displayPath(debugLog.rotatedPath)}` : ""} (replaced at each rotation)`,
+        `Registry refresh threshold: ${REGISTRY_REFRESH_TTL_MS / 1000}s`,
+        `cache: ${state.cacheEntries.length} entries (retention ${state.config.cache?.ttlHours ?? 720}h)`,
+        `reliability: ${JSON.stringify(state.config.reliability ?? {})}`,
+        `openCircuits: ${openCircuitCount(state)}`,
+        `classifierMetrics: ${JSON.stringify(state.classifierMetricsStore.snapshot())}`,
+        "",
+        `rules (${rules.length}):`,
+        ...rules.map((r, i) => `  ${i}: "${r.pattern}" → "${r.model}"`),
+        "---",
+      ];
+      uiOutput(ctx, lines);
+      log(ctx, "debug info printed above");
+    }),
+    prefix(PREVIEW_SUB, (args, ctx) =>
+      handlePreview(args, ctx, state, (tier, intrinsicOrigin, dimoutIntent, prompt) =>
+        resolveTierDisplay(tier, state, ctx, intrinsicOrigin, dimoutIntent, prompt),
+      ),
+    ),
+  ];
+  assertCommandRoutes(routes);
+
+  return async (args: string, ctx: ExtensionContext) => {
+    const trimmed = args.trim();
+    const sub = trimmed.toLowerCase();
+
+    if (!trimmed) {
+      debug("command", "dashboard");
+      if (!ctx.hasUI) {
+        log(
+          ctx,
+          `模型路由器：开关=${state.enabled ? "开" : "关"} · 接管=${authorityPhrase(state, ctx)} · 钉住=${state.pinned ? "是" : "否"} · 当前模型=${modelKey(ctx.model)}`,
+        );
+        return;
+      }
+
+      const mode = bifrostModePhrase(state);
+      const modeText = mode === "on" ? "已开启" : mode === "pinned" ? "已钉住" : "已关闭";
+      const circuits = openCircuitCount(state);
+      const selected = await pickBifrostCommand(
+        ctx,
+        `模型路由器 · ${modeText} · 接管 ${authorityPhrase(state, ctx)} · 模型 ${modelKey(ctx.model)}${circuits > 0 ? ` · ${circuits} 个熔断开启` : ""}`,
+        dashboardCommands(state),
+      );
+      if (!selected) return;
+
+      if (selected.argumentHint) {
+        ctx.ui.setEditorText(`/model-router ${selected.value} `);
+        return;
+      }
+
+      const route = routes.find((entry) => entry.value === selected.value);
+      if (!route) return;
+      await route.handler(route.value, ctx);
+      return;
+    }
+
+    for (const route of routes) {
+      if (route.match(sub)) {
+        debug("command", "dispatch", { command: route.value });
+        await route.handler(trimmed, ctx);
+        return;
+      }
+    }
+
+    debug("command", "picker", { command: "unmatched" });
+    if (!ctx.hasUI) {
+      log(ctx, `未知的 /model-router 子命令：${trimmed}`, "warning");
+      return;
+    }
+
+    const selected = await pickBifrostCommand(ctx);
+    if (!selected) return;
+
+    if (selected.argumentHint) {
+      ctx.ui.setEditorText(`/model-router ${selected.value} `);
+      log(ctx, `已预填 /model-router ${selected.value}`);
+      return;
+    }
+
+    const route = routes.find((entry) => entry.value === selected.value);
+    if (!route) return;
+
+    debug("command", "dispatch", { command: route.value });
+    await route.handler(route.value, ctx);
+  };
+}

@@ -31,6 +31,10 @@ const SCAN_DIRS = ['extensions'];
 const EXEMPT_FILES = new Set([
 	'extensions/meta/pi-config', // 自身
 	'extensions/meta/pi-logger', // AGENTS.md 例外：保留自身配置加载机制
+	// 逐字节外部快照（ADR-0170 D1）：上游不能 import `@zenone/pi-config`
+	// （`@zenone/*` 内部 `.js` 后缀导入在 `node --experimental-strip-types` 下解析不了，
+	// 而上游套件正是那个 loader 跑的），因此它必然手写路径与 raw JSON IO。
+	'extensions/auto/pi-model-router/upstream',
 ]);
 
 interface Finding {

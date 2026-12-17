@@ -59,16 +59,22 @@ function isPlainObject(v: unknown): v is Record<string, unknown> {
  *
  * All paths are deterministic based on plugin name + homedir + cwd.
  * No import.meta.url used → safe across /reload.
+ *
+ * `agentDir` 是 pi 自己的 agent 目录（`PI_CODING_AGENT_DIR`）：给了就用它当用户级根，
+ * 而不是 `homedir()/.pi/agent` —— 隔离环境（e2e 的 pi-home-guard、多 profile）下 pi 内核
+ * 目录被重定向，`os.homedir()` 仍指向真实 HOME，不跟随就会把配置写进用户的真实 `extensions-data`。
+ * 由调用方决定是否传（传 `process.env.PI_CODING_AGENT_DIR` 即跟随，不传保持旧行为）。
  */
 export function resolvePaths(
 	pluginName: string,
-	opts?: { cwd?: string; homeDir?: string; fileName?: string },
+	opts?: { cwd?: string; homeDir?: string; fileName?: string; agentDir?: string },
 ): StatePaths {
 	const home = opts?.homeDir ?? homedir();
 	const cwd = opts?.cwd ?? process.cwd();
 	const fileName = opts?.fileName ?? 'config.json';
+	const agentRoot = opts?.agentDir?.trim() || join(home, '.pi', 'agent');
 
-	const userDir = join(home, '.pi', 'agent', 'extensions-data', pluginName);
+	const userDir = join(agentRoot, 'extensions-data', pluginName);
 	const userFile = join(userDir, fileName);
 	const projectDir = join(cwd, '.pi', 'extensions-data', pluginName);
 	const projectFile = join(projectDir, fileName);

@@ -15,6 +15,9 @@ export default [
 			'tmp/**',
 			'temp/**',
 			'.scratch/**',
+			// 上游快照（ADR-0170 D4）：豁免是登记过的，不是靠文件不被扫到。
+			// 上游以其自带套件 + 运行时 e2e 验收；风格/日志约定只约束我们的接线层。
+			'extensions/auto/pi-model-router/upstream/**',
 		],
 	},
 	prettierConfig,

@@ -123,6 +123,24 @@ cat bench/results/<run-id>/analysis-summary.json
     - 现有 seed 任务：`scc-guidance` / `superjson-guidance` / `scc-compression` / `repo-budget-gate-c` / `corpus-digest` / `corpus-digest-{15,25,35}`（后四个只差 seed 里 `custom-compaction` 的 `minPercent`）。同上游任务的 `prompt.txt` / `verify.sh` 是刻意复制的（各任务目录要能独立分发）。
     - seed 里放了某个插件的配置，就要求该插件臂**已在 `arms.json` 登记且有触发口径**；否则 preflight 会以「未注册的 config 臂」或「没有触发口径」直接拦下。`custom-compaction` 已在此分支登记（`triggerOnCompaction: true`，判定口径是 session 里出现过 `compaction` 条目），因此它可以带 `.pi/extensions-data/custom-compaction/config.json` 的 seed。
 
+## 双阶段模型路由实验题单
+
+2026-12-17 已完成本地账本口径的真实先导与四题扩跑，结果与限制见 `.scratch/pi-model-router/verification/42-final-summary.md`、机器报告 `.scratch/pi-model-router/verification/42-current-report.json`。
+
+[`router-judgment-tasks.json`](router-judgment-tasks.json) 冻结了 ADR-0169 的正式题单：每题记录完整 checkout SHA、题目三件套 SHA-256、仓库规模、任务开放性和四臂顺序。`repo-extension-resolver` 只用于先导，不进入正式比较。四道正式题覆盖「小／大 × 明确／开放」：开放指需调查现象并自行确定实现路径，不是验收条件模糊；规模只用于分层，不代表难度。
+
+题集冻结前，逐题运行 `bash bench/tasks/<slug>/verify.sh <checkout> <result.json>`：固定基线须得到 `reward_binary=0`，已知正确修复须得到 `1`。先初始化结果为 `{}`，给每次验证独立绝对路径。四臂顺序经过平衡，每个臂在第 1–4 位各出现一次；扩跑不得按观察到的结果重排或换题。
+
+扩跑前运行 `python3 bench/router_judgment_manifest.py --check-bases`：校验四格分层、四臂轮换、题目文件 SHA-256，以及冻结提交是否存在于当前仓库和外部仓库的本地缓存；不启动 Pi、不联网。正式运行仍须核对每臂 checkout 的 HEAD 与题单一致；预检不会代替 checkout 或费用准入。`python3 bench/router_judgment_report.py <各臂 result.json>` 使用同一份清单校验结果归属，不把先导或 mock 计入效果统计。正式付费结果必须传入 `--ledger <budget.sqlite3>`。报告只读账本，以 `[experimentId, task, rep]` 的紧凑 JSON 数组为组键逐臂核对三个阶段的结算；缺账本、未结算或金额不符时拒绝出报告。此核对不替代真实网关账单。正式结果可用 `selectedTier`（实际派发档位）、`poolOutcome`（路由决策结果）和 `stageElapsedMs`（各阶段毫秒）归因；缺失值不记作零，阶段均值同时给出有效样本数。模型变化另区分同档变化、跨档和档位未知，不能把跨档变化归因到池内选模。
+
+先导前可用 `python3 bench/router_judgment_freeze.py --source ~/.pi/agent/extensions-data/pi-model-router --out .scratch/pi-model-router/frozen-inputs` 生成四臂配置、共用评分档案和 SHA-256 清单。快照保留生产判档文案、模型池顺序、有效权重和信号；关闭分类缓存，四臂只在池内选模开关和版本上不同。它针对当前双档 weighted 基线，遇到未识别策略就拒绝，不把授权或凭据复制到产物。先导与扩跑应使用同一份快照，不要临开跑重新生成；本命令不启动 Pi，不能证明实际加载或付费准入。
+
+离线验证入口：`python3 bench/router_judgment_mock.py --out .scratch/pi-model-router/mock-pilot`（输出目录须不存在）。它启动真实 Pi，使用独立 agent 目录和固定 checkout，只向环回 mock 发送判定和执行请求。`summary.json` 汇总各臂的实际派发、验证器结果与模拟费用；各臂目录另存请求摘要、路由决策和 Pi 日志。模拟执行不修改代码，因此验收应判 0；它不衡量模型效果。
+
+判定提示词低成本回放：`python3 bench/router_judgment_prompt_replay.py --out <新目录> --frozen-inputs <冻结快照>` 只启动真实 Jev 的池内判定，不启动执行模型。默认读取 `bench/router-judgment-cases.json` 的三道样例（同一导出请求在单进程/异步仓库上的成对题 + reload 竞态题），按 V1/V2/V3 分别发送一次 `classify`；`weighted` 基线由同一冻结档案本地计算，探针同时记录候选推荐、置信度、低置信度回退原因、最终派发、时延和仓库摘要。每个判定仍经本地账本在发送前预留；样例仓库由 case 内文件在临时目录初始化 Git，结束后清理。输出 `report.json` 与逐 cell `job.json`/`result.json`/`record.json`，用于先筛“提示词是否改变决策”，避免为每个版本重复启动执行模型。
+
+预算账本用整数微美元预留完整四臂，先导与扩跑应共享账本；当前用户确认的上限是四臂合计 `$30`、V1–V3 各 `$10`，先导和对照均计入。按用户要求，预算以 Pi 模型参数文件的费率为准，不要求远端硬限额或外部账单证明；这是本地预算控制，不是远端实扣保证。`bench/router_judgment_pilot.py` 在真实 Pi 的 `classify`/`streamSimple` 调用前通过 `bench/router-judgment-budget-gate.ts` 和 SQLite 账本授权，单次请求模型输出上限 8192 token；本地预留按每次最多 1024 输出 token、输入 token 取请求字节数四分之一加余量估算（沿用 Pi 的 `chars/4` 估算口径，并按目录的缓存读费率与全价输入八分之一取较高值估算），实际用量仍以 Pi 会话 `usage` 结算，缺用量或超预留即停跑；任何实际用量缺失或超出预留都会停跑。离线 mock 已在模拟计费前验证拒绝，真实 preflight 仍需真实工具链检查。
+
 ## 模型配置
 
 bench 只**引用** pi 的用户级模型，不新增/不修改模型配置。

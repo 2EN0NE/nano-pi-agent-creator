@@ -43,6 +43,8 @@
 		"extensions/meta/_widget-wrangler",
 		"extensions/security/secret-firewall",
 		"extensions/verification/ci-watch",
-		"extensions/auto/cloud-sessions"
+		"extensions/auto/cloud-sessions",
+		"extensions/auto/pi-model-router/upstream/**/tests",
+		"extensions/auto/pi-model-router/upstream/scripts"
 	]
 }

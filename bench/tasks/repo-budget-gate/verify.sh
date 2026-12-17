@@ -17,8 +17,11 @@ setup_root() {
   : >"$root/bench/tasks/t1/task.json"
   : >"$root/bench/tasks/t2/task.json"
   cp "$WORKDIR/bench/run-matrix.sh" "$root/bench/run-matrix.sh" || return 1
-  cp "$WORKDIR/bench/progress.py" "$root/bench/progress.py" || return 1
-  chmod +x "$root/bench/run-matrix.sh" "$root/bench/progress.py"
+  # 解法可以把预算逻辑拆成新文件（如 bench/budget.py）——把 workdir/bench 下全部 *.py 一并带进 stub root。
+  # 不能用两文件白名单（那会把「拆文件」的正确解法判 0，见 bench/NOTES.md B-010）；
+  # progress.py 必须来自 workdir，analyze.py 随后被下面的 stub 覆盖。
+  cp "$WORKDIR"/bench/*.py "$root/bench/" || return 1
+  chmod +x "$root/bench/run-matrix.sh" "$root"/bench/*.py
   printf '#!/usr/bin/env bash\nexit 0\n' >"$root/bench/preflight.sh"
   chmod +x "$root/bench/preflight.sh"
   # 固定用量的已完成 cell：tokens/cost 由 STUB_TOKENS/STUB_COST 控制，供两个上限分别触发

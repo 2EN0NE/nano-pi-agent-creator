@@ -469,6 +469,7 @@ export default function projectSubpathContext(pi: ExtensionAPI): void {
 
 	const openPanel = async (ctx: ExtensionContext): Promise<void> => {
 		let layer: ConfigLayer = 'project';
+		// dialog-source: human /subpath 面板：命令触发，仅人类
 		await ctx.ui.custom((tui, theme, _keybindings, done) =>
 			createSubpathPanel({
 				theme,
@@ -578,6 +579,7 @@ export default function projectSubpathContext(pi: ExtensionAPI): void {
 					return undefined;
 				},
 				input: async (title) => {
+					// dialog-source: human /subpath 输入框：面板内交互，仅人类
 					const value = await ctx.ui.input(title, '');
 					return value === undefined || value === '' ? undefined : value;
 				},

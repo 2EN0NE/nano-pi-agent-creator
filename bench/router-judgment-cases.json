@@ -1,0 +1,54 @@
+{
+	"version": 1,
+	"description": "Low-cost pool-judgment replay cases: no execution model is launched.",
+	"cases": [
+		{
+			"id": "export-cli-dup-runid",
+			"tier": "general",
+			"openness": "clear",
+			"prompt": "同一次导出里，输出 JSON 不能出现重复的 runId。保留现有输出格式并补回归测试。",
+			"fixture": {
+				"package.json": "{\n  \"name\": \"run-export-cli\",\n  \"private\": true,\n  \"type\": \"module\"\n}\n",
+				"src/export.ts": "import type { RunRecord } from './records.ts';\n\nexport function exportRuns(records: RunRecord[]): string {\n  return JSON.stringify(records, null, 2);\n}\n",
+				"src/records.ts": "export interface RunRecord {\n  runId: string;\n  status: 'ok' | 'failed';\n}\n",
+				"src/cli.ts": "import { exportRuns } from './export.ts';\nimport { loadRuns } from './store.ts';\n\nconst runs = await loadRuns(process.argv[2] ?? 'runs.jsonl');\nprocess.stdout.write(exportRuns(runs));\n",
+				"src/store.ts": "import { readFile } from 'node:fs/promises';\nimport type { RunRecord } from './records.ts';\n\nexport async function loadRuns(path: string): Promise<RunRecord[]> {\n  const text = await readFile(path, 'utf8');\n  return text.split('\\n').filter(Boolean).map(line => JSON.parse(line) as RunRecord);\n}\n",
+				"test/export.test.ts": "import { exportRuns } from '../src/export.ts';\n\nconst output = exportRuns([{ runId: 'a', status: 'ok' }]);\nif (!output.includes('a')) throw new Error('missing run');\n"
+			}
+		},
+		{
+			"id": "export-async-dup-runid",
+			"tier": "general",
+			"openness": "clear",
+			"prompt": "同一次导出里，输出 JSON 不能出现重复的 runId。保留现有输出格式并补回归测试。",
+			"fixture": {
+				"package.json": "{\n  \"name\": \"run-export-async\",\n  \"private\": true,\n  \"workspaces\": [\"packages/*\"]\n}\n",
+				"packages/aggregator/package.json": "{\n  \"name\": \"@export/aggregator\",\n  \"private\": true\n}\n",
+				"packages/aggregator/src/merge.ts": "import type { RunRecord } from '../../../src/shared/records.ts';\n\nexport function mergeBatches(batches: RunRecord[][]): RunRecord[] {\n  return batches.flat();\n}\n",
+				"packages/aggregator/src/resume.ts": "import { readCheckpoint } from '../../../src/store/checkpoint.ts';\n\nexport async function resumeBatches(path: string) {\n  return readCheckpoint(path);\n}\n",
+				"src/shared/records.ts": "export interface RunRecord {\n  runId: string;\n  batch: number;\n  status: 'ok' | 'failed';\n}\n",
+				"src/workers/workerA.ts": "import type { RunRecord } from '../shared/records.ts';\n\nexport async function collectA(): Promise<RunRecord[]> {\n  return [{ runId: 'a', batch: 1, status: 'ok' }];\n}\n",
+				"src/workers/workerB.ts": "import type { RunRecord } from '../shared/records.ts';\n\nexport async function collectB(): Promise<RunRecord[]> {\n  return [{ runId: 'b', batch: 2, status: 'failed' }];\n}\n",
+				"src/store/checkpoint.ts": "import type { RunRecord } from '../shared/records.ts';\n\nexport interface Checkpoint {\n  batches: RunRecord[][];\n  cursor: number;\n}\n\nexport async function readCheckpoint(path: string): Promise<Checkpoint> {\n  return { batches: [], cursor: 0 };\n}\n",
+				"src/export/json.ts": "import type { RunRecord } from '../shared/records.ts';\n\nexport function toJson(records: RunRecord[]): string {\n  return JSON.stringify(records, null, 2);\n}\n",
+				"src/export/csv.ts": "import type { RunRecord } from '../shared/records.ts';\n\nexport function toCsv(records: RunRecord[]): string {\n  return ['runId,batch,status', ...records.map(r => `${r.runId},${r.batch},${r.status}`)].join('\\n');\n}\n",
+				"test/export.test.ts": "import { mergeBatches } from '../packages/aggregator/src/merge.ts';\n\nconst rows = mergeBatches([[{ runId: 'a', batch: 1, status: 'ok' }]]);\nif (rows.length !== 1) throw new Error('bad merge');\n"
+			}
+		},
+		{
+			"id": "reload-cancel-stale-config",
+			"tier": "general",
+			"openness": "open",
+			"prompt": "用户在 /reload 期间按 Esc 取消，偶尔会看到配置列表变空；紧接着再 reload，还可能显示上一次请求的结果。修复这两个症状，保留上一份成功加载的配置，不改命令接口。",
+			"fixture": {
+				"package.json": "{\n  \"name\": \"reload-config-demo\",\n  \"private\": true\n}\n",
+				"src/config/loader.ts": "export interface ConfigSnapshot {\n  version: number;\n  names: string[];\n}\n\nexport async function loadConfig(path: string): Promise<ConfigSnapshot> {\n  const response = await fetch(path);\n  return response.json() as Promise<ConfigSnapshot>;\n}\n",
+				"src/config/store.ts": "import type { ConfigSnapshot } from './loader.ts';\n\nexport class ConfigStore {\n  current: ConfigSnapshot | null = null;\n\n  commit(next: ConfigSnapshot): void {\n    this.current = next;\n  }\n}\n",
+				"src/commands/reload.ts": "import { loadConfig } from '../config/loader.ts';\nimport type { ConfigStore } from '../config/store.ts';\n\nexport async function reload(store: ConfigStore, path: string): Promise<void> {\n  const next = await loadConfig(path);\n  store.commit(next);\n}\n",
+				"src/ui/reload-controller.ts": "import { reload } from '../commands/reload.ts';\nimport type { ConfigStore } from '../config/store.ts';\n\nexport class ReloadController {\n  private inFlight = false;\n\n  constructor(private readonly store: ConfigStore, private readonly path: string) {}\n\n  async start(): Promise<void> {\n    if (this.inFlight) return;\n    this.inFlight = true;\n    await reload(this.store, this.path);\n    this.inFlight = false;\n  }\n\n  cancel(): void {\n    this.inFlight = false;\n  }\n}\n",
+				"src/ui/config-list.ts": "import type { ConfigStore } from '../config/store.ts';\n\nexport function renderConfigList(store: ConfigStore): string[] {\n  return store.current?.names ?? [];\n}\n",
+				"test/reload.test.ts": "import { ConfigStore } from '../src/config/store.ts';\nimport { renderConfigList } from '../src/ui/config-list.ts';\n\nconst store = new ConfigStore();\nif (renderConfigList(store).length !== 0) throw new Error('bad initial list');\n"
+			}
+		}
+	]
+}

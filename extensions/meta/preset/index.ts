@@ -1545,8 +1545,42 @@ export default function presetExtension(pi: ExtensionAPI) {
 	// 本扩展不再在 before_agent_start 直接追加，prompt-editor 的 rebuildPrompt
 	// 通过组件追加并支持 /prompt 覆盖。经 globalThis.__presetApi 暴露 instructions，
 	// 供 prompt-editor 的 discoverComponents 读取。
-	(globalThis as { __presetApi?: { getInstructions?: () => string | null } }).__presetApi = {
+	(
+		globalThis as {
+			__presetApi?: {
+				getInstructions?: () => string | null;
+				/** 只读快照（ADR-0171 D4）：外部据此判断「谁在写 model」，无任何写方法。 */
+				getState?: () => {
+					name: string;
+					label?: string;
+					source?: string;
+					dimensions: {
+						model: boolean;
+						thinking: boolean;
+						tools: boolean;
+						skills: boolean;
+						instructions: boolean;
+					};
+				} | null;
+			};
+		}
+	).__presetApi = {
 		getInstructions: () => activePreset?.instructions ?? null,
+		getState: () => {
+			if (!activePresetName || !activePreset) return null;
+			return {
+				name: activePresetName,
+				label: activeLabel ?? activePresetName,
+				source: activeSource ?? 'manual',
+				dimensions: {
+					model: Boolean(activePreset.model),
+					thinking: activePreset.thinkingLevel !== undefined,
+					tools: activePreset.tools !== undefined,
+					skills: activePreset.skills !== undefined,
+					instructions: Boolean(activePreset.instructions),
+				},
+			};
+		},
 	};
 
 	// 子工具锁死（ADR-0049 决策 4）：preset 激活期间，tools/skills/instructions

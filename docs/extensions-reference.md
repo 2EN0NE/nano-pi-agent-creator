@@ -192,6 +192,14 @@ CLI 桥接（用于 shell 脚本/后台任务）：
 
 - `/pricing` — 查看动态定价规则与当前判定（TUI 面板内可编辑）
 
+### pi-model-router
+
+路径: `extensions/auto/pi-model-router/index.ts`
+
+**命令**
+
+- `/model-router` — 模型路由器（面板与子命令）
+
 ### pi-rate-limiter
 
 路径: `extensions/auto/pi-rate-limiter/index.ts`
@@ -304,6 +312,18 @@ CLI 桥接（用于 shell 脚本/后台任务）：
 **命令**
 
 - `/commands` — 列出可用的斜杠命令
+
+### no-agent
+
+路径: `extensions/meta/selector/no-agent.ts`
+
+**命令**
+
+- `/no-agent` — Agent 免确认模式：status | off（临时恢复确认）| on
+
+**Flags**
+
+- `no-agent-confirm` — Agent 免确认模式：任何扩展的询问类对话框都不弹（ADR-0161）
 
 ### pi-config
 
@@ -421,18 +441,6 @@ CLI 桥接（用于 shell 脚本/后台任务）：
 **命令**
 
 - `/ui-decision` — 管理各插件的决策模型能力开关。Space 切换；总控允许不等于模型接管。
-
-### selector
-
-路径: `extensions/meta/selector/`（`index.ts` 共享选择器 + `no-agent.ts` 免确认模式 + `ui-funnel.ts` UI 收口）
-
-**命令**
-
-- `/no-agent` — Agent 免确认模式（ADR-0161）：`status`（默认）| `off`（临时恢复确认）| `on`（恢复生效）。旧的 `/unattended` 与 `arm()` 已删除。
-
-**Flags**
-
-- `no-agent-confirm` — 启动即生效：任何扩展的询问类 UI 都不弹（旧名 `unattended-confirm`，不留别名；ADR-0161 D9）
 
 ### worktree
 

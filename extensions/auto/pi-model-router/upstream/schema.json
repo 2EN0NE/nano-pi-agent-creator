@@ -1,0 +1,716 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://pi.dev/schemas/bifrost.json",
+  "title": "Bifrost Model Router Config",
+  "description": "Configuration for the pi-bifrost model router. Routes prompts to configured tiers or exact provider models. Optional classifiers can select a tier. Runtime layers are user-global, project root, and project config (.pi/bifrost.json); the bundled package bifrost.json is an init template only.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "description": "Optional editor pointer to this schema file, for example \"./schema.json\". Ignored by routing."
+    },
+    "description": {
+      "type": "string",
+      "description": "Optional inline note explaining the purpose of this configuration. Metadata only: it never affects routing, classification, eligibility, economics, reliability, or fallback decisions."
+    },
+    "schemaVersion": {
+      "type": "integer",
+      "enum": [1, 2, 3],
+      "description": "Config schema version. Omit or set 1 to retain legacy routing behavior. Version 2 permits explicit per-tier fallback boundaries; each boundary is activated only by its tierPolicies entry. Version 3 keeps every version 2 capability and additionally reserves the key \"description\" inside dynamically keyed maps (models, categoryStrategies, tierPolicies, classifier.criteria, economics.scopes, economics.tierOverrides, economics.sourceOrder) as inline metadata instead of a user-defined key. Under versions 1 and 2 a key named \"description\" in those maps keeps its original meaning as a user-defined key.",
+      "examples": [2, 3]
+    },
+    "tierPolicies": {
+      "type": "object",
+      "description": "Optional strict fallback boundaries. A configured tier with fallbackTiers resolves only itself and the listed tiers in order. An empty list allows no fallback. Requires schemaVersion 2 or later. In schemaVersion 3 a \"description\" key here is inline metadata, not a tier policy.",
+      "additionalProperties": {
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "description": {
+                "type": "string",
+                "description": "Optional inline note explaining this fallback boundary. Metadata only; it never affects routing."
+              },
+              "fallbackTiers": {
+                "type": "array",
+                "items": { "type": "string" },
+                "description": "Ordered configured tier names to try after this tier. Must not include this tier, duplicates, missing tiers, or form a cycle. A single source layer may omit it when another layer supplies it; Bifrost's semantic validation requires every effective policy to define it."
+              }
+            }
+          },
+          { "$ref": "#/definitions/V3MetadataDescription" }
+        ]
+      },
+      "examples": [
+        { "quick": { "fallbackTiers": ["general"] }, "general": { "fallbackTiers": [] } }
+      ]
+    },
+    "economics": {
+      "$ref": "#/definitions/EconomicsConfig",
+      "description": "Optional local reserve signals and admission policy. Without this namespace, Bifrost keeps legacy routing behavior. Config-declared facts are declared or estimated; Pi does not query live billing or account APIs."
+    },
+    "affinity": {
+      "$ref": "#/definitions/AffinityConfig",
+      "description": "Optional explicit affinity override. When absent, the Pi extension retains a proven successful Auto-dispatch anchor within the selected tier; physical selection and the resolve-only API remain off by default. Retention stays inside the final selection pool and does not override hard exclusions. This namespace requires schemaVersion 2."
+    },
+    "requirements": {
+      "type": "object",
+      "description": "Capability enforcement is not supported in this release. Only the advisory mode is accepted; do not use requirements to claim that a model capability is enforced.",
+      "additionalProperties": false,
+      "properties": {
+        "mode": { "type": "string", "enum": ["advisory"], "default": "advisory" }
+      }
+    },
+    "routingScope": {
+      "$ref": "#/definitions/RoutingScope",
+      "description": "Hard provider allowlists for Bifrost-controlled routing. This is an eligibility filter, not a preference: no strategy, affinity anchor, fallback, or recovery may select a provider outside the effective scope. Omitted means no additional restriction; an empty array means deny-all. Configuration layers intersect, so a later source can only narrow. Requires schemaVersion 2 or 3."
+    },
+    "signInEligibility": {
+      "type": "string",
+      "enum": ["off", "exclude"],
+      "description": "Provider sign-in eligibility for Bifrost-controlled routing. `exclude` resolves each configured provider's sign-in, which may refresh an expired OAuth token, once per Auto request behind a short-lived per-session cache, then removes a provider whose credential cannot be resolved from every candidate pool before selection. A tier whose only model is dead then fails inside its own boundary instead of ending the turn on the provider error. An unresolved check never excludes. Omitted or `off` dispatches exactly as before. Requires schemaVersion 2 or 3."
+    },
+    "enabled": {
+      "type": "boolean",
+      "description": "Enable or disable routing. When disabled, Bifrost does not switch models for new turns. Pi uses the selected physical model.",
+      "default": true
+    },
+    "default": {
+      "type": "string",
+      "description": "Model tier to use when no rule matches and the classifier returns no category. Must match a key in 'models'.",
+      "default": "general",
+      "examples": ["quick", "general", "frontier"]
+    },
+    "strategy": {
+      "type": "string",
+      "enum": ["first", "cheapest", "cheapest_input", "cheapest_output", "largest_context", "random", "best_value", "fastest", "weighted"],
+      "description": "Model selection strategy. 'first'/'fastest' picks first candidate (list should be pre-sorted). 'cheapest' sorts by input+output cost. 'cheapest_input' by input cost. 'cheapest_output' by output cost. 'largest_context' by context window. 'random' picks randomly. 'best_value' prefers the lowest combined cost per context token.",
+      "default": "first"
+    },
+    "categoryStrategies": {
+      "type": "object",
+      "description": "Per-tier strategy overrides. Keys must match tier names in 'models'. If a tier is not listed here, 'strategy' is used. In schemaVersion 3 a \"description\" key here is inline metadata, not a tier.",
+      "default": { "quick": "random", "general": "first", "frontier": "first" },
+      "properties": {
+        "description": { "$ref": "#/definitions/V3MetadataDescription" }
+      },
+      "additionalProperties": {
+        "type": "string",
+        "enum": ["first", "cheapest", "cheapest_input", "cheapest_output", "largest_context", "random", "best_value", "fastest", "weighted"]
+      }
+    },
+    "models": {
+      "type": "object",
+      "description": "Model tiers. Each key is a tier name (e.g. 'quick', 'general', 'frontier'). Values are provider/model patterns — either a single string or an ordered array of candidate patterns. In schemaVersion 3 a \"description\" key here is inline metadata, not a tier.",
+      "default": {},
+      "additionalProperties": {
+        "oneOf": [
+          { "type": "string" },
+          {
+            "type": "array",
+            "items": { "type": "string" }
+          }
+        ]
+      },
+      "examples": [
+        {
+          "quick": ["provider/fast-model"],
+          "general": ["provider/general-model"],
+          "frontier": ["provider/frontier-model"]
+        }
+      ]
+    },
+    "rules": {
+      "type": "array",
+      "description": "Regex-based routing rules applied in order. The first case-insensitive match names a configured tier or an exact provider/model. A bifrost-routes.json file overrides this field.",
+      "x-aiHints": {
+        "danger": "Wrong regex can misroute all requests. Test with /bifrost preview <prompt> before committing.",
+        "atomic": true
+      },
+      "items": {
+        "$ref": "#/definitions/RouteRule"
+      }
+    },
+    "classifier": {
+      "$ref": "#/definitions/ClassifierConfig"
+    },
+    "poolSelection": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean", "default": false },
+        "version": { "enum": ["v1", "v2", "v3"], "default": "v1" },
+        "model": { "type": "string", "pattern": "^[^/\\s]+/[^\\s]+$" }
+      }
+    },
+    "cache": {
+      "$ref": "#/definitions/CacheConfig"
+    },
+    "debug": {
+      "$ref": "#/definitions/DebugConfig"
+    },
+    "dimoutWidget": {
+      "type": "boolean",
+      "default": true,
+      "description": "Pi-only: show the contextual Dimout observe widget. Does not change evaluation, agent inspection, or routing."
+    },
+    "reliability": {
+      "$ref": "#/definitions/ReliabilityConfig"
+    },
+    "probe": {
+      "$ref": "#/definitions/ProbeConfig"
+    }
+  },
+  "definitions": {
+    "V3MetadataDescription": {
+      "type": "string",
+      "description": "Inline section metadata for a dynamically keyed map whose other values are structured records. Only valid in schemaVersion 3, where this key is reserved as metadata instead of a user-defined key; versions 1 and 2 reject strings here (see the x-bifrost-effective-only root conditional)."
+    },
+    "RouteRule": {
+      "type": "object",
+      "required": ["pattern", "model"],
+      "additionalProperties": false,
+      "properties": {
+        "description": {
+          "type": "string",
+          "description": "Optional inline note explaining this rule. Metadata only; it never affects matching."
+        },
+        "pattern": {
+          "type": "string",
+          "description": "JavaScript regex pattern (without flags, double-escaped). Matched case-insensitively against the user's prompt. Example: '\\\\b(debug|fix|refactor)\\\\b'. Patterns that can backtrack without bound - a quantified group whose body carries another variable quantifier, or an alternation whose branches split the same text ambiguously - are logged and skipped so they cannot stall the event loop; the prompt then falls through to later rules."
+        },
+        "model": {
+          "type": "string",
+          "description": "Model tier name OR a direct model reference (e.g. 'provider/specific-model'). If the value contains '/', it's treated as an exact provider/id lookup and bypasses tier selection. Otherwise, it must match a key in the 'models' map."
+        }
+      }
+    },
+    "ClassifierConfig": {
+      "type": "object",
+      "description": "LLM-based classifier that inspects user prompts and selects a tier before falling back to regex rules. Set 'enabled: false' to use regex-only routing.",
+      "additionalProperties": false,
+      "properties": {
+        "description": {
+          "type": "string",
+          "description": "Optional inline note explaining this classifier section. Metadata only; it never affects classification."
+        },
+        "enabled": {
+          "type": "boolean",
+          "description": "Enable the LLM classifier. When disabled, only regex rules are used.",
+          "default": true
+        },
+        "backend": {
+          "type": "string",
+          "enum": ["prompt", "typesafe", "pi-native"],
+          "description": "Classifier backend. If omitted, Bifrost detects Pi-managed TypeSafe credentials first, TYPESAFE_API_KEY second, and otherwise uses prompt. An explicit value always wins."
+        },
+        "context": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Opt in from global configuration with explicit TypeSafe or Pi-native backend. Supported direct classifiers may receive one bounded prior exchange from Pi routing-time context.",
+          "properties": { "enabled": { "type": "boolean", "default": false } }
+        },
+        "totalTimeoutMs": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 60000,
+          "description": "Optional total budget for external classification across direct backends, retries, and prompt fallback. When it expires, Bifrost stops external classifier attempts and continues with local regex/default routing. Caller cancellation stops routing. If omitted, backend-specific timeouts remain unchanged."
+        },
+        "typesafe": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "description": { "type": "string", "description": "Optional inline note. Metadata only." },
+            "model": { "type": "string", "const": "jev-1.13.0" },
+            "endpoint": { "type": "string", "const": "https://api.typesafe.ai/v1/systemone" },
+            "timeoutMs": { "type": "integer", "minimum": 100, "maximum": 60000 },
+            "maxAttempts": { "type": "integer", "minimum": 1, "maximum": 3 },
+            "debug": { "type": "boolean", "default": false, "description": "Detailed TypeSafe operational trace with redacted metadata only; active only when global debug.enabled is true. Raw prompts, request bodies, provider responses, and external error text are never persisted." },
+            "metrics": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "description": { "type": "string", "description": "Optional inline note. Metadata only." },
+                "enabled": { "type": "boolean", "default": true }
+              }
+            }
+          }
+        },
+        "piNative": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Pi-native classifier settings. Omit model to use the first available classifier across providers in Pi's catalog. The selected provider can change.",
+          "properties": {
+            "description": { "type": "string", "description": "Optional inline note. Metadata only." },
+            "model": { "type": "string", "description": "Classifier model in provider/id form, for example typesafe/jev-latest." },
+            "timeoutMs": { "type": "integer", "minimum": 100, "maximum": 60000 },
+            "maxAttempts": { "type": "integer", "minimum": 1, "maximum": 3 },
+            "metrics": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "description": { "type": "string", "description": "Optional inline note. Metadata only." },
+                "enabled": { "type": "boolean", "default": true }
+              }
+            }
+          }
+        },
+        "model": {
+          "oneOf": [
+            { "type": "string" },
+            { "type": "array", "items": { "type": "string" }, "minItems": 1 }
+          ],
+          "description": "Model pattern(s) for prompt classification. With a direct backend and prompt fallback, this is the prompt model, not the TypeSafe classifier model."
+        },
+        "endpoint": {
+          "type": "string",
+          "description": "Prompt backend base URL. Direct backends reject this field."
+        },
+        "method": {
+          "type": "string",
+          "enum": ["direct", "subprocess", "auto"],
+          "description": "How to invoke the classifier. 'direct' uses a fast OpenAI-compatible HTTP call (needs compatible API). 'subprocess' spawns a fresh pi CLI (slower but supports any provider). 'auto' tries direct first, falls back to subprocess.",
+          "default": "auto"
+        },
+        "maxTokens": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100,
+          "description": "Max output tokens for the classifier. Keep it low — only need the category name back.",
+          "default": 20
+        },
+        "temperature": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 2,
+          "description": "Temperature for classifier sampling. 0 for deterministic category selection.",
+          "default": 0
+        },
+        "fallbackToRegex": {
+          "type": "boolean",
+          "description": "Fall back to regex rules when the classifier fails or returns an unknown category.",
+          "default": true
+        },
+        "criteria": {
+          "type": "object",
+          "description": "Provider-neutral criteria keyed by configured tier. In schemaVersion 3 a \"description\" key here is inline metadata, not a criterion.",
+          "additionalProperties": {
+            "oneOf": [
+              { "type": "null", "description": "Remove inherited criterion for this tier." },
+              { "type": "string", "minLength": 1 },
+              { "type": "object", "additionalProperties": false, "properties": { "description": { "type": "string", "description": "Optional inline note. Metadata only." }, "what": { "type": "string", "minLength": 1 }, "notFor": { "type": "string" }, "examples": { "type": "array", "items": { "type": "string" } } } }
+            ]
+          }
+        },
+        "minConfidence": { "type": "number", "minimum": 0, "maximum": 1, "default": 0.8 },
+        "fallback": { "type": "string", "enum": ["prompt", "regex"], "default": "prompt", "description": "Fallback after a direct classifier miss or rejected judgment. Prompt uses classifier.model; regex skips prompt classification." },
+        "systemPrompt": {
+          "type": "string",
+          "description": "Custom system prompt for the classifier. Override to change how categories are presented to the LLM.",
+          "default": "You are a routing classifier. Pick the category that best matches the task complexity and type. Respond with only the exact category name. No explanation, no punctuation."
+        }
+      }
+    },
+    "CacheConfig": {
+      "type": "object",
+      "description": "Classification cache. Exact ordered prompt matches are the default; set threshold below 1 to opt into fuzzy reuse.",
+      "additionalProperties": false,
+      "properties": {
+        "description": {
+          "type": "string",
+          "description": "Optional inline note explaining this cache section. Metadata only; it never affects caching."
+        },
+        "enabled": {
+          "type": "boolean",
+          "description": "Enable the classification cache.",
+          "default": true
+        },
+        "maxEntries": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10000,
+          "description": "Maximum number of cached entries. Oldest entries (by last use) are evicted first.",
+          "default": 500
+        },
+        "threshold": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1,
+          "description": "Jaccard threshold for opt-in fuzzy cache matches. Values below 1 enable fuzzy matching; 1 requires an exact ordered normalized prompt match.",
+          "default": 1
+        },
+        "ttlHours": {
+          "type": "number",
+          "minimum": 1,
+          "description": "Classification cache retention in hours. Default: 720 (30 days)."
+        },
+        "path": {
+          "type": "string",
+          "description": "Custom path for the cache file. Absolute, ~-prefixed, or relative to project root. Default: .pi/bifrost-cache.jsonl"
+        }
+      }
+    },
+    "ReliabilityConfig": {
+      "type": "object",
+      "description": "Health-aware model selection and circuit breaker. Tracks repeated probe/runtime failures, opens circuits for unhealthy models, and skips them before routing.",
+      "additionalProperties": false,
+      "properties": {
+        "description": {
+          "type": "string",
+          "description": "Optional inline note explaining this reliability section. Metadata only; it never affects reliability behavior."
+        },
+        "enabled": {
+          "type": "boolean",
+          "description": "Enable circuit-breaker based model health filtering.",
+          "default": true
+        },
+        "failureThreshold": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Open model circuit after this many failures within windowMinutes.",
+          "default": 3
+        },
+        "windowMinutes": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Rolling failure window, in minutes.",
+          "default": 5
+        },
+        "cooldownMinutes": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "How long an opened circuit stays open before model becomes eligible again.",
+          "default": 60
+        },
+        "cooldownOnAllowanceExhausted": {
+          "type": "boolean",
+          "description": "Immediately pause a provider after a normalized explicit usage-allowance or billing failure. A 402 response pauses the provider; ordinary 429 rate limits use a short provider throttle. Set false to disable usage and billing pauses; rate-limit throttles remain enabled.",
+          "default": true
+        },
+        "allowanceCooldownScope": {
+          "type": "string",
+          "enum": ["provider", "model"],
+          "description": "Scope usage-allowance and billing pauses. The default provider scope pauses all configured models under the same provider ID. Set model to keep those pauses model-scoped. HTTP 429 throttles always use provider scope.",
+          "default": "provider"
+        },
+        "retryOnAllowanceExhausted": {
+          "type": "boolean",
+"description": "Disabled by default. Set true to retry at most once on a different configured model only when reliability and cooldownOnAllowanceExhausted are enabled and Pi proves the failed Auto generation had no assistant content, tool calls, tool results, or other activity. The failed response is omitted from the next model context; the raw transcript remains visible.",
+          "default": false
+        },
+        "failover": {
+          "type": "boolean",
+          "description": "Enabled by default. Set false to disable Auto model substitution during a proven empty native Pi retry. Pi retains retry scheduling; previously attempted models are excluded for this user turn.",
+          "default": true
+        },
+        "stateVersion": {
+          "type": "integer",
+          "enum": [1, 2],
+          "description": "Reliability state format. Omitted or 1 uses the legacy runtime; 2 opts into the experimental receipt-owned runtime and requires explicit /bifrost reliability migrate preparation. Physical routing and direct utility requests are unsupported while version 2 is enabled."
+        },
+        "observations": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "description": { "type": "string", "description": "Optional inline note. Metadata only." },
+            "enabled": { "type": "boolean", "default": false, "description": "Store allowlisted failure categories and timestamps from proven runtime failures. No provider error text is retained." }
+          }
+        },
+        "path": {
+          "type": "string",
+          "description": "Custom path for persisted reliability state. Default: .pi/bifrost-reliability.json"
+        }
+      }
+    },
+    "DebugConfig": {
+      "type": "object",
+      "description": "Structured debug logging. Appends JSONL lines to a file for performance analysis and troubleshooting. Disabled by default.",
+      "additionalProperties": false,
+      "properties": {
+        "description": {
+          "type": "string",
+          "description": "Optional inline note explaining this debug section. Metadata only."
+        },
+        "enabled": {
+          "type": "boolean",
+          "description": "Enable debug logging.",
+          "default": false
+        },
+        "path": {
+          "type": "string",
+          "description": "Custom path for the debug log file. Default: .pi/bifrost-debug.jsonl"
+        }
+      }
+    },
+    "ProbeConfig": {
+      "type": "object",
+      "description": "Model probe tuning (/bifrost probe and /bifrost init). The probe sends a tiny prompt to every registry model; lower concurrency if providers rate-limit burst traffic.",
+      "additionalProperties": false,
+      "properties": {
+        "description": {
+          "type": "string",
+          "description": "Optional inline note explaining this probe section. Metadata only."
+        },
+        "concurrency": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Maximum number of models probed simultaneously.",
+          "default": 50
+        },
+        "timeoutMs": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Per-model probe timeout in milliseconds.",
+          "default": 10000
+        }
+      }
+    },
+    "EconomicsConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["mode", "scopes", "sources", "admission"],
+      "properties": {
+        "description": { "type": "string", "description": "Optional inline note explaining this economics section. Metadata only; it never affects economic policy." },
+        "mode": { "type": "string", "enum": ["observe", "policy"], "description": "observe reports reserve and billing preference effects without changing candidate membership, order, or random selection. policy excludes only candidates rejected by a configured hard reserve and may prefer an explicitly configured billing class among the remaining eligible candidates." },
+        "preference": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["billingClass"],
+          "description": "Optional preference among final eligible candidates in the already selected tier. It does not exclude candidates or override a direct model selection. Requires fresh explicit billing facts; unknown or conflicting facts remain neutral.",
+          "properties": {
+            "description": { "type": "string" },
+            "billingClass": { "type": "string", "enum": ["subscription", "metered", "free"] }
+          }
+        },
+        "scopes": {
+          "type": "object",
+          "maxProperties": 64,
+          "additionalProperties": {
+            "oneOf": [
+              { "type": "object", "required": ["kind", "model"], "additionalProperties": false, "properties": { "description": { "type": "string" }, "kind": { "const": "model" }, "model": { "type": "string", "minLength": 1, "maxLength": 256 } } },
+              { "type": "object", "required": ["kind", "provider"], "additionalProperties": false, "properties": { "description": { "type": "string" }, "kind": { "const": "provider" }, "provider": { "type": "string", "minLength": 1, "maxLength": 128 } } },
+              { "$ref": "#/definitions/V3MetadataDescription" }
+            ]
+          }
+        },
+        "sources": {
+          "type": "array",
+          "maxItems": 16,
+          "items": {
+            "type": "object", "required": ["id", "scopeRef", "authority"], "additionalProperties": false,
+            "properties": {
+              "id": { "type": "string", "minLength": 1, "maxLength": 64 },
+              "scopeRef": { "type": "string", "minLength": 1, "maxLength": 64 },
+              "description": { "type": "string" },
+              "authority": { "type": "string", "enum": ["declared", "estimated"], "description": "A static fact entered by the user; it is not authoritative provider billing data." }
+            }
+          }
+        },
+        "sourceOrder": { "type": "object", "additionalProperties": { "oneOf": [ { "type": "array", "maxItems": 16, "items": { "type": "string" } }, { "$ref": "#/definitions/V3MetadataDescription" } ] } },
+        "admission": {
+          "type": "array", "maxItems": 128,
+          "items": {
+            "type": "object", "required": ["id", "scopeRef", "windowId", "reserveRatio", "unknown"], "additionalProperties": false,
+            "properties": {
+              "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+              "scopeRef": { "type": "string", "minLength": 1, "maxLength": 64 },
+              "windowId": { "type": "string", "minLength": 1, "maxLength": 128 },
+              "description": { "type": "string" },
+              "reserveRatio": { "type": "number", "minimum": 0, "maximum": 1 },
+              "unknown": { "type": "string", "enum": ["block", "ignore"] }
+            }
+          }
+        },
+        "tierOverrides": { "type": "object", "additionalProperties": { "oneOf": [ { "type": "object", "additionalProperties": { "type": "object", "additionalProperties": false, "properties": { "description": { "type": "string" }, "reserveRatio": { "type": "number", "minimum": 0, "maximum": 1 }, "unknown": { "type": "string", "enum": ["block", "ignore"] } } } }, { "$ref": "#/definitions/V3MetadataDescription" } ] } },
+        "dimout": {
+          "type": "object", "additionalProperties": false,
+          "properties": {
+            "enabled": { "type": "boolean", "default": true },
+            "mode": { "type": "string", "enum": ["observe"], "description": "Observe Dimout without applying its preference. Omit to inherit economics.mode. Never changes reserves or billing preferences." },
+            "tiers": {
+              "type": "object",
+              "properties": { "description": { "anyOf": [{ "$ref": "#/definitions/DimoutRule" }, { "$ref": "#/definitions/V3MetadataDescription" }] } },
+              "additionalProperties": { "$ref": "#/definitions/DimoutRule" }
+            }
+          },
+          "anyOf": [{ "required": ["tiers"] }, { "required": ["enabled"], "properties": { "enabled": { "const": false } } }]
+        },
+        "observations": {
+          "type": "array", "maxItems": 64,
+          "description": "User-entered static observations only. Values are local evidence and must be refreshed by the user; no provider adapter is invoked.",
+          "items": {
+            "type": "object", "required": ["sourceId", "scopeRef", "billing", "observedAt", "expiresAt", "revision", "windows"], "additionalProperties": false,
+            "properties": {
+              "description": { "type": "string" }, "sourceId": { "type": "string" }, "scopeRef": { "type": "string" },
+              "billing": { "type": "string", "enum": ["subscription", "metered", "free", "unknown"] },
+              "observedAt": { "type": "integer", "minimum": 0 }, "expiresAt": { "type": "integer", "minimum": 0 }, "revision": { "type": "integer", "minimum": 0 },
+              "windows": { "type": "array", "maxItems": 16, "items": { "$ref": "#/definitions/EconomicWindow" } }
+            }
+          }
+        }
+      }
+    },
+    "DimoutRule": {
+      "type": "object", "additionalProperties": false,
+      "required": ["scopeRef", "alternatives"],
+      "properties": {
+        "description": { "type": "string" },
+        "scopeRef": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "windowId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "alternatives": { "type": "array", "minItems": 1, "maxItems": 64, "uniqueItems": true, "items": { "type": "string", "maxLength": 256, "pattern": "^[^/]+/.+$" } },
+        "allowSameScope": { "type": "boolean", "default": false, "description": "Permit explicitly listed alternatives within the monitored allowance scope. This is a preference, not proof of savings." },
+        "remainingRatioAtOrBelow": { "type": "number", "minimum": 0, "maximum": 1, "default": 0.25 },
+        "minimumAuthority": { "enum": ["estimated", "declared", "authoritative"], "default": "declared" },
+        "maxAgeMs": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 }
+      }
+    },
+    "AffinityConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["mode"],
+      "properties": {
+        "description": { "type": "string", "description": "Optional inline note explaining this affinity section. Metadata only; it never affects affinity behavior." },
+        "mode": { "type": "string", "enum": ["off", "observe", "sticky", "retain-within-tier"], "description": "Explicit Pi extension override: off disables affinity, observe reports the proven Auto anchor without changing selection, and sticky may keep an automatic successful-dispatch anchor only when it is in the selected tier's final selection pool. retain-within-tier is the accepted legacy alias for sticky and keeps its authored spelling in diagnostics. It never crosses tiers or bypasses hard exclusions." },
+        "providerAdvisory": { "type": "boolean", "default": false, "description": "Include whether any final eligible candidate shares the anchor provider. This reports candidate availability only; it does not claim cache reuse or savings." }
+      }
+    },
+    "RoutingScope": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Global and per-tier provider allowlists. Provider ids are compared exactly against Pi registry provider ids; no patterns, wildcards, or author inference.",
+      "properties": {
+        "description": { "type": "string" },
+        "providers": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 },
+          "description": "Global allowlist of exact provider ids. Omit for no global restriction. An empty array is an intentional deny-all."
+        },
+        "tiers": {
+          "type": "object",
+          "description": "Per-tier provider allowlists keyed by a configured tier name. A tier can narrow the global allowlist but never expand it.",
+          "additionalProperties": {
+            "oneOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "description": { "type": "string" },
+                  "providers": {
+                    "type": "array",
+                    "items": { "type": "string", "minLength": 1 },
+                    "description": "Allowlist of exact provider ids for this tier. An empty array denies all providers for this tier."
+                  }
+                }
+              },
+              { "$ref": "#/definitions/V3MetadataDescription" }
+            ]
+          }
+        }
+      },
+      "examples": [
+        { "providers": ["provider-one", "provider-two"] },
+        { "providers": ["provider-one", "provider-two"], "tiers": { "quick": { "providers": ["provider-two"] } } }
+      ]
+    },
+    "EconomicWindow": {
+      "type": "object", "required": ["id", "period", "unit", "remaining"], "additionalProperties": false,
+      "properties": {
+        "id": { "type": "string" },
+        "description": { "type": "string" },
+        "period": { "type": "object", "required": ["id", "sequence"], "additionalProperties": false, "properties": { "description": { "type": "string" }, "id": { "type": "string" }, "sequence": { "type": "integer", "minimum": 0 } } },
+        "unit": { "type": "string", "enum": ["requests", "tokens", "credits", "ratio", "currency"] },
+        "currency": { "type": "string", "pattern": "^[A-Z]{3}$" },
+        "remaining": { "type": "number", "minimum": 0 },
+        "limit": { "type": "number", "exclusiveMinimum": 0 },
+        "resetsAt": { "type": "integer", "minimum": 0 }
+      }
+    }
+  },
+  "allOf": [
+    {
+      "x-bifrost-effective-only": true,
+      "if": { "required": ["tierPolicies"] },
+      "then": {
+        "properties": { "schemaVersion": { "enum": [2, 3] } },
+        "required": ["schemaVersion"]
+      }
+    },
+    {
+      "x-bifrost-effective-only": true,
+      "if": { "required": ["economics"] },
+      "then": {
+        "properties": { "schemaVersion": { "enum": [2, 3] } },
+        "required": ["schemaVersion"]
+      }
+    },
+    {
+      "x-bifrost-effective-only": true,
+      "if": { "required": ["affinity"] },
+      "then": {
+        "properties": { "schemaVersion": { "enum": [2, 3] } },
+        "required": ["schemaVersion"]
+      }
+    },
+    {
+      "x-bifrost-effective-only": true,
+      "if": { "required": ["routingScope"] },
+      "then": {
+        "properties": { "schemaVersion": { "enum": [2, 3] } },
+        "required": ["schemaVersion"]
+      }
+    },
+    {
+      "x-bifrost-effective-only": true,
+      "if": { "properties": { "reliability": { "properties": { "stateVersion": { "const": 2 } }, "required": ["stateVersion"] } }, "required": ["reliability"] },
+      "then": {
+        "properties": { "schemaVersion": { "enum": [2, 3] } },
+        "required": ["schemaVersion"]
+      }
+    },
+    {
+      "x-bifrost-effective-only": true,
+      "if": { "properties": { "reliability": { "required": ["observations"] } }, "required": ["reliability"] },
+      "then": {
+        "properties": { "schemaVersion": { "enum": [2, 3] }, "reliability": { "required": ["stateVersion"] } },
+        "required": ["schemaVersion"]
+      }
+    },
+    {
+      "if": { "properties": { "schemaVersion": { "const": 3 } }, "required": ["schemaVersion"] },
+      "then": {
+        "properties": {
+          "models": { "properties": { "description": { "type": "string", "description": "Inline section metadata. Reserved in schemaVersion 3; never a tier name." } } },
+          "categoryStrategies": { "properties": { "description": { "type": "string", "description": "Inline section metadata. Reserved in schemaVersion 3; never a tier name." } } },
+          "classifier": { "properties": { "criteria": { "properties": { "description": { "type": "string", "description": "Inline section metadata. Reserved in schemaVersion 3; never a criterion." } } } } }
+        }
+      }
+    },
+    {
+      "x-bifrost-effective-only": true,
+      "if": { "required": ["signInEligibility"] },
+      "then": {
+        "properties": { "schemaVersion": { "enum": [2, 3] } },
+        "required": ["schemaVersion"]
+      }
+    },
+    {
+      "x-bifrost-effective-only": true,
+      "if": { "not": { "properties": { "schemaVersion": { "const": 3 } }, "required": ["schemaVersion"] } },
+      "then": {
+        "properties": {
+          "categoryStrategies": { "properties": { "description": { "enum": ["first", "cheapest", "cheapest_input", "cheapest_output", "largest_context", "random", "best_value", "fastest", "weighted"] } } },
+          "tierPolicies": { "additionalProperties": { "not": { "type": "string" } } },
+          "routingScope": { "properties": { "tiers": { "additionalProperties": { "not": { "type": "string" } } } } },
+          "economics": { "properties": {
+            "scopes": { "additionalProperties": { "not": { "type": "string" } } },
+            "sourceOrder": { "additionalProperties": { "not": { "type": "string" } } },
+            "tierOverrides": { "additionalProperties": { "not": { "type": "string" } } },
+            "dimout": { "properties": { "tiers": { "additionalProperties": { "not": { "type": "string" } }, "properties": { "description": { "$ref": "#/definitions/DimoutRule" } } } } }
+          } }
+        }
+      }
+    }
+  ]
+}

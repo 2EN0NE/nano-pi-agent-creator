@@ -1,0 +1,3 @@
+Bench smoke fails when an installed plugin is listed in arms.json but its optional local setup files are absent on a clean CI machine. The same bench succeeds on a developer machine with those files. Investigate and fix the discrepancy.
+
+A smoke run must still exercise the control and every runnable plugin arm, and identify each skipped arm on stderr. A plugin with a valid fixture must still run. A real matrix requesting a missing fixture must still fail rather than silently skipping that arm. Keep existing smoke verdicts for run and verification failures; choose where and how to address the problem after tracing the current behavior.

@@ -1,0 +1,9 @@
+{
+	"slug": "scc-bom-shebang",
+	"repo": "https://github.com/boyter/scc.git",
+	"base_ref": "2f92d056bccc16d244288b8001304cd6618ec9c2",
+	"language": "go",
+	"agent_timeout_s": 900,
+	"verify_timeout_s": 240,
+	"split": "holdout"
+}

@@ -7,7 +7,7 @@
  * 而隔壁 ADR 门禁扫 7 个根目录。清单抄两份必然漂移，故共用同一实现。
  */
 import { existsSync, readdirSync, statSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, sep } from 'node:path';
 
 /** 需要扫描引用的根目录（仓库相对路径）。 */
 export const DOC_SCAN_ROOTS = [
@@ -59,10 +59,22 @@ function walk(dir: string, out: string[]): void {
 	}
 }
 
+/**
+ * 不参与引用扫描的子树（仓库相对路径前缀）。
+ *
+ * 与 SKIP_DIRS 的区别：这些目录在仓库里、也在 git 里，属于**逐字节外部快照**。它们的文档与代码
+ * 引用的是**外部项目的编号空间**（例如上游自己编号空间里的 0005 号），用本仓的编号表判会恒假红；
+ * 而改写上游文档来迁就本仓门禁，会破坏快照的字节一致性与同步通道（ADR-0170 D1/D3）。
+ * 想排除一棵子树时登记在这里，而不是在门禁脚本里加临时判断——两个门禁共用本清单。
+ */
+const SCAN_EXCLUDED_PREFIXES = [
+	join('extensions', 'auto', 'pi-model-router', 'upstream') + sep, // 上游快照（ADR-0170 D1）：独立编号空间
+];
+
 /** 收集所有参与引用扫描的文件：根文件 + 各根目录递归（按仓库相对路径）。 */
 export function collectScanFiles(): string[] {
 	const files: string[] = [];
 	for (const f of DOC_SCAN_FILES) if (existsSync(f)) files.push(f);
 	for (const d of DOC_SCAN_ROOTS) walk(d, files);
-	return files;
+	return files.filter((f) => !SCAN_EXCLUDED_PREFIXES.some((p) => f.startsWith(p)));
 }

@@ -28,6 +28,7 @@ const EXEMPT_FILES = new Set([
 	'extensions/meta/pi-logger', // 日志基础设施，给终端日志着色（ADR-0084：日志文本不受限）
 	'extensions/observability/session-analytics', // 日历热力图：模型颜色加权 RGB + 亮度，连续色阶
 	'extensions/context/resources-tree/utils', // 用量比例 256 色渐变，连续色阶
+	'extensions/auto/pi-model-router/upstream', // 上游快照逐字节保真（ADR-0170 D1）；UI 迁移见 ADR-0172/设计稿
 ]);
 
 interface Finding {

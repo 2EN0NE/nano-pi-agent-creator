@@ -3,6 +3,7 @@
 - 状态：accepted（首批样板设计已批准）
 - 日期：2026-11-28
 - 关系：延伸 [ADR-0139](0139-pi-extension-design-language.md) 的交互设计；D4 部分修订 ADR-0139 D2 的主题色规则，仅为模型状态标签增加流动色例外；D2 部分修订 [ADR-0132](0132-org-dispatch-advisor-reminder.md) D2/D3/D5，为成员路由及其冲烟增加总控前置条件，区分路由受限与「无匹配」；为 [ADR-0100](0100-model-adjudication-two-sided.md) D2/D3 的分侧裁决增加总控前置条件，部分修订 [ADR-0098](0098-permission-gate-endorsement-modes-and-history.md) D4 的倒计时到期条件，并部分修订 [ADR-0097](0097-permission-gate-model-endorsement.md) D8 的本地开启验证。
+- ⚠️ **部分被修订**（2026-12-15，ADR-0168）：D1/D4 的接入能力新增 `pi-model-router:classifier`（本地确定性加权不纳入总控）。
 
 ## 背景
 

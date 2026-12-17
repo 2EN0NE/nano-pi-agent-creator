@@ -54,7 +54,26 @@ export interface ExtensionDoc {
 
 const EXT_DIR = join(process.cwd(), 'extensions');
 const OUT_FILE = join(process.cwd(), 'docs', 'extensions-reference.md');
-const SKIP_DIRS = new Set(['node_modules', 'dist', '.pi']);
+// `upstream`：逐字节外部快照（ADR-0170 D1）自带完整上游扩展，不是本仓的插件单元；
+// 算进来会多出一个名为 `upstream` 的伪条目，并把生成物顶出门禁。
+//
+// **不要**把 `tests` / `fixtures` / `__fixtures__` 加进本表：那是 `check-plugin-readme.ts` 里
+// **只对 `upstream/` 子树**生效的豁免。本仓自己的扩展在 `tests/` 里注册的命令/工具仍属接口面
+// （否则 README 门要求列出、而本生成物会静默漏掉它们，两个门给出相反要求）。
+const SKIP_DIRS = new Set(['node_modules', 'dist', '.pi', 'upstream']);
+
+/**
+ * 逐字节上游快照（ADR-0170 D1）里的**真实插件入口**：注册代码全在 `upstream/` 内，
+ * 而 `upstream/` 整体被 `SKIP_DIRS` 排除，结果这个插件在参考表里整条消失，
+ * 「生成物已同步」门却照绿（跳过的目录不会被扫到，也就不会被判过期）。
+ * 这里按「插件单元 → 实际入口」登记，扫出的条目归到插件单元本身（名字/路径用接线层）。
+ */
+const VENDORED_ENTRY_FILES: ReadonlyArray<{ unit: string; entry: string }> = [
+	{
+		unit: 'extensions/auto/pi-model-router/index.ts',
+		entry: 'extensions/auto/pi-model-router/upstream/index.ts',
+	},
+];
 
 const CATEGORY_LABELS: Record<string, string> = {
 	tui: '交互界面',
@@ -302,7 +321,10 @@ function extName(rel: string, filePath: string): string {
 //  单文件扫描
 // ═══════════════════════════════════════════════════
 
-export async function scanFile(filePath: string): Promise<ExtensionDoc | null> {
+export async function scanFile(
+	filePath: string,
+	identity?: { rel: string; file: string },
+): Promise<ExtensionDoc | null> {
 	const code = readFileSync(filePath, 'utf8');
 	const ext = extname(filePath);
 	const loader =
@@ -330,9 +352,9 @@ export async function scanFile(filePath: string): Promise<ExtensionDoc | null> {
 		throw new Error(`${filePath}: JavaScript 解析失败`, { cause: error });
 	}
 
-	const rel = relative(EXT_DIR, filePath);
+	const rel = identity?.rel ?? relative(EXT_DIR, filePath);
 	const doc: ExtensionDoc = {
-		file: relative(process.cwd(), filePath),
+		file: identity?.file ?? relative(process.cwd(), filePath),
 		category: rel.split('/')[0],
 		name: extName(rel, filePath),
 		shortcuts: [],
@@ -561,6 +583,16 @@ async function main(): Promise<void> {
 	const docs: ExtensionDoc[] = [];
 	for (const f of files) {
 		const doc = await scanFile(f);
+		if (doc) docs.push(doc);
+	}
+	// vendored 上游入口：注册在 `upstream/` 内、条目归到外层插件单元（见 VENDORED_ENTRY_FILES）
+	for (const { unit, entry } of VENDORED_ENTRY_FILES) {
+		const abs = join(process.cwd(), entry);
+		if (!existsSync(abs)) continue;
+		const doc = await scanFile(abs, {
+			rel: relative(EXT_DIR, join(process.cwd(), unit)),
+			file: unit,
+		});
 		if (doc) docs.push(doc);
 	}
 	docs.sort((a, b) => a.category.localeCompare(b.category) || a.name.localeCompare(b.name));

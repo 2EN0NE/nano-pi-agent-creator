@@ -82,6 +82,30 @@ jobs:
             - name: ci-watch type check
               run: cd extensions/verification/ci-watch && npx tsc --noEmit
 
+    # ── 上游套件的独立 job（ADR-0170 D5）──
+    # pi-model-router 的上游测试是 2000+ 用例的 node:test 套件，跑法与本仓 vitest 不同，
+    # 因此单列一个 job：既有独立的红/绿信号，也不拖慢主 vitest 矩阵。
+    # 跑的是上游 `.test.ts` 一支（2098 条）；65 个 `*.test.mjs`（上游自身的工程门禁/发布/验收
+    # 套件，依赖外部 CLI 与网络）不跑——口子登记在插件 UPSTREAM.md「门禁豁免」表。
+    # 4 个环境绑定用例在 `test:model-router` 里按名排除（`--test-skip-pattern` 是把用例移出运行集，
+    # 不是标 skipped）：3 个探测类只在 darwin 排除（spawnSync 500ms 预算）所以**本 job 照常跑**，
+    # 1 个 fault-control 需隔离源副本旁有 node_modules、全平台排除。名单见该脚本与插件 README。
+    upstream-tests:
+        name: Upstream Tests (pi-model-router)
+        runs-on: ubuntu-latest
+        timeout-minutes: 10
+        steps:
+            - uses: actions/checkout@v4
+              with:
+                  ref: ${{ env.CI_CHECKOUT_REF }}
+            - uses: actions/setup-node@v4
+              with:
+                  node-version: ${{ env.NODE_VERSION }}
+                  cache: npm
+            - run: npm ci
+            - name: Upstream node:test suite
+              run: npm run test:model-router
+
     # ── Linting ──
     lint:
         name: ESLint

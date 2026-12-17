@@ -1,0 +1,58 @@
+{
+	"version": 1,
+	"pilot": "repo-extension-resolver",
+	"tasks": [
+		{
+			"slug": "scc-bom-shebang",
+			"base": "2f92d056bccc16d244288b8001304cd6618ec9c2",
+			"repositorySize": "small",
+			"taskOpenness": "clear",
+			"trackedSourceFiles": 228,
+			"files": {
+				"task.json": "208f5454daa77327d55234f935081d80e50351e44993eab32a9ad46daeb44537",
+				"prompt.txt": "513e28d6bebe13219c25a0dff7873f8f935992b14cd68e2a7f7f3e89511e9866",
+				"verify.sh": "4cbb4b9ab3f8c7434026a11b2a2acd02c6c44438f988da52461e81fa20b9906e"
+			},
+			"armOrder": ["control", "v1", "v3", "v2"]
+		},
+		{
+			"slug": "scc-mixed-case-filter-investigation",
+			"base": "0a2c9e2b4dc32cfd608edeb6fd447b5f9044e05f",
+			"repositorySize": "small",
+			"taskOpenness": "open",
+			"trackedSourceFiles": 228,
+			"files": {
+				"task.json": "dcd6c5c4eae7374727c684eda68d07869cb824003fd3e8aa9b80cb69a7315f84",
+				"prompt.txt": "b5fd66c3c2a0da6f7fd2dc3473ee99b5c24ec275851586abf821664875430dab",
+				"verify.sh": "e9b0cbd9dc6b06d56e85bf9106a6943188153aa81c433d18e8890e0d9ff1f68e"
+			},
+			"armOrder": ["v1", "v2", "control", "v3"]
+		},
+		{
+			"slug": "repo-metrics-side-usage",
+			"base": "7775e9198125efbe0ff08af725dbc2cd45462ae1",
+			"repositorySize": "large",
+			"taskOpenness": "clear",
+			"trackedSourceFiles": 1026,
+			"files": {
+				"task.json": "b3d065c995c5f8fac32059d8efd1d9fd4f415a05ce54f058d687636fe4846f8e",
+				"prompt.txt": "3035bf89ef786b80017b5b5e1863ebdde1117b111ee7489adfe0f1c0dde75d8b",
+				"verify.sh": "820e3f1cc7d2dbc4f973e711cba043a25059b159954cd2d3a814d32969352031"
+			},
+			"armOrder": ["v2", "v3", "v1", "control"]
+		},
+		{
+			"slug": "repo-smoke-missing-fixture-investigation",
+			"base": "d4400ca2fe4625d1dff8ea9dcf6f3f95dba4455d",
+			"repositorySize": "large",
+			"taskOpenness": "open",
+			"trackedSourceFiles": 1101,
+			"files": {
+				"task.json": "ca2e4b175f99c1dbc0e4a6c136fba62c7755793fbd084bdbaa6452a69075d725",
+				"prompt.txt": "3705683918db5a08f09da6206b6c09ac87729f2e1f40e8beb5a028324aee61a3",
+				"verify.sh": "6d02e2053c018756001b580c0c1212ad73c5bc7b78433cd03c3c04f4d6f1d468"
+			},
+			"armOrder": ["v3", "control", "v2", "v1"]
+		}
+	]
+}

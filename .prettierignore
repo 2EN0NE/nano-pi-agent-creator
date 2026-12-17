@@ -13,3 +13,7 @@ package-lock.json
 
 # 其他 worktree 分支的 checkout 不属于主仓库格式检查范围
 wt/
+
+# 上游快照（ADR-0170 D1/D3）：逐字节保真是同步通道的前提，格式化会破坏 diff -r 校验
+# 与上游合并。风格门覆盖我们自己的接线层（插件根目录与后续改造文件）。
+extensions/auto/pi-model-router/upstream

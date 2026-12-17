@@ -6,7 +6,7 @@
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { mkdirSync, readdirSync, rmSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
-import { dirname, join, relative } from 'node:path';
+import { dirname, join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
 import { randomBytes } from 'node:crypto';
@@ -1285,7 +1285,11 @@ describe('不变量 — 仓库内只有一个成本改写者（SPEC-0005 C9）',
 
 	/** 命中的文件与命中的写法名（写法名进失败信息，省得再去猜「为什么它算改写者」） */
 	function rewriteOffenders(): Array<{ file: string; shapes: string[] }> {
+		// 逐字节上游快照（pi-model-router/upstream）自带成本视图与夹具，不是本仓的改写者；
+		// 本不变量约束的是「本插件之外谁在写 usage.cost」，见 SPEC-0005 C9 / ADR-0170 D1。
+		const VENDORED = join(repoRoot, 'extensions', 'auto', 'pi-model-router', 'upstream') + sep;
 		return sourceFiles(join(repoRoot, 'extensions'))
+			.filter((file) => !file.startsWith(VENDORED))
 			.map((file) => {
 				const text = readFileSync(file, 'utf8');
 				return {

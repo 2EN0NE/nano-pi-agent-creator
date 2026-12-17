@@ -1,0 +1,9 @@
+{
+	"slug": "scc-mixed-case-filter-investigation",
+	"repo": "https://github.com/boyter/scc.git",
+	"base_ref": "0a2c9e2b4dc32cfd608edeb6fd447b5f9044e05f",
+	"language": "go",
+	"agent_timeout_s": 900,
+	"verify_timeout_s": 240,
+	"split": "holdout"
+}

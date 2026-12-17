@@ -45,6 +45,12 @@ const REPO_ROOT = rootArg
 const SOURCE_RE = /\.(?:ts|tsx|js|mjs|cjs)$/;
 const IMPORT_RE = /(?:from\s+|import\s*\(\s*)['"]([^'"]+)['"]/g;
 const SKIP_DIRS = new Set(['node_modules', '.git']);
+// 逐字节外部快照（ADR-0170 D1）：上游自带的测试夹具里含**反例字符串**（如模拟跨层 import
+// 的夹具文本），用本仓的边界正则判会恒假红；改写快照又会破坏 `diff -r` 同步通道。
+// 想排除一棵子树时登记在这里（与 scripts/lib/doc-scan.ts 的 SCAN_EXCLUDED_PREFIXES 同型）。
+const VENDORED_EXCLUDED_PREFIXES = [
+	resolve(REPO_ROOT, 'extensions/auto/pi-model-router/upstream') + sep,
+];
 
 const findings = [];
 const add = (tier, unit, rule, message) => findings.push({ tier, unit, rule, message });
@@ -131,6 +137,7 @@ for (const unit of units) {
 		}
 	})();
 	for (const file of files) {
+		if (VENDORED_EXCLUDED_PREFIXES.some((prefix) => file.startsWith(prefix))) continue;
 		const text = readFileSync(file, 'utf8');
 		const rel = relative(REPO_ROOT, file);
 		for (const match of text.matchAll(IMPORT_RE)) {
