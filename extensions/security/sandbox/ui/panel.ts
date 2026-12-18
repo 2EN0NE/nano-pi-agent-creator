@@ -11,7 +11,7 @@
  * 写操作全部交给 `actions`（由 index.ts 注入），面板自己不知道文件格式；
  * 非 TUI 会话（rpc/headless）退回纯文本（ADR-0068 D8：`ctx.mode === 'tui'` 才开 custom）。
  */
-import { matchesKey, truncateToWidth } from '@earendil-works/pi-tui';
+import { Key, matchesKey, truncateToWidth } from '@earendil-works/pi-tui';
 import type { ExtensionUIContext, Theme } from '@earendil-works/pi-coding-agent';
 import { isAttended } from '@zenone/pi-selector';
 import { bottomBorder, topBorder } from '@zenone/pi-tui-helpers';
@@ -39,7 +39,7 @@ export interface SandboxPanelActions {
 	add: (key: EditableKey) => Promise<SandboxMutationResult | null>;
 	/** `d`：删掉这条配置条目（null = 不可删 / 取消 / 失败）。 */
 	remove: (edit: SandboxRowEdit) => Promise<SandboxMutationResult | null>;
-	/** 状态页第一行 `Enter`：开 / 关（本次会话）。 */
+	/** 状态页第一行 `Space`：开 / 关（本次会话）。 */
 	toggle?: () => Promise<SandboxMutationResult | null>;
 }
 
@@ -53,8 +53,9 @@ export interface SandboxPanelOptions {
 	actions?: SandboxPanelActions;
 }
 
-const KEY_HINT = '↑↓ 移动  ←→ 分类  Enter 展开  ? 帮助  Esc 关闭';
-const KEY_HINT_EDIT = '↑↓ 移动  ←→ 分类  a 追加  d 删除  Enter 详情  ? 帮助  Esc 关闭';
+const KEY_HINT = '↑↓ 移动  Tab/Shift+Tab 分类  Enter 展开  Space 切换  ? 帮助  Esc 关闭';
+const KEY_HINT_EDIT =
+	'↑↓ 移动  Tab/Shift+Tab 分类  a 追加  d 删除  Enter 详情  Space 切换  ? 帮助  Esc 关闭';
 
 /**
  * 多级面板。
@@ -177,8 +178,14 @@ export class SandboxPanel {
 			this.invalidate();
 			return;
 		}
-		if (matchesKey(data, 'left') || matchesKey(data, 'right') || matchesKey(data, 'tab')) {
-			const dir = matchesKey(data, 'left') ? -1 : 1;
+		const isShiftTab = matchesKey(data, 'shift+tab');
+		if (
+			matchesKey(data, 'left') ||
+			matchesKey(data, 'right') ||
+			matchesKey(data, 'tab') ||
+			isShiftTab
+		) {
+			const dir = matchesKey(data, 'left') || isShiftTab ? -1 : 1;
 			const at = SANDBOX_TABS.findIndex((entry) => entry.id === this.tab);
 			const next = (at + dir + SANDBOX_TABS.length) % SANDBOX_TABS.length;
 			this.tab = SANDBOX_TABS[next].id;
@@ -197,6 +204,10 @@ export class SandboxPanel {
 			void this.runRemove();
 			return;
 		}
+		if (matchesKey(data, Key.space) && this.currentRow()?.action === 'toggle') {
+			void this.runToggle();
+			return;
+		}
 
 		this.notice = undefined;
 		const rows = this.rows;
@@ -207,10 +218,6 @@ export class SandboxPanel {
 			this.cursor = Math.min(rows.length - 1, this.cursor + 10);
 		else if (matchesKey(data, 'enter')) {
 			const row = rows[this.cursor];
-			if (row?.action === 'toggle' && this.actions?.toggle) {
-				void this.runToggle();
-				return;
-			}
 			if (this.expanded.has(this.cursor)) this.expanded.delete(this.cursor);
 			else if (row?.detail) this.expanded.add(this.cursor);
 			// 展开/收起会让扁平行下标整体移动，选中行必须重新拉回窗口（含刚展开的那行详情）。

@@ -249,6 +249,8 @@ retiredAssets:
         - git-merge-and-resolve
         # 2026-12 退役：凌晨 00:00-05:59 硬阻断全部工具，日常用不上（判定是否需要干活另有其道）
         - go-to-bed
+        # 2026-12 退役：演示插件，project '*' 误装泄漏到项目 profile
+        - demo-input-transform-streaming
         # 冒号改名退役（ADR-0151）：`DEMO:` 是 NTFS 保留字符，会让仓库在 Windows 上
         # 无法检出。源目录已统一为 `demo-*`；旧目标里的 `DEMO:*` 副本必须剪掉，否则与
         # 新副本双装（各自注册同名命令/工具）。

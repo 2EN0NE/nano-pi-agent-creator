@@ -4,7 +4,7 @@
 - 日期：2026-11-28
 - 关系：部分修订 [ADR-0020](0020-tui-interaction-model.md) 决策 1、3 的挂载与门禁约定；延续 [ADR-0068](0068-remote-mode-confirm-exemption-cwd-scoped.md) D8 的救援入口；preset 迁移后，D3 部分修订 [ADR-0032](0032-preset-scoped-config.md) D3 的会话级 TUI 专属入口；压缩动作按 D5 逐项迁移时，D3 对已迁移动作取代 [ADR-0112](0112-compaction-panel-as-complete-capability-entry.md)「权衡」中「面板是策略唯一编辑入口」的前提，并部分修订 [ADR-0111](0111-compaction-model-advisor-optional.md) D3 的开启入口，迁移前沿用旧约定；分析导出动作迁移后，D3 部分修订 [ADR-0104](0104-analytics-export-artifacts.md) D2 的面板入口限制；延续 [ADR-0084](0084-tui-visual-spec-completion.md) 的纯横线、字符与测试约定。
 - ⚠️ **部分被修订**（2026-12-01，[ADR-0140](0140-ui-decision-model-capability-gates.md) D4）：D2 的主题色规则仅对该条定义的模型状态标签放宽，允许流动色；其他界面元素继续遵循 D2。
-- ⚠️ **例外**（2026-12-11，[ADR-0150](0150-dynamic-pricing-cost-adjustment.md) D10）：`pi-dynamic-pricing` 的规则编辑动作不设带参子命令，替代入口是直接编辑 `config.json` 的 `rules` 数组；D3「关键操作必须命令化」对该插件的编辑动作不适用。
+- ⚠️ **例外（已撤销）**（2026-12-11，[ADR-0150](0150-dynamic-pricing-cost-adjustment.md) D10；2026-12-18 随该 ADR 评审修订十二撤销）：原「`pi-dynamic-pricing` 的规则编辑动作不设带参子命令，替代入口是直接编辑 `config.json` 的 `rules` 数组；D3 对该插件的编辑动作不适用」不再成立——该插件现已提供真实 `/pricing toggle|edit|add|delete ...` 子命令，D3「关键操作必须命令化」恢复适用于其规则编辑动作。
 - ⚠️ **部分被修订**（2026-12-13，[ADR-0161](0161-no-agent-confirm-single-stage.md) D8）：D2 末句「ADR-0068 D8 的救援面板按 ADR-0143 D1 过渡：替代入口在 armed 时验收以前维持现状」作废——专用面板已退役，`armed` 状态已随单段模型消失，救援入口改为 `/no-agent off`（ADR-0161 D8/D9）；D2 的挂载位置与在场语义不变。
 
 ## 背景

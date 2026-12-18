@@ -16,6 +16,8 @@ import type { ModelThinkingLevel } from '@earendil-works/pi-ai';
 import { createLogger } from '@zenone/pi-logger';
 import {
 	Editor,
+	Key,
+	matchesKey,
 	SelectList,
 	SettingsList,
 	truncateToWidth,
@@ -319,7 +321,7 @@ export class RenameSettingsPanel implements Component {
 				editor.invalidate();
 			},
 			handleInput(data: string) {
-				if (data === '\x1b' || data === 'Escape') {
+				if (matchesKey(data, Key.escape) || matchesKey(data, Key.esc)) {
 					finish();
 					return;
 				}

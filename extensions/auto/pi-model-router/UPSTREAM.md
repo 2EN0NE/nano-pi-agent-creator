@@ -126,6 +126,8 @@ rsync -a --delete --exclude '.git' --exclude 'node_modules' \
 
 | 51 | `upstream/{classifier-metrics,classifier-pi-native,classification-pipeline,index,router-decisions}.ts`、`upstream/tests/classifier-pi-native.test.ts` | 记录 Pi-native 判档的已报告费用（包括重试）；缺任何一次用量则未知；关联派发不重复记账；对照的派发记录携带同口径的判档耗时。 | ADR-0169 D3：可对账，但本地估算不等于网关账单。 |
 
+| 52 | `upstream/modules/pi/panel-input.ts` | 按键判断改 `matchesKey` 归一（`panelKeyKind` 的 tab/enter/escape）；评分维度与一级 tab 条补 `shift+tab` 反向；面板组件暴露 `helpAvailable()`（文本输入态让 `?` 回到输入） | 本仓 TUI 规范与 ADR-0139 D6（`?` 帮助在文本输入态让位）；`lint:tui` 豁免收窄到上游渲染文件后本文件不再豁免，改 `matchesKey` 才能过门禁 |
+
 > **ADR-0170 D3 宣告**：补丁 #22–#24 重写了 reliability 相关核心模块（`index.ts`/`reliability.ts`/两个
 > classifier/命令层），触发「3 个以上核心模块被重写 → 转独立 fork」判据（见 ADR-0167 D4）。
 > 后续同步上游时，这些文件允许偏离上游并在本表登记（不再要求逐字节）。

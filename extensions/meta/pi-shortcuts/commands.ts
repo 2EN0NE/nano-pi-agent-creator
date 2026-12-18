@@ -7,7 +7,7 @@ import { renderHelpText, type HelpCommand } from '@zenone/pi-tui-helpers';
 export const shortcutsCommands: readonly HelpCommand[] = [
 	{
 		usage: '/shortcuts',
-		description: '编辑扩展快捷键：改前缀键与各插件子键（Tab 切标签，Enter 编辑）',
+		description: '编辑扩展快捷键：改前缀键与各插件子键',
 	},
 ];
 

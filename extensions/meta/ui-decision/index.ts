@@ -16,7 +16,7 @@ const log = createLogger('ui-decision');
 
 const COMMAND = {
 	usage: '/ui-decision',
-	description: '管理各插件的决策模型能力开关。Space 切换；总控允许不等于模型接管。',
+	description: '管理各插件的决策模型能力开关；总控允许不等于模型接管',
 };
 
 type Capability = {

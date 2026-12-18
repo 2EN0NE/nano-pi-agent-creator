@@ -178,3 +178,18 @@ describe('? 帮助（ADR-0139 D6）', () => {
 		expect(editor).toBe('/todos '); // 缺参只回填到占位符前（ADR-0139 D6）
 	});
 });
+
+describe('页签兼容（票 10）', () => {
+	it('Tab 正向、Shift+Tab 反向；搜索态不切页', () => {
+		const { panel } = mount();
+		(panel as any).switchTab('session');
+		panel.handleInput('\t');
+		expect((panel as any).activeTab).toBe('project');
+		panel.handleInput('\x1b[Z');
+		expect((panel as any).activeTab).toBe('session');
+
+		panel.handleInput('/');
+		panel.handleInput('\t');
+		expect((panel as any).activeTab).toBe('session');
+	});
+});

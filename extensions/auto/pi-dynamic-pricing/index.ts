@@ -18,8 +18,17 @@
 import type { ExtensionAPI } from '@earendil-works/pi-coding-agent';
 import { createLogger } from '@zenone/pi-logger';
 import { showConfirmDestructive } from '@zenone/pi-selector';
-import { withPluginHelp, type HelpCommand } from '@zenone/pi-tui-helpers';
-import { addRule, deleteRule, editRule, toggleRule, type DialogUI } from './actions.js';
+import { withPluginHelp } from '@zenone/pi-tui-helpers';
+import {
+	addRule,
+	addRuleSpec,
+	deleteRule,
+	editRule,
+	editRuleField,
+	toggleRule,
+	type DialogUI,
+} from './actions.js';
+import { PRICING_COMMAND_HELP, PRICING_HELP_COMMANDS, parsePricingArgs } from './command-args.js';
 import { compileFromConfig, createPricingStore, disabledByEnv } from './config.js';
 import { crossWindow, judge, localStamp, zoneStamp, type Verdict } from './judge.js';
 import {
@@ -39,15 +48,6 @@ import {
 	type RuleSpec,
 } from './rules.js';
 import { scaleCost } from './scale.js';
-
-/** `?` 帮助里列的编辑动作（ADR-0150 D10 判据：列出面板内全部编辑动作而**不**提供带参子命令） */
-const PANEL_COMMANDS: readonly HelpCommand[] = [
-	{ usage: '/pricing', description: '打开动态定价面板（只读回显，不带参数执行任何写操作）' },
-	{ usage: 'Enter', description: '编辑选中规则：折扣系数 / 匹配正则 / 起止日期' },
-	{ usage: 't', description: '启用 / 停用选中规则（内置规则只能停用）' },
-	{ usage: 'n', description: '新增自定义规则（time-window / date-range / always）' },
-	{ usage: 'd', description: '删除选中规则（需确认，无人值守视为取消）' },
-];
 
 const logger = createLogger('pi-dynamic-pricing');
 
@@ -264,13 +264,8 @@ export default function (pi: ExtensionAPI) {
 	});
 
 	pi.registerCommand('pricing', {
-		description: '查看动态定价规则与当前判定（TUI 面板内可编辑）',
-		handler: async (_args, ctx) => {
-			if (ctx.mode !== 'tui' || !ctx.hasUI) {
-				ctx.ui.notify(textReport(), 'info');
-				return;
-			}
-
+		description: '查看动态定价规则与当前判定（/pricing help 查看带参命令）',
+		handler: async (rawArgs, ctx) => {
 			// SAFETY: ExtensionUIContext 与 DialogUI 同形（input/select/notify），确认框另接
 			// `showConfirmDestructive`；收窄成 DialogUI 只让 actions.ts 不依赖 pi 的类型。
 			const ui: DialogUI = {
@@ -278,10 +273,58 @@ export default function (pi: ExtensionAPI) {
 				select: (title, options) => ctx.ui.select(title, options),
 				notify: (message, type) => ctx.ui.notify(message, type),
 				// 不可逆动作必须走 selector 的闸门：无人值守/未表态一律取消（ADR-0150 D10）
-				confirmDestructive: (title, message) =>
-					showConfirmDestructive(ctx, title, message, { noAgentDefault: false }),
+				confirmDestructive: (title, message) => {
+					if (!ctx.hasUI) {
+						// 无 UI（headless/rpc）弹不出确认框：明确告知已取消，不能静默什么都不做
+						ctx.ui.notify('非交互环境无法弹出确认框，已取消本次删除', 'warning');
+						return Promise.resolve(false);
+					}
+					return showConfirmDestructive(ctx, title, message, { noAgentDefault: false });
+				},
 			};
 			const deps = { ui, store };
+
+			const args = rawArgs.trim();
+			if (args !== '') {
+				const parsed = parsePricingArgs(args);
+				if (parsed.kind === 'help') {
+					ctx.ui.notify(PRICING_COMMAND_HELP, 'info');
+					return;
+				}
+				if (parsed.kind === 'error') {
+					ctx.ui.notify(`操作失败：${parsed.message}`, 'error');
+					return;
+				}
+				// 命令边界：与面板 onError 同口径（落日志 + 可见错误），不让坏配置的异常只进 pi 通用错误通道
+				try {
+					if (parsed.kind === 'add') {
+						await addRuleSpec(deps, parsed.rule);
+						return;
+					}
+					const row = view().rules.find((candidate) => candidate.id === parsed.id);
+					if (!row) {
+						ctx.ui.notify(`找不到规则 ${parsed.id}`, 'error');
+						return;
+					}
+					if (parsed.kind === 'toggle') {
+						await toggleRule(deps, row);
+					} else if (parsed.kind === 'delete') {
+						await deleteRule(deps, row);
+					} else if (parsed.kind === 'edit') {
+						await editRuleField(deps, row, parsed.field, parsed.value);
+					}
+				} catch (error) {
+					const reason = error instanceof Error ? error.message : String(error);
+					logger.error(`命令执行失败：${reason}`);
+					ctx.ui.notify(`操作失败：${reason}`, 'error');
+				}
+				return;
+			}
+
+			if (ctx.mode !== 'tui' || !ctx.hasUI) {
+				ctx.ui.notify(textReport(), 'info');
+				return;
+			}
 
 			await ctx.ui.custom<void>((tui, theme, _keybindings, done) => {
 				const styler: Styler = {
@@ -310,7 +353,7 @@ export default function (pi: ExtensionAPI) {
 				});
 				// `?` 帮助的接线交给 helper（ADR-0150 D10：不自造），命令表就是面板的全部编辑动作
 				return withPluginHelp(panel, {
-					commands: PANEL_COMMANDS,
+					commands: PRICING_HELP_COMMANDS,
 					title: 'pi-dynamic-pricing',
 					rows: () => tui.terminal.rows,
 					refresh: () => tui.requestRender(),
@@ -319,8 +362,6 @@ export default function (pi: ExtensionAPI) {
 					// 帮助层要读写主输入草稿并确认回填，直接给 ctx.ui
 					ui: ctx.ui,
 					close: () => done(),
-					// 帮助层回车回填的是主输入草稿：本面板没有带参子命令，只回填 `/pricing`
-					bind: (command) => ({ ...command, draft: '/pricing' }),
 				});
 			});
 		},

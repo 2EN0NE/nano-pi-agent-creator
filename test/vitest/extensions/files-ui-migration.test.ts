@@ -132,3 +132,126 @@ describe('动作选择器', () => {
 		for (const command of filesCommands) expect(help).toContain(command.usage);
 	});
 });
+
+describe('diff 面板', () => {
+	it('长 diff 收进视口、可滚动到末行，且每行不超宽', async () => {
+		const content = Array.from({ length: 50 }, (_, i) => `+line ${i + 1}`).join('\n');
+		const { showDiffInPiPanel } = await import('../../../extensions/tui/files/ui.js');
+		let component: any = null;
+		const ctx: any = {
+			hasUI: true,
+			ui: {
+				custom: (cb: any) => {
+					component = cb(
+						{ requestRender: () => {}, terminal: { rows: 12, columns: 80 } },
+						theme,
+						keybindings,
+						() => {},
+					);
+					return Promise.resolve(null);
+				},
+				notify: () => {},
+				getEditorText: () => '',
+				setEditorText: () => {},
+				confirm: async () => true,
+			},
+		};
+		void showDiffInPiPanel(ctx, 'files · diff', content);
+		const lines = component.render(60);
+		// 面板实得 = rows − 4（editor dock 占用），渲染总高不得超过它，否则底框/退出提示会被裁掉
+		expect(lines.length).toBeLessThanOrEqual(12 - 4);
+		assertWithinWidth(lines, 60);
+		expect(stripAnsi(lines[0] ?? '')).toContain('files · diff');
+		expect(stripAnsi(lines.at(-2) ?? '')).toContain('q/Esc 关闭');
+		for (let i = 0; i < 60; i += 1) component.handleInput('\u001b[B');
+		const bottom = component.render(60).map(stripAnsi).join('\n');
+		expect(bottom).toContain('line 50');
+		expect(bottom).toContain('/ 50 行');
+	});
+
+	it('普通 Esc、Kitty Esc 与 q 都能关闭；? 打开公开命令帮助', async () => {
+		const { showDiffInPiPanel } = await import('../../../extensions/tui/files/ui.js');
+		for (const key of ['\u001b', '\u001b[27u', 'q']) {
+			let closed = 0;
+			let component: any = null;
+			const ctx: any = {
+				hasUI: true,
+				ui: {
+					custom: (cb: any) => {
+						component = cb(
+							{ requestRender: () => {}, terminal: { rows: 20, columns: 80 } },
+							theme,
+							keybindings,
+							() => {
+								closed += 1;
+							},
+						);
+						return Promise.resolve(null);
+					},
+					notify: () => {},
+					getEditorText: () => '',
+					setEditorText: () => {},
+					confirm: async () => true,
+				},
+			};
+			void showDiffInPiPanel(ctx, 'files · diff', '+a');
+			component.handleInput(key);
+			expect(closed).toBe(1);
+		}
+		let component: any = null;
+		const ctx: any = {
+			hasUI: true,
+			ui: {
+				custom: (cb: any) => {
+					component = cb(
+						{ requestRender: () => {}, terminal: { rows: 20, columns: 80 } },
+						theme,
+						keybindings,
+						() => {},
+					);
+					return Promise.resolve(null);
+				},
+				notify: () => {},
+				getEditorText: () => '',
+				setEditorText: () => {},
+				confirm: async () => true,
+			},
+		};
+		void showDiffInPiPanel(ctx, 'files · diff', '+a');
+		component.handleInput('?');
+		const help = stripAnsi(component.render(80).join('\n'));
+		expect(help).toContain('files · diff · 帮助');
+		expect(help).toContain('/diff');
+		expect(help).toContain('/changes');
+	});
+
+	it('超宽行按面板宽度换行（不硬截断丢后半段），每行仍不超宽', async () => {
+		const { showDiffInPiPanel } = await import('../../../extensions/tui/files/ui.js');
+		let component: any = null;
+		const ctx: any = {
+			hasUI: true,
+			ui: {
+				custom: (cb: any) => {
+					component = cb(
+						{ requestRender: () => {}, terminal: { rows: 20, columns: 60 } },
+						theme,
+						keybindings,
+						() => {},
+					);
+					return Promise.resolve(null);
+				},
+				notify: () => {},
+				getEditorText: () => '',
+				setEditorText: () => {},
+				confirm: async () => true,
+			},
+		};
+		const longLine = `+${'x'.repeat(150)}END`;
+		void showDiffInPiPanel(ctx, 'files · diff', longLine);
+		const lines = component.render(60);
+		assertWithinWidth(lines, 60);
+		const text = lines.map(stripAnsi).join('\n');
+		expect(text).toContain('END');
+		expect(text).toContain('/ 1 行');
+	});
+});

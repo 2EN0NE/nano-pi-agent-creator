@@ -73,7 +73,10 @@ const VISIBLE_ROWS = 6;
 const BODY_ROWS = 9;
 export const PANEL_ROWS = 18;
 
-export type SubpathPanel = Component & { handleInput(data: string): void };
+export type SubpathPanel = Component & {
+	handleInput(data: string): void;
+	canOpenHelp(): boolean;
+};
 
 export function createSubpathPanel(deps: PanelDeps): SubpathPanel {
 	const { theme, snapshot } = deps;
@@ -321,6 +324,7 @@ export function createSubpathPanel(deps: PanelDeps): SubpathPanel {
 	}
 
 	return {
+		canOpenHelp: () => !filtering,
 		render(width: number): string[] {
 			const data = snapshot();
 			const lines: string[] = [];

@@ -32,8 +32,13 @@ function mockTheme(): any {
 function mountPanel(
 	worktrees: Array<{ name: string; branch: string; path: string }>,
 	currentName: string | null,
-): { render: (width: number) => string[]; handleInput: (data: string) => void } {
+): {
+	render: (width: number) => string[];
+	handleInput: (data: string) => void;
+	result: () => any;
+} {
 	let component: any = null;
+	let result: any;
 	const tui = { requestRender: () => {} } as any;
 	const ctx = {
 		ui: {
@@ -42,16 +47,22 @@ function mountPanel(
 					tui,
 					mockTheme(),
 					{ matches: () => false, getDefinition: () => undefined },
-					() => {},
+					(v: any) => {
+						result = v;
+					},
 				);
 				return Promise.resolve(undefined);
 			},
+			getEditorText: () => '',
+			setEditorText: () => {},
+			confirm: async () => true,
 		},
 	} as any;
 	void showWorktreeTui(ctx, worktrees, currentName, '', '/nonexistent/repo-root');
 	return {
 		render: (width: number) => component.render(width),
 		handleInput: (data: string) => component.handleInput(data),
+		result: () => result,
 	};
 }
 
@@ -87,6 +98,24 @@ describe('worktree switcher panel (headless snapshot)', () => {
 		const { render } = mountPanel(worktrees, null);
 		const lines = stripAnsi(render(80).join('\n'));
 		expect(lines).toContain('cwd: main');
+	});
+
+	it('`?` 打开公开命令帮助，Esc 返回面板', () => {
+		const { render, handleInput, result } = mountPanel(worktrees, null);
+		handleInput('?');
+		const help = stripAnsi(render(80).join('\n'));
+		expect(help).toContain('worktree · 帮助');
+		expect(help).toContain('/worktree merge');
+		expect(result()).toBeUndefined();
+		handleInput('\u001b');
+		expect(stripAnsi(render(80).join('\n'))).toContain('[Enter] Switch');
+	});
+
+	it('确认菜单例外：Space 确认当前选中项且不改变目标', () => {
+		const { handleInput, result } = mountPanel(worktrees, null);
+		handleInput('\u001b[B'); // 选中第一个 worktree
+		handleInput(' ');
+		expect(result()).toEqual({ action: 'operations', target: 'Virgo-Spica' });
 	});
 
 	it('窄宽度不崩溃（标题行被截断兜底）', () => {

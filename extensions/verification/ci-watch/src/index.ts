@@ -363,7 +363,7 @@ export function makeCiWatchPanel(
 		items.push({
 			value: '__toggle_config',
 			label: `轮询：${state.pollConfig.minMs / 1000}s - ${state.pollConfig.maxMs / 1000}s（步长 ${state.pollConfig.stepMs / 1000}s）[已展开]`,
-			description: 'Ctrl+O 折叠  |  Enter 编辑',
+			description: 'Ctrl+Shift+O 折叠  |  Enter 编辑',
 		});
 		items.push({
 			value: '__config_min',
@@ -384,7 +384,7 @@ export function makeCiWatchPanel(
 		items.push({
 			value: '__toggle_config',
 			label: `轮询：${state.pollConfig.minMs / 1000}s - ${state.pollConfig.maxMs / 1000}s（步长 ${state.pollConfig.stepMs / 1000}s）`,
-			description: 'Ctrl+O 展开配置详情',
+			description: 'Ctrl+Shift+O 展开配置详情',
 		});
 	}
 
@@ -438,7 +438,7 @@ export function makeCiWatchPanel(
 			new Text(
 				'  ' +
 					theme.fg('accent', 'Enter 选择') +
-					theme.fg('dim', ' · ↑↓ 导航 · Ctrl+O 展开/折叠配置 · Esc 关闭'),
+					theme.fg('dim', ' · ↑↓ 导航 · Ctrl+Shift+O 展开/折叠配置 · Esc 关闭'),
 				1,
 				0,
 			),

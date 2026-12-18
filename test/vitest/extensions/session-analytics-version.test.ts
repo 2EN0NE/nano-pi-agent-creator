@@ -431,7 +431,7 @@ describe('session-analytics — 版本维度：TUI 折叠与展开', () => {
 		const component = makeComponent(await multiVersionFixture());
 		gotoView(component, 'tool');
 
-		component.handleInput(' ');
+		component.handleInput('\r');
 		const expanded = plain(component);
 		expect(expanded.some((l) => /^\s*- foo\s/.test(l))).toBe(true);
 		const v1 = expanded.find((l) => l.trimStart().startsWith('@1.0.0'));
@@ -446,22 +446,22 @@ describe('session-analytics — 版本维度：TUI 折叠与展开', () => {
 		// 父行保留合计（recent 3 次 + legacy 1 次 = 4 次 / 2 会话）
 		expect(expanded.some((l) => /^\s*- foo\s+4\s+2\s/.test(l))).toBe(true);
 
-		component.handleInput(' ');
+		component.handleInput('\r');
 		const collapsed = plain(component);
 		expect(collapsed.some((l) => l.trimStart().startsWith('@1.0.0'))).toBe(false);
 		expect(collapsed.some((l) => /^\s*\+ foo\s+4\s+2\s/.test(l))).toBe(true);
 	});
 
-	it('footer 两种形态都提示 space 展开 / space 收起', async () => {
+	it('footer 两种形态都提示 Enter 展开 / Enter 收起', async () => {
 		const component = makeComponent(await multiVersionFixture());
 		gotoView(component, 'tool');
 
 		const collapsed = plain(component).join('\n');
-		expect(collapsed).toContain('space 展开');
+		expect(collapsed).toContain('Enter 展开');
 
-		component.handleInput(' ');
+		component.handleInput('\r');
 		const expanded = plain(component).join('\n');
-		expect(expanded).toContain('space 收起');
+		expect(expanded).toContain('Enter 收起');
 	});
 
 	it('无可展开行（都是单桶）时不显示 space 提示，且空格不改变展示', async () => {
@@ -473,15 +473,15 @@ describe('session-analytics — 版本维度：TUI 折叠与展开', () => {
 		const component = makeComponent([single!]);
 		gotoView(component, 'tool');
 		const before = plain(component).join('\n');
-		expect(before).not.toContain('space 展开');
-		component.handleInput(' ');
+		expect(before).not.toContain('Enter 展开');
+		component.handleInput('\r');
 		expect(plain(component).join('\n')).toBe(before);
 	});
 
 	it('展开后渲染仍不超宽（80 与 120 列），且不截断版本号', async () => {
 		const component = makeComponent(await multiVersionFixture());
 		gotoView(component, 'tool');
-		component.handleInput(' ');
+		component.handleInput('\r');
 
 		for (const width of [80, 120]) {
 			const lines = component.render(width);
@@ -604,15 +604,15 @@ describe('session-analytics — skill 视图的版本维度', () => {
 
 		const collapsed = plain(component);
 		expect(collapsed.some((l) => /^\s*\+ commit\s/.test(l))).toBe(true);
-		expect(collapsed.join('\n')).toContain('space 展开');
+		expect(collapsed.join('\n')).toContain('Enter 展开');
 
-		component.handleInput(' ');
+		component.handleInput('\r');
 		const expanded = plain(component);
 		expect(expanded.some((l) => /^\s*- commit\s+3\s+2\s/.test(l))).toBe(true);
 		expect(expanded.find((l) => l.trimStart().startsWith('@0.1.0'))).toBeDefined();
 		expect(expanded.find((l) => l.trimStart().startsWith('@0.2.0'))).toBeDefined();
 		expect(expanded.find((l) => l.trimStart().startsWith('@unknown'))).toBeDefined();
-		expect(expanded.join('\n')).toContain('space 收起');
+		expect(expanded.join('\n')).toContain('Enter 收起');
 	});
 
 	it('单版本技能行不带 +（与现状一致）', async () => {
@@ -642,13 +642,13 @@ describe('session-analytics — skill 视图的版本维度', () => {
 		const lines = plain(component);
 		expect(lines.some((l) => /^\s*\+ commit\s/.test(l))).toBe(false);
 		expect(lines.some((l) => /^\s*commit\s{2,}/.test(l))).toBe(true);
-		expect(lines.join('\n')).not.toContain('space 展开');
+		expect(lines.join('\n')).not.toContain('Enter 展开');
 	});
 
 	it('展开开关在 tool 与 skill 视图之间共用（切换视图沿用展开态）', async () => {
 		const component = makeComponent(await multiVersionFixture());
 		gotoView(component, 'tool');
-		component.handleInput(' ');
+		component.handleInput('\r');
 		expect(plain(component).some((l) => /^\s*- foo\s/.test(l))).toBe(true);
 		// tool → skill（j 一次）
 		component.handleInput('j');
@@ -731,16 +731,16 @@ describe('session-analytics — 导出的版本维度', () => {
 });
 
 describe('session-analytics — 版本维度：窄屏提示与渲染快照', () => {
-	it('compact（短屏）形态的 footer 也提示 space 展开 / space 收起', async () => {
+	it('compact（短屏）形态的 footer 也提示 Enter 展开 / Enter 收起', async () => {
 		const sessions = await multiVersionFixture();
 		const data = aggregateSessions(sessions, NOW, scanStatsOf(sessions));
 		const tui = { requestRender: () => {}, terminal: { rows: 24 } } as never;
 		const component = new BreakdownComponent(data, tui, () => {});
 		gotoView(component, 'tool');
 
-		expect(plain(component).join('\n')).toContain('space 展开');
-		component.handleInput(' ');
-		expect(plain(component).join('\n')).toContain('space 收起');
+		expect(plain(component).join('\n')).toContain('Enter 展开');
+		component.handleInput('\r');
+		expect(plain(component).join('\n')).toContain('Enter 收起');
 	});
 
 	it('折叠与展开的完整渲染入 snapshot（80 / 120 列）', async () => {
@@ -749,7 +749,7 @@ describe('session-analytics — 版本维度：窄屏提示与渲染快照', () 
 
 		const out: string[] = [];
 		for (const expanded of [false, true]) {
-			if (expanded) component.handleInput(' ');
+			if (expanded) component.handleInput('\r');
 			for (const width of [80, 120]) {
 				const raw = component.render(width);
 				expect(selectedLabels(raw)).toEqual(['30d', 'sess', 'tool']);

@@ -380,11 +380,11 @@ export class TodoPanel implements Component {
 				this.settingsPanel?.handleInput('\x1b');
 				return;
 			}
-			if (key === 'right') {
+			if (key === 'right' || key === 'tab') {
 				this.tabBar.cycleNext();
 				return;
 			}
-			if (key === 'left') {
+			if (key === 'left' || key === 'shift+tab') {
 				this.tabBar.cyclePrev();
 				return;
 			}
@@ -472,11 +472,11 @@ export class TodoPanel implements Component {
 			this.tui.requestRender();
 			return;
 		}
-		if (key === 'right') {
+		if (key === 'right' || key === 'tab') {
 			this.tabBar.cycleNext();
 			return;
 		}
-		if (key === 'left') {
+		if (key === 'left' || key === 'shift+tab') {
 			this.tabBar.cyclePrev();
 			return;
 		}

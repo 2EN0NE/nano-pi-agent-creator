@@ -263,6 +263,14 @@ describe('tab 条与视图切换', () => {
 		component!.handleInput('\t'); // Tab → 池健康
 		expect(screen()).toContain('[池健康]');
 		expect(screen()).toContain('c 恢复冷却');
+		component!.handleInput('\x1b[Z'); // Shift+Tab 反向 → 状态
+		expect(screen()).toContain('[状态]');
+		component!.handleInput('\x1b[Z'); // 从第一个反向回最后一个视图
+		expect(screen()).toContain('[分类器]');
+		component!.handleInput('\t'); // 正向回到状态
+		expect(screen()).toContain('[状态]');
+		component!.handleInput('\x1b[C'); // → 池健康
+		expect(screen()).toContain('[池健康]');
 		component!.handleInput('\x1b[C'); // → 决策记录
 		expect(screen()).toContain('[决策记录]');
 		component!.handleInput('\x1b[D'); // ← 回池健康

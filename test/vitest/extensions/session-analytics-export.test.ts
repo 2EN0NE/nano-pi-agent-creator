@@ -531,7 +531,7 @@ describe('session-analytics 导出 — 编排与面板按键', () => {
 			);
 			const { tui } = mount(data, onExport);
 
-			expect(stripAnsi(renderToSnapshot(tui).join('\n'))).toContain('e export');
+			expect(stripAnsi(renderToSnapshot(tui).join('\n'))).toContain('e 导出');
 			dispatchInput(tui, 'e');
 			await vi.waitFor(() => {
 				expect(stripAnsi(renderToSnapshot(tui).join('\n'))).toContain(root);
@@ -574,7 +574,7 @@ describe('session-analytics 导出 — 编排与面板按键', () => {
 		dispatchInput(tui, 'e');
 		expect(onExport).toHaveBeenCalledTimes(1);
 		await vi.waitFor(() => {
-			expect(stripAnsi(renderToSnapshot(tui).join('\n'))).toContain('exporting snapshot');
+			expect(stripAnsi(renderToSnapshot(tui).join('\n'))).toContain('导出中');
 		});
 
 		resolveExport({ dir: '/tmp/one' });
@@ -602,7 +602,7 @@ describe('session-analytics 导出 — 编排与面板按键', () => {
 	it('没有导出能力时 e 是空操作，且 hint 不宣称能导出', async () => {
 		const data = await fixtureData();
 		const { tui, closed } = mount(data);
-		expect(stripAnsi(renderToSnapshot(tui).join('\n'))).not.toContain('e export');
+		expect(stripAnsi(renderToSnapshot(tui).join('\n'))).not.toContain('e 导出');
 		dispatchInput(tui, 'e');
 		expect(closed()).toBe(false);
 		expect(stripAnsi(renderToSnapshot(tui).join('\n'))).not.toContain('exported');

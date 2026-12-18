@@ -16,6 +16,7 @@
 
 import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent';
 import { createLogger } from '@zenone/pi-logger';
+import { withPluginHelp, type HelpCommand } from '@zenone/pi-tui-helpers';
 import { createStore, sanitizeConfig } from './config.js';
 import type { SubpathContextConfig } from './config.js';
 import { createSubpathPanel } from './panel.js';
@@ -36,6 +37,13 @@ import { evaluateSkillsPolicy, readSkillsApi, skillsAllowed } from './skills-pol
 const log = createLogger('project-subpath-context');
 
 const STATUS_KEY = 'subpath';
+
+const subpathCommands: readonly HelpCommand[] = [
+	{ usage: '/subpath', description: '打开项目子路径上下文面板（也支持 on / off / reload）' },
+	{ usage: '/subpath reload', description: '清空祖先段扫描缓存，下一次请求重扫' },
+	{ usage: '/subpath on', description: '在用户层启用项目子路径上下文' },
+	{ usage: '/subpath off', description: '在用户层关闭项目子路径上下文' },
+];
 
 export default function projectSubpathContext(pi: ExtensionAPI): void {
 	const store = createStore();
@@ -470,8 +478,8 @@ export default function projectSubpathContext(pi: ExtensionAPI): void {
 	const openPanel = async (ctx: ExtensionContext): Promise<void> => {
 		let layer: ConfigLayer = 'project';
 		// dialog-source: human /subpath 面板：命令触发，仅人类
-		await ctx.ui.custom((tui, theme, _keybindings, done) =>
-			createSubpathPanel({
+		await ctx.ui.custom((tui, theme, _keybindings, done) => {
+			const panel = createSubpathPanel({
 				theme,
 				snapshot: () => buildSnapshot(layer),
 				refresh: () => tui.requestRender(),
@@ -584,8 +592,19 @@ export default function projectSubpathContext(pi: ExtensionAPI): void {
 					return value === undefined || value === '' ? undefined : value;
 				},
 				notify: (message, level) => ctx.ui.notify(message, level),
-			}),
-		);
+			});
+			return withPluginHelp(panel, {
+				commands: subpathCommands,
+				title: 'subpath',
+				canOpenWhen: () => panel.canOpenHelp(),
+				rows: () => tui.terminal.rows,
+				refresh: () => tui.requestRender(),
+				accent: (text) => theme.fg('accent', text),
+				hintStyle: (text) => theme.fg('dim', text),
+				ui: ctx.ui,
+				close: () => done(undefined),
+			});
+		});
 	};
 
 	pi.registerCommand('subpath', {

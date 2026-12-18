@@ -16,11 +16,11 @@ export const orgCommands: readonly OrgCommand[] = [
 	{ usage: '/org off', description: '离岗' },
 	{
 		usage: '/org wake <成员名> [org名]',
-		description: '叫醒睡眠成员（看板当面按 w 不受门禁）',
+		description: '叫醒睡眠成员（按自身门禁判断）',
 	},
 	{
 		usage: '/org abort <成员名> [org名]',
-		description: '中断其当前轮（看板按 x 同款）',
+		description: '中断其当前轮',
 	},
 	{
 		usage: '/org urgent <成员名> <内容|任务号> [--hard]',

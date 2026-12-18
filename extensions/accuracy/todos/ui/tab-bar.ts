@@ -74,7 +74,7 @@ export class TabBar implements Component {
 
 		// Divider line — accent color for visual separation
 		const divider = theme.fg('accent', '─'.repeat(Math.max(0, width)));
-		const hint = theme.fg('dim', '左右: 切换  回车: 选中  退出: 关闭');
+		const hint = theme.fg('dim', '左右/Tab: 切换  回车: 选中  退出: 关闭');
 
 		lines.push(truncateToWidth(barLine, width));
 		lines.push(truncateToWidth(divider, width));

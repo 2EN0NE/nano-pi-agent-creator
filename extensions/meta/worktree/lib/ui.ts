@@ -19,6 +19,36 @@ import {
 } from '../state.js';
 import { getDirtyCount, getAheadBehind, getCurrentBranch, listBranches } from './git.js';
 import { MAIN_CHECKOUT_NAME } from './target.js';
+import { withPluginHelp, type HelpCommand } from '@zenone/pi-tui-helpers';
+
+const WORKTREE_HELP_COMMANDS: readonly HelpCommand[] = [
+	{ usage: '/worktree', description: '打开 worktree 切换面板（非 TUI 显示文本帮助）' },
+	{ usage: '/worktree help', description: '显示 /worktree 命令帮助' },
+	{ usage: '/worktree create [--name <n>]', description: '创建 worktree' },
+	{ usage: '/worktree use <name>', description: '切换到指定 worktree（或 main）' },
+	{ usage: '/worktree list', description: '列出受管 worktree' },
+	{ usage: '/worktree delete <name>', description: '删除 worktree' },
+	{
+		usage: '/worktree merge [--source <n>] [--target <b>] [--strategy <merge|squash|rebase-ff>]',
+		description: '把 worktree 分支合并进目标分支',
+	},
+	{
+		usage: '/worktree rebase [--source <n>] [--target <b>]',
+		description: '把 worktree 分支变基到目标分支',
+	},
+	{ usage: '/worktree sync <name>', description: '同步 worktree 分支（rebase 的别名）' },
+	{ usage: '/worktree continue', description: '继续因冲突暂停的 merge / rebase' },
+	{ usage: '/worktree abort', description: '中止进行中的 merge / rebase' },
+	{ usage: '/worktree shell', description: '在目标 worktree 打开一个 shell' },
+	{ usage: '/worktree status', description: '查看当前 worktree 状态' },
+	{ usage: '/worktree clean [--dry-run]', description: '清理已合并/失效的 worktree' },
+	{ usage: '/worktree prune [--dry-run]', description: '清理失效元数据' },
+	{ usage: '/worktree widget <on|off>', description: '开关 worktree 状态栏组件' },
+	{
+		usage: '/worktree group <list|create|merge|sync|new|edit|delete> [<组名>] [--members a,b]',
+		description: '管理 worktree 组',
+	},
+];
 
 // ── 常量 ──
 
@@ -75,7 +105,7 @@ interface WorktreeItem {
  *
  * 键盘：
  *   up/down       导航列表
- *   Enter/Space   切换选中项
+ *   Enter/Space   进入/确认选中项（确认菜单例外：Space 不改选中/目标）
  *   f/F           Fork context
  *   c/C           Create new worktree
  *   d/D           删除选中项
@@ -376,11 +406,28 @@ export async function showWorktreeTui(
 				errorMsg,
 			});
 
-			return {
+			const component = {
 				render: (w: number) => panel.render(w),
 				handleInput: (data: string) => panel.handleInput(data),
 				invalidate: () => panel.invalidate(),
 			};
+			return withPluginHelp(component, {
+				commands: WORKTREE_HELP_COMMANDS,
+				title: 'worktree',
+				rows: () => tui.terminal?.rows ?? 30,
+				refresh: () => tui.requestRender(),
+				accent: (text: string) => theme.fg('accent', text),
+				hintStyle: (text: string) => theme.fg('dim', text),
+				ui: ctx.ui,
+				close: () => done({ action: 'quit' }),
+				footer: (lines: readonly string[]) => {
+					// 用窄屏仍存活的 `[G]roups` 锚动作栏；`[Enter] Switch` 会被截掉
+					const idx = lines.findIndex(
+						(line) => line.includes('[G]roups') || line.includes('[Enter] Switch'),
+					);
+					return idx >= 0 ? idx : Math.max(0, lines.length - 2);
+				},
+			});
 		},
 	);
 }
@@ -413,7 +460,7 @@ export class ListSelector {
 		this.title_ = opts.title;
 		this.options_ = opts.options;
 		this.cursor_ = opts.cursor ?? 0;
-		this.footer_ = opts.footer ?? 'up/down 导航  Enter 确认  Esc 取消';
+		this.footer_ = opts.footer ?? 'up/down 导航  Enter/Space 确认  Esc 取消';
 	}
 
 	handleInput(data: string): void {
@@ -502,7 +549,7 @@ export async function askDeleteLeaveChoice(
 			done,
 			title: '删除当前工作树：接下来去哪里？',
 			options,
-			footer: 'up/down 导航  Enter 确认  Esc 取消',
+			footer: 'up/down 导航  Enter/Space 确认  Esc 取消',
 		});
 		return {
 			render: (w: number) => selector.render(w),
@@ -564,7 +611,7 @@ export async function askSessionStrategy(
 			done,
 			title: `切换到 ${label}`,
 			options,
-			footer: 'up/down 导航  Enter 确认  Esc 取消',
+			footer: 'up/down 导航  Enter/Space 确认  Esc 取消',
 		});
 		return {
 			render: (w: number) => selector.render(w),
@@ -790,7 +837,7 @@ export async function askMergeStrategy(ctx: any): Promise<'merge' | 'squash' | '
 			done,
 			title: '合并策略',
 			options,
-			footer: 'up/down 导航  Enter 确认  Esc 取消',
+			footer: 'up/down 导航  Enter/Space 确认  Esc 取消',
 		});
 		return {
 			render: (w: number) => selector.render(w),
@@ -824,7 +871,7 @@ export async function askMergeTarget(ctx: any, repoRoot: string): Promise<string
 				done,
 				title: '选择合并目标分支：',
 				options,
-				footer: 'up/down 导航  Enter 确认  Esc 取消',
+				footer: 'up/down 导航  Enter/Space 确认  Esc 取消',
 			});
 			return {
 				render: (w: number) => selector.render(w),
@@ -1351,7 +1398,10 @@ class OperationSubmenu {
 
 		lines.push(truncateToWidth(th.fg('dim', '─'.repeat(width)), width));
 		lines.push(
-			truncateToWidth(th.fg('dim', ' up/down 导航  Enter 确认  按键快捷  Esc 返回'), width),
+			truncateToWidth(
+				th.fg('dim', ' up/down 导航  Enter/Space 确认  按键快捷  Esc 返回'),
+				width,
+			),
 		);
 
 		return lines;
@@ -1468,7 +1518,7 @@ export async function showConflictPanel(
 					}
 					lines.push(truncateToWidth(th.fg('dim', '─'.repeat(w)), w));
 					lines.push(
-						truncateToWidth(th.fg('dim', ' 上下键导航  Enter 确认  Esc 停留'), w),
+						truncateToWidth(th.fg('dim', ' 上下键导航  Enter/Space 确认  Esc 停留'), w),
 					);
 					return lines;
 				},
@@ -1548,7 +1598,7 @@ export async function showMergeFailurePanel(
 					}
 					lines.push(truncateToWidth(th.fg('dim', '─'.repeat(w)), w));
 					lines.push(
-						truncateToWidth(th.fg('dim', ' 上下键导航  Enter 确认  Esc 关闭'), w),
+						truncateToWidth(th.fg('dim', ' 上下键导航  Enter/Space 确认  Esc 关闭'), w),
 					);
 					return lines;
 				},
@@ -1724,7 +1774,7 @@ export async function showMergeSuccessPanel(
 					}
 					lines.push(truncateToWidth(th.fg('dim', '─'.repeat(w)), w));
 					lines.push(
-						truncateToWidth(th.fg('dim', ' 上下键导航  Enter 确认  Esc 关闭'), w),
+						truncateToWidth(th.fg('dim', ' 上下键导航  Enter/Space 确认  Esc 关闭'), w),
 					);
 					return lines;
 				},

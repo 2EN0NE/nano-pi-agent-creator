@@ -95,7 +95,7 @@ describe('/sandbox 多级面板渲染', () => {
 	it('一级分类 tab 全在，且当前分类高亮，其余 dim', () => {
 		const text = renderPanelLines({ model: makeModel() }, 90).map(stripAnsi).join('\n');
 		for (const tab of SANDBOX_TABS) expect(text).toContain(`[${tab.label}]`);
-		expect(text).toContain('启用状态：已启用');
+		expect(text).toContain('启用状态：[x] 已启用');
 	});
 
 	it('总行数恒定：切分类 / 展开详情 / 内容多少都不改变高度', () => {
@@ -131,6 +131,18 @@ describe('/sandbox 多级面板导航', () => {
 
 		panel.handleInput(LEFT); // 从第一个再往左 → 帮助（最后一个分类）
 		expect(panel.render(90).join('\n')).toContain('/sandbox on');
+	});
+
+	it('Shift+Tab 反向切分类，Tab 正向且首尾循环', () => {
+		const panel = new SandboxPanel({ model: makeModel() }, plainTheme, () => {});
+		panel.handleInput('\t');
+		expect(panel.render(90).join('\n')).toContain('档位：allowlist');
+		panel.handleInput('\x1b[Z');
+		expect(panel.render(90).join('\n')).toContain('启用状态');
+		panel.handleInput('\x1b[Z');
+		expect(panel.render(90).join('\n')).toContain('/sandbox on');
+		panel.handleInput('\t');
+		expect(panel.render(90).join('\n')).toContain('启用状态');
 	});
 
 	it('Enter 展开详情，再按收起（master-detail）', () => {
@@ -398,14 +410,14 @@ describe('黑白名单的 TUI 编辑（a 追加 / d 删除）', () => {
 	});
 });
 
-describe('面板里的开关（状态页第一行 Enter）', () => {
-	it('状态页第一行带 toggle 动作与 Enter 提示', () => {
+describe('面板里的开关（状态页第一行 Space）', () => {
+	it('状态页第一行带 toggle 动作与 Space 提示', () => {
 		const rows = buildTabRows(makeModel(), 'status');
 		expect(rows[0]?.action).toBe('toggle');
-		expect(rows[0]?.detail).toContain('Enter');
+		expect(rows[0]?.detail).toContain('Space');
 	});
 
-	it('Enter 触发 actions.toggle，并渲染新状态与回执', async () => {
+	it('Space 触发 actions.toggle，并渲染新状态与回执；Enter 只展开详情', async () => {
 		const model = makeModel();
 		const off = buildSandboxViewModel({
 			activation: { state: 'disabled', reason: '本次会话手动禁用' },
@@ -418,6 +430,8 @@ describe('面板里的开关（状态页第一行 Enter）', () => {
 			() => {},
 		);
 		panel.handleInput('\r');
+		expect(toggle).not.toHaveBeenCalled();
+		panel.handleInput(' ');
 		await vi.waitFor(() => expect(toggle).toHaveBeenCalledTimes(1));
 		const text = panel.render(90).map(stripAnsi).join('\n');
 		expect(text).toContain('已停用');
@@ -427,6 +441,6 @@ describe('面板里的开关（状态页第一行 Enter）', () => {
 	it('只读模式（无 actions）下 Enter 走展开，不假装能开关', () => {
 		const panel = new SandboxPanel({ model: makeModel() }, plainTheme, () => {});
 		panel.handleInput('\r');
-		expect(panel.render(90).map(stripAnsi).join('\n')).toContain('Enter 关闭（本次会话）');
+		expect(panel.render(90).map(stripAnsi).join('\n')).toContain('Space 关闭（本次会话）');
 	});
 });

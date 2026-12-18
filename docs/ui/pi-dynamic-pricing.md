@@ -26,14 +26,17 @@
     [自定义] bad-date  /deepseek/  ×0.5  配置有误
 
   配置 /Users/me/.pi/agent/extensions-data/pi-dynamic-pricing/config.json
-  ? 帮助 · ↑↓ 选择  Enter 编辑  t 启停  n 新增  d 删除  Esc 关闭
+  ? 帮助 · ↑↓ 选择  Enter 编辑  Space 启停  n 新增  d 删除  Esc 关闭
 ────────────────────────────────────────────────────────────────
 ```
 
 - 选中行整行用 accent 色并带 `>` 光标；停用项状态词用 muted。
 - 表头「当前」时钟跟命中的规则的 `timeZone` 走（未命中/无消息时用 `Asia/Shanghai`），避免"一边显示上海
   时间、一边按 UTC 判"。
-- `? 帮助` 由 `withPluginHelp` 注在底框上一行（键位行），列出面板内全部编辑动作；帮助层回车只回填 `/pricing`，不执行任何写操作。
+- `? 帮助` 由 `withPluginHelp` 注在底框上一行（键位行），只列真实可执行的 `/pricing ...` 带参命令
+  （`help` / `toggle` / `edit` / `add` / `delete`）；帮助层回车只回填命令前缀，不执行任何写操作。
+- 带参命令与面板共用同一套校验/用户级写入基线/项目级覆盖拒绝/删除确认（`actions.ts`）；面板内操作与
+  `/pricing toggle|edit|add|delete` 等价，旧 `t` 启停别名已移除（`Space` 承担）。
 - 编译失败的规则标 `配置有误`（面板说真话，不让「已启用」掩盖被跳过的规则）；非 TUI 文本回显同口径。
 - 空态：`（没有规则：内置规则被禁用，配置里也没有自定义规则）`。
 - 内置规则 `Enter` / `d` 不进入编辑，直接提示替代路径（停用 + 新增自定义）。

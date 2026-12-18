@@ -816,7 +816,7 @@ export class ConfirmTree {
 
 		// 添加策略页（两栏：层级 / 覆盖范围）：↑↓ 栏内选、Tab 切栏、enter 确认、esc 取消
 		if (this.scopeSelect) {
-			if (key === 'tab') {
+			if (key === 'tab' || key === 'shift+tab') {
 				this.widthFocus = this.widthFocus === 'scope' ? 'width' : 'scope';
 				this.tui.requestRender();
 				return;

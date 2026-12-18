@@ -11,7 +11,9 @@
 import { dirname, join } from 'node:path';
 import { createLogger } from '@zenone/pi-logger';
 import { resolveConfigPaths } from '@zenone/pi-config';
+import type { ExtensionAPI } from '@earendil-works/pi-coding-agent';
 import bifrostExtension from './upstream/index.ts';
+import { wrapRouterCommand } from './help-wrapper.js';
 
 const PLUGIN = 'pi-model-router';
 const log = createLogger(PLUGIN);
@@ -55,4 +57,6 @@ interface RouterLoggerBridge {
 	},
 };
 
-export default bifrostExtension;
+export default function (pi: ExtensionAPI) {
+	bifrostExtension(wrapRouterCommand(pi));
+}

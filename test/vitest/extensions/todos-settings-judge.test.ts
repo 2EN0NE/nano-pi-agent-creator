@@ -501,3 +501,17 @@ describe('mainJudgeRowText', () => {
 		expect(mainJudgeRowText('仅记录', 'judge', 0)).toBe('判定模型（未接管）');
 	});
 });
+
+describe('SettingsPanel Kitty Esc 兼容（票 06）', () => {
+	it('完成判定二级页按 Kitty Esc 序列回到主设置页', () => {
+		initTheme('dark');
+		setJudgeConfig({ completionJudge: 'remind' });
+		const panel = new SettingsPanel(theme, { onClose: () => {} });
+		openJudgeSubPage(panel);
+		panel.handleInput('\x1b[27u');
+		const text = stripAnsi(panel.render(60).join('\n'));
+		expect(text).toContain('完成判定');
+		expect(text).not.toContain('Esc 返回');
+		panel.dispose();
+	});
+});

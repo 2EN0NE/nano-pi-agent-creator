@@ -2795,9 +2795,9 @@ export class BreakdownComponent implements Component {
 
 		const abilityView = this.view === 'tool' || this.view === 'skill';
 
-		// 空格：展开/收起版本子行（ADR-0165 D5）。tool / skill 共用同一开关；
-		// 非能力视图或无多版本行时不产生变化。
-		if (abilityView && (data === ' ' || matchesKey(data, Key.space))) {
+		// Enter：展开/收起版本子行（ADR-0165 D5）。tool / skill 共用同一开关；
+		// 非能力视图或无多版本行时不产生变化。（口径 A：详情归 Enter、状态归 Space）
+		if (abilityView && (matchesKey(data, Key.enter) || matchesKey(data, Key.return))) {
 			const range = this.data.ranges.get(RANGE_DAYS[this.rangeIndex])!;
 			if (hasExpandableVersions(range, this.view)) {
 				this.versionsExpanded = !this.versionsExpanded;
@@ -3077,22 +3077,22 @@ export class BreakdownComponent implements Component {
 		lines.push(truncateToWidth(titleLine, width));
 		lines.push(truncateToWidth(tabsLine, width));
 		const abilityView = this.view === 'tool' || this.view === 'skill';
-		const exportHint = this.onExport ? ' · e export' : '';
+		const exportHint = this.onExport ? ' · e 导出' : '';
 		const canPage = this.capturesViewportInput;
 		// 版本维度展开提示：只在当前窗口真有可展开的多版本行时提示（否则空格按了没反应）
 		const expandHint =
 			abilityView && hasExpandableVersions(range, this.view)
-				? ` · space ${this.versionsExpanded ? '收起' : '展开'}`
+				? ` · Enter ${this.versionsExpanded ? '收起' : '展开'}`
 				: '';
 		const hint = abilityView
-			? `←/→ range · ↑/↓ view · tab metric · s sort${expandHint}${canPage ? ' · PgUp/PgDn scroll' : ''}${exportHint} · q to close`
-			: `←/→ range · ↑/↓ view · tab metric${exportHint} · q to close`;
+			? `←/→ 窗口 · ↑/↓ 视图 · Tab 口径 · s 排序${expandHint}${canPage ? ' · PgUp/PgDn 滚动' : ''}${exportHint} · q 关闭`
+			: `←/→ 窗口 · ↑/↓ 视图 · Tab 口径${exportHint} · q 关闭`;
 		const shortHint = abilityView
 			? `Esc 返回${expandHint}${canPage ? ' · PgUp/PgDn 翻页' : ''} · Tab 口径${exportHint}`
 			: `Esc 返回 · ↑/↓ 视图 · Tab 口径${exportHint}`;
 		lines.push(truncateToWidth(dim(compact ? shortHint : hint), width));
 		if (this.exporting) {
-			lines.push(truncateToWidth(dim('  exporting snapshot…'), width));
+			lines.push(truncateToWidth(dim('  导出中…'), width));
 		} else if (this.exportNotice) {
 			lines.push(truncateToWidth(dim(`  ${this.exportNotice}`), width));
 		}

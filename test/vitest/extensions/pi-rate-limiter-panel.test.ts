@@ -3,7 +3,7 @@
  *
  * 验证：
  * ① 顶框英文插件名 + footer（倒数第二行）+ 纯横线底框，80/60 列不超宽
- * ② 动作标记 `Enter 编辑/切换` 是 accent + 显式文字，排在导航键之前
+ * ② 动作标记 `Enter/Space 编辑/切换`（SettingsList 例外）是 accent + 显式文字，排在导航键之前
  * ③ `?` 帮助列出 `/rate-limit` 与 `/rate-limit-retry`；`Enter` 只回填；`Esc` 回面板
  * ④ 取消兜底（beforeInput）消费 Esc/q 时不再传给列表
  */
@@ -77,8 +77,18 @@ describe.each([80, 60])('%i 列：外壳收口', (width) => {
 	it('动作标记 accent + 显式文字，排在导航键之前', () => {
 		const { panel } = mount();
 		const footer = panel.render(width).at(-2) ?? '';
-		expect(footer).toContain(`${ACCENT}Enter 编辑/切换`);
-		expect(footer.indexOf('Enter 编辑/切换')).toBeLessThan(footer.indexOf('Esc 关闭'));
+		expect(footer).toContain(`${ACCENT}Enter/Space 编辑/切换`);
+		expect(footer.indexOf('Enter/Space 编辑/切换')).toBeLessThan(footer.indexOf('Esc 关闭'));
+	});
+});
+
+describe('共享 SettingsList 例外', () => {
+	it('Enter 与 Space 都交给列表，footer 同时标出实际键位', () => {
+		const { panel, keys } = mount();
+		press(panel, '\r');
+		press(panel, ' ');
+		expect(keys).toEqual(['\r', ' ']);
+		expect(stripAnsi(panel.render(80).at(-2) ?? '')).toContain('Enter/Space 编辑/切换');
 	});
 });
 

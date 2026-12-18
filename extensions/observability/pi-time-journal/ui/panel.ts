@@ -85,6 +85,12 @@ export interface Styler {
 }
 
 const COL = 8;
+/**
+ * 面板实得行数 = 终端整屏行数 − editor dock（transcript 1 + footer 3）。
+ * 与 `extensions/security/permission-gate/panel-layout.ts` 的 `PANEL_DOCK_ROWS` 同口径——
+ * 扩展之间不得跨目录引用（ADR-0074），故此处各留一份常量。
+ */
+const PANEL_DOCK_ROWS = 4;
 const log = createLogger('pi-time-journal');
 
 function cell(text: string, width: number): string {
@@ -96,6 +102,21 @@ function precisionMark(precision: Precision, dim: (text: string) => string): str
 	if (precision === 'backfill') return dim('[b]');
 	if (precision === 'mixed') return dim('[m]');
 	return '';
+}
+
+/**
+ * 极短视口下让位可选行：`flags` 按「先丢谁」的顺序排列，`dropped` 为要丢弃的行数。
+ */
+function dropOptional(flags: readonly boolean[], dropped: number): boolean[] {
+	const out = [...flags];
+	let remaining = dropped;
+	for (let i = 0; i < out.length && remaining > 0; i += 1) {
+		if (out[i] === true) {
+			out[i] = false;
+			remaining -= 1;
+		}
+	}
+	return out;
 }
 
 function percent(ratio: number): string {
@@ -137,14 +158,36 @@ export class TimePanel implements Component {
 		return rows;
 	}
 
+	/** 面板实得行数（终端整屏 − dock）。所有行预算以它为准，否则底部会被布局裁掉。 */
+	private viewportRows(): number {
+		const rows = this.tui.terminal?.rows ?? process.stdout.rows ?? 24;
+		return Math.max(1, rows - PANEL_DOCK_ROWS);
+	}
+
+	/**
+	 * 列表可用行数：`base` 是含全部可选行的固定行数，`optionalCount` 是可让位的行数。
+	 * 面板实得行数放不下「固定行 + 至少 1 行列表」时，逐行丢弃可选行（调用方按 `dropped`
+	 * 从最不重要的开始丢），保证列表仍有内容且退出提示 / 底框不被布局从底部裁掉。
+	 */
+	private fitRows(base: number, optionalCount: number): { autoCap: number; dropped: number } {
+		const viewport = this.viewportRows();
+		let dropped = 0;
+		while (base - dropped + 1 > viewport && dropped < optionalCount) dropped += 1;
+		return { autoCap: Math.max(1, viewport - (base - dropped)), dropped };
+	}
+
 	/**
 	 * 列表视口：光标跟随的窗口切片。
 	 *
 	 * 一级列表**必须**带滚动上限（ADR-0122 `D7`；`docs/ui/template-ui/tui-interaction-patterns.md`）：
 	 * 90 天档实测 349 段，全量 push 出去会顶穿 fullscreen 的「总高 ≤ 视口」。
+	 * `autoCap` 由调用方按「面板实得行数 − 本视图固定 chrome 行」算好传入。
 	 */
-	private visible<T>(items: readonly T[]): { items: T[]; offset: number; total: number } {
-		const cap = Math.max(3, this.data.maxRows ?? Math.max(5, (process.stdout.rows ?? 24) - 10));
+	private visible<T>(
+		items: readonly T[],
+		autoCap: number,
+	): { items: T[]; offset: number; total: number } {
+		const cap = Math.max(1, this.data.maxRows ?? autoCap);
 		if (items.length <= cap) return { items: [...items], offset: 0, total: items.length };
 		const cursor = Math.min(this.cursor, items.length - 1);
 		const start = Math.max(0, Math.min(cursor - Math.floor(cap / 2), items.length - cap));
@@ -237,12 +280,16 @@ export class TimePanel implements Component {
 		lines.push(truncateToWidth(t.muted(summary), w));
 		lines.push(truncateToWidth(t.dim('─'.repeat(w)), w));
 
+		// 行预算：极短视口下先丢图例，保证列表仍有行、退出提示与底框不被布局从底部裁掉。
+		const { autoCap, dropped } = this.fitRows(lines.length + 5, 1);
+		const showLegend = dropped === 0;
+
 		if (all.length === 0) {
 			lines.push(
 				truncateToWidth(t.dim(' 今天还没有介入段 —— 敲几个键或跑一轮对话后回来看看'), w),
 			);
 		} else {
-			const { items: visibleRows, offset: rowOffset, total } = this.visible(all);
+			const { items: visibleRows, offset: rowOffset, total } = this.visible(all, autoCap);
 			const position = this.positionLine(rowOffset, visibleRows.length, total, '段', w);
 			if (position) lines.push(position);
 			visibleRows.forEach(({ episode, timeline }, localIdx) => {
@@ -271,17 +318,20 @@ export class TimePanel implements Component {
 		}
 
 		lines.push(truncateToWidth(t.dim('─'.repeat(w)), w));
-		const legend = MODES.map((m) => `${MODE_GLYPHS[m]} ${MODE_LABELS[m]}`).join('  ');
-		lines.push(truncateToWidth(t.dim(` ${legend}`), w));
+		if (showLegend) {
+			const legend = MODES.map((m) => `${MODE_GLYPHS[m]} ${MODE_LABELS[m]}`).join('  ');
+			lines.push(truncateToWidth(t.dim(` ${legend}`), w));
+		}
 		lines.push(
 			truncateToWidth(
-				// 与项目视图同口径：命令等价动作 `e 导出`（= /time export）用 accent
-				t.muted(' 我/它 单位分钟 · [b] 回填 [m] 混合 · j/k · v 切视图 · ') +
+				// 退出提示放最前：窄屏截断时也必须保留可用退出键
+				t.muted(' Esc 返回/关闭 · ') +
 					t.accent('e 导出') +
-					t.muted(' · q 退出'),
+					t.muted(' · 我/它 单位分钟 · j/k · v 切视图 · [b]/[m] 精度'),
 				w,
 			),
 		);
+		lines.push(truncateToWidth(t.dim('─'.repeat(w)), w));
 		return lines;
 	}
 
@@ -304,7 +354,18 @@ export class TimePanel implements Component {
 			`   ${projects.filter((p) => p.kind === 'named').length} 个项目`;
 		lines.push(truncateToWidth(t.muted(summary), w));
 
-		if (this.data.ratios) {
+		// 行预算：极短视口下先丢比例行、再丢表头，保证列表仍有行、退出提示与底框不被裁掉。
+		const wantRatio = Boolean(this.data.ratios);
+		const wantHead = projects.length > 0;
+		const { autoCap, dropped } = this.fitRows(
+			lines.length + 5 + (wantRatio ? 1 : 0) + (wantHead ? 1 : 0),
+			(wantRatio ? 1 : 0) + (wantHead ? 1 : 0),
+		);
+		const optional = dropOptional([wantRatio, wantHead], dropped);
+		const showRatio = optional[0] ?? false;
+		const showHead = optional[1] ?? false;
+
+		if (showRatio && this.data.ratios) {
 			const r = this.data.ratios;
 			const ratioLine =
 				` 噪声 ${percent(r.noiseRatio)} · 未归组 ${percent(r.ungroupedRatio)}` +
@@ -320,9 +381,9 @@ export class TimePanel implements Component {
 			);
 		} else {
 			const head = `     ${cell('活跃', COL)}${cell('我', COL)}${cell('它', COL)}项目`;
-			lines.push(truncateToWidth(t.dim(head), w));
+			if (showHead) lines.push(truncateToWidth(t.dim(head), w));
 			const all = this.flat();
-			const { items: rows, offset, total } = this.visible(all);
+			const { items: rows, offset, total } = this.visible(all, autoCap);
 			const position = this.positionLine(offset, rows.length, total, '项', w);
 			if (position) lines.push(position);
 			rows.forEach((row, localIdx) => {
@@ -366,12 +427,13 @@ export class TimePanel implements Component {
 		// 命令等价动作 `e 导出`（= /time export）用 accent + 显式文字，其余保持 muted
 		lines.push(
 			truncateToWidth(
-				t.muted(' 单位：分钟 · j/k 移动 · ←→ 切日 · t 窗口 · v 时间线 · ') +
+				t.muted(' Esc 返回/关闭 · ') +
 					t.accent('e 导出') +
-					t.muted(' · q 退出'),
+					t.muted(' · j/k · ←→ 切日 · t 窗口 · v 时间线'),
 				w,
 			),
 		);
+		lines.push(truncateToWidth(t.dim('─'.repeat(w)), w));
 		return lines;
 	}
 

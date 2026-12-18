@@ -1490,10 +1490,17 @@ export class TwoTabPanel {
 								: data;
 			if (this.handleRulesKey(rulesKey)) return;
 		}
-		// Tab 切一级 tab（全局）
-		if (matchesKey(data, Key.tab) || data === '\t') {
-			this.cycleLayer(1);
-			return;
+		// Tab / Shift+Tab 切一级 tab（全局）：Tab 正向、Shift+Tab 反向。
+		// 过滤输入态让位（票 11）：过滤态切层会留下不可见的过滤输入，先把按键交回过滤分支。
+		if (!this.isFiltering) {
+			if (matchesKey(data, 'shift+tab')) {
+				this.cycleLayer(-1);
+				return;
+			}
+			if (matchesKey(data, Key.tab) || data === '\t') {
+				this.cycleLayer(1);
+				return;
+			}
 		}
 
 		// 设置层：开关行 + 配置列表（二级页 esc 返回一级；需在 ←→ 全局处理之前，
@@ -3623,7 +3630,7 @@ export async function showTwoTabPanel(
 			commands: [
 				{
 					usage: '/permission-gate',
-					description: '打开权限门面板（规则 / 分析 / 设置）；面板内按键见 footer',
+					description: '打开权限门面板（规则 / 分析 / 设置）',
 				},
 			],
 			title: 'permission-gate',

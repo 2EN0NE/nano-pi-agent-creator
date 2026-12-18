@@ -15,6 +15,7 @@ import {
 	BUILTIN_RULES,
 	DEFAULT_WINDOWS,
 	NO_ID,
+	compileRules,
 	isValidRangeBound,
 	rangeBoundKey,
 	type RuleSpec,
@@ -56,7 +57,7 @@ type WritableKey = (typeof WRITABLE_KEYS)[number];
  * 当基线，把这半份配置整个覆盖掉。
  *
  * `...raw` 不能省：写回是整份覆盖（`writeJsonAtomic`），只重建三个已知字段会把用户自己加的
- * 备忘键、或更新版本写入的字段在「按一次 t」之后静默抹掉。
+ * 备忘键、或更新版本写入的字段在「按一次 Space」之后静默抹掉。
  */
 function readConfig(deps: ActionDeps): DynamicPricingConfig {
 	const raw = (readJsonFile(deps.store.getPaths().userFile, { strict: true }) ??
@@ -273,6 +274,141 @@ export async function editRule(deps: ActionDeps, row: RuleRow): Promise<void> {
 
 	config.rules[index] = rule as RuleSpec;
 	if (persist(deps, config)) deps.ui.notify(`${row.id} 已更新`, 'info');
+}
+
+/**
+ * `/pricing edit <id> <field> <value>` 的确定性单字段更新。
+ *
+ * 与面板里的 `editRule` 共用同一套校验/写入基线/项目级覆盖拒绝；交互入口只是多了对话框，
+ * 不应出现「面板能拦住的非法值，命令行能写进去」的分叉。
+ */
+export async function editRuleField(
+	deps: ActionDeps,
+	row: RuleRow,
+	field: string,
+	raw: string,
+): Promise<void> {
+	if (!ensureIdentified(deps, row)) return;
+	if (row.builtin || builtinIds().has(row.id)) {
+		explainBuiltin(deps, row.id);
+		return;
+	}
+	if (!ensureWritable(deps, ['rules'])) return;
+	const config = readConfig(deps);
+	const index = config.rules.findIndex((rule) => isRuleObject(rule) && rule.id === row.id);
+	if (index < 0) {
+		deps.ui.notify(`找不到规则 ${row.id}`, 'warning');
+		return;
+	}
+	const rule = { ...config.rules[index] } as RuleSpec & Record<string, unknown>;
+	if (typeof rule.match !== 'object' || rule.match === null) rule.match = { model: '' };
+
+	switch (field.trim().toLowerCase()) {
+		case 'factor': {
+			const factor = parseFactor(raw);
+			if (factor === null) {
+				deps.ui.notify('折扣系数必须是 (0, 1] 之间的数字', 'error');
+				return;
+			}
+			rule.factor = factor;
+			break;
+		}
+		case 'model':
+		case 'match.model': {
+			const model = parseRegex(raw);
+			if (model === null) {
+				deps.ui.notify('匹配模型必须是非空合法正则', 'error');
+				return;
+			}
+			rule.match = { ...rule.match, model };
+			break;
+		}
+		case 'provider':
+		case 'match.provider': {
+			const trimmed = raw.trim();
+			const provider =
+				trimmed === '' || trimmed.toLowerCase() === 'none' ? null : parseRegex(trimmed);
+			if (trimmed !== '' && trimmed.toLowerCase() !== 'none' && provider === null) {
+				deps.ui.notify('provider 不是合法正则', 'error');
+				return;
+			}
+			rule.match = provider ? { ...rule.match, provider } : { model: rule.match.model };
+			break;
+		}
+		case 'from': {
+			const value = raw.trim();
+			if (!isValidRangeBound(value)) {
+				deps.ui.notify(
+					'from 必须是 YYYY-MM-DD 或 YYYY-MM-DD HH:mm（且日期真实存在）',
+					'error',
+				);
+				return;
+			}
+			if (rule.kind !== 'date-range') {
+				deps.ui.notify(`${row.id} 不是 date-range 规则，不能设置 from`, 'error');
+				return;
+			}
+			rule.from = value;
+			break;
+		}
+		case 'to': {
+			const value = raw.trim();
+			if (!isValidRangeBound(value)) {
+				deps.ui.notify(
+					'to 必须是 YYYY-MM-DD 或 YYYY-MM-DD HH:mm（且日期真实存在）',
+					'error',
+				);
+				return;
+			}
+			if (rule.kind !== 'date-range') {
+				deps.ui.notify(`${row.id} 不是 date-range 规则，不能设置 to`, 'error');
+				return;
+			}
+			rule.to = value;
+			break;
+		}
+		default:
+			deps.ui.notify(`未知字段：${field}（支持 factor/model/provider/from/to）`, 'error');
+			return;
+	}
+
+	const editedFrom = typeof rule.from === 'string' ? rule.from : undefined;
+	const editedTo = typeof rule.to === 'string' ? rule.to : undefined;
+	if (editedFrom && editedTo && rangeOrderInvalid(editedFrom, editedTo)) {
+		deps.ui.notify(`起始晚于结束（${editedFrom} > ${editedTo}），未写入`, 'error');
+		return;
+	}
+	const checked = compileRules({ builtin: [], custom: [rule as RuleSpec] });
+	if (checked.problems.length > 0) {
+		deps.ui.notify(`规则无效：${checked.problems[0]?.message ?? '未知错误'}`, 'error');
+		return;
+	}
+	config.rules[index] = rule as RuleSpec;
+	if (persist(deps, config)) deps.ui.notify(`${row.id} 已更新`, 'info');
+}
+
+/** `/pricing add ...`：由调用方构造 RuleSpec，写入前用与运行时相同的编译校验拦错。 */
+export async function addRuleSpec(deps: ActionDeps, rule: RuleSpec): Promise<void> {
+	if (!ensureWritable(deps, ['rules'])) return;
+	const config = readConfig(deps);
+	if (!ID_PATTERN.test(rule.id)) {
+		deps.ui.notify('id 只允许小写字母/数字/连字符', 'error');
+		return;
+	}
+	if (
+		builtinIds().has(rule.id) ||
+		config.rules.some((existing) => isRuleObject(existing) && existing.id === rule.id)
+	) {
+		deps.ui.notify(`id 已存在：${rule.id}`, 'error');
+		return;
+	}
+	const checked = compileRules({ builtin: [], custom: [rule] });
+	if (checked.problems.length > 0) {
+		deps.ui.notify(`规则无效：${checked.problems[0]?.message ?? '未知错误'}`, 'error');
+		return;
+	}
+	config.rules.push(rule);
+	if (persist(deps, config)) deps.ui.notify(`已新增 ${rule.id}`, 'info');
 }
 
 const KIND_OPTIONS = ['time-window 时段折扣', 'date-range 促销期折扣', 'always 常驻折扣'];

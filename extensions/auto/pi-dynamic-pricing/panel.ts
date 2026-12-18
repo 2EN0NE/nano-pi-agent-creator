@@ -6,7 +6,7 @@
  * 面板只负责选中项与派发 —— 因此 headless 测试可以直接注入假的动作回调。
  */
 
-import { matchesKey, truncateToWidth, type Component } from '@earendil-works/pi-tui';
+import { Key, matchesKey, truncateToWidth, type Component } from '@earendil-works/pi-tui';
 import { bottomBorder, topBorder } from '@zenone/pi-tui-helpers';
 
 export interface Styler {
@@ -173,7 +173,9 @@ export class PricingPanel implements Component {
 
 		// 配置行在前、键位行在后：`withPluginHelp` 把 `? 帮助` 注在底框上一行（即键位行）
 		lines.push(`  ${styler.muted(`配置 ${view.configPath}`)}`);
-		lines.push(`  ${styler.muted('↑↓ 选择  Enter 编辑  t 启停  n 新增  d 删除  Esc 关闭')}`);
+		lines.push(
+			`  ${styler.muted('↑↓ 选择  Enter 编辑  Space 启停  n 新增  d 删除  Esc 关闭')}`,
+		);
 		lines.push(bottomBorder(width));
 
 		return lines.map((line) => truncateToWidth(line, width));
@@ -202,7 +204,7 @@ export class PricingPanel implements Component {
 			void this.run(() => this.deps.onAdd());
 			return;
 		}
-		if (key === 't' && selected) {
+		if (matchesKey(data, Key.space) && selected) {
 			void this.run(() => this.deps.onToggle(selected));
 			return;
 		}

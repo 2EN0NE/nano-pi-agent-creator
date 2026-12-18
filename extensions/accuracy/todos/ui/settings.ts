@@ -4,6 +4,8 @@ import {
 	getSettingsListTheme,
 } from '@earendil-works/pi-coding-agent';
 import {
+	Key,
+	matchesKey,
 	SelectList,
 	SettingsList,
 	type Component,
@@ -92,7 +94,7 @@ export class SettingsPanel implements Component {
 
 	handleInput(data: string): void {
 		// Esc always exits to caller (calling component or main mode)
-		if (data === '\x1b' || data === 'Escape') {
+		if (matchesKey(data, Key.escape) || matchesKey(data, Key.esc)) {
 			if (this.mode !== 'main') {
 				this.mode = 'main';
 				this.mainSettings = null;
@@ -109,7 +111,10 @@ export class SettingsPanel implements Component {
 			// 完成判定二级页：§3.6【强制】Enter 只进下一级，状态切换在 Space 上。
 			// Space 只对**当前条目**生效：焦点在阈值/模型行时不许顺手拨总开关（那会绕过
 			// Enter 的编辑语义，还可能触发一次真实试调用）；其余行收到 Space 什么都不做。
-			if (data === ' ' && this.judgeSettings?.getSelectedItem()?.value === 'mode') {
+			if (
+				matchesKey(data, Key.space) &&
+				this.judgeSettings?.getSelectedItem()?.value === 'mode'
+			) {
 				this.cycleJudgeMode();
 				return;
 			}

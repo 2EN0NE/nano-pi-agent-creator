@@ -354,15 +354,14 @@ flowchart LR
 
 #### 🧩 [context/](extensions/context) — 上下文组装
 
-| 扩展                                                                                            | 说明                                                                                   | 快捷键 |
-| ----------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- | ------ |
-| [`claude-rules.ts`](extensions/context/claude-rules/index.ts)                                   | 扫描 `.claude/rules/` 注入 system prompt                                               |        |
-| [`custom-compaction/`](extensions/context/custom-compaction/)                                   | 自定义 compaction（触发时机 + 压缩机制双维度、adapter 插件体系、/custom-compact 命令） |        |
-| [`goal.ts`](extensions/context/goal/index.ts)                                                   | 可选的 `/goal` 模式，支持长期目标持久化、状态控制                                      |        |
-| [`demo-input-transform-streaming/`](extensions/context/demo-input-transform-streaming/index.ts) | 流式输入转换（演示：streamingBehavior）                                                |        |
-| [`demo-prompt-customizer/`](extensions/context/demo-prompt-customizer/index.ts)                 | 根据活跃工具和技能自定义 system prompt（演示）                                         |        |
-| [`prompt-editor.ts`](extensions/meta/prompt-editor.ts)                                          | 检查和控制 Pi 发送给模型的 prompt 组装过程，支持组件启用/禁用和内容编辑                | `e`    |
-| [`resources-tree/`](extensions/context/resources-tree/)                                         | 资源树扫描，在 system header 中展示可用资源                                            | `r`    |
+| 扩展                                                                            | 说明                                                                                   | 快捷键 |
+| ------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- | ------ |
+| [`claude-rules.ts`](extensions/context/claude-rules/index.ts)                   | 扫描 `.claude/rules/` 注入 system prompt                                               |        |
+| [`custom-compaction/`](extensions/context/custom-compaction/)                   | 自定义 compaction（触发时机 + 压缩机制双维度、adapter 插件体系、/custom-compact 命令） |        |
+| [`goal.ts`](extensions/context/goal/index.ts)                                   | 可选的 `/goal` 模式，支持长期目标持久化、状态控制                                      |        |
+| [`demo-prompt-customizer/`](extensions/context/demo-prompt-customizer/index.ts) | 根据活跃工具和技能自定义 system prompt（演示）                                         |        |
+| [`prompt-editor.ts`](extensions/meta/prompt-editor.ts)                          | 检查和控制 Pi 发送给模型的 prompt 组装过程，支持组件启用/禁用和内容编辑                | `e`    |
+| [`resources-tree/`](extensions/context/resources-tree/)                         | 资源树扫描，在 system header 中展示可用资源                                            | `r`    |
 
 #### 🔒 [security/](extensions/security) — 审计与安全
 

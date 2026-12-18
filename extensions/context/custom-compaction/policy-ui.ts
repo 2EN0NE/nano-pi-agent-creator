@@ -266,11 +266,11 @@ export class PolicyPanelComponent implements Component {
 			this.onDone({ type: 'close' });
 			return;
 		}
-		if (matchesKey(input, Key.left) || matchesKey(input, Key.tab)) {
+		if (matchesKey(input, Key.left) || matchesKey(input, 'shift+tab')) {
 			this.switchTab(-1);
 			return;
 		}
-		if (matchesKey(input, Key.right) || matchesKey(input, 'shift+tab')) {
+		if (matchesKey(input, Key.right) || matchesKey(input, Key.tab)) {
 			this.switchTab(1);
 			return;
 		}

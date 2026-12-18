@@ -93,6 +93,10 @@ data: {
 
 判据：`+` 只出现在存在 ≥2 个版本桶的非内置能力行；空格可往返切换；宽度截断不得丢掉版本号。
 
+> 2026-12-18 修订：展开/收起键改为 `Enter`（`Enter` 只进入/展开详情，`Space` 归状态开关类动作），
+> footer 提示改为 `Enter 展开` / `Enter 收起`；`expanded` 仍为 tool/skill 共用开关。上文「空格键」「space
+> 展开/收起」「空格可往返切换」按本条修订读作 `Enter`；其余判据不变。
+
 ### D6 导出契约扩展
 
 - `breakdown.csv` 长表增加 `version` 列：`window,view,key,version,metric,value`；tool/skill 行填版本
@@ -126,4 +130,4 @@ data: {
   展开）；e2e `CI=true bash test/e2e/scripts/run-e2e.sh --ext session-analytics` 验证真实 Pi 下
   `session_start` 写出快照 entry；会话 jsonl 里可 grep `session-analytics:versions`；
   解析失败/记 `unknown` 的原因进 `~/.pi/logs/session-analytics_<YYYYMMDD>.log`。
-- 人判项：折叠交互（`+`/空格/footer 提示）是否清晰易用，由人看 TUI 判定，无法机检替代。
+- 人判项：折叠交互（`+` / 展开键 / footer 提示）是否清晰易用，由人看 TUI 判定，无法机检替代（展开键见 D5 修订：2026-12-18 起为 `Enter`）。

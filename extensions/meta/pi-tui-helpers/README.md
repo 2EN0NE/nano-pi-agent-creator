@@ -39,6 +39,7 @@
 
 ## 已知边界
 
+- **共享 `SettingsList` 例外（显式登记）**：pi-tui 的 `SettingsList` 让 `Enter` 与 `Space` 都 `activateItem`；当前使用它的布尔配置行（`pi-rate-limiter`、`preset /tools /skills`）必须在 footer 同时写出 `Enter/Space`，不得只写一个键。后续若要彻底改成 `Enter` 编辑/进入、`Space` 切换，需替换控件并另开改造票。
 - 渲染必须由调用方 `truncateToWidth` 兜底；本库不对内容做最终截断（见 `docs/ui/template-ui/AGENTS.md` §7）。
 - 禁用双宽 emoji（宽度不确定会撑爆行宽）。
 

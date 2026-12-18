@@ -4,7 +4,7 @@ exports[`session-analytics — 版本维度：窄屏提示与渲染快照 > 折�
 "### tool / collapsed / 80
 ── Session breakdown ───────────────────────────────────────────────────────────
    7d [30d] 90d    calls [sess]   model  cwd  dow  tod [tool] skill 
-←/→ range · ↑/↓ view · tab metric · s sort · space 展开 · q to close
+←/→ 窗口 · ↑/↓ 视图 · Tab 口径 · s 排序 · Enter 展开 · q 关闭
 
 Last 30 days: 2 sessions · $0.0000   (graph: tool sessions/day)
 
@@ -25,7 +25,7 @@ bar           1       1     0%     50%  11-02
 ### tool / collapsed / 120
 ── Session breakdown ───────────────────────────────────────────────────────────────────────────────────────────────────
    7d [30d] 90d    calls [sess]   model  cwd  dow  tod [tool] skill 
-←/→ range · ↑/↓ view · tab metric · s sort · space 展开 · q to close
+←/→ 窗口 · ↑/↓ 视图 · Tab 口径 · s 排序 · Enter 展开 · q 关闭
 
 Last 30 days: 2 sessions · $0.0000   (graph: tool sessions/day)
 
@@ -46,7 +46,7 @@ bar           1       1     0%     50%  11-02
 ### tool / expanded / 80
 ── Session breakdown ───────────────────────────────────────────────────────────
    7d [30d] 90d    calls [sess]   model  cwd  dow  tod [tool] skill 
-←/→ range · ↑/↓ view · tab metric · s sort · space 收起 · q to close
+←/→ 窗口 · ↑/↓ 视图 · Tab 口径 · s 排序 · Enter 收起 · q 关闭
 
 Last 30 days: 2 sessions · $0.0000   (graph: tool sessions/day)
 
@@ -70,7 +70,7 @@ bar                1       1     0%     50%  11-02
 ### tool / expanded / 120
 ── Session breakdown ───────────────────────────────────────────────────────────────────────────────────────────────────
    7d [30d] 90d    calls [sess]   model  cwd  dow  tod [tool] skill 
-←/→ range · ↑/↓ view · tab metric · s sort · space 收起 · q to close
+←/→ 窗口 · ↑/↓ 视图 · Tab 口径 · s 排序 · Enter 收起 · q 关闭
 
 Last 30 days: 2 sessions · $0.0000   (graph: tool sessions/day)
 

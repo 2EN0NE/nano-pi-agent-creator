@@ -6,7 +6,13 @@
 
 import type { ExtensionContext } from '@earendil-works/pi-coding-agent';
 import { DynamicBorder } from '@earendil-works/pi-coding-agent';
-import { f1HelpAvailable, TitleBar, withPluginHelp } from '@zenone/pi-tui-helpers';
+import {
+	bottomBorder,
+	f1HelpAvailable,
+	TitleBar,
+	topBorder,
+	withPluginHelp,
+} from '@zenone/pi-tui-helpers';
 import {
 	Container,
 	fuzzyFilter,
@@ -17,6 +23,7 @@ import {
 	Spacer,
 	Text,
 	truncateToWidth,
+	wrapTextWithAnsi,
 } from '@earendil-works/pi-tui';
 import { createLogger } from '@zenone/pi-logger';
 import type { ChangeRecord, FileEntry } from './types.js';
@@ -391,51 +398,97 @@ export const showDiffInPiPanel = async (
 	diffContent: string,
 ): Promise<void> => {
 	// dialog-source: human 命令入口：/files 面板组件提供者（ADR-0161 B 类）
-	return ctx.ui.custom<void>((_tui, theme, _kb, done) => {
-		const container = new Container();
-		container.addChild(
-			new TitleBar(title, (str: string) => theme.fg('accent', theme.bold(str))),
-		);
-		container.addChild(new Spacer(1));
+	return ctx.ui.custom<void>((tui, theme, _kb, done) => {
+		const rawLines = diffContent.split('\n');
+		let scrollOffset = 0;
 
-		const lines = diffContent.split('\n');
-		const maxLineWidth = 120;
-		for (const raw of lines) {
-			const line = raw.length > maxLineWidth ? truncateToWidth(raw, maxLineWidth) : raw;
-			let styled = line;
-			if (line.startsWith('+')) {
-				styled = theme.fg('success', line);
-			} else if (line.startsWith('-')) {
-				styled = theme.fg('error', line);
-			} else if (line.startsWith('@@')) {
-				styled = theme.fg('warning', line);
-			} else if (
-				line.startsWith('diff --git') ||
-				line.startsWith('---') ||
-				line.startsWith('+++')
-			) {
-				styled = theme.fg('accent', line);
+		// 面板实得行数 = 终端整屏行数 − 4（editor dock：transcript 1 + footer 3），
+		// 与扩展入口的视口口径一致（见 extensions/security/permission-gate/panel-layout.ts
+		// 的 PANEL_DOCK_ROWS）；再减顶框/footer/底框 3 行。不减会把底框与退出提示裁掉。
+		const PANEL_DOCK_ROWS = 4;
+		const CHROME_ROWS = 3;
+		const visibleHeight = (): number =>
+			Math.max(1, tui.terminal.rows - PANEL_DOCK_ROWS - CHROME_ROWS);
+		const clampOffset = (totalLines: number): void => {
+			const maxOffset = Math.max(0, totalLines - visibleHeight());
+			scrollOffset = Math.max(0, Math.min(scrollOffset, maxOffset));
+		};
+		const colorFor = (raw: string): 'success' | 'error' | 'warning' | 'accent' | null => {
+			if (raw.startsWith('+')) return 'success';
+			if (raw.startsWith('-')) return 'error';
+			if (raw.startsWith('@@')) return 'warning';
+			if (raw.startsWith('diff --git') || raw.startsWith('---') || raw.startsWith('+++')) {
+				return 'accent';
 			}
-			container.addChild(new Text(styled, 0, 0));
-		}
-
-		container.addChild(new Spacer(1));
-		container.addChild(new Text(theme.fg('dim', '按 q 或 esc 关闭'), 0, 0));
-		container.addChild(new DynamicBorder((str) => theme.fg('accent', str)));
-
-		return {
-			render(w: number) {
-				return container.render(w);
-			},
-			invalidate() {
-				container.invalidate();
-			},
-			handleInput(data: string) {
-				if (data === 'q' || data === 'Escape') {
-					done(undefined);
+			return null;
+		};
+		/**
+		 * 按面板宽度**换行**（不是硬截断）：diff 长行被截在第 width 列会永久丢失后半段，
+		 * 旧实现靠 `Text` 换行显示全文（最多 120 列），这里保持同等可读性。
+		 * 每行带原始行号，footer 仍按原始 diff 行计数。
+		 */
+		const wrapLines = (width: number): Array<{ text: string; rawIndex: number }> => {
+			const out: Array<{ text: string; rawIndex: number }> = [];
+			rawLines.forEach((raw, rawIndex) => {
+				const color = colorFor(raw);
+				for (const piece of wrapTextWithAnsi(raw, Math.max(1, width))) {
+					out.push({ text: color ? theme.fg(color, piece) : piece, rawIndex });
 				}
+			});
+			return out;
+		};
+		const panel = {
+			render(width: number) {
+				const wrapped = wrapLines(width);
+				clampOffset(wrapped.length);
+				const height = visibleHeight();
+				const end = Math.min(wrapped.length, scrollOffset + height);
+				const visible = wrapped.slice(scrollOffset, end);
+				const rawStart = (visible[0]?.rawIndex ?? 0) + 1;
+				const rawEnd = (visible.at(-1)?.rawIndex ?? rawLines.length - 1) + 1;
+				const lines: string[] = [theme.fg('accent', topBorder(`── ${title} `, width))];
+				for (const item of visible) lines.push(item.text);
+				lines.push(
+					theme.fg(
+						'dim',
+						`第 ${rawStart}-${rawEnd} / ${rawLines.length} 行 · ↑↓ 滚动 · q/Esc 关闭`,
+					),
+				);
+				lines.push(bottomBorder(width));
+				return lines.map((line) => truncateToWidth(line, width));
+			},
+			invalidate() {},
+			handleInput(data: string) {
+				if (matchesKey(data, 'escape') || matchesKey(data, 'esc')) {
+					done(undefined);
+					return;
+				}
+				if (data.toLowerCase() === 'q') {
+					done(undefined);
+					return;
+				}
+				if (matchesKey(data, 'up') || data.toLowerCase() === 'k') {
+					scrollOffset -= 1;
+				} else if (matchesKey(data, 'down') || data.toLowerCase() === 'j') {
+					scrollOffset += 1;
+				} else if (matchesKey(data, 'pageUp')) {
+					scrollOffset -= visibleHeight();
+				} else if (matchesKey(data, 'pageDown')) {
+					scrollOffset += visibleHeight();
+				}
+				tui.requestRender();
 			},
 		};
+		return withPluginHelp(panel, {
+			commands: filesCommands,
+			title: 'files · diff',
+			rows: () => tui.terminal.rows,
+			refresh: () => tui.requestRender(),
+			accent: (text) => theme.fg('accent', text),
+			hintStyle: (text) => theme.fg('dim', text),
+			ui: ctx.ui,
+			close: () => done(undefined),
+		});
 	});
 };
 
@@ -538,7 +591,7 @@ export const showChangesUI = async (
 		};
 		updateList();
 
-		return {
+		const panel = {
 			render(width: number) {
 				return container.render(width);
 			},
@@ -563,5 +616,17 @@ export const showChangesUI = async (
 				tui.requestRender();
 			},
 		};
+		return withPluginHelp(panel, {
+			commands: filesCommands,
+			title: 'files · 变更',
+			input: true,
+			inputHelpAvailable: f1HelpAvailable(_kb),
+			rows: () => tui.terminal.rows,
+			refresh: () => tui.requestRender(),
+			accent: (text) => theme.fg('accent', text),
+			hintStyle: (text) => theme.fg('dim', text),
+			ui: ctx.ui,
+			close: () => done(undefined),
+		});
 	});
 };

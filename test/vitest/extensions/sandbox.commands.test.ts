@@ -1038,8 +1038,8 @@ describe('edit 工具的注册策略（避免与 pi-edit 冲突）', () => {
 	});
 });
 
-describe('面板里开关沙箱（状态页 Enter）', () => {
-	it('Enter 关闭 → 后端 reset；再 Enter 开启 → 后端 init', async () => {
+describe('面板里开关沙箱（状态页 Space）', () => {
+	it('Space 关闭 → 后端 reset；再 Space 开启 → 后端 init', async () => {
 		const pi = createPi();
 		await startSession(pi);
 		let panel: { handleInput(data: string): void; render(width: number): string[] } | undefined;
@@ -1078,10 +1078,12 @@ describe('面板里开关沙箱（状态页 Enter）', () => {
 		backend.init.mockClear();
 
 		opened.handleInput('\r');
+		expect(backend.reset).not.toHaveBeenCalled();
+		opened.handleInput(' ');
 		await vi.waitFor(() => expect(backend.reset).toHaveBeenCalled());
 		await vi.waitFor(() => expect(opened.render(100).join('\n')).toContain('已停用'));
 
-		opened.handleInput('\r');
+		opened.handleInput(' ');
 		await vi.waitFor(() => expect(backend.init).toHaveBeenCalled());
 		await vi.waitFor(() => expect(opened.render(100).join('\n')).toContain('已启用'));
 	});

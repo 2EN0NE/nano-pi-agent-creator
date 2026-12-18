@@ -39,8 +39,9 @@ export function createRateLimitPanel(deps: RateLimitPanelDeps): Component {
 			lines.push(...titleBar.render(width));
 			lines.push('');
 			lines.push(...deps.list().render(width));
-			// 动作标记 accent + 显式文字，排在导航键之前（窄宽度先保动作）
-			lines.push('  ' + accent('Enter 编辑/切换') + dim(' · ↑↓ 移动 · Esc 关闭'));
+			// 共享 SettingsList 例外：Enter 与 Space 都会 activateItem（切换/编辑）。
+			// footer 必须两个键都说；后续若替换控件再收回单键语义。
+			lines.push('  ' + accent('Enter/Space 编辑/切换') + dim(' · ↑↓ 移动 · Esc 关闭'));
 			lines.push(accent(bottomBorder(width)));
 			return lines.map((line) => truncateToWidth(line, width));
 		},

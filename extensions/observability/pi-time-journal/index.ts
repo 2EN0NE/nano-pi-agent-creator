@@ -13,7 +13,7 @@
 import { VERSION, type ExtensionAPI, type ExtensionContext } from '@earendil-works/pi-coding-agent';
 import { resolveConfigPaths } from '@zenone/pi-config';
 import { createLogger } from '@zenone/pi-logger';
-import { footerLastLine, withPluginHelp } from '@zenone/pi-tui-helpers';
+import { footerAboveBottomBorder, withPluginHelp } from '@zenone/pi-tui-helpers';
 import { timeCommands } from './commands.js';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -721,8 +721,8 @@ async function showPanel(
 			hintStyle: (text) => theme.fg('dim', text),
 			ui: ctx.ui,
 			close: () => done(),
-			// 面板没有底框：footer 就是最后一行
-			footer: footerLastLine,
+			// 底部补了纯横线底框：帮助提示注入底框上一行的 footer
+			footer: footerAboveBottomBorder,
 		});
 	});
 }

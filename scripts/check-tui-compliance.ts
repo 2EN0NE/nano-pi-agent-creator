@@ -18,8 +18,8 @@
  * session-analytics / resources-tree（连续色阶热力图，theme 无对应 API）
  */
 
-import { readFileSync, readdirSync, statSync } from 'node:fs';
-import { join, relative } from 'node:path';
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { dirname, join, relative } from 'node:path';
 
 const SCAN_DIRS = ['extensions']; // 共享 TUI 辅助已迁入 extensions/meta/pi-tui-helpers（ADR-0074）
 const EXEMPT_FILES = new Set([
@@ -28,7 +28,47 @@ const EXEMPT_FILES = new Set([
 	'extensions/meta/pi-logger', // 日志基础设施，给终端日志着色（ADR-0084：日志文本不受限）
 	'extensions/observability/session-analytics', // 日历热力图：模型颜色加权 RGB + 亮度，连续色阶
 	'extensions/context/resources-tree/utils', // 用量比例 256 色渐变，连续色阶
-	'extensions/auto/pi-model-router/upstream', // 上游快照逐字节保真（ADR-0170 D1）；UI 迁移见 ADR-0172/设计稿
+	'extensions/auto/pi-model-router/upstream/config-agent-renderer.ts', // 上游 vendored 渲染器（字节保真，ADR-0170 D1）
+	'extensions/auto/pi-model-router/upstream/result-viewer.ts', // 上游 vendored 结果查看器（字节保真，ADR-0170 D1）
+	'extensions/auto/pi-model-router/upstream/ui/expandable-rows.ts', // 上游 vendored 展开行渲染（ADR-0170 D1）
+	'extensions/auto/pi-model-router/upstream/ui/init-save-summary.ts', // 上游 vendored 初始化摘要渲染（ADR-0170 D1）
+	'extensions/auto/pi-model-router/upstream/ui/notice.ts', // 上游 vendored 通知渲染（ADR-0170 D1）
+	'extensions/auto/pi-model-router/upstream/ui/probe-progress.ts', // 上游 vendored 探测进度渲染（ADR-0170 D1）
+	'extensions/auto/pi-model-router/upstream/ui/searchable-select.ts', // 上游 vendored 选择器渲染（ADR-0170 D1）
+	'extensions/auto/pi-model-router/upstream/ui/summary-panel.ts', // 上游 vendored 汇总面板渲染（ADR-0170 D1）
+	'extensions/auto/pi-model-router/upstream/tests/bifrost-commands.test.ts', // 上游 vendored 测试快照（ADR-0170 D1）
+	'extensions/auto/pi-model-router/upstream/tests/classifier-status.test.ts', // 上游 vendored 测试快照（ADR-0170 D1）
+	'extensions/auto/pi-model-router/upstream/tests/config-agent.test.ts', // 上游 vendored 测试快照（ADR-0170 D1）
+	'extensions/auto/pi-model-router/upstream/tests/config-approval.test.ts', // 上游 vendored 测试快照（ADR-0170 D1）
+	'extensions/auto/pi-model-router/upstream/tests/inspect-view.test.ts', // 上游 vendored 测试快照（ADR-0170 D1）
+	'extensions/auto/pi-model-router/upstream/tests/json-tree.test.ts', // 上游 vendored 测试快照（ADR-0170 D1）
+	'extensions/auto/pi-model-router/upstream/tests/result-viewer.test.ts', // 上游 vendored 测试快照（ADR-0170 D1）
+	'extensions/auto/pi-model-router/upstream/tests/runtime-dimout-observation.test.ts', // 上游 vendored 测试快照（ADR-0170 D1）
+]);
+
+// 公开命令面板的帮助覆盖例外：每个条目登记原因、范围与责任票号；补齐 withPluginHelp 后应删除条目。
+interface HelpCoverageException {
+	reason: string;
+	scope: string;
+	ticket: string;
+}
+const HELP_COVERAGE_EXCEPTIONS = new Map<string, HelpCoverageException>([
+	[
+		'extensions/security/sandbox',
+		{
+			reason: '手写 ? 帮助页（非 withPluginHelp 实现）',
+			scope: 'extensions/security/sandbox/ui/panel.ts 的 /sandbox 公开面板',
+			ticket: '票 04 合法实现登记（长期例外）',
+		},
+	],
+	[
+		'extensions/meta/selector',
+		{
+			reason: '共享选择/应答原语；/no-agent 不是该面板的入口命令',
+			scope: 'extensions/meta/selector 的共享 selectPanel/应答组件',
+			ticket: '票 04 共享原语登记（长期例外）',
+		},
+	],
 ]);
 
 interface Finding {
@@ -108,6 +148,8 @@ function stripComments(src: string): string {
 		if (ch === '/' && src[i + 1] === '*') {
 			const end = src.indexOf('*/', i + 2);
 			if (end === -1) break;
+			// 保留换行（与 `//` 分支同口径）：行号定位（helpEntries）靠它，删掉会让报错行号整体前移
+			for (let j = i; j <= end + 1; j++) if (src[j] === '\n') out += '\n';
 			i = end + 1;
 			continue;
 		}
@@ -242,24 +284,55 @@ function heldRenderResult(
 	return latest?.render === true;
 }
 
-// 检测 5：handleInput 里用原始字节字面量判键（data === '\x1b' / '\r' / '\x1b[A' 等）。
+// 检测 5：handleInput 里用原始字节/终端按键名称字面量判键
+// （data === '\x1b' / "\x1b" / '\r' / 'Escape' / 'escape' / 'ArrowUp' 等）。
 // 根因（实测）：终端按键编码不统一 —— Ghostty 走 Kitty keyboard protocol，Esc 发 `\x1b[27u`；
 // tmux/screen 发 `\x1b`。硬编码比较会让同一个键在部分终端**完全收不到**（现象：面板卡死、Esc 没反应）。
-// 一律用 matchesKey(data, Key.xxx)（docs/ui/template-ui/AGENTS.md §8 按键规则）。
-// 变量名不限于 `data`：`handleInput(input)` 这类形参叫 input/ch/s/str/key 的写法同样要抓
-// （曾经只认 `data`，`input === '\x1b'` 能静默绕过门禁）。
-// 豁免：同一行已有 matchesKey(...) 或 key === '...' 的规范化兜底。
-const HARDCODED_KEY_RE =
-	/\b(?:data|input|ch|s|str|key|char|c)\s*===\s*'(?:\\x1b(?:\[[A-Za-z0-9;~]*)?|\\r|\\n|\\t|\\x03|Escape|Arrow(?:Up|Down|Left|Right))'/g;
+// 一律用 matchesKey(data, Key.xxx)，或先经 parseKey 等统一归一化再判语义键名
+// （docs/ui/template-ui/AGENTS.md §8 按键规则）。
+// 变量名不限于 data：`handleInput(input)` 这类形参叫 input/ch/s/str/key 的写法同样要抓
+// （曾经只认 data，`input === '\x1b'` 能静默绕过门禁）。
+// 引号不限于单引号，命名键不区分大小写（同一类原始输入判断不能靠换写法绕过）。
+// 豁免：同一行已有 matchesKey(...) 或 `key === '...'`（归一化后的语义键名）兜底。
+// 命名键逐个列出大小写，不用 (?i:)（离线机可能运行较旧 Node）。
+const RAW_KEY_WORDS = String.raw`(?:[Ee]scape|[Ee]sc|[Aa]rrow(?:[Uu]p|[Dd]own|[Ll]eft|[Rr]ight)|[Ee]nter|[Rr]eturn|[Tt]ab)`;
+const HARDCODED_KEY_RE = new RegExp(
+	String.raw`\b(?:data|input|keyData|ch|s|str|key|char|c)(?:\.toLowerCase\(\)|\?\.toLowerCase\(\))?\s*===?\s*(['"])(?:\\x1b(?:\[[A-Za-z0-9;~]*)?|\\r|\\n|\\t|\\x03|${RAW_KEY_WORDS})\1`,
+	'g',
+);
+
+// 检测 8：`?` 帮助命令表（HelpCommand / OrgCommand 等 usage+description 对象）
+// 帮助里只能列真实命令；面板私键（Enter/t/n/d）和操作教程不能伪装成命令或命令描述。
+const HELP_OBJECT_RE = /\{[^{}]*\}/gs;
+const HELP_KEY_HINT_RE = /\b(?:Enter|Space|Esc|Tab|F1)\b|↑↓|←→|看板按|看板当面按|面板内按键|footer/;
+
+function readStringProperty(body: string, key: string): string | null {
+	const re = new RegExp(
+		String.raw`\b${key}\s*:\s*(?:'((?:\\.|[^'\\])*)'|"((?:\\.|[^"\\])*)"|` +
+			'`((?:\\\\[\\s\\S]|[^`\\\\])*)`' +
+			')',
+	);
+	const m = re.exec(body);
+	return m ? (m[1] ?? m[2] ?? m[3] ?? '') : null;
+}
+
+function helpEntries(src: string): Array<{ usage: string; description: string; line: number }> {
+	const entries: Array<{ usage: string; description: string; line: number }> = [];
+	for (const match of src.matchAll(HELP_OBJECT_RE)) {
+		const body = match[0];
+		const usage = readStringProperty(body, 'usage');
+		const description = readStringProperty(body, 'description');
+		if (usage === null || description === null) continue;
+		const line = src.slice(0, match.index ?? 0).split('\n').length;
+		entries.push({ usage, description, line });
+	}
+	return entries;
+}
 
 // 存量欠账：先登记以阻止**新增**，迁移到 matchesKey 后删除对应条目。
 const LEGACY_KEY_LITERAL_FILES = new Set([
-	'extensions/auto/cloud-sessions/src/index.ts',
-	'extensions/tui/custom-rename/src/ui.ts',
-	'extensions/accuracy/todos/ui/settings.ts',
 	'extensions/meta/pi-session-tree/ui/panel.ts',
 	'extensions/meta/pi-shortcuts/ui/editor.ts',
-	'extensions/tui/files/ui.ts',
 ]);
 
 // 检测 4（expect 脚本）：等待循环里只 send/sleep 而不读取 PTY。
@@ -400,6 +473,71 @@ function scanExpectFile(file: string): Finding[] {
 	return findings;
 }
 
+function extensionPluginDirs(): string[] {
+	const dirs: string[] = [];
+	const root = join(process.cwd(), 'extensions');
+	if (!existsSync(root)) return dirs;
+	for (const category of readdirSync(root)) {
+		const categoryDir = join(root, category);
+		if (!statSync(categoryDir).isDirectory()) continue;
+		for (const name of readdirSync(categoryDir)) {
+			const dir = join(categoryDir, name);
+			if (statSync(dir).isDirectory() && existsSync(join(dir, 'package.json')))
+				dirs.push(dir);
+		}
+	}
+	return dirs;
+}
+
+function scanHelpCoverage(): Finding[] {
+	const findings: Finding[] = [];
+	const seen = new Set<string>();
+	for (const dir of extensionPluginDirs()) {
+		const rel = relative(process.cwd(), dir);
+		seen.add(rel);
+		let hasCommand = false;
+		let hasPanel = false;
+		let hasHelp = false;
+		for (const file of collectTsFiles(dir)) {
+			const code = stripComments(readFileSync(file, 'utf8'));
+			if (/registerCommand\s*\(/.test(code)) hasCommand = true;
+			// 泛型调用 `ctx.ui.custom<T>(...)` 同样算自绘面板入口（仓库里多数面板走这一形态）
+			if (/\.ui\.custom\s*(?:<[^>]*>)?\s*\(/.test(code)) hasPanel = true;
+			if (/withPluginHelp\s*\(/.test(code)) hasHelp = true;
+		}
+		const exception = HELP_COVERAGE_EXCEPTIONS.get(rel);
+		if (hasCommand && hasPanel && !hasHelp && exception === undefined) {
+			findings.push({
+				file: rel,
+				line: 1,
+				rule: 'panel-help-coverage',
+				text: '公开命令 + 自绘面板缺少 ? 帮助接线（接 withPluginHelp，或登记显式例外）',
+			});
+		}
+		if (exception !== undefined && hasHelp) {
+			findings.push({
+				file: rel,
+				line: 1,
+				rule: 'panel-help-coverage',
+				text: `帮助覆盖例外已过期（已接 withPluginHelp，请从例外清单移除）：${exception.reason}（${exception.ticket}）`,
+			});
+		}
+	}
+	// 例外清单的键对不上任何插件目录（拼写错误 / 插件已退役）时报孤儿例外，避免清单悄悄腐烂。
+	// 仅当父分类目录存在时才报：夹具 cwd 下没有真实仓库的分类目录，不能把仓库级例外误报成夹具违规。
+	for (const [key, exception] of HELP_COVERAGE_EXCEPTIONS) {
+		if (seen.has(key)) continue;
+		if (!existsSync(join(process.cwd(), dirname(key)))) continue;
+		findings.push({
+			file: key,
+			line: 1,
+			rule: 'panel-help-coverage',
+			text: `帮助覆盖例外指向的插件不存在（拼写错误或已退役，请从例外清单移除）：${exception.reason}（${exception.ticket}）`,
+		});
+	}
+	return findings;
+}
+
 function isExempt(rel: string): boolean {
 	for (const prefix of EXEMPT_FILES) {
 		if (rel.startsWith(prefix)) return true;
@@ -415,6 +553,26 @@ function scanFile(file: string): Finding[] {
 	const content = readFileSync(file, 'utf8');
 	const code = stripComments(content);
 	const lines = content.split('\n');
+
+	// 检测 8：帮助命令表必须只包含真实命令形状，描述不得写面板操作键教程。
+	for (const entry of helpEntries(code)) {
+		if (!entry.usage.startsWith('/')) {
+			findings.push({
+				file: rel,
+				line: entry.line,
+				rule: 'help-command-usage',
+				text: entry.usage,
+			});
+		}
+		if (HELP_KEY_HINT_RE.test(entry.description)) {
+			findings.push({
+				file: rel,
+				line: entry.line,
+				rule: 'help-description-key-hints',
+				text: entry.description,
+			});
+		}
+	}
 
 	// 检测 7（文件级）：有底框却没顶框 → 面板缺上横线（ADR-0084 / ADR-0145 D3）。
 	// 根因实例（2026-12-11）：`pi-tui-helpers/select-panel.ts` 在「统一页脚」重构里把 TitleBar
@@ -534,6 +692,7 @@ function main(): void {
 	for (const f of collectExpectFiles(join(process.cwd(), E2E_EXPECT_DIR))) {
 		all.push(...scanExpectFile(f));
 	}
+	all.push(...scanHelpCoverage());
 
 	if (all.length === 0) {
 		console.log('TUI 合规检查通过：未发现违规。');
@@ -566,7 +725,16 @@ function main(): void {
 		'  panel-missing-top-border: 有底框无顶框，面板顶边框必须嵌名（TitleBar / topBorder）',
 	);
 	console.log(
-		"  hardcoded-key-literal: 用 data/input === '\\x1b'/\\r 等原始字节判键，改用 matchesKey(data, Key.xxx)（终端编码不统一）",
+		'  hardcoded-key-literal: 用 data/input === \'\\x1b\'/"\\x1b"/\'Escape\'/"escape" 等原始字节或按键名字面量判键，改用 matchesKey(data, Key.xxx)（终端编码不统一）',
+	);
+	console.log(
+		'  help-command-usage: ? 帮助条目（usage）必须是真实斜杠命令（以 / 开头），面板私键不能伪装成命令',
+	);
+	console.log(
+		'  help-description-key-hints: ? 帮助描述不得写面板操作键教程（Enter/Space/Esc/Tab/↑↓/面板内按键等）',
+	);
+	console.log(
+		'  panel-help-coverage: 有公开命令的自绘面板需接 withPluginHelp（? 帮助），否则登记 HELP_COVERAGE_EXCEPTIONS',
 	);
 	console.log(
 		'  expect-poll-without-drain: 等待循环只 sleep 不读 PTY → pi 会同步阻塞在 write（循环内调用 drain_pty 20）',

@@ -35,11 +35,20 @@ function isSpace(data: string): boolean {
 	return data === " ";
 }
 
+/** 文本输入态：`?` 是输入字符，帮助层必须让位（ADR-0144 D3）。 */
+function isTextInputMode(state: PanelState): boolean {
+	return (
+		(state.editor?.kind === "rating" && state.editor.noteMode) ||
+		state.picker?.kind === "input-tier" ||
+		state.picker?.kind === "input-criteria"
+	);
+}
+
 function panelKeyKind(data: string): string {
 	if (isSpace(data)) return "space";
-	if (data === "\t") return "tab";
-	if (data === "\r" || data === "\n") return "enter";
-	if (data === "\x1b") return "escape";
+	if (matchesKey(data, "tab")) return "tab";
+	if (matchesKey(data, "enter") || matchesKey(data, "return")) return "enter";
+	if (matchesKey(data, "escape")) return "escape";
 	if (data.startsWith("\x1b[")) return "sequence";
 	if (data.length === 1 && data >= " " && data <= "~") return `char:${data}`;
 	return "key";
@@ -537,8 +546,8 @@ export function openRouterPanel(
 					}
 					return;
 				}
-				if (matchesKey(data, "up") || matchesKey(data, "down") || matchesKey(data, "tab")) {
-					const delta = matchesKey(data, "up") ? -1 : 1;
+				if (matchesKey(data, "up") || matchesKey(data, "down") || matchesKey(data, "tab") || matchesKey(data, "shift+tab")) {
+					const delta = matchesKey(data, "up") || matchesKey(data, "shift+tab") ? -1 : 1;
 					const maxCursor = MODEL_PROFILE_DIMENSIONS.length;
 					state = {
 						...state,
@@ -825,6 +834,8 @@ export function openRouterPanel(
 		return {
 			render: (width: number) => renderPanel(state, width, theme),
 			invalidate: () => {},
+			// 帮助层（`?`）在文本输入态让位，见 isTextInputMode / ADR-0144 D3
+			helpAvailable: () => !isTextInputMode(state),
 			handleInput: (data: string) => {
 				const mode = state.editor
 					? `editor:${state.editor.kind}`
@@ -833,10 +844,7 @@ export function openRouterPanel(
 						: state.pendingConfirm
 							? `confirm:${state.pendingConfirm.kind}`
 							: `view:${state.view}`;
-				const textInput =
-					(state.editor?.kind === "rating" && state.editor.noteMode) ||
-					state.picker?.kind === "input-tier" ||
-					state.picker?.kind === "input-criteria";
+				const textInput = isTextInputMode(state);
 				logAt("debug", [`[panel] key mode=${mode} key=${textInput ? "text" : panelKeyKind(data)}`]);
 				if (state.editor) {
 					handleEditorInput(data);
@@ -882,8 +890,8 @@ export function openRouterPanel(
 					reload();
 					return;
 				}
-				if (matchesKey(data, "tab") || matchesKey(data, "right") || matchesKey(data, "left")) {
-					const delta = matchesKey(data, "left") ? -1 : 1;
+				if (matchesKey(data, "tab") || matchesKey(data, "shift+tab") || matchesKey(data, "right") || matchesKey(data, "left")) {
+					const delta = matchesKey(data, "left") || matchesKey(data, "shift+tab") ? -1 : 1;
 					const index = VIEW_ORDER.indexOf(state.view);
 					const next = VIEW_ORDER[(index + delta + VIEW_ORDER.length) % VIEW_ORDER.length]!;
 					selections[state.view] = state.selected;

@@ -13,6 +13,6 @@ export function renderCiWatchHelpText(): string {
 	return renderHelpText(
 		'/ci-watch（CI 监控）',
 		ciWatchCommands,
-		'面板内：`↑↓` 导航  `Enter 选择`  `Ctrl+O` 展开/折叠轮询配置  `Esc` 关闭',
+		'面板内：`↑↓` 导航  `Enter 选择`  `Ctrl+Shift+O` 展开/折叠轮询配置  `Esc` 关闭',
 	);
 }

@@ -175,9 +175,12 @@ describe('/pricing 面板 — 键位', () => {
 		expect(render().find((line) => line.includes('>'))).toContain('deepseek-time-of-day');
 	});
 
-	it('t / d / Enter / n 派发到对应动作，Esc 关闭', async () => {
+	it('Space / d / Enter / n 派发到对应动作，t 不再切启停，Esc 关闭', async () => {
 		const { panel, deps } = mount();
 		panel.handleInput('t');
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		expect(deps.onToggle).not.toHaveBeenCalled();
+		panel.handleInput(' ');
 		await vi.waitFor(() =>
 			expect(deps.onToggle).toHaveBeenCalledWith(
 				expect.objectContaining({ id: 'deepseek-time-of-day' }),
@@ -199,7 +202,7 @@ describe('/pricing 面板 — 键位', () => {
 
 	it('动作完成后刷新一次（面板要反映新状态）', async () => {
 		const { panel, deps } = mount();
-		panel.handleInput('t');
+		panel.handleInput(' ');
 		await vi.waitFor(() => expect(deps.refresh).toHaveBeenCalled());
 	});
 

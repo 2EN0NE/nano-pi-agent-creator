@@ -456,3 +456,16 @@ describe('PolicyPanelComponent', () => {
 		expect(actions).toContainEqual({ type: 'close' });
 	});
 });
+
+describe('页签方向（票 10）', () => {
+	it('Tab 正向、Shift+Tab 反向并循环', () => {
+		const { comp } = mount();
+		expect(comp.getView().tab).toBe('table');
+		comp.handleInput('\t');
+		expect(comp.getView().tab).toBe('methods');
+		comp.handleInput('\x1b[Z');
+		expect(comp.getView().tab).toBe('table');
+		comp.handleInput('\x1b[Z');
+		expect(comp.getView().tab).toBe('settings');
+	});
+});

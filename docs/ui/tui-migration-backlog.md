@@ -27,9 +27,9 @@
 - 公开命令：`rg 'registerCommand\(' extensions/<group>/<unit>`
 - 判定模型：`rg 'classifier|classify\(|getAvailableOfType' extensions/<group>/<unit>`
 
-**账目**：已迁移 6 + A 类 21 + B 类 3 + C 类 18 + D 类 18 = 66（B 表另有两行指向已迁移插件内部「本次不动结构」的部分，不重复计数；原 B 类第 4 个单元 `auto/git-merge-and-resolve` 于 2026-12 退役，见下）。
+**账目**：已迁移 6 + A 类 21 + B 类 3 + C 类 18 + D 类 17 = 65（B 表另有两行指向已迁移插件内部「本次不动结构」的部分，不重复计数；原 B 类第 4 个单元 `auto/git-merge-and-resolve` 于 2026-12 退役、`context/demo-input-transform-streaming` 于 2026-12 退役，见下）。
 
-`extensions/` 现况（66 个单元）：**29** 个用 `ctx.ui.custom` 自绘面板，`tui/btw` 走自己的覆盖层挂载，合计 **30 个 TUI 面**；**19** 个只用 Pi 原语；**17** 个无 UI。30 个 TUI 面中，`meta/selector` 与 `meta/pi-tui-helpers` 是纯库，已迁移 6 个，剩下 **22 个待分类**（A 类 21 + B 类里的 1 个产品单元 `auto/loop`；B 类另 2 个是纯库）。
+`extensions/` 现况（65 个单元）：**29** 个用 `ctx.ui.custom` 自绘面板，`tui/btw` 走自己的覆盖层挂载，合计 **30 个 TUI 面**；**19** 个只用 Pi 原语；**16** 个无 UI。30 个 TUI 面中，`meta/selector` 与 `meta/pi-tui-helpers` 是纯库，已迁移 6 个，剩下 **22 个待分类**（A 类 21 + B 类里的 1 个产品单元 `auto/loop`；B 类另 2 个是纯库）。
 
 ---
 
@@ -257,16 +257,16 @@
 | `tui/session-tree-label`          | `notify` + `setStatus`                          | 给会话打标签的副作用，结果在 `/tree` 里看                    |
 | `tui/split-fork`                  | `notify`                                        | 分叉动作由 Pi 会话树承担，插件只报告结果                     |
 
-## 五、D 类：不迁移（非产品代码，17 个）
+## 五、D 类：不迁移（非产品代码，16 个）
 
-| 单元                                                                                                             | 理由                                            |
-| ---------------------------------------------------------------------------------------------------------------- | ----------------------------------------------- |
-| `accuracy/bash-timeout`、`accuracy/edit`、`accuracy/structured-output`、`accuracy/truncated-tool`、`accuracy/uv` | 工具层/参数层，无自有交互                       |
-| `auto/notify`、`auto/pi-tmux-status`                                                                             | 定时/通知/状态栏，无面板                        |
-| `meta/pi-analytics-export`、`meta/pi-state`                                                                      | 纯库（无 `pi` 字段，被其它插件 import）         |
-| `meta/pi-config`                                                                                                 | 基础设施扩展：只提供 `/config` 文本检视，无面板 |
-| `security/trust-github-repos`、`tui/message-time`、`tui/quit`、`tui/whimsical`                                   | 极小工具或无面板扩展                            |
-| `context/demo-input-transform-streaming`、`context/demo-prompt-customizer`、`tui/demo-catch-the-fox`             | 演示                                            |
+| 单元                                                                                                             | 理由                                                       |
+| ---------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
+| `accuracy/bash-timeout`、`accuracy/edit`、`accuracy/structured-output`、`accuracy/truncated-tool`、`accuracy/uv` | 工具层/参数层，无自有交互                                  |
+| `auto/notify`、`auto/pi-tmux-status`                                                                             | 定时/通知/状态栏，无面板                                   |
+| `meta/pi-analytics-export`、`meta/pi-state`                                                                      | 纯库（无 `pi` 字段，被其它插件 import）                    |
+| `meta/pi-config`                                                                                                 | 基础设施扩展：只提供 `/config` 文本检视，无面板            |
+| `security/trust-github-repos`、`tui/message-time`、`tui/quit`、`tui/whimsical`                                   | 极小工具或无面板扩展                                       |
+| `context/demo-prompt-customizer`、`tui/demo-catch-the-fox`                                                       | 演示（`demo-input-transform-streaming` 已于 2026-12 退役） |
 
 ---
 

@@ -599,11 +599,12 @@ export default function cloudSessions(pi: ExtensionAPI): void {
 						render,
 						invalidate: () => {},
 						handleInput: (data: string) => {
-							const isEnter = data === '\r' || data === '\n';
-							const isEsc = data === '\x1b';
-							const isUp = data === '\x1b[A';
-							const isDown = data === '\x1b[B';
-							const isBackspace = data === '\x7f' || data === '\b';
+							const isEnter =
+								matchesKey(data, Key.enter) || matchesKey(data, Key.return);
+							const isEsc = matchesKey(data, Key.escape) || matchesKey(data, Key.esc);
+							const isUp = matchesKey(data, Key.up);
+							const isDown = matchesKey(data, Key.down);
+							const isBackspace = matchesKey(data, Key.backspace);
 
 							if (editingField) {
 								if (isEnter) {
@@ -833,25 +834,25 @@ export default function cloudSessions(pi: ExtensionAPI): void {
 							render,
 							invalidate: () => {},
 							handleInput: async (data: string) => {
-								if (data === '\x1b[A') {
+								if (matchesKey(data, Key.up)) {
 									focusIndex =
 										(focusIndex - 1 + actionFields.length) %
 										actionFields.length;
 									tui.requestRender();
 									return;
 								}
-								if (data === '\x1b[B') {
+								if (matchesKey(data, Key.down)) {
 									focusIndex = (focusIndex + 1) % actionFields.length;
 									tui.requestRender();
 									return;
 								}
-								if (data === '\x1b') {
+								if (matchesKey(data, Key.escape) || matchesKey(data, Key.esc)) {
 									done();
 									resolve('close');
 									return;
 								}
 
-								if (data === '\r' || data === '\n') {
+								if (matchesKey(data, Key.enter) || matchesKey(data, Key.return)) {
 									const action = actionFields[focusIndex].id;
 
 									if (action === 'close') {

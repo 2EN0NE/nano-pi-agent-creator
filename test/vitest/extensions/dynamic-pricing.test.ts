@@ -24,6 +24,10 @@ import {
 import { scaleCost } from '../../../extensions/auto/pi-dynamic-pricing/scale.js';
 import { createPricingStore } from '../../../extensions/auto/pi-dynamic-pricing/config.js';
 import {
+	parsePricingArgs,
+	tokenizeArgs,
+} from '../../../extensions/auto/pi-dynamic-pricing/command-args.js';
+import {
 	addRule,
 	deleteRule,
 	editRule,
@@ -1203,19 +1207,126 @@ describe('/pricing 命令入口 — 删除走 selector 的确认闸门（ADR-015
 		);
 	});
 
-	it('? 帮助的命令表覆盖面板内全部编辑动作，回车只回填 /pricing', async () => {
+	it('? 帮助只列真实 /pricing 带参命令，回车按默认草稿回填', async () => {
 		boot();
 		await handler?.('', ctx);
 		if (!mockHelp.options) throw new Error('withPluginHelp 未被调用');
 		const usages = mockHelp.options.commands.map((command) => command.usage);
-		// 面板的编辑动作：Enter 编辑 / t 启停 / n 新增 / d 删除（ADR-0150 D10 判据）
-		for (const key of ['Enter', 't', 'n', 'd']) expect(usages).toContain(key);
-		// 没有带参子命令：帮助层回车只能回填 `/pricing` 本身
-		const bind = mockHelp.options.bind;
-		if (!bind) throw new Error('bind 未接线');
-		for (const command of mockHelp.options.commands) {
-			expect(bind(command).draft).toBe('/pricing');
-		}
+		expect(usages).toContain('/pricing');
+		expect(usages.some((usage) => usage.startsWith('/pricing toggle '))).toBe(true);
+		expect(usages.some((usage) => usage.startsWith('/pricing edit '))).toBe(true);
+		expect(usages.some((usage) => usage.startsWith('/pricing add '))).toBe(true);
+		expect(usages.some((usage) => usage.startsWith('/pricing delete '))).toBe(true);
+		for (const usage of usages) expect(usage.startsWith('/')).toBe(true);
+		expect(mockHelp.options.bind).toBeUndefined();
+	});
+
+	it('/pricing toggle 真正切启用态并写用户配置', async () => {
+		boot();
+		await handler?.('toggle gone', ctx);
+		const configPath = join(
+			home,
+			'.pi',
+			'agent',
+			'extensions-data',
+			'pi-dynamic-pricing',
+			'config.json',
+		);
+		await vi.waitFor(() => {
+			expect(JSON.parse(readFileSync(configPath, 'utf8')).disabled).toContain('gone');
+		});
+		expect(notices.at(-1)).toContain('已停用');
+	});
+
+	it('/pricing edit 改字段，非法值不写盘', async () => {
+		boot();
+		await handler?.('edit gone factor 0.4', ctx);
+		const configPath = join(
+			home,
+			'.pi',
+			'agent',
+			'extensions-data',
+			'pi-dynamic-pricing',
+			'config.json',
+		);
+		expect(JSON.parse(readFileSync(configPath, 'utf8')).rules[0].factor).toBe(0.4);
+		await handler?.('edit gone factor 2', ctx);
+		expect(JSON.parse(readFileSync(configPath, 'utf8')).rules[0].factor).toBe(0.4);
+		expect(notices.at(-1)).toContain('折扣系数');
+	});
+
+	it('/pricing add 新增真实规则，重复 id / 坏日期被拒', async () => {
+		boot();
+		await handler?.('add promo always deepseek 0.5', ctx);
+		const configPath = join(
+			home,
+			'.pi',
+			'agent',
+			'extensions-data',
+			'pi-dynamic-pricing',
+			'config.json',
+		);
+		let saved = JSON.parse(readFileSync(configPath, 'utf8'));
+		expect(saved.rules.some((rule: { id: string }) => rule.id === 'promo')).toBe(true);
+		await handler?.('add promo always deepseek 0.5', ctx);
+		expect(notices.at(-1)).toContain('id 已存在');
+		await handler?.('add bad date-range deepseek 0.5 2027-01-02 2027-01-01', ctx);
+		saved = JSON.parse(readFileSync(configPath, 'utf8'));
+		expect(saved.rules.some((rule: { id: string }) => rule.id === 'bad')).toBe(false);
+	});
+
+	it('/pricing delete 走破坏性确认，非交互缺 UI 时不删除', async () => {
+		boot();
+		await handler?.('delete gone', ctx);
+		expect(showConfirmDestructive).toHaveBeenCalledWith(
+			ctx,
+			'删除规则',
+			expect.stringContaining('gone'),
+			{ noAgentDefault: false },
+		);
+		const configPath = join(
+			home,
+			'.pi',
+			'agent',
+			'extensions-data',
+			'pi-dynamic-pricing',
+			'config.json',
+		);
+		await vi.waitFor(() =>
+			expect(JSON.parse(readFileSync(configPath, 'utf8')).rules).toHaveLength(0),
+		);
+	});
+
+	it('headless（无 UI）下 /pricing delete 明确告知已取消，且不写盘', async () => {
+		boot();
+		vi.mocked(showConfirmDestructive).mockClear();
+		const headlessCtx = {
+			mode: 'print',
+			hasUI: false,
+			ui: {
+				notify: (message: string) => {
+					notices.push(message);
+				},
+			},
+		};
+		await handler?.('delete gone', headlessCtx);
+		expect(showConfirmDestructive).not.toHaveBeenCalled();
+		expect(notices.at(-1)).toContain('已取消');
+		const configPath = join(
+			home,
+			'.pi',
+			'agent',
+			'extensions-data',
+			'pi-dynamic-pricing',
+			'config.json',
+		);
+		expect(JSON.parse(readFileSync(configPath, 'utf8')).rules).toHaveLength(1);
+	});
+
+	it('/pricing 引号未闭合报错（不回退成帮助）', async () => {
+		boot();
+		await handler?.('edit gone from "2027-01-01', ctx);
+		expect(notices.at(-1)).toContain('引号未闭合');
 	});
 
 	it('坏规则（缺 match / 不是对象）不顶掉面板，而是标成「配置有误」（D8）', async () => {
@@ -1332,5 +1443,56 @@ describe('不变量 — 仓库内只有一个成本改写者（SPEC-0005 C9）',
 	it('被取代的全局单文件扩展登记在退役清单里（否则 sync 不会清掉旧文件）', () => {
 		const profiles = readFileSync(join(repoRoot, 'scripts/sync-profiles.yaml'), 'utf8');
 		expect(profiles).toMatch(/retiredAssets:[\s\S]*deepseek-peak-pricing/);
+	});
+});
+
+describe('tokenizeArgs — 正则反斜杠不被静默吃掉', () => {
+	it('单引号按字面保留正则的 \\b / \\. / \\d', () => {
+		expect(tokenizeArgs("edit r1 model '^deepseek\\b'")).toEqual([
+			'edit',
+			'r1',
+			'model',
+			'^deepseek\\b',
+		]);
+		expect(tokenizeArgs("edit r1 provider 'api\\.(com|cn)'")).toEqual([
+			'edit',
+			'r1',
+			'provider',
+			'api\\.(com|cn)',
+		]);
+		expect(tokenizeArgs("add p always 'gpt-\\d+' 0.5")).toEqual([
+			'add',
+			'p',
+			'always',
+			'gpt-\\d+',
+			'0.5',
+		]);
+	});
+
+	it('裸词与双引号只转义引号/空白/反斜杠，其余反斜杠保留；空白仍可转义', () => {
+		expect(tokenizeArgs('edit r1 model ^deepseek\\.')).toEqual([
+			'edit',
+			'r1',
+			'model',
+			'^deepseek\\.',
+		]);
+		expect(tokenizeArgs('edit r1 model "a\\"b\\\\c\\d"')).toEqual([
+			'edit',
+			'r1',
+			'model',
+			'a"b\\c\\d',
+		]);
+		expect(tokenizeArgs('edit r1 from 2027-01-01\\ 10:00')).toEqual([
+			'edit',
+			'r1',
+			'from',
+			'2027-01-01 10:00',
+		]);
+		expect(tokenizeArgs("edit r1 model '未闭合")).toBeNull();
+	});
+
+	it('parsePricingArgs 把单引号正则原样送进规则', () => {
+		const parsed = parsePricingArgs("edit r1 model '^deepseek\\b'");
+		expect(parsed).toEqual({ kind: 'edit', id: 'r1', field: 'model', value: '^deepseek\\b' });
 	});
 });

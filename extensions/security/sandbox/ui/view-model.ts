@@ -60,9 +60,9 @@ export interface SandboxRowEdit {
 
 export interface SandboxRow {
 	label: string;
-	/** Enter 展开的详情（有 `action` 时 Enter 改为执行动作）。 */
+	/** Enter 展开的详情（`action` 行由 Space 触发动作，Enter 只展开详情）。 */
 	detail?: string;
-	/** Enter 触发的动作；目前只有状态页第一行（开关）用。 */
+	/** Space 触发的动作；目前只有状态页第一行（开关）用。 */
 	action?: 'toggle';
 	/** 分组标题行：`a` 往这个键里加一条。 */
 	groupKey?: EditableKey;
@@ -259,8 +259,8 @@ export function addKeyFor(tab: SandboxTabId, row?: SandboxRow): EditableKey | un
 function statusRows(model: SandboxViewModel): SandboxRow[] {
 	const rows: SandboxRow[] = [
 		{
-			label: `启用状态：${stateLabel(model.state)}`,
-			detail: model.state === 'active' ? 'Enter 关闭（本次会话）' : 'Enter 开启（本次会话）',
+			label: `启用状态：${model.state === 'active' ? '[x]' : '[ ]'} ${stateLabel(model.state)}`,
+			detail: model.state === 'active' ? 'Space 关闭（本次会话）' : 'Space 开启（本次会话）',
 			action: 'toggle',
 		},
 		{ label: `后端：${model.backend}` },
