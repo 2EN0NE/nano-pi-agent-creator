@@ -1,28 +1,40 @@
 #!/usr/bin/env node
 /**
- * 为离线包生成清单（manifest 的骨架部分）。
+ * 为离线包生成清单（manifest 的骨架部分）+ 物化插件包。
  *
  * 在源机（有仓库 node_modules）执行，因此可以放心用 js-yaml 解析 sync-profiles.yaml；
  * 产物只作为 pack 的输入，离线机不会运行本文件。
+ *
+ * 形态（schemaVersion 2，ADR-0137 D11 / 新离线 ADR）：
+ *  - 按 user-install profile 选中分发单元，交给统一物化器生成 `<payload>/<namespace>/`
+ *    （自包含单元 + catalog.json）——这是目标机唯一的插件安装源；
+ *  - manifest 记录物化单元（id/kind/version/entry/sha256）、受管资产名、主题清单、
+ *    原生包换血清单（含物化包内的依赖树）；
+ *  - 不再产出平铺源码清单（extensions/skills/prompts/zenoneLinks）。
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 
-import { listBundledPrompts, listBundledSkills } from '../lib/bundled-resources.mjs';
+import { materialize, CATALOG_FILE } from '../lib/materialize.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(HERE, '..', '..');
 
 function parseArgs(argv) {
-	const out = { arch: 'x64', agentDir: path.join(process.env.HOME || '', '.pi', 'agent') };
+	const out = {
+		arch: 'x64',
+		agentDir: path.join(process.env.HOME || '', '.pi', 'agent'),
+	};
 	for (let i = 0; i < argv.length; i += 1) {
 		const a = argv[i];
 		if (a === '--arch') out.arch = argv[++i];
 		else if (a === '--agent-dir') out.agentDir = argv[++i];
 		else if (a === '--out') out.out = argv[++i];
+		else if (a === '--payload') out.payload = argv[++i];
 	}
 	return out;
 }
@@ -30,6 +42,11 @@ function parseArgs(argv) {
 const args = parseArgs(process.argv.slice(2));
 const arch = args.arch;
 const agentDir = path.resolve(args.agentDir);
+if (!args.payload) {
+	process.stderr.write('[collect] 缺少 --payload <目录>（物化产物落点）\n');
+	process.exit(1);
+}
+const payloadRoot = path.resolve(args.payload);
 
 function readJson(p, fallback = null) {
 	let text;
@@ -63,6 +80,10 @@ if (!rawPi) fail('package.json 里没有 @earendil-works/pi-coding-agent 依赖�
 const piVersion = String(rawPi).replace(/^[\^~=v\s]+/, '');
 if (!/^\d+\.\d+\.\d+/.test(piVersion)) fail(`无法从 "${rawPi}" 解析出版本号`);
 
+const namespace = repoPkg.piBundle?.namespace;
+if (!namespace || !/^[\w][\w.-]*$/.test(namespace))
+	fail('根 package.json 缺少有效的 piBundle.namespace（ADR-0137 D2）');
+
 // ── 2. repo 身份 ─────────────────────────────────────────────────────
 function git(...a) {
 	try {
@@ -77,7 +98,7 @@ const repoShort = repoCommit.slice(0, 8) || 'unknown';
 const repoStatus = git('status', '--porcelain');
 const repoDirty = repoStatus === null ? null : repoStatus.length > 0;
 
-// ── 3. 用户安装清单（profile 是唯一事实来源，不硬编码） ─────────────
+// ── 3. 用户安装清单（profile 是唯一事实来源） ────────────────────────
 const require_ = createRequire(path.join(REPO_ROOT, 'package.json'));
 let yaml;
 try {
@@ -93,208 +114,57 @@ if (!userInstall) fail('sync-profiles.yaml 里没有 user-install profile');
 const wantExtensions = Array.isArray(userInstall.extensions) ? userInstall.extensions : [];
 if (wantExtensions.length === 0) fail('user-install.extensions 为空，拒绝生成空包');
 const wantSkills = Array.isArray(userInstall.skills) ? userInstall.skills : [];
-const wantThemes =
-	userInstall.themes === '*' ? '*' : Array.isArray(userInstall.themes) ? userInstall.themes : [];
+const rawThemes = userInstall.themes;
+const wantThemesWildcard =
+	rawThemes === '*' || (Array.isArray(rawThemes) && rawThemes.includes('*'));
+const wantThemes = wantThemesWildcard ? '*' : Array.isArray(rawThemes) ? rawThemes : [];
 
-// ── 4. 扩展名 → 源码路径 ────────────────────────────────────────────
-const index = new Map(); // 名字 → [绝对路径]
-const extensionsRoot = path.join(REPO_ROOT, 'extensions');
-for (const category of fs.readdirSync(extensionsRoot)) {
-	const categoryDir = path.join(extensionsRoot, category);
-	if (!fs.statSync(categoryDir).isDirectory()) continue;
-	for (const entry of fs.readdirSync(categoryDir)) {
-		const full = path.join(categoryDir, entry);
-		const st = fs.statSync(full);
-		if (st.isDirectory()) {
-			if (!index.has(entry)) index.set(entry, []);
-			index.get(entry).push(full);
-		} else if (/\.(ts|js|mjs)$/.test(entry)) {
-			const name = entry.replace(/\.(ts|js|mjs)$/, '');
-			if (!index.has(name)) index.set(name, []);
-			index.get(name).push(full);
-		}
-	}
+// ── 4. 物化插件包（唯一安装源，ADR-0137 D11）─────────────────────────
+const targetRoot = path.join(payloadRoot, namespace);
+const selectedIds = [
+	...wantExtensions.map((name) => `extension:${name}`),
+	...wantSkills.map((name) => `skill:${name}`),
+];
+let catalog;
+try {
+	const result = materialize({
+		repoRoot: REPO_ROOT,
+		targetRoot,
+		namespace,
+		selectedIds,
+		mode: 'export',
+		targetKind: 'bundle',
+		onUnknown: 'error',
+	});
+	catalog = result.catalog;
+} catch (error) {
+	fail(`物化失败：${error?.message ?? error}`);
 }
+if (!Array.isArray(catalog.items) || catalog.items.length === 0) fail('物化器产出的 catalog 为空');
 
-/** 把一个扩展源码（目录 / 单文件）描述成 manifest 条目。library=true 表示"纯库包"（不加载，只被 import）。 */
-function describeExtension(name, src, { library = false } = {}) {
-	const isDir = fs.statSync(src).isDirectory();
-	const pkg = isDir ? readJson(path.join(src, 'package.json')) : null;
-	let entry = null;
-	let needsBridge = false;
-	if (isDir) {
-		const declared = Array.isArray(pkg?.pi?.extensions) ? pkg.pi.extensions[0] : null;
-		const candidates = [declared, 'index.ts', 'index.js']
-			.filter(Boolean)
-			.map((f) => path.join(src, f));
-		entry = candidates.find((f) => fs.existsSync(f)) || null;
-		if (!entry) {
-			// npm 包形态扩展：pi.extensions 指向 dist（未构建），但 src/index.ts 在。
-			// pi 的加载器会回退到同目录 index.ts，因此生成桥接即可，无需在离线机构建 dist。
-			if (declared && fs.existsSync(path.join(src, 'src', 'index.ts'))) {
-				needsBridge = true;
-				entry = path.join(src, 'index.ts');
-			} else if (!library) {
-				problems.push(
-					`扩展 "${name}" 是目录但找不到入口（pi.extensions / index.ts / src/index.ts）`,
-				);
-			}
-		}
-	}
-	return {
-		name,
-		source: path.relative(REPO_ROOT, src),
-		kind: isDir ? 'dir' : 'file',
-		// 纯库包只被 import，不被 pi 加载：不声明入口，也不造桥接
-		entry: library ? null : entry ? path.relative(src, entry) : null,
-		needsBridge,
-		packageName: pkg?.name || null,
-		...(library ? { library: true } : {}),
-	};
+const catalogBytes = fs.readFileSync(path.join(targetRoot, CATALOG_FILE));
+const catalogSha256 = createHash('sha256').update(catalogBytes).digest('hex');
+
+// 物化落盘自检：每个条目目录、入口与 catalog 声明一致（打包侧门禁的一部分）
+for (const item of catalog.items) {
+	const dir = path.join(targetRoot, item.id);
+	if (!fs.existsSync(dir) || !fs.statSync(dir).isDirectory())
+		fail(`物化条目缺目录：${item.id}（${dir}）`);
+	if (item.loaded && item.entry && !fs.existsSync(path.resolve(dir, item.entry)))
+		fail(`物化条目入口缺失：${item.id} → ${item.entry}`);
 }
 
-const extensions = [];
-const problems = [];
-for (const name of wantExtensions) {
-	const hits = index.get(name) || [];
-	if (hits.length === 0) problems.push(`扩展 "${name}" 在 extensions/ 下找不到`);
-	else if (hits.length > 1)
-		problems.push(
-			`扩展 "${name}" 匹配到多个源码：${hits.map((h) => path.relative(REPO_ROOT, h)).join(', ')}`,
-		);
-	else extensions.push(describeExtension(name, hits[0]));
-}
-
-// ── 4b. @zenone/* 本地包闭包 ─────────────────────────────────────────
-// 安装后 `agent/node_modules/@zenone/x` 是 `agent/extensions/<dir>` 的链接，所以源码必须随包落到
-// extensions/ 下。只按 profile 推导会漏掉"纯库"包：@zenone/pi-state 不在 user-install.extensions
-// 里，却被 pi-config / permission-gate / preset 直接 import —— 目标机缺它 → pi-config 加载失败 →
-// 十几个依赖 pi-config 的扩展级联失败 → 探针把安全栈整体隔离。这里按源码 import 闭包补齐。
-const packageIndex = new Map(); // 本地包名 → { abs, extName }
-for (const [extName, paths] of index) {
-	for (const abs of paths) {
-		if (!fs.statSync(abs).isDirectory()) continue;
-		const pkgName = readJson(path.join(abs, 'package.json'))?.name;
-		if (typeof pkgName !== 'string' || !pkgName.startsWith('@zenone/')) continue;
-		const prev = packageIndex.get(pkgName);
-		if (prev && prev.abs !== abs)
-			problems.push(
-				`本地包 "${pkgName}" 对应多个源码：${[prev.abs, abs].map((p) => path.relative(REPO_ROOT, p)).join(', ')}`,
-			);
-		else packageIndex.set(pkgName, { abs, extName });
-	}
-}
-
-const ZENONE_SPECIFIER = /['"](@zenone\/[a-z0-9][a-z0-9._-]*)['"]/g;
-function* walkSources(target) {
-	const st = fs.statSync(target);
-	if (st.isFile()) {
-		if (/\.(ts|mts|js|mjs|cjs)$/.test(target)) yield target;
-		return;
-	}
-	for (const e of fs.readdirSync(target, { withFileTypes: true })) {
-		if (e.name === 'node_modules' || e.name.startsWith('.')) continue;
-		yield* walkSources(path.join(target, e.name));
-	}
-}
-
-const queue = extensions.map((e) => path.join(REPO_ROOT, e.source));
-const scanned = new Set();
-const requiredPackages = new Set();
-while (queue.length > 0) {
-	const target = path.resolve(queue.pop());
-	if (scanned.has(target)) continue;
-	scanned.add(target);
-	for (const file of walkSources(target)) {
-		for (const m of fs.readFileSync(file, 'utf8').matchAll(ZENONE_SPECIFIER)) {
-			const pkgName = m[1];
-			if (requiredPackages.has(pkgName)) continue;
-			const hit = packageIndex.get(pkgName);
-			if (!hit) {
-				problems.push(
-					`源码 ${path.relative(REPO_ROOT, file)} 引用了本地包 "${pkgName}"，但 extensions/ 下没有同名 package.json`,
-				);
-				continue;
-			}
-			requiredPackages.add(pkgName);
-			queue.push(hit.abs); // 传递闭包：例如 pi-config 又 import pi-state
-		}
-	}
-}
-for (const pkgName of requiredPackages) {
-	const hit = packageIndex.get(pkgName);
-	if (extensions.some((e) => e.packageName === pkgName)) continue;
-	extensions.push(describeExtension(hit.extName, hit.abs, { library: true }));
-}
-
-// ── 5. 技能 / 主题 ──────────────────────────────────────────────────
-const skillsRoot = path.join(REPO_ROOT, 'skills');
-const skillIndex = new Map();
-if (fs.existsSync(skillsRoot)) {
-	for (const category of fs.readdirSync(skillsRoot)) {
-		const catDir = path.join(skillsRoot, category);
-		if (!fs.statSync(catDir).isDirectory()) continue;
-		for (const entry of fs.readdirSync(catDir)) {
-			const full = path.join(catDir, entry);
-			if (!fs.statSync(full).isDirectory()) continue;
-			if (!fs.existsSync(path.join(full, 'SKILL.md'))) continue;
-			if (!skillIndex.has(entry)) skillIndex.set(entry, []);
-			skillIndex.get(entry).push(full);
-		}
-	}
-}
-const skills = [];
-for (const name of wantSkills) {
-	const hits = skillIndex.get(name) || [];
-	if (hits.length !== 1) problems.push(`技能 "${name}" 解析失败（命中 ${hits.length} 个）`);
-	else skills.push({ name, source: path.relative(REPO_ROOT, hits[0]) });
-}
-
-// ── 5b. 插件自带资源（ADR-0164）：与 sync / lint:plugin 共用一份发现逻辑 ──
-// 扩展的内嵌 skills / prompts 不随平铺安装生效（pi 只从包清单或 `<agent>/skills`、
-// `<agent>/prompts` 加载），离线安装必须把它们列进清单并落盘，否则离线机静默缺技能。
-const prompts = [];
-const skillOwners = new Map(skills.map((s) => [s.name, '顶层 skills/']));
-const promptOwners = new Map();
-for (const ext of extensions) {
-	if (!ext.source) continue;
-	const dir = path.join(REPO_ROOT, ext.source);
-	if (!fs.existsSync(dir) || fs.statSync(dir).isDirectory() === false) continue;
-	for (const skill of listBundledSkills(dir)) {
-		const owner = skillOwners.get(skill.name);
-		if (owner !== undefined) {
-			problems.push(`扩展 ${ext.name} 的内嵌技能 "${skill.name}" 与 ${owner} 重名`);
-			continue;
-		}
-		skillOwners.set(skill.name, `扩展 ${ext.name}`);
-		skills.push({ name: skill.name, source: path.relative(REPO_ROOT, skill.path) });
-	}
-	for (const prompt of listBundledPrompts(dir)) {
-		const owner = promptOwners.get(prompt.name);
-		if (owner !== undefined) {
-			problems.push(`扩展 ${ext.name} 的内嵌 prompt "${prompt.name}" 与 ${owner} 重名`);
-			continue;
-		}
-		promptOwners.set(prompt.name, `扩展 ${ext.name}`);
-		prompts.push({ name: prompt.name, source: path.relative(REPO_ROOT, prompt.path) });
-	}
-}
-
+// ── 5. 主题（通配列表与字符串通配等价） ─────────────────────────────
 const themesRoot = path.join(REPO_ROOT, 'themes');
 const themes = [];
 if (fs.existsSync(themesRoot)) {
-	for (const entry of fs.readdirSync(themesRoot)) {
+	for (const entry of fs.readdirSync(themesRoot).sort()) {
 		if (!entry.endsWith('.json')) continue;
 		const name = entry.replace(/\.json$/, '');
 		if (wantThemes === '*' || wantThemes.includes(name)) {
 			themes.push({ name, source: path.relative(REPO_ROOT, path.join(themesRoot, entry)) });
 		}
 	}
-}
-
-if (problems.length > 0) {
-	for (const p of problems) process.stderr.write(`[collect] ${p}\n`);
-	fail(`清单构建失败：${problems.length} 个问题`);
 }
 
 // ── 6. 原生包：darwin → linux 映射（版本必须与已装 darwin 版一致） ──
@@ -331,58 +201,87 @@ const NATIVE_RULES = [
 	},
 ];
 
-function scanNativePackages(root) {
+/**
+ * 扫描给定根下的 darwin-only 原生包。
+ * baseDir 用于计算 `root`（相对 agent 目录的落点路径）；skip 列表排除不进包的子树。
+ */
+function scanNativePackages({ baseDir, roots, skip = [] }) {
 	const found = [];
-	if (!fs.existsSync(root)) return found;
-	const stack = [{ dir: root, depth: 0 }];
-	while (stack.length > 0) {
-		const { dir, depth } = stack.pop();
-		let entries;
-		try {
-			entries = fs.readdirSync(dir, { withFileTypes: true });
-		} catch {
-			continue;
-		}
-		for (const e of entries) {
-			if (!e.isDirectory()) continue;
-			const full = path.join(dir, e.name);
-			if (e.name.startsWith('@')) {
-				stack.push({ dir: full, depth });
+	for (const root of roots) {
+		if (!fs.existsSync(root)) continue;
+		const stack = [{ dir: root, depth: 0 }];
+		while (stack.length > 0) {
+			const { dir, depth } = stack.pop();
+			let entries;
+			try {
+				entries = fs.readdirSync(dir, { withFileTypes: true });
+			} catch {
 				continue;
 			}
-			// 只认"真正的包目录"：必须有 package.json，且不能是 prebuilds/<platform> 这类子目录
-			if (
-				/darwin/.test(e.name) &&
-				fs.existsSync(path.join(full, 'package.json')) &&
-				path.basename(dir) !== 'prebuilds'
-			) {
-				const pkg = readJson(path.join(full, 'package.json'));
-				const parentDir = path.dirname(full);
-				const scopeName = path.basename(parentDir);
-				const isScoped = scopeName.startsWith('@');
-				const name = isScoped ? `${scopeName}/${e.name}` : e.name;
-				// root 必须是 node_modules 根（不是 scope 目录），否则安装路径会变成 @scope/@scope/pkg
-				const nodeModulesRoot = isScoped ? path.dirname(parentDir) : parentDir;
-				const rule = NATIVE_RULES.find((r) => r.test.test(name));
-				found.push({
-					name,
-					version: pkg?.version || null,
-					linuxName: rule ? rule.linux(name.match(rule.test)) : null,
-					root: path.relative(agentDir, nodeModulesRoot),
-					absPath: full,
-				});
-				continue;
+			for (const e of entries) {
+				if (!e.isDirectory()) continue;
+				const full = path.join(dir, e.name);
+				if (skip.some((s) => full === s || full.startsWith(s + path.sep))) continue;
+				if (e.name.startsWith('@')) {
+					stack.push({ dir: full, depth });
+					continue;
+				}
+				// 只认"真正的包目录"：必须有 package.json，且不能是 prebuilds/<platform> 这类子目录
+				if (
+					/darwin/.test(e.name) &&
+					fs.existsSync(path.join(full, 'package.json')) &&
+					path.basename(dir) !== 'prebuilds'
+				) {
+					const pkg = readJson(path.join(full, 'package.json'));
+					const parentDir = path.dirname(full);
+					const scopeName = path.basename(parentDir);
+					const isScoped = scopeName.startsWith('@');
+					const name = isScoped ? `${scopeName}/${e.name}` : e.name;
+					// root 必须是 node_modules 根（不是 scope 目录），否则安装路径会变成 @scope/@scope/pkg
+					const nodeModulesRoot = isScoped ? path.dirname(parentDir) : parentDir;
+					const rule = NATIVE_RULES.find((r) => r.test.test(name));
+					found.push({
+						name,
+						version: pkg?.version || null,
+						linuxName: rule ? rule.linux(name.match(rule.test)) : null,
+						root: path.relative(baseDir, nodeModulesRoot),
+						absPath: full,
+					});
+					continue;
+				}
+				if (depth < 12) stack.push({ dir: full, depth: depth + 1 });
 			}
-			if (depth < 12) stack.push({ dir: full, depth: depth + 1 });
 		}
 	}
 	return found;
 }
 
-const nativePackages = scanNativePackages(agentDir).filter((n) => {
-	// 只关心会被复制进 bundle 的 node_modules 层（npm / 共享 node_modules / git 插件树）
-	return /(^|\/)node_modules$/.test(n.root);
+const rawNative = scanNativePackages({
+	baseDir: agentDir,
+	roots: [
+		path.join(agentDir, 'node_modules'),
+		path.join(agentDir, 'npm'),
+		path.join(agentDir, 'git'),
+	],
+	// 临时目录（git 安装中间态）与 pi 运行时自带 node_modules 都不进包，不该被换血
+	skip: [
+		path.join(agentDir, 'tmp'),
+		path.join(agentDir, 'node_modules', '@earendil-works', 'pi-coding-agent'),
+	],
 });
+// 物化包内自带的依赖树：bundle 里的 `<namespace>/` 装着整个命名空间目录，
+// 因此基准是 payload 根，`root` 才是安装后的 `<namespace>/<unit>/node_modules`。
+const packageNative = scanNativePackages({
+	baseDir: path.dirname(targetRoot),
+	roots: [targetRoot],
+});
+const nativePackages = [...rawNative, ...packageNative].filter((n) =>
+	/(^|\/)node_modules$/.test(n.root),
+);
+for (const n of nativePackages) {
+	if (path.isAbsolute(n.root) || n.root.split(path.sep).includes('..'))
+		fail(`原生包换血路径越界（必须落在 agent 目录内）：${n.name} → ${n.root}`);
+}
 
 const bundlesWithNative = [];
 const seenNativeTargets = new Set();
@@ -421,25 +320,53 @@ if (fs.existsSync(nodePtyPath)) {
 	});
 }
 
-// 共享代码不再走"裸目录 + 相对路径"（ADR-0074）：一切跨扩展共享都是
-// extensions/ 下的 @zenone/* 本地包，由上面 4b 的 import 闭包收进 extensions 列表，
-// 由 zenoneLinks 在目标机重建链接。manifest 因此没有 shared 字段。
+// ── 7. 受管资产名（供安装器迁移/剪枝） ──────────────────────────────
+const packages = catalog.items.map((item) => ({
+	id: item.id,
+	kind: item.kind,
+	loaded: item.loaded,
+	version: item.version,
+	versionSource: item.versionSource,
+	entry: item.entry,
+	sourceName: item.sourceName ?? null,
+	skills: item.skills ?? [],
+	libraries: item.libraries ?? {},
+	sha256: item.sha256,
+	bytes: item.bytes,
+	runtimeRequires: item.runtimeRequires ?? [],
+	requiresOptional: item.requiresOptional ?? [],
+}));
+const managedExtensions = packages.filter((p) => p.kind === 'extension').map((p) => p.id);
+const managedSkills = [
+	...new Set([
+		...packages.filter((p) => p.kind === 'skill').map((p) => p.id.slice('skill-'.length)),
+		...packages.flatMap((p) =>
+			(p.skills ?? []).map((rel) =>
+				path.basename(rel.split('/').filter(Boolean).at(-1) ?? ''),
+			),
+		),
+	]),
+]
+	.filter(Boolean)
+	.sort();
 
 const manifest = {
-	schemaVersion: 1,
+	schemaVersion: 2,
 	piVersion,
 	repoCommit,
 	repoShort,
 	repoDirty,
 	arch,
 	localDev: arch === 'local',
-	extensions,
-	skills,
+	namespace,
+	catalogSha256,
+	packages,
+	managedExtensions,
+	managedSkills,
+	// 主题走仓库主题源（安装到 themes/），prompt 已全部随包内嵌（ADR-0164）
+	managedThemes: themes.map((t) => t.name),
+	managedPrompts: [],
 	themes,
-	prompts,
-	zenoneLinks: extensions
-		.filter((e) => e.packageName && e.packageName.startsWith('@zenone/'))
-		.map((e) => ({ name: e.packageName, dir: e.name })),
 	nativePackages: bundlesWithNative,
 	compiledPackages: compiled,
 };

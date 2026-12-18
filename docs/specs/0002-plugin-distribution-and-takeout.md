@@ -49,7 +49,7 @@ spec 落地前如实记录（落地过程中逐条划掉）：
 - C9：门禁与公式已落地（`lint:readme` + 基线棘轮），**基线已清零**（`scripts/plugin-readme-baseline.json` 的 `missing: []`，66 个单元全部通过 `npm run lint:readme`）；后续只剩「新增单元必须自带合规 README」的日常维护，基线不再提供缓冲。
 - C13：`npm test` 全量通过（新增 materialize 单测 8 条），受影响项 e2e 未复跑。
 - C10：已完成 —— 根 `package.json` 的 `name` 与 `piBundle.namespace` 已同值；子包锁文件的根身份随 manifest 更新。迁移识别旧包名的映射及其测试不作为当前分发身份。
-- 工单 10 尚未完成：单独取件使用 `scripts/export-plugins.mjs`；`offline.sh` 的导出入口、`pack` 消费 catalog、移除旧闭包实现、离线校验接入均待迁移。
+- 工单 10：`offline.sh` 已消费 `catalog`（ADR-0174）：`pack` 用统一物化器产出 `<namespace>/` + `catalog.json`，安装器按 catalog 重建 `packages[]` 声明，旧平铺布局只做迁移接管；离线校验（探针/完整性/打包门禁）已接入物化包树。
 
 ## 非目标
 

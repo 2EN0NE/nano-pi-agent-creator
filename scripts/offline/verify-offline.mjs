@@ -24,6 +24,7 @@
  * 用法：
  *   node verify-offline.mjs                        # 默认校验 ~/.pi/agent
  *   node verify-offline.mjs --agent-dir /path      # 指定 agent 目录（打包前查源机）
+ *   node verify-offline.mjs --tree /path --tree …  # 追加扫描树（打包/门禁用）
  *   node verify-offline.mjs --report /tmp/v.json   # 额外落一份 JSON 报告
  */
 import fs from 'node:fs';
@@ -54,23 +55,26 @@ const STAGING_DIR = /^\..+-[A-Za-z0-9]{6,}$/;
 
 function usageError(message) {
 	process.stderr.write(`[verify-offline] ${message}\n`);
-	process.stderr.write('用法：node verify-offline.mjs [--agent-dir DIR] [--report FILE]\n');
+	process.stderr.write(
+		'用法：node verify-offline.mjs [--agent-dir DIR] [--tree DIR]… [--report FILE]\n',
+	);
 	process.exit(2);
 }
 
 function parseArgs(argv) {
-	const out = {};
+	const out = { trees: [] };
 	for (let i = 0; i < argv.length; i += 1) {
 		const a = argv[i];
-		if (a === '--agent-dir' || a === '--report') {
+		if (a === '--agent-dir' || a === '--report' || a === '--tree') {
 			const value = argv[i + 1];
 			// 缺值时直接报"缺值"：否则会退化成 undefined → 报出与真实原因无关的错误
 			if (value === undefined || value.startsWith('--')) usageError(`${a} 缺少参数值`);
-			out[a === '--agent-dir' ? 'agentDir' : 'report'] = value;
+			if (a === '--tree') out.trees.push(path.resolve(value));
+			else out[a === '--agent-dir' ? 'agentDir' : 'report'] = value;
 			i += 1;
 		} else if (a === '--help' || a === '-h') {
 			process.stdout.write(
-				'用法：node verify-offline.mjs [--agent-dir DIR] [--report FILE]\n',
+				'用法：node verify-offline.mjs [--agent-dir DIR] [--tree DIR]… [--report FILE]\n',
 			);
 			process.exit(0);
 		} else {
@@ -167,7 +171,7 @@ function checkPackedHtml(file) {
 
 const errors = [];
 const notices = [];
-const { agentDir, report } = parseArgs(process.argv.slice(2));
+const { agentDir, report, trees: extraTrees } = parseArgs(process.argv.slice(2));
 
 if (!fs.existsSync(agentDir)) {
 	process.stderr.write(`[verify-offline] agent 目录不存在：${agentDir}\n`);
@@ -175,11 +179,24 @@ if (!fs.existsSync(agentDir)) {
 }
 
 // 只扫随包下发 / 第三方安装的几棵树；extensions/ 的可加载性由 probe.mjs 负责。
+// 物化包布局：agent 目录下带 catalog.json 的目录（如 <namespace>/）同样纳入扫描。
+const namespaceRoots = [];
+try {
+	for (const entry of fs.readdirSync(agentDir, { withFileTypes: true })) {
+		if (!entry.isDirectory()) continue;
+		const dir = path.join(agentDir, entry.name);
+		if (fs.existsSync(path.join(dir, 'catalog.json'))) namespaceRoots.push(dir);
+	}
+} catch {
+	/* agent 目录读不到由下面统一报错 */
+}
 const roots = [
+	...namespaceRoots,
 	path.join(agentDir, 'npm', 'node_modules'),
 	path.join(agentDir, 'node_modules'),
 	path.join(agentDir, 'git'),
 	path.join(agentDir, 'extensions'),
+	...extraTrees,
 ].filter((p) => fs.existsSync(p));
 
 const htmlFiles = [];
@@ -187,7 +204,7 @@ let stagingCount = 0;
 
 for (const root of roots) {
 	walk(root, {
-		maxDepth: 6,
+		maxDepth: 8,
 		onFile: (full, name) => {
 			if (/\.html$/i.test(name)) htmlFiles.push(full);
 		},

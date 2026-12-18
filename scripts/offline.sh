@@ -190,6 +190,14 @@ if [ ! -f "$PI_RUNTIME_DIR/node_modules/@earendil-works/pi-coding-agent/dist/bun
 fi
 ACTUAL_PI_VERSION="$(node -p "require('$PI_RUNTIME_DIR/node_modules/@earendil-works/pi-coding-agent/package.json').version")"
 [ "$ACTUAL_PI_VERSION" = "$PI_VERSION" ] || die "运行时版本 $ACTUAL_PI_VERSION 与仓库期望 $PI_VERSION 不一致（先对齐再打包）"
+NAMESPACE="$(node -p "require('$REPO_ROOT/package.json').piBundle?.namespace||''")"
+# 与 collect.mjs 同一形态校验：NAMESPACE 会参与后面的 `rm -rf "$PAYLOAD/$NAMESPACE"`，
+# 只判非空挡不住 `.` / `..` / 带 `/` 这类跳出 payload 的值。
+case "$NAMESPACE" in
+'' | . | .. | *[!A-Za-z0-9_.-]* | .* | *.)
+	die "根 package.json 的 piBundle.namespace 非法或缺失：'${NAMESPACE}'（需匹配 ^[A-Za-z0-9_][A-Za-z0-9_.-]*\$）"
+	;;
+esac
 # 运行时自检（源机能发现的问题留在源机）：probe.mjs 的 jiti 别名映射硬编码了 pi 的
 # dist 布局；布局一变，目标机上扩展会**全部**加载失败并被隔离（安装仍打印成功）。
 say "校验运行时布局（探针别名映射）..."
@@ -223,28 +231,15 @@ trap cleanup EXIT
 # ── 2. 复制工具函数 ─────────────────────────────────────────────────
 copy_tree() {
 	# copy_tree <src> <dst> [exclude...]
+	# 统一用 tar 管道：rsync 在限制性沙箱下会因临时文件名（如 .environments.* 命中 .env*
+	# 保护规则）失败，且 tar 管道与 rsync 的 --exclude 语义在本脚本用到的形态上一致。
 	local src="$1" dst="$2"
 	shift 2
 	mkdir -p "$dst"
-	if command -v rsync >/dev/null 2>&1; then
-		local args=()
-		local e
-		for e in "$@"; do args+=("--exclude=$e"); done
-		# bash 3.2 + set -u：空数组不能直接用 "${args[@]}"，否则 unbound variable
-		if [ ${#args[@]} -eq 0 ]; then
-			rsync -a "$src/" "$dst/"
-		else
-			rsync -a "${args[@]}" "$src/" "$dst/"
-		fi
-	else
-		# 没有 rsync 时不能退回到 `cp -R`：那会把 excludes 全部丢掉，
-		# 把 node_modules/.cache、*.log 甚至指向源机路径的 @zenone 软链打进包。
-		# 这里用 tar 管道（macOS bsdtar / GNU tar 都支持 --exclude），语义与 rsync 一致。
-		local targs=(-cf -)
-		local e
-		for e in "$@"; do targs+=("--exclude=$e"); done
-		(cd "$src" && tar "${targs[@]}" .) | (cd "$dst" && tar -xf -)
-	fi
+	local targs=(-cf -)
+	local e
+	for e in "$@"; do targs+=("--exclude=$e"); done
+	(cd "$src" && tar "${targs[@]}" .) | (cd "$dst" && tar -xf -)
 }
 
 size_of() {
@@ -332,21 +327,15 @@ phase "复制 pi 运行时 ${PI_VERSION}（约 $(size_of "$PI_RUNTIME_DIR")）"
 run_slow "复制运行时" copy_tree "$PI_RUNTIME_DIR" "$PAYLOAD/runtime" \
 	"node_modules/.cache" "*.log" "node_modules/.package-lock.json"
 
-# ── 4. 仓库源码（安装源） ───────────────────────────────────────────
-phase "复制仓库源码（extensions / skills / themes / prompts）"
+# ── 4. 仓库主题（唯一的平铺源码资产） ───────────────────────────────
+# 扩展 / 技能 / 内嵌 prompt 不再以仓库源码平铺进包：它们在下一步由统一物化器
+# （scripts/lib/materialize.mjs，ADR-0137 D11）物化成 <payload>/<namespace>/<unit>，
+# 目标机只装命名空间目录 + settings.packages 声明。
+phase "复制仓库主题（扩展/技能走物化包）"
 mkdir -p "$PAYLOAD/source"
-run_slow "复制 extensions" copy_tree "$REPO_ROOT/extensions" "$PAYLOAD/source/extensions" \
-	"node_modules" "*.tsbuildinfo" "test" "*.log"
-if [ -d "$REPO_ROOT/skills" ]; then
-	copy_tree "$REPO_ROOT/skills" "$PAYLOAD/source/skills" "node_modules" "*.log"
-fi
 if [ -d "$REPO_ROOT/themes" ]; then
 	copy_tree "$REPO_ROOT/themes" "$PAYLOAD/source/themes"
 fi
-mkdir -p "$PAYLOAD/source/prompts"
-# 共享代码一律是本地包（extensions/meta/pi-*）：随 extensions/ 一起进包，
-# 由 collect.mjs 的 @zenone/* import 闭包 + install.sh 的链接重建解析（ADR-0074）。
-# 不再有"共享模块落点 dirname(agentDir)/src/tui"这条特殊通道。
 
 # ── 5. 依赖快照 + 配置 ──────────────────────────────────────────────
 AGENT_DIR="${PI_AGENT_DIR:-$HOME/.pi/agent}"
@@ -375,6 +364,7 @@ case "$VERIFY_RC" in
 esac
 
 phase "复制依赖快照（node_modules / npm / git）"
+
 mkdir -p "$PAYLOAD/deps"
 if [ -d "$AGENT_DIR/node_modules" ]; then
 	run_slow "复制 node_modules（约 $(size_of "$AGENT_DIR/node_modules")）" \
@@ -389,52 +379,30 @@ if [ -d "$AGENT_DIR/git" ]; then
 	copy_tree "$AGENT_DIR/git" "$PAYLOAD/deps/git" ".cache" "*.log"
 fi
 
-phase "复制配置（settings.json / extensions-data / 内嵌技能）"
-mkdir -p "$PAYLOAD/config"
-for f in settings.json; do
-	[ -f "$AGENT_DIR/$f" ] && cp "$AGENT_DIR/$f" "$PAYLOAD/config/$f"
-done
-for d in extensions-data skills themes prompts; do
-	if [ -d "$AGENT_DIR/$d" ]; then
-		copy_tree "$AGENT_DIR/$d" "$PAYLOAD/config/$d" ".cache" "*.log"
-	fi
-done
 [ -f "$AGENT_DIR/models.json" ] || warn "源机没有 models.json（目标机会写入占位模板）"
 
-# ── 6. 清单（profile 是唯一事实来源） ───────────────────────────────
-phase "构建 manifest 骨架（解析 sync-profiles.yaml）"
+# ── 6. 物化插件包 + 清单（profile 是唯一事实来源，物化器是唯一入口） ──
+phase "物化插件包并生成 manifest 骨架（解析 sync-profiles.yaml）"
 MANIFEST_RAW="$WORK/manifest-collect.json"
-node "$SCRIPT_DIR/collect.mjs" --arch "$ARCH" --agent-dir "$AGENT_DIR" --out "$MANIFEST_RAW" \
+rm -rf "$PAYLOAD/$NAMESPACE"
+node "$SCRIPT_DIR/collect.mjs" --arch "$ARCH" --agent-dir "$AGENT_DIR" --payload "$PAYLOAD" --out "$MANIFEST_RAW" \
 	>/dev/null || die "collect.mjs 失败（见上方错误）"
+say "物化包：${NAMESPACE}（单元 $(node -p "require('$MANIFEST_RAW').packages.length") 个）"
 
-# npm 包形态扩展（pi.extensions → dist）在 bundle 里补一个桥接入口：
-# pi 的加载器在 dist 缺失时回退到同目录 index.ts，因此离线机不需要构建 dist。
+# ── 6b. 配置：settings 脱敏 + 插件配置作用域化（只收已发布单元的 config.json） ──
+phase "生成可携带配置（settings 脱敏 / extensions-data 作用域化）"
+mkdir -p "$PAYLOAD/config"
+node "$SCRIPT_DIR/config-policy.mjs" sanitize-settings \
+	--in "$AGENT_DIR/settings.json" --out "$PAYLOAD/config/settings.json" >/dev/null ||
+	die "settings.json 脱敏失败"
+node "$SCRIPT_DIR/config-policy.mjs" scope-extensions-data \
+	--agent-dir "$AGENT_DIR" --out-dir "$PAYLOAD/config/extensions-data" \
+	--manifest "$MANIFEST_RAW" >"$WORK/config-scope.json" || die "extensions-data 作用域化失败"
 node -e '
-const fs=require("fs"),path=require("path");
-const m=JSON.parse(fs.readFileSync(process.argv[1],"utf8"));
-const srcRoot=process.argv[2];
-let bridged=0, ok=0, broken=[];
-for (const e of m.extensions||[]) {
-  if (e.kind!=="dir") continue;
-  if (e.library) continue; // 纯库包（如 @zenone/pi-state）：pi 不加载它，只被其它扩展 import
-  const dir=path.join(srcRoot,e.source);
-  const declaredEntry=e.entry?path.join(dir,e.entry):null;
-  if (declaredEntry && fs.existsSync(declaredEntry)) { ok++; continue; }
-  const srcIndex=path.join(dir,"src","index.ts");
-  if (fs.existsSync(srcIndex)) {
-    fs.writeFileSync(path.join(dir,"index.ts"),"// Auto-generated by offline packer - do not edit\nexport { default } from \"./src/index.ts\";\n");
-    bridged++;
-  } else {
-    broken.push(e.name);
-  }
-}
-if (broken.length) {
-  console.error(`[offline/pack] 以下扩展既无可用入口也无 src/index.ts，无法离线加载：${broken.join(", ")}`);
-  process.exit(2);
-}
-process.stdout.write(`${bridged} 个桥接, ${ok} 个自带入口`);
-' "$MANIFEST_RAW" "$PAYLOAD/source" >"$WORK/bridges" || die "扩展入口检查失败（见上方列表）"
-say "扩展入口：$(cat "$WORK/bridges")"
+const s=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));
+console.log(`${s.dirs.length} 个插件目录 / ${s.files.length} 个 config.json / ${s.bytes} 字节（跳过 ${s.skipped.length} 个非便携项）`);
+' "$WORK/config-scope.json" >"$WORK/config-scope.txt"
+say "插件配置：$(cat "$WORK/config-scope.txt")"
 
 # ── 7. 工具二进制（rg / fd，Linux 静态 musl） ────────────────────────
 TOOLS_JSON="$WORK/tools.json"
@@ -603,6 +571,8 @@ fi
 # ── 10. 随包脚本 ────────────────────────────────────────────────────
 cp "$SCRIPT_DIR/install.sh" "$PAYLOAD/install.sh"
 cp "$SCRIPT_DIR/probe.mjs" "$PAYLOAD/probe.mjs"
+# 配置策略（settings 合并 / 配置种子 / 旧布局迁移）：随包分发，安装器在目标机直接调用
+cp "$SCRIPT_DIR/config-policy.mjs" "$PAYLOAD/config-policy.mjs"
 # 依赖树完整性自检：安装期自动跑一次，装完也能手动复查（它查的是"文件是否被截断"，
 # 与 probe.mjs 的"能否加载"互补——被截断的包加载一定成功）。
 cp "$SCRIPT_DIR/verify-offline.mjs" "$PAYLOAD/verify-offline.mjs"
@@ -640,10 +610,17 @@ node -e '
 const fs=require("fs"),cp=require("child_process");
 const m=JSON.parse(fs.readFileSync(process.argv[1],"utf8"));
 const p=process.argv[2];
+const ns=process.argv[3];
 const size=(f)=>{try{return cp.execFileSync("du",["-sk",f],{encoding:"utf8"}).split("\t")[0]+"K"}catch{return "?"}};
-m.sizes={runtime:size(p+"/runtime"),source:size(p+"/source"),deps:size(p+"/deps"),config:size(p+"/config"),tools:size(p+"/tools")};
+m.sizes={runtime:size(p+"/runtime"),packages:size(p+"/"+ns),source:size(p+"/source"),deps:size(p+"/deps"),config:size(p+"/config"),tools:size(p+"/tools")};
 fs.writeFileSync(process.argv[1],JSON.stringify(m,null,2)+"\n");
-' "$PAYLOAD/manifest.json" "$PAYLOAD" || true
+' "$PAYLOAD/manifest.json" "$PAYLOAD" "$NAMESPACE" || true
+
+# ── 11b. 打包侧门禁（fail-fast，ADR 见 docs/adr） ───────────────────
+phase "打包侧门禁（catalog↔清单 / 元密钥 / 配置作用域 / 截断）"
+node "$SCRIPT_DIR/pack-gate.mjs" --payload "$PAYLOAD" --manifest "$PAYLOAD/manifest.json" ||
+	die "打包门禁失败（上面列出的问题必须修掉，不能产出半残包）"
+say "门禁通过"
 
 cat >"$PAYLOAD/README-安装说明.txt" <<EOF
 pi 离线包 $BUNDLE_VERSION （${ARCH}）
@@ -690,7 +667,8 @@ say "完成（总耗时 $(elapsed_s)）。"
 printf '\n'
 printf '  bundle 版本 : %s\n' "$BUNDLE_VERSION"
 printf '  pi 运行时   : %s (%s)\n' "$PI_VERSION" "$(size_of "$PAYLOAD/runtime")"
-printf '  仓库源码    : %s\n' "$(size_of "$PAYLOAD/source")"
+printf '  物化插件包  : %s\n' "$(size_of "$PAYLOAD/$NAMESPACE")"
+printf '  主题源      : %s\n' "$(size_of "$PAYLOAD/source")"
 printf '  依赖快照    : %s\n' "$(size_of "$PAYLOAD/deps")"
 printf '  配置        : %s\n' "$(size_of "$PAYLOAD/config")"
 printf '  工具/原生   : %s\n' "$(size_of "$PAYLOAD/tools")"

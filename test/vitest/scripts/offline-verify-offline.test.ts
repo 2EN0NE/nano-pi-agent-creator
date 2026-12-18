@@ -184,6 +184,30 @@ describe('offline verify-offline（依赖树完整性门禁）', () => {
 		expect(stderr).toContain('缺少参数值');
 	});
 
+	it('命名空间物化包（含 catalog.json 的目录）自动纳入扫描', () => {
+		const agentDir = mkdtempSync(join(tmpdir(), 'pi-offline-verify-ns-'));
+		const nsDir = join(agentDir, 'nano-pi-agent-creator');
+		mkdirSync(join(nsDir, 'acme-ui'), { recursive: true });
+		writeFileSync(join(nsDir, 'catalog.json'), '{"items":[]}');
+		const full = buildPacked(PAGE, ASSETS);
+		writeFileSync(join(nsDir, 'acme-ui', 'plannotator.html'), full);
+		try {
+			const okRun = run(agentDir);
+			expect(okRun.rc).toBe(0);
+			expect(okRun.report?.uiChecked).toBe(1);
+			// 截断后必须被发现
+			writeFileSync(
+				join(nsDir, 'acme-ui', 'plannotator.html'),
+				full.slice(0, full.length - 80),
+			);
+			const badRun = run(agentDir);
+			expect(badRun.rc).toBe(1);
+			expect(String(badRun.report?.errors)).toMatch(/被截断/);
+		} finally {
+			rmSync(agentDir, { recursive: true, force: true });
+		}
+	});
+
 	it('npm staging 残留只作旁证（NOTE），不影响退出码', () => {
 		const agentDir = agentWith(PKG, buildPacked(PAGE, ASSETS));
 		mkdirSync(join(agentDir, 'npm/node_modules/.style-1a2B3c4D'), { recursive: true });

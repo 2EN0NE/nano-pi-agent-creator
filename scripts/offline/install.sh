@@ -171,11 +171,17 @@ if [ -n "$RESTORE_CONFIG" ]; then
 	SRC="$AGENT_DIR/.config-backup-$RESTORE_CONFIG"
 	[ -d "$SRC" ] || die "找不到备份目录：$SRC"
 	say "从备份回填配置：$SRC"
-	for item in settings.json extensions-data skills themes prompts; do
+	for item in settings.json extensions-data themes; do
 		[ -e "$SRC/$item" ] || continue
 		rm -rf "${AGENT_DIR:?}/$item"
 		cp -a "$SRC/$item" "$AGENT_DIR/$item"
 		say "  回填 $item"
+	done
+	# 包布局下技能与内嵌 prompt 由 <namespace>/ 内的物化单元交付；回填平铺副本会与包内
+	# 同名单元双加载（migrateLayout 就是为此把旧平铺副本移走的），所以一律不回填。
+	for item in skills prompts; do
+		[ -e "$SRC/$item" ] || continue
+		say "  跳过 $item：资产已随物化包交付，回填平铺副本会双加载（原内容保留在 $SRC/$item）"
 	done
 	say "完成。备份目录保留在 $SRC"
 	exit 0
@@ -285,9 +291,20 @@ BUNDLE_VERSION="$(mfield 'm.bundleVersion')" || mfail bundleVersion
 PI_VERSION="$(mfield 'm.piVersion')" || mfail piVersion
 BUNDLE_ARCH="$(mfield 'm.arch')" || mfail arch
 LOCAL_DEV="$(mfield 'm.localDev')" || mfail localDev
+NAMESPACE="$(mfield 'm.namespace')" || mfail namespace
+SCHEMA_VERSION="$(mfield 'm.schemaVersion')" || mfail schemaVersion
 MIN_NODE="$(mfield 'm.node && m.node.minVersion')" || mfail 'node.minVersion'
 [ -n "$BUNDLE_VERSION" ] || mfail bundleVersion
 [ -n "$BUNDLE_ARCH" ] || mfail arch
+[ -n "$NAMESPACE" ] || mfail namespace
+# NAMESPACE 直接拼进 $AGENT_DIR/$NAMESPACE 与 replace_dir（内含 mv / rm -rf），与打包侧
+# offline.sh 同一条守卫：`.` / `..` / 带 `/` 的值会把 agent 目录之外的路径搬进 deps-backup。
+case "$NAMESPACE" in
+'' | . | .. | *[!A-Za-z0-9_.-]* | .* | *.)
+	die "manifest.json 的 namespace 非法：'${NAMESPACE}'（需匹配 ^[A-Za-z0-9_][A-Za-z0-9_.-]*\$）"
+	;;
+esac
+[ "$SCHEMA_VERSION" = "2" ] || die "manifest.json schemaVersion=$SCHEMA_VERSION 不受本安装器支持（需要 2：物化包布局）"
 [ -n "$MIN_NODE" ] || MIN_NODE="22.19.0"
 
 say "bundle 版本: $BUNDLE_VERSION (pi $PI_VERSION, arch $BUNDLE_ARCH)"
@@ -405,13 +422,15 @@ if [ "$DRY_RUN" -eq 1 ]; then
 	say "1. 解包到 $PREFIX/.install-$TS"
 	say "2. 运行时 → $PREFIX/runtime（pi ${PI_VERSION}）"
 	say "3. 依赖 → $AGENT_DIR/{node_modules,npm,git}"
-	say "4. 配置 → $AGENT_DIR/{settings.json,extensions-data,skills,themes,prompts}"
-	say "5. 扩展 → $AGENT_DIR/extensions（$(mfield 'm.extensions.length') 个，源码安装）"
-	say "6. 工具 → $AGENT_DIR/bin/{rg,fd}；原生包换血"
-	say "7. 探针 → $AGENT_DIR/load-report.json（失败项隔离到 extensions-disabled/）"
-	say "8. 启动器 → $BIN_DIR/pi；PATH 块写入 ~/.bashrc"
+	say "4. 插件包 → $AGENT_DIR/${NAMESPACE}（$(mfield 'm.packages.length') 个物化单元 + catalog；旧命名空间目录先备份）"
+	say "5. 配置合并 → $AGENT_DIR/{settings.json,extensions-data}（目标机偏好优先；bundle 只补缺）"
+	say "6. 迁移旧布局 → 旧平铺扩展/技能/prompt 与 @zenone 软链移出加载路径（不双加载）"
+	say "7. 主题 → $AGENT_DIR/themes（$(mfield 'm.themes.length') 个）"
+	say "8. 工具 → $AGENT_DIR/bin/{rg,fd}；原生包换血"
+	say "9. 探针 → $AGENT_DIR/load-report.json（失败项隔离到 extensions-disabled/）"
+	say "10. 启动器 → $BIN_DIR/pi；PATH 块写入 ~/.bashrc"
 	say "已存在的安装：$(if [ -f "$AGENT_DIR/installed-bundle.json" ]; then node -p "require('$AGENT_DIR/installed-bundle.json').bundleVersion" 2>/dev/null || echo '有'; else echo '无记录（旧版 restore 布局 / 手工安装 / 全新）'; fi)"
-	say "已有配置：$(if [ -e "$AGENT_DIR/settings.json" ] || [ -e "$AGENT_DIR/extensions-data" ]; then echo '会先备份到 '"$AGENT_DIR"'/.config-backup-<ts>/ 再替换'; else echo '无（写 bundle 版本）'; fi)"
+	say "已有配置：$(if [ -e "$AGENT_DIR/settings.json" ] || [ -e "$AGENT_DIR/extensions-data" ]; then echo '会先备份到 '"$AGENT_DIR"'/.config-backup-<ts>/，再与 bundle 合并（目标机偏好保留）'; else echo '无（写 bundle 版本）'; fi)"
 	say "旧运行时：$(if [ -d "$HOME/.local/share/pi-runtime" ]; then echo "$HOME/.local/share/pi-runtime（--remove-legacy-runtime 可在成功后清理）"; else echo '无'; fi)"
 	say "dry-run 结束，未做任何改动。"
 	exit 0
@@ -423,8 +442,14 @@ touch "$PREFIX/.write-test" 2>/dev/null || die "安装前缀不可写：$PREFIX"
 rm -f "$PREFIX/.write-test"
 mkdir -p "$AGENT_DIR/logs" || die "无法创建日志目录：${AGENT_DIR}/logs"
 LOG="$AGENT_DIR/logs/offline-install-$TS.log"
-# 全程留痕（ADR-0069 D13）：屏幕 + 日志
-exec > >(tee -a "$LOG") 2>&1
+# 全程留痕（ADR-0069 D13）：屏幕 + 日志。
+# 用 FIFO 而不是 `exec > >(tee …)`：进程替代会打开 /dev/fd，受限沙箱（如 pi sandbox）里
+# 会被拒（Operation not permitted），导致安装器在落地前就莫名其妙失败。
+LOG_FIFO="$PREFIX/.install-log-$TS.fifo"
+rm -f "$LOG_FIFO"
+mkfifo "$LOG_FIFO" || die "无法创建日志管道：$LOG_FIFO"
+tee -a "$LOG" <"$LOG_FIFO" &
+exec >"$LOG_FIFO" 2>&1
 say "bundle    : $BUNDLE"
 say "安装前缀  : $PREFIX"
 say "agent 目录: $AGENT_DIR"
@@ -445,6 +470,7 @@ cleanup_on_exit() {
 	else
 		printf '[install] 解包目录保留（排障用，确认后可删除）：%s\n' "$STAGE" >&2
 	fi
+	[ -n "${LOG_FIFO:-}" ] && rm -f "$LOG_FIFO"
 }
 trap cleanup_on_exit EXIT
 tar -xzf "$BUNDLE" -C "$STAGE" || die "解包失败（磁盘空间？）"
@@ -460,21 +486,13 @@ fi
 
 # ── 模式判定 + 配置备份 ─────────────────────────────────────────────
 PREV_BUNDLE=""
-MANAGED_EXT_JSON="[]"
-MANAGED_SKILL_JSON="[]"
-MANAGED_THEME_JSON="[]"
-MANAGED_PROMPT_JSON="[]"
 if [ -f "$AGENT_DIR/installed-bundle.json" ]; then
 	PREV_BUNDLE="$(node -p "require('$AGENT_DIR/installed-bundle.json').bundleVersion" 2>/dev/null || echo unknown)"
-	MANAGED_EXT_JSON="$(node -p "JSON.stringify(require('$AGENT_DIR/installed-bundle.json').managedExtensions||[])" 2>/dev/null || echo '[]')"
-	MANAGED_SKILL_JSON="$(node -p "JSON.stringify(require('$AGENT_DIR/installed-bundle.json').managedSkills||[])" 2>/dev/null || echo '[]')"
-	MANAGED_THEME_JSON="$(node -p "JSON.stringify(require('$AGENT_DIR/installed-bundle.json').managedThemes||[])" 2>/dev/null || echo '[]')"
-	MANAGED_PROMPT_JSON="$(node -p "JSON.stringify(require('$AGENT_DIR/installed-bundle.json').managedPrompts||[])" 2>/dev/null || echo '[]')"
 fi
 
 # 判据不能只看 installed-bundle.json：旧版 restore 布局（0.7x 老机器、README 在
 # 2026-10 之前教的那条路）与手工装过 pi 的机器都没有这个文件，但它们的
-# settings.json / extensions-data 同样会被整体替换——不备份就是不可逆的配置丢失。
+# settings.json / extensions-data 同样会被读取/合并——不备份就是不可逆的配置丢失。
 EXISTING_CONFIG=0
 for item in $CONFIG_ITEMS; do
 	if [ -e "$AGENT_DIR/$item" ]; then EXISTING_CONFIG=1; fi
@@ -634,293 +652,112 @@ replace_dir "$PAYLOAD/deps/node_modules" "$AGENT_DIR/node_modules" "共享依赖
 replace_dir "$PAYLOAD/deps/npm" "$AGENT_DIR/npm" "第三方插件 npm"
 replace_dir "$PAYLOAD/deps/git" "$AGENT_DIR/git" "第三方插件 git"
 
-# ── 配置（备份后替换） ──────────────────────────────────────────────
-step "安装配置"
-if [ -d "$PAYLOAD/config/skills" ]; then
-	rm -rf "$AGENT_DIR/skills"
-	cp -a "$PAYLOAD/config/skills" "$AGENT_DIR/skills"
-	say "内嵌技能（第三方包贡献的）→ $AGENT_DIR/skills"
-fi
-if [ -d "$PAYLOAD/config/themes" ]; then
-	rm -rf "$AGENT_DIR/themes"
-	cp -a "$PAYLOAD/config/themes" "$AGENT_DIR/themes"
-	say "主题 → $AGENT_DIR/themes"
-fi
-if [ -d "$PAYLOAD/config/prompts" ]; then
-	rm -rf "$AGENT_DIR/prompts"
-	cp -a "$PAYLOAD/config/prompts" "$AGENT_DIR/prompts"
-fi
+# ── 插件包（物化产物：自包含单元 + catalog）──────────────────────────
+step "安装插件包（${NAMESPACE}）"
+[ -n "$NAMESPACE" ] || die "manifest.json 缺少 namespace"
+[ -d "$PAYLOAD/$NAMESPACE" ] || die "bundle 里缺少物化包目录：$NAMESPACE"
+[ -f "$PAYLOAD/$NAMESPACE/catalog.json" ] || die "物化包缺少 catalog.json"
+replace_dir "$PAYLOAD/$NAMESPACE" "$AGENT_DIR/$NAMESPACE" "插件包（${NAMESPACE}）"
+
+# ── 配置：默认合并（目标机偏好优先；bundle 只补缺），声明按 catalog 重建 ──
+step "安装配置（合并）"
+POLICY="$PAYLOAD/config-policy.mjs"
+[ -f "$POLICY" ] || die "bundle 里缺少 config-policy.mjs（配置合并与布局迁移依赖它）"
+# probe.mjs 与它同目录、且装完要能在 $PREFIX 手动复跑，复制失败不能吞（缺少它探针会起不来）
+cp "$POLICY" "$PREFIX/config-policy.mjs" || die "无法复制 config-policy.mjs 到 ${PREFIX}"
+
+node -e '
+const fs=require("fs");
+const c=JSON.parse(fs.readFileSync(process.argv[1],"utf8"));
+process.stdout.write((c.items||[]).filter(i=>i.loaded).map(i=>i.id).join("\n")+"\n");
+' "$AGENT_DIR/$NAMESPACE/catalog.json" >"$STAGE/.pkg-ids.txt"
+
+MERGE_FLAG=""
+[ "$OVERWRITE_CONFIG" -eq 1 ] && MERGE_FLAG="--overwrite"
+# shellcheck disable=SC2086
+node "$POLICY" merge-settings \
+	--bundle "$PAYLOAD/config/settings.json" \
+	--target "$AGENT_DIR/settings.json" \
+	--out "$AGENT_DIR/settings.json" \
+	--namespace "$NAMESPACE" \
+	--target-dir "$AGENT_DIR" \
+	--ids-file "$STAGE/.pkg-ids.txt" $MERGE_FLAG >"$STAGE/.settings-merge.json" ||
+	die "settings.json 合并失败"
+say "settings.json：$(cat "$STAGE/.settings-merge.json")"
+
 if [ -d "$PAYLOAD/config/extensions-data" ]; then
-	rm -rf "$AGENT_DIR/extensions-data"
-	cp -a "$PAYLOAD/config/extensions-data" "$AGENT_DIR/extensions-data"
-	say "插件配置 extensions-data → $AGENT_DIR/extensions-data"
+	mkdir -p "$AGENT_DIR/extensions-data"
+	# shellcheck disable=SC2086
+	node "$POLICY" merge-extensions-data \
+		--bundle-dir "$PAYLOAD/config/extensions-data" \
+		--target-dir "$AGENT_DIR/extensions-data" $MERGE_FLAG >"$STAGE/.config-merge.json" ||
+		die "extensions-data 合并失败"
+	say "插件配置合并：$(cat "$STAGE/.config-merge.json")"
 fi
-if [ -f "$PAYLOAD/config/settings.json" ]; then
-	cp "$PAYLOAD/config/settings.json" "$AGENT_DIR/settings.json"
-	say "settings.json 已安装"
+
+# ── 旧布局迁移 + 受管资产剪枝（物化包是唯一加载路径，绝不允许同一插件双加载） ──
+step "迁移旧布局并清理受管残留"
+SUMMARY_FILE="$STAGE/.migrate.json"
+if [ "$PRUNE_UNKNOWN_EXTS" -eq 1 ]; then
+	node "$POLICY" migrate-layout --agent-dir "$AGENT_DIR" --manifest "$PAYLOAD/manifest.json" \
+		--prev-bundle "$AGENT_DIR/installed-bundle.json" --ts "$TS" --prune-unknown \
+		--summary-file "$SUMMARY_FILE" >/dev/null || die "旧布局迁移失败"
+else
+	node "$POLICY" migrate-layout --agent-dir "$AGENT_DIR" --manifest "$PAYLOAD/manifest.json" \
+		--prev-bundle "$AGENT_DIR/installed-bundle.json" --ts "$TS" \
+		--summary-file "$SUMMARY_FILE" >/dev/null || die "旧布局迁移失败"
 fi
-
-# ── 共享代码 ──
-# 扩展共享的 TUI 辅助等一律是 @zenone/* 本地包（ADR-0074），随 extensions/ 安装、
-# 由下面的「重建本地包链接」段落位。这里不再有 src/tui 特殊通道。
-# ── 扩展：源码安装 + 剪枝本工具管理过的旧条目 ────────────────────────
-step "安装扩展（源码）"
-EXT_DIR="$AGENT_DIR/extensions"
-DISABLED_DIR="$AGENT_DIR/extensions-disabled"
-mkdir -p "$EXT_DIR"
-
-WANT_LIST="$STAGE/.want-extensions.txt"
+UNKNOWN_COUNT="$(node -p "require('$SUMMARY_FILE').unknownExtensions.length")"
+PRUNED="$(node -p "require('$SUMMARY_FILE').removedExtensions.length")"
+INSTALLED="$(mfield 'm.managedExtensions.length')"
+MIGRATED_EXT="$(node -p "require('$SUMMARY_FILE').migratedExtensions.length")"
+say "物化包：$INSTALLED 个扩展单元；迁移旧平铺扩展 $MIGRATED_EXT 个，剪枝 $PRUNED 个"
 node -e '
-const fs=require("fs");
-const m=JSON.parse(fs.readFileSync(process.argv[1],"utf8"));
-process.stdout.write((m.extensions||[]).map(e=>[e.name,e.source,e.kind,e.entry||""].join("\t")).join("\n")+"\n");
-' "$PAYLOAD/manifest.json" >"$WANT_LIST"
-
-# 剪枝：上次安装记录里属于本工具管理、但新包已经不存在的扩展
-printf '%s' "$MANAGED_EXT_JSON" >"$STAGE/.prev-ext.json"
-node -e '
-const fs=require("fs");
-const prev=JSON.parse(fs.readFileSync(process.argv[1],"utf8")||"[]");
-const m=JSON.parse(fs.readFileSync(process.argv[2],"utf8"));
-const want=new Set((m.extensions||[]).map(e=>e.name));
-process.stdout.write(prev.filter(n=>!want.has(n)).map(n=>n+"\n").join(""));
-' "$STAGE/.prev-ext.json" "$PAYLOAD/manifest.json" >"$STAGE/.prune-ext.txt"
-# 旧机器（0.7x / 旧 restore 布局）的扩展名可能与今天不同：它们不在 managed 清单里，
-# 剪枝逻辑碰不到。这里把"本包不提供"的条目报出来，显式加 --prune-unknown-extensions
-# 才移走（移入 extensions-disabled/，不删除）。
-node -e '
-const fs=require("fs"),path=require("path");
-const extDir=process.argv[1];
-const m=JSON.parse(fs.readFileSync(process.argv[2],"utf8"));
-const want=new Set((m.extensions||[]).map(e=>e.name));
-const out=[];
-for (const n of fs.readdirSync(extDir)) {
-  const p=path.join(extDir,n);
-  let st; try{st=fs.statSync(p)}catch{continue}
-  if (st.isDirectory()) { if(!want.has(n)) out.push(n); continue; }
-  const base=n.replace(/\.(ts|js|mjs)$/,"");
-  if (base!==n && !want.has(base)) out.push(base);
-}
-process.stdout.write(out.join("\n")+"\n");
-' "$EXT_DIR" "$PAYLOAD/manifest.json" >"$STAGE/.unknown-ext.txt"
-UNKNOWN_COUNT="$(grep -c . "$STAGE/.unknown-ext.txt" || true)"
-[ -n "$UNKNOWN_COUNT" ] || UNKNOWN_COUNT=0
+const s=require(process.argv[1]), ts=process.argv[2];
+for(const n of s.migratedExtensions) console.log(`  迁移旧平铺扩展：${n} → extensions-disabled/（不双加载）`);
+for(const n of s.removedExtensions) console.log(`  剪枝已下架扩展：${n} → extensions-disabled/`);
+for(const n of s.migratedSkills) console.log(`  迁移旧平铺技能：${n} → .layout-backup-${ts}/skills/`);
+for(const n of s.removedSkills) console.log(`  剪枝已下架技能：${n} → .layout-backup-${ts}/skills/`);
+for(const n of s.removedPrompts) console.log(`  移除旧平铺 prompt：${n}（现随包内嵌）`);
+for(const n of s.removedThemes) console.log(`  剪枝已下架主题：${n} → .layout-backup-${ts}/themes/`);
+if(s.linksRemoved.length) console.log(`  清理旧共享库软链 ${s.linksRemoved.length} 个（@zenone/*）`);
+if(s.depsCleaned.length) console.log(`  清理 agent/package.json 文件依赖 ${s.depsCleaned.length} 条`);
+if(s.layoutBackup) console.log(`  旧平铺资产备份：${s.layoutBackup}`);
+' "$SUMMARY_FILE" "$TS" || true
 if [ "$UNKNOWN_COUNT" -gt 0 ]; then
 	warn "目标机有 $UNKNOWN_COUNT 个扩展不属本包提供（旧版本遗留）："
-	head -20 "$STAGE/.unknown-ext.txt" | while IFS= read -r n; do warn "  - $n"; done
-	if [ "$UNKNOWN_COUNT" -gt 20 ]; then warn "  …（其余 $((UNKNOWN_COUNT - 20)) 个略）"; fi
+	node -e 'const s=require(process.argv[1]);for(const n of s.unknownExtensions.slice(0,20))console.error("  - "+n);if(s.unknownExtensions.length>20)console.error("  …（其余 "+(s.unknownExtensions.length-20)+" 个略）")' "$SUMMARY_FILE" || true
 	if [ "$PRUNE_UNKNOWN_EXTS" -eq 1 ]; then
-		mkdir -p "$DISABLED_DIR"
-		while IFS= read -r n; do
-			[ -n "$n" ] || continue
-			for cand in "$EXT_DIR/$n" "$EXT_DIR/$n.ts" "$EXT_DIR/$n.js" "$EXT_DIR/$n.mjs"; do
-				[ -e "$cand" ] || continue
-				suffix=""
-				case "$cand" in *.ts | *.js | *.mjs) suffix="${cand#"$EXT_DIR/$n"}" ;; esac
-				mv "$cand" "$DISABLED_DIR/$n.unknown-$TS$suffix"
-				say "  移动非本包扩展：$n → extensions-disabled/"
-			done
-		done <"$STAGE/.unknown-ext.txt"
+		say "  已按 --prune-unknown-extensions 移入 extensions-disabled/"
 	else
 		warn "  保留在原地；要移走（不删除）请加 --prune-unknown-extensions 重跑"
 	fi
 fi
 
-PRUNED=0
-while IFS= read -r name; do
-	[ -n "$name" ] || continue
-	moved=0
-	if [ -d "$EXT_DIR/$name" ]; then
-		mkdir -p "$DISABLED_DIR"
-		rm -rf "$DISABLED_DIR/$name.removed-$TS"
-		mv "$EXT_DIR/$name" "$DISABLED_DIR/$name.removed-$TS"
-		moved=1
-	elif [ -f "$EXT_DIR/$name.ts" ]; then
-		mkdir -p "$DISABLED_DIR"
-		mv "$EXT_DIR/$name.ts" "$DISABLED_DIR/$name.removed-$TS.ts"
-		moved=1
-	fi
-	if [ "$moved" -eq 1 ]; then
-		PRUNED=$((PRUNED + 1))
-		say "  剪枝已下架扩展：$name → extensions-disabled/"
-	fi
-done <"$STAGE/.prune-ext.txt"
-
-INSTALLED=0
-TAB="$(printf '\t')"
-while IFS="$TAB" read -r name src kind _entry; do
-	[ -n "$name" ] || continue
-	case "$kind" in
-	dir)
-		# 形态冲突清理（ADR-0074 D4）：同名的单文件扩展会与目录并存，pi 会加载两次
-		for stale in "$EXT_DIR/$name.ts" "$EXT_DIR/$name.js" "$EXT_DIR/$name.mjs"; do
-			if [ -e "$stale" ]; then
-				rm -f "$stale"
-				say "  形态清理：删除旧单文件扩展 ${stale}（本包为目录型）"
-			fi
-		done
-		rm -rf "$EXT_DIR/$name"
-		cp -a "$PAYLOAD/source/$src" "$EXT_DIR/$name" || die "扩展安装失败：$name"
-		;;
-	file)
-		# 形态冲突清理（ADR-0074 D4）：反向，目录型残留会与单文件并存
-		if [ -d "$EXT_DIR/$name" ]; then
-			rm -rf "$EXT_DIR/$name"
-			say "  形态清理：删除旧目录扩展 $EXT_DIR/${name}（本包为单文件型）"
-		fi
-		case "$src" in
-		*.ts) cp "$PAYLOAD/source/$src" "$EXT_DIR/$name.ts" ;;
-		*.js) cp "$PAYLOAD/source/$src" "$EXT_DIR/$name.js" ;;
-		*.mjs) cp "$PAYLOAD/source/$src" "$EXT_DIR/$name.mjs" ;;
-		*) die "无法识别的扩展文件类型：$src" ;;
-		esac
-		;;
-	*)
-		die "manifest 里的扩展 $name 类型非法：$kind"
-		;;
-	esac
-	INSTALLED=$((INSTALLED + 1))
-done <"$WANT_LIST"
-say "已安装扩展：$INSTALLED 个（剪枝 $PRUNED 个）"
-
-# ── 技能 / 主题（源码覆盖内嵌 base） ────────────────────────────────
-step "安装技能与主题（仓库源码）"
-node -e '
-const fs=require("fs");
-const m=JSON.parse(fs.readFileSync(process.argv[1],"utf8"));
-process.stdout.write((m.skills||[]).map(s=>[s.name,s.source].join("\t")).join("\n")+"\n");
-' "$PAYLOAD/manifest.json" >"$STAGE/.want-skills.txt"
-mkdir -p "$AGENT_DIR/skills"
-SKILLS_INSTALLED=0
-while IFS="$TAB" read -r name src; do
-	[ -n "$name" ] || continue
-	rm -rf "${AGENT_DIR:?}/skills/$name"
-	cp -a "$PAYLOAD/source/$src" "$AGENT_DIR/skills/$name" || die "技能安装失败：$name"
-	SKILLS_INSTALLED=$((SKILLS_INSTALLED + 1))
-done <"$STAGE/.want-skills.txt"
-say "已安装技能：$SKILLS_INSTALLED 个"
-
-# prompt 模板（插件自带，ADR-0164）：manifest.prompts 由 collect.mjs 从扩展的
-# pi.prompts 声明收集；平铺安装下 pi 只读 <agent>/prompts，必须落盘到那里。
-node -e '
-const fs=require("fs");
-const m=JSON.parse(fs.readFileSync(process.argv[1],"utf8"));
-process.stdout.write((m.prompts||[]).map(p=>[p.name,p.source].join("\t")).join("\n")+"\n");
-' "$PAYLOAD/manifest.json" >"$STAGE/.want-prompts.txt"
-mkdir -p "$AGENT_DIR/prompts"
-PROMPTS_INSTALLED=0
-while IFS="$TAB" read -r name src; do
-	[ -n "$name" ] || continue
-	rm -f "${AGENT_DIR:?}/prompts/$name"
-	cp "$PAYLOAD/source/$src" "$AGENT_DIR/prompts/$name" || die "prompt 安装失败：$name"
-	PROMPTS_INSTALLED=$((PROMPTS_INSTALLED + 1))
-done <"$STAGE/.want-prompts.txt"
-say "已安装 prompt 模板：$PROMPTS_INSTALLED 个"
-
-# 剪枝：上个包提供、新包已下架的技能/主题/prompt（与扩展剪枝对齐）。
-# 只在配置已备份时执行——保证被删的东西一定能从 .config-backup-<ts>/ 捞回来。
-PRUNED_SKILLS=0
-PRUNED_THEMES=0
-PRUNED_PROMPTS=0
-if [ -n "$BACKUP_DIR" ]; then
-	printf '%s' "$MANAGED_SKILL_JSON" >"$STAGE/.prev-skills.json"
-	printf '%s' "$MANAGED_THEME_JSON" >"$STAGE/.prev-themes.json"
-	printf '%s' "$MANAGED_PROMPT_JSON" >"$STAGE/.prev-prompts.json"
-	node -e '
-const fs=require("fs");
-const prev=JSON.parse(fs.readFileSync(process.argv[1],"utf8")||"[]");
-const m=JSON.parse(fs.readFileSync(process.argv[2],"utf8"));
-const want=new Set((m.prompts||[]).map(p=>p.name));
-process.stdout.write(prev.filter(n=>!want.has(n)).join("\n")+"\n");
-' "$STAGE/.prev-prompts.json" "$PAYLOAD/manifest.json" >"$STAGE/.prune-prompts.txt"
-	while IFS= read -r name; do
-		[ -n "$name" ] || continue
-		[ -f "$AGENT_DIR/prompts/$name" ] || continue
-		rm -f "${AGENT_DIR:?}/prompts/$name"
-		PRUNED_PROMPTS=$((PRUNED_PROMPTS + 1))
-		say "  剪枝已下架 prompt：${name}（备份中有）"
-	done <"$STAGE/.prune-prompts.txt"
-	node -e '
-const fs=require("fs");
-const prev=JSON.parse(fs.readFileSync(process.argv[1],"utf8")||"[]");
-const m=JSON.parse(fs.readFileSync(process.argv[2],"utf8"));
-const want=new Set((m.skills||[]).map(s=>s.name));
-process.stdout.write(prev.filter(n=>!want.has(n)).join("\n"));
-' "$STAGE/.prev-skills.json" "$PAYLOAD/manifest.json" >"$STAGE/.prune-skills.txt"
-	while IFS= read -r name; do
-		[ -n "$name" ] || continue
-		[ -d "$AGENT_DIR/skills/$name" ] || continue
-		rm -rf "${AGENT_DIR:?}/skills/$name"
-		PRUNED_SKILLS=$((PRUNED_SKILLS + 1))
-		say "  剪枝已下架技能：${name}（备份中有）"
-	done <"$STAGE/.prune-skills.txt"
-	node -e '
-const fs=require("fs");
-const prev=JSON.parse(fs.readFileSync(process.argv[1],"utf8")||"[]");
-const m=JSON.parse(fs.readFileSync(process.argv[2],"utf8"));
-const want=new Set((m.themes||[]).map(t=>t.name));
-process.stdout.write(prev.filter(n=>!want.has(n)).join("\n")+"\n");
-' "$STAGE/.prev-themes.json" "$PAYLOAD/manifest.json" >"$STAGE/.prune-themes.txt"
-	while IFS= read -r name; do
-		[ -n "$name" ] || continue
-		[ -f "$AGENT_DIR/themes/$name.json" ] || continue
-		rm -f "${AGENT_DIR:?}/themes/$name.json"
-		PRUNED_THEMES=$((PRUNED_THEMES + 1))
-		say "  剪枝已下架主题：${name}（备份中有）"
-	done <"$STAGE/.prune-themes.txt"
-fi
-
+# ── 主题（仓库源码 → <agent>/themes；下架剪枝已在上一步完成） ─────────
+step "安装主题"
 node -e '
 const fs=require("fs");
 const m=JSON.parse(fs.readFileSync(process.argv[1],"utf8"));
 process.stdout.write((m.themes||[]).map(t=>[t.name,t.source].join("\t")).join("\n")+"\n");
 ' "$PAYLOAD/manifest.json" >"$STAGE/.want-themes.txt"
+TAB="$(printf '\t')"
 mkdir -p "$AGENT_DIR/themes"
 THEMES_INSTALLED=0
 while IFS="$TAB" read -r name src; do
 	[ -n "$name" ] || continue
-	cp "$PAYLOAD/source/$src" "$AGENT_DIR/themes/$name.json"
+	[ -f "$PAYLOAD/source/$src" ] || die "bundle 缺少主题文件：$src"
+	cp "$PAYLOAD/source/$src" "$AGENT_DIR/themes/$name.json" || die "主题安装失败：$name"
 	THEMES_INSTALLED=$((THEMES_INSTALLED + 1))
 done <"$STAGE/.want-themes.txt"
+say "已安装主题：$THEMES_INSTALLED 个"
 
-# ── @zenone 链接 + agent/package.json ───────────────────────────────
-step "重建本地包链接"
-node -e '
-const fs=require("fs"),path=require("path");
-const m=JSON.parse(fs.readFileSync(process.argv[1],"utf8"));
-const agent=process.argv[2];
-const nm=path.join(agent,"node_modules");
-fs.mkdirSync(nm,{recursive:true});
-const scope=path.join(nm,"@zenone");
-fs.mkdirSync(scope,{recursive:true});
-const pkgPath=path.join(agent,"package.json");
-let pkg={private:true,type:"module",dependencies:{}};
-try{pkg=JSON.parse(fs.readFileSync(pkgPath,"utf8"))}catch{}
-pkg.private=true;pkg.type=pkg.type||"module";
-pkg.dependencies=pkg.dependencies||{};
-const wanted=new Map();
-for(const l of m.zenoneLinks||[]){
-  const short=l.name.split("/")[1];
-  const target=path.join("..","..","extensions",l.dir);
-  wanted.set(short,l.name);
-  const link=path.join(scope,short);
-  try{fs.rmSync(link,{recursive:true,force:true})}catch{}
-  fs.symlinkSync(target,link,"dir");
-  pkg.dependencies[l.name]="./extensions/"+l.dir;
-}
-// 清掉本工具管理过、但这次不再提供的链接（避免指向已剪枝目录）
-for(const name of Object.keys(pkg.dependencies)){
-  if(!name.startsWith("@zenone/"))continue;
-  const short=name.split("/")[1];
-  if(wanted.has(short))continue;
-  const link=path.join(scope,short);
-  try{fs.rmSync(link,{recursive:true,force:true})}catch{}
-  delete pkg.dependencies[name];
-}
-fs.writeFileSync(pkgPath,JSON.stringify(pkg,null,2)+"\n");
-process.stdout.write(String(wanted.size));
-' "$PAYLOAD/manifest.json" "$AGENT_DIR" >"$STAGE/.links-count"
-say "本地包链接：$(cat "$STAGE/.links-count") 个（@zenone/*）"
+# 技能与 prompt 均随物化包交付（包清单声明 → pi 自动发现）；不再平铺进 skills/ 与 prompts/
+SKILLS_INSTALLED="$(mfield 'm.managedSkills.length')"
+PRUNED_SKILLS="$(node -p "require('$SUMMARY_FILE').removedSkills.length")"
+PRUNED_THEMES="$(node -p "require('$SUMMARY_FILE').removedThemes.length")"
+PROMPTS_INSTALLED=0
+PRUNED_PROMPTS="$(node -p "require('$SUMMARY_FILE').removedPrompts.length")"
 
 # ── 原生包换血 ──────────────────────────────────────────────────────
 step "原生包换血"
@@ -1051,12 +888,12 @@ PROBE_OK="skipped"
 if [ "$NO_PROBE" -eq 1 ]; then
 	warn "--no-probe：跳过探针（无法验证插件可加载性）"
 else
-	cp "$PAYLOAD/probe.mjs" "$PREFIX/probe.mjs"
+		cp "$PAYLOAD/probe.mjs" "$PREFIX/probe.mjs"
 	# 上一次安装的报告必须先删掉：探针若异常退出，下面会把旧报告当成本次结论，
 	# 甚至按旧失败清单再把扩展搬进 extensions-disabled/。
 	rm -f "$AGENT_DIR/load-report.json"
-	PROBE_EXTRA=""
-	if [ "$LOCAL_DEV" = "true" ] || [ "$SKIP_TOOLS" -eq 1 ]; then PROBE_EXTRA="--skip-tools"; fi
+	PROBE_EXTRA="--namespace $NAMESPACE"
+	if [ "$LOCAL_DEV" = "true" ] || [ "$SKIP_TOOLS" -eq 1 ]; then PROBE_EXTRA="$PROBE_EXTRA --skip-tools"; fi
 	PROBE_RC=0
 	node "$PREFIX/probe.mjs" --agent-dir "$AGENT_DIR" --runtime "$RUNTIME_DIR" --report "$AGENT_DIR/load-report.json" $PROBE_EXTRA >"$STAGE/probe.json" 2>"$STAGE/probe.err" || PROBE_RC=$?
 	if [ "$PROBE_RC" -eq 2 ]; then
@@ -1078,39 +915,28 @@ $(cat "$STAGE/probe.err" 2>/dev/null || true)
 		warn "探针运行异常（见 $STAGE/probe.err），继续安装"
 	fi
 	if [ "$PROBE_OK" = "ran" ] && [ -f "$AGENT_DIR/load-report.json" ]; then
-		DISABLED_JSON="$(node -e '
-const fs=require("fs");
-const reportPath=process.argv[1], extDir=process.argv[2], disabledDir=process.argv[3], ts=process.argv[4];
-const report=JSON.parse(fs.readFileSync(reportPath,"utf8"));
-const disabled=[];
-for (const f of report.extensionFailures||[]) {
-  const name=f.name;
-  const srcDir=extDir+"/"+name, srcFileTs=extDir+"/"+name+".ts", srcFileJs=extDir+"/"+name+".js", srcFileMjs=extDir+"/"+name+".mjs";
-  let moved=false;
-  try{
-    if (fs.existsSync(srcDir) && fs.statSync(srcDir).isDirectory()) { fs.mkdirSync(disabledDir,{recursive:true}); const dst=disabledDir+"/"+name; fs.rmSync(dst,{recursive:true,force:true}); fs.renameSync(srcDir,dst); moved=true; }
-    else if (fs.existsSync(srcFileTs)) { fs.mkdirSync(disabledDir,{recursive:true}); const dst=disabledDir+"/"+name+".ts"; fs.rmSync(dst,{force:true}); fs.renameSync(srcFileTs,dst); moved=true; }
-    else if (fs.existsSync(srcFileJs)) { fs.mkdirSync(disabledDir,{recursive:true}); const dst=disabledDir+"/"+name+".js"; fs.rmSync(dst,{force:true}); fs.renameSync(srcFileJs,dst); moved=true; }
-    else if (fs.existsSync(srcFileMjs)) { fs.mkdirSync(disabledDir,{recursive:true}); const dst=disabledDir+"/"+name+".mjs"; fs.rmSync(dst,{force:true}); fs.renameSync(srcFileMjs,dst); moved=true; }
-  }catch(err){ f.moveError=String(err.message||err); }
-  if (moved) disabled.push({name, reason: f.error||"加载失败", at: ts});
-}
-report.disabled=disabled;
-report.disabledDir=disabledDir;
-report.restoreHint="恢复某个被隔离的扩展：把 extensions-disabled/<name> 移回 extensions/<name>，修好原因后重跑安装器";
-fs.writeFileSync(reportPath,JSON.stringify(report,null,2)+"\n");
-process.stdout.write(JSON.stringify(disabled));
-' "$AGENT_DIR/load-report.json" "$EXT_DIR" "$DISABLED_DIR" "$TS")" || DISABLED_JSON="[]"
+		# 隔离 = 移出加载路径 + 同步摘掉 settings.packages 与 catalog.json 条目（config-policy.mjs）。
+		# 不摘 catalog，之后每次探针都会报「目录缺失/未声明」并 ok=false（与验收判据冲突）。
+		DISABLED_JSON="$(node "$POLICY" isolate-units --agent-dir "$AGENT_DIR" \
+			--namespace "$NAMESPACE" --ts "$TS" --report "$AGENT_DIR/load-report.json")" || {
+			warn "隔离失败（见上方错误）：失败单元仍留在加载路径里"
+			DISABLED_JSON="[]"
+		}
 	fi
 fi
 
 # ── 包身份清单 ──────────────────────────────────────────────────────
 step "记录安装身份"
 node -e '
-const fs=require("fs");
-const [manifestPath,outPath,installedAt,prefix,agentDir,binDir,backupDir,bundleSha,prevBundle,migratedFrom,legacyRuntime,depsBackupDir,depsBackupFile]=process.argv.slice(1);
+const fs=require("fs"),crypto=require("crypto");
+const [manifestPath,outPath,installedAt,prefix,agentDir,binDir,backupDir,bundleSha,prevBundle,migratedFrom,legacyRuntime,depsBackupDir,depsBackupFile,disabledJson,catalogPath]=process.argv.slice(1);
 const m=JSON.parse(fs.readFileSync(manifestPath,"utf8"));
+// catalog 是版本真相：隔离会摘掉条目，所以哈希按**盘上现装**的 catalog 记录（不是 bundle 里的）
+const catalogSha=crypto.createHash("sha256").update(fs.readFileSync(catalogPath)).digest("hex");
+const disabled=JSON.parse(disabledJson||"[]");
+if(!Array.isArray(disabled)) throw new Error(`隔离清单不是数组（${disabledJson}）`);
 const rec={
+  schemaVersion: 2,
   bundleVersion:m.bundleVersion,
   piVersion:m.piVersion,
   repoCommit:m.repoCommit,
@@ -1122,6 +948,11 @@ const rec={
   sha256:bundleSha||null,
   installedAt,
   prefix, agentDir, binDir,
+  namespace:m.namespace||null,
+  catalogSha256:catalogSha,
+  packages:(m.packages||[]).map(p=>({id:p.id,kind:p.kind,version:p.version,sha256:p.sha256})),
+  // 本次被隔离的单元（目录已移入 extensions-disabled/，并已从 settings/catalog 摘除）
+  disabled,
   backupDir: backupDir||null,
   // 升级时被替换掉的目标机既有依赖目录（ADR-0073）：保留在 depsBackup.dir，不参与运行
   depsBackup: (()=>{
@@ -1134,10 +965,10 @@ const rec={
   replacedBundle: prevBundle||null,
   migratedFrom: migratedFrom||null,
   legacyRuntime: legacyRuntime||null,
-  managedExtensions:(m.extensions||[]).map(e=>e.name),
-  managedSkills:(m.skills||[]).map(s=>s.name),
-  managedThemes:(m.themes||[]).map(t=>t.name),
-  managedPrompts:(m.prompts||[]).map(p=>p.name),
+  managedExtensions:(m.managedExtensions||[]),
+  managedSkills:(m.managedSkills||[]),
+  managedThemes:(m.managedThemes||[]),
+  managedPrompts:(m.managedPrompts||[]),
   rollback:"拿上一版 bundle 重跑 install.sh（本文件记录了版本与 sha256，便于追溯）",
 };
 fs.writeFileSync(outPath,JSON.stringify(rec,null,2)+"\n");
@@ -1145,7 +976,7 @@ fs.writeFileSync(outPath,JSON.stringify(rec,null,2)+"\n");
 	"$PREFIX" "$AGENT_DIR" "$BIN_DIR" "$BACKUP_DIR" "$BUNDLE_SHA" "$PREV_BUNDLE" \
 	"$(if [ -z "$PREV_BUNDLE" ] && [ "$EXISTING_CONFIG" -eq 1 ]; then echo legacy/manual; fi)" \
 	"$(if [ "$LEGACY_PRESENT" -eq 1 ]; then echo "$LEGACY_RUNTIME"; fi)" \
-	"$DEPS_BACKUP_DIR" "$DEPS_BACKUP_JSON" || die "写 installed-bundle.json 失败：运行时/依赖/扩展此刻已替换完成，但安装身份没更新（下次安装会按旧版布局推断，并跳过一轮受管剪枝）。用同一 bundle 重跑安装即可补齐。"
+	"$DEPS_BACKUP_DIR" "$DEPS_BACKUP_JSON" "$DISABLED_JSON" "$AGENT_DIR/$NAMESPACE/catalog.json" || die "写 installed-bundle.json 失败：运行时/依赖/扩展此刻已替换完成，但安装身份没更新（下次安装会按旧版布局推断，并跳过一轮受管剪枝）。用同一 bundle 重跑安装即可补齐。"
 say "已记录 $AGENT_DIR/installed-bundle.json"
 
 # ── 验收自检 ────────────────────────────────────────────────────────
@@ -1166,7 +997,8 @@ esac
 if [ "$PROBE_OK" = "ran" ]; then
 	node -e '
 const r=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));
-console.log(`扩展 ${r.extensionCount} 个，加载失败 ${(r.extensionFailures||[]).length} 个；原生包失败 ${(r.nativeFailures||[]).length} 个；工具失败 ${(r.toolFailures||[]).length} 个`);
+console.log(`扩展 ${r.extensionCount} 个，加载失败 ${(r.extensionFailures||[]).length} 个；原生包失败 ${(r.nativeFailures||[]).length} 个；工具失败 ${(r.toolFailures||[]).length} 个；包声明问题 ${(r.packageIssues||[]).length} 个`);
+for(const f of r.packageIssues||[]) console.log(`  [包声明] ${f.id}: ${String(f.error).slice(0,160)}`);
 for(const f of r.extensionFailures||[]) console.log(`  [扩展] ${f.name}: ${String(f.error).slice(0,160)}`);
 for(const f of r.nativeFailures||[]) console.log(`  [原生] ${f.name}: ${String(f.error).slice(0,160)}`);
 for(const f of r.toolFailures||[]) console.log(`  [工具] ${f.name}: ${String(f.error).slice(0,160)}`);
@@ -1236,6 +1068,7 @@ printf '  bundle      : %s (pi %s, %s)\n' "$BUNDLE_VERSION" "$PI_VERSION" "$BUND
 printf '  运行时      : %s\n' "$RUNTIME_DIR"
 printf '  agent       : %s\n' "$AGENT_DIR"
 printf '  启动器      : %s/pi\n' "$BIN_DIR"
+printf '  插件包      : %s（%s，%s 个单元）\n' "$NAMESPACE" "$INSTALLED" "$(mfield 'm.packages.length')"
 printf '  扩展        : %s 个（剪枝 %s 个）\n' "$INSTALLED" "$PRUNED"
 printf '  技能/主题   : %s / %s 个（剪枝 %s / %s 个）\n' "$SKILLS_INSTALLED" "$THEMES_INSTALLED" "$PRUNED_SKILLS" "$PRUNED_THEMES"
 printf '  prompt 模板 : %s 个（剪枝 %s 个）\n' "$PROMPTS_INSTALLED" "$PRUNED_PROMPTS"
@@ -1246,8 +1079,9 @@ printf '  加载报告    : %s/load-report.json\n' "$AGENT_DIR"
 printf '  完整性报告  : %s/offline-verify.json（复查：node %s/verify-offline.mjs）\n' "$AGENT_DIR" "$PREFIX"
 printf '\n'
 if [ -n "$BACKUP_DIR" ]; then
-	printf '注意：本次是替换安装（升级/迁移），你的旧配置已备份到上面的目录；\n'
-	printf '      如需回填：bash install.sh --restore-config %s\n' "$TS"
+	printf '注意：本次是合并安装（升级/迁移），你的旧配置已备份到上面的目录；\n'
+	printf '      settings/插件配置默认保留本机值，bundle 只补缺；需要整份回填：\n'
+	printf '      bash install.sh --restore-config %s\n' "$TS"
 	printf '\n'
 fi
 if [ "$UNKNOWN_COUNT" -gt 0 ] && [ "$PRUNE_UNKNOWN_EXTS" -eq 0 ]; then

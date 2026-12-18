@@ -2,7 +2,7 @@
 
 - 状态：proposed
 - 日期：2026-11-26
-- 关系：延伸 ADR-0022（内嵌技能随扩展分发）、ADR-0069（离线包）；部分取代 GLOSSARY「本地包」条目中「仅经 `file:` 依赖解析」的单一形态定义
+- 关系：延伸 ADR-0022（内嵌技能随扩展分发）、ADR-0069（离线包）；部分取代 GLOSSARY「本地包」条目中「仅经 `file:` 依赖解析」的单一形态定义；离线包已按 ADR-0174 消费本物化器产物（命名空间目录 + catalog + `packages[]` 声明）
 - ⚠️ **部分被修订**（2026-12-11，[ADR-0151](0151-windows-portability-baseline.md) `D1`）：**修订记录**里「`DEMO:<name>` 保留为命令行选择名」作废——冒号是 NTFS 保留字符，源目录带冒号会让整个仓库在 Windows 上无法 `git checkout`。选择名与落盘名现已统一为 `demo-<name>`，`DEMO:` 只作剪除旧目标副本的迁移垫片保留（`materialize.mjs` 的 `extensionInstallId()`、`sync-profiles.yaml` 的 `retiredAssets.extensions`）。「落盘 ID 不得含冒号」这条结论不变，被修订的只是"源目录可以带冒号"。
 - 涉及路径：`extensions/`（manifest）、`skills/`（frontmatter）、`scripts/sync-to-local-pi.ts`、`scripts/offline/`、`scripts/lib/`、根 `package.json`
 
