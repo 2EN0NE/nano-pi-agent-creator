@@ -106,11 +106,21 @@ test_it "对抗反向: /no-agent off 后同一扩展真的弹框（收口可关�
     send "/no-agent off\r"
     sleep 2
     send "/rogue-dialog\r"
-    sleep 3
+    wait_for {ROGUE CONFIRM}
+    # 在对话框仍打开时观察 1s：扩展若提前返回会打印 rogue-confirm-returned。
+    # 不能等 tui_expect_test 收尾后再查全文——收尾会用 ESC 取消弹框，届时扩展正常
+    # 返回并打印该标记，把「真的挂住了」的断言误判成失败（CI 2 核上必然踩到）。
+    set __saved_timeout $timeout
+    set timeout 1
+    expect {
+      -re {rogue-confirm-returned} { puts "FAIL_MARKER reason=early-return"; flush stdout; exit 1 }
+      timeout { puts "STEP_OK still-blocked"; flush stdout }
+    }
+    set timeout $__saved_timeout
   ' 60 80 "" "" "$FLAG"
 
   tui_assert_contains "ROGUE CONFIRM" "/no-agent off 后同一扩展必须真的弹出对话框"
-  tui_assert_not_contains "rogue-confirm-returned" "对话框未应答前不应返回（证明真的挂住了）"
+  tui_assert_contains "STEP_OK still-blocked" "对话框未应答前不应返回（证明真的挂住了）"
   echo "PASS: 收口是可关的，不是焊死的"
 
   tui_cleanup
