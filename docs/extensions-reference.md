@@ -486,17 +486,23 @@ CLI 桥接（用于 shell 脚本/后台任务）：
 
 路径: `extensions/security/sandbox/index.ts`
 
+**快捷键**
+
+- `alt+s` （降级键） — 沙箱：启用态下按一次禁用（启用请走 /sandbox on）
+
 **命令**
 
-- `/sandbox` — 显示沙箱配置
+- `/sandbox` — 沙箱：状态面板 / on / off / allow（`?` 看全部子命令）
 
 **工具**
 
 - `bash` — —
+- `write` — —
+- `edit` — —
 
 **Flags**
 
-- `no-sandbox` — 禁用 bash 命令的 OS 级沙箱
+- `no-sandbox` — 本次启动禁用 OS 级沙箱（调试用）
 
 ### secret-firewall
 
