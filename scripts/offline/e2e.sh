@@ -206,6 +206,8 @@ manifest_field() {
 manifest_node() {
 	node -e 'const cp=require("child_process");const m=JSON.parse(cp.execFileSync("tar",["-xzOf",process.argv[1],"./manifest.json"],{encoding:"utf8"}));process.stdout.write(String(eval(process.argv[2])))' "$BUNDLE" "$1" 2>/dev/null
 }
+# bundle 里实际携带的插件配置种子（源机存在的 config.json）；源机没有任何插件配置时为空
+CFG_SEED="$(tar -tzf "$BUNDLE" | sed -n 's#^\./config/extensions-data/\([^/]*/config\.json\)$#\1#p' | head -1)"
 PI_VERSION="$(manifest_field piVersion)"
 EXT_COUNT="$(manifest_node 'm.managedExtensions.length')"
 PKG_COUNT="$(manifest_node 'm.packages.length')"
@@ -497,8 +499,8 @@ s.__e2e_marker='user-edit'; s.defaultProvider='my-local-provider'; s.theme='my-t
 s.packages=[...(s.packages||[]), 'npm:my-third-party', {source:'./$NSS/ghost-pkg'}];
 fs.writeFileSync(p,JSON.stringify(s,null,2)+'\n');"
 echo 'user-config' >"$AGENT/extensions-data/e2e-marker.txt"
-# bundle 配置种子补缺：删掉 todos/config.json，升级后应被种子补回
-rm -f "$AGENT/extensions-data/todos/config.json"
+# bundle 配置种子补缺：删掉目标机已有种子，升级后应被 bundle 补回
+if [ -n "$CFG_SEED" ]; then rm -f "$AGENT/extensions-data/$CFG_SEED"; fi
 mkdir -p "$AGENT/sessions" && echo "history" >"$AGENT/sessions/sentinel.jsonl"
 mkdir -p "$AGENT/extensions/ghost-ext" && echo 'export default () => {}' >"$AGENT/extensions/ghost-ext/index.ts"
 node -e "
@@ -533,7 +535,11 @@ assert_eq "$(node -p "JSON.stringify(require('$AGENT/settings.json').packages).i
 STALE_LOCAL="$(node -e 'const s=require(process.argv[1]);const p=(s.packages||[]).map(e=>typeof e==="string"?e:e.source).filter(x=>typeof x==="string"&&x.startsWith("./nano-pi-agent-creator/"));const ids=new Set(p);console.log(p.length-ids.size)' "$AGENT/settings.json")"
 assert_eq "$STALE_LOCAL" "0" "settings 合并：命名空间条目无重复声明"
 assert_file "$AGENT/extensions-data/e2e-marker.txt" "extensions-data 合并：目标机用户文件保留"
-assert_file "$AGENT/extensions-data/todos/config.json" "extensions-data 合并：bundle 只补缺失的插件配置种子"
+if [ -n "$CFG_SEED" ]; then
+	assert_file "$AGENT/extensions-data/$CFG_SEED" "extensions-data 合并：bundle 只补缺失的插件配置种子"
+else
+	ok "extensions-data 合并：源机无插件配置时 bundle 不带种子（目标配置保持）"
+fi
 assert_eq "$(node -p "require('$AGENT/installed-bundle.json').backupDir!==null")" "true" "installed-bundle.json 记录了备份目录"
 if [ -d "$AGENT/extensions/ghost-ext" ]; then bad "ghost-ext 已从 extensions 移出"; else ok "ghost-ext 已从 extensions 移出"; fi
 if ls "$AGENT/extensions-disabled" 2>/dev/null | grep -q '^ghost-ext.removed-'; then ok "ghost-ext 进入 extensions-disabled（未删除）"; else bad "ghost-ext 进入 extensions-disabled（未删除）"; fi

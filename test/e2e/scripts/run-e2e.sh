@@ -604,15 +604,16 @@ run_pi_and_check() {
 				cp -r "$ROOT_DIR/extensions/$dn" "$test_home/.pi/extensions/$dn"
 			elif [[ -f "$ROOT_DIR/extensions/$dn.ts" ]]; then
 				copy_extension_entry_with_siblings "$ROOT_DIR/extensions/$dn.ts" "$test_home/.pi/extensions" "$dn"
+			elif [[ -f "$ROOT_DIR/test/e2e/helpers/$dn.ts" ]]; then
+				# test/e2e/helpers/ 扩展：如 mock-llm，拷贝为目录扩展（全局 helper 必须先于
+				# test/e2e/extensions/*/helpers/ 的同名专用副本匹配）
+				mkdir -p "$test_home/.pi/extensions/$dn"
+				cp "$ROOT_DIR/test/e2e/helpers/$dn.ts" "$test_home/.pi/extensions/$dn/index.ts"
 			elif compgen -G "$ROOT_DIR/test/e2e/extensions/*/helpers/$dn.ts" >/dev/null; then
 				# 按插件的测试辅助扩展（AGENTS.md 约定：test/e2e/extensions/<target>/helpers/）
 				local per_target=("$ROOT_DIR/test/e2e/extensions/"*/"helpers/$dn.ts")
 				mkdir -p "$test_home/.pi/extensions/$dn"
 				cp "${per_target[0]}" "$test_home/.pi/extensions/$dn/index.ts"
-			elif [[ -f "$ROOT_DIR/test/e2e/helpers/$dn.ts" ]]; then
-				# test/e2e/helpers/ 扩展：如 mock-llm，拷贝为目录扩展
-				mkdir -p "$test_home/.pi/extensions/$dn"
-				cp "$ROOT_DIR/test/e2e/helpers/$dn.ts" "$test_home/.pi/extensions/$dn/index.ts"
 			else
 				# 分类目录下一层的精确位置优先于深层递归匹配：递归 find 会先撞到内部辅助模块
 				# （如 custom-compaction/continue.ts 与 auto/continue.ts 同名），把辅助模块当扩展拷贝后
@@ -1130,14 +1131,15 @@ run_exp_file() {
 				cp -r "$ROOT_DIR/extensions/$dn" "$ext_dir/$dn"
 			elif [[ -f "$ROOT_DIR/extensions/$dn.ts" ]]; then
 				cp "$ROOT_DIR/extensions/$dn.ts" "$ext_dir/$dn.ts"
+			elif [[ -f "$ROOT_DIR/test/e2e/helpers/$dn.ts" ]]; then
+				# 全局 helper 先于按插件 helpers 匹配，避免同名专用副本（mock-llm 等）顶替
+				mkdir -p "$ext_dir/$dn"
+				cp "$ROOT_DIR/test/e2e/helpers/$dn.ts" "$ext_dir/$dn/index.ts"
 			elif compgen -G "$ROOT_DIR/test/e2e/extensions/*/helpers/$dn.ts" >/dev/null; then
 				# 按插件的测试辅助扩展（AGENTS.md 约定：test/e2e/extensions/<target>/helpers/）
 				local per_target=("$ROOT_DIR/test/e2e/extensions/"*/"helpers/$dn.ts")
 				mkdir -p "$ext_dir/$dn"
 				cp "${per_target[0]}" "$ext_dir/$dn/index.ts"
-			elif [[ -f "$ROOT_DIR/test/e2e/helpers/$dn.ts" ]]; then
-				mkdir -p "$ext_dir/$dn"
-				cp "$ROOT_DIR/test/e2e/helpers/$dn.ts" "$ext_dir/$dn/index.ts"
 			else
 				local found=""
 				while IFS= read -r -d '' match; do

@@ -92,12 +92,13 @@ EOF
     close [open $env(ORG_ROUTE_FIXTURE_CALLS).continue w]
     send " "
     wait_for {成员路由：.*\[提醒\]}
+    # 运行态「本会话：模型接管」在设置主页（ADR-0140 D4：仅该行可见时才算真接管）；
+    # 顾问子页不显示该标签，Esc 返回设置主页后断言
+    send "\033"
     wait_for {模.*型.*接.*管}
     await_file $env(ORG_ROUTE_FIXTURE_CALLS)
     file rename $env(ORG_ROUTE_FIXTURE_CALLS) $env(ORG_ROUTE_FIXTURE_CALLS).smoke
     file delete $env(ORG_ROUTE_FIXTURE_CALLS).continue
-    send "\033"
-    wait_for {o 离岗}
     send "\033"
     wait_for {Pi can explain its own features}
     set spawn_id $writer

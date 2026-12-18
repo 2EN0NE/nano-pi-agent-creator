@@ -585,10 +585,10 @@ EOF
 		echo "FAIL: 未在岗却看到 org 技能"; node -e 'const fs=require("fs");const r=JSON.parse(fs.readFileSync(process.argv[1],"utf8").trim().split("\n")[0]);console.log("  skillNames=",JSON.stringify(r.skillNames))' "$SB/off.jsonl"; exit 1
 	fi
 	# 简报也不该出现：静态块不在系统提示，动态块（归属层/现状层）不在用户轮次。
-	# 唯一例外 = ADR-0156 `D7` 的「未上岗」那一行（微信端没有状态栏，降级必须可见）——
-	# 它**只能**是那一行，且系统提示仍不得有任何 org 内容（ADR-0131 D1）。
+	# ADR-0156 D7 收窄（2026-12-15）：负责人休眠且本目录无待消化工作时，成员目录静默
+	# （未上岗行的「有 inbox / 负责人在岗」分支由用例 9 覆盖）。
 	assert_surface "$SB/off.jsonl" '!r.systemPrompt.includes("[org")' || { echo "FAIL: 未在岗却往系统提示写了 org 内容"; exit 1; }
-	assert_surface "$SB/off.jsonl" 'r.prompt.includes("[org] 本会话未上岗")' || { echo "FAIL: 未在岗时缺「本会话未上岗」告知行（ADR-0156 D7）"; exit 1; }
+	assert_surface "$SB/off.jsonl" '!r.prompt.includes("[org]")' || { echo "FAIL: 未在岗且无待消化工作却注入了 org 内容（ADR-0156 D7 收窄）"; exit 1; }
 	assert_surface "$SB/off.jsonl" '!r.prompt.includes("未结：我派") && !r.prompt.includes("来源约定")' || { echo "FAIL: 未在岗却注入了在岗简报（归属层/现状层）"; exit 1; }
 
 	# ② 带 flag：写在岗注册、payload 中 org 工具可见
@@ -665,7 +665,11 @@ EOF
 		echo "FAIL: seed 组织失败"; cat "$SB/seed.log"; exit 1
 	fi
 
-	# ① 成员目录但未在岗：正好那一行「本会话未上岗」（ADR-0156 D7），且自定义消息不得复活
+	# ① 成员目录但未在岗，且有未读 inbox（D7 收窄第三条：有待消化工作不得静默）：
+	#    正好那一行「本会话未上岗」（ADR-0156 D7），且自定义消息不得复活
+	mkdir -p "$SB/orgdata/uat-team/inbox/worker-a"
+	printf '{"at":"2026-01-01T00:00:00.000Z","message":"[msg:pending-1] 待处理请求"}\n' \
+		>"$SB/orgdata/uat-team/inbox/worker-a/pending-1.json"
 	(cd "$SB/worker" && LLM_SURFACE_DUMP_FILE="$SB/member.jsonl" HOME="$SB/home" ORG_ROOT="$SB/orgdata" \
 		pi -a --no-session -p "hi") >"$SB/member.log" 2>&1 || true
 	[[ -s "$SB/member.jsonl" ]] || { echo "FAIL: 探针未抓到上下文（成员目录）"; tail -10 "$SB/member.log"; exit 1; }

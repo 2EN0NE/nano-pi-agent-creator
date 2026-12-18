@@ -555,6 +555,10 @@ jobs:
                   mkdir -p "$AGENT"/node_modules "$AGENT"/npm/node_modules "$AGENT"/git \
                     "$AGENT"/extensions-data "$AGENT"/skills "$AGENT"/themes "$AGENT"/prompts
                   printf '{"editorPaddingX":1}\n' >"$AGENT/settings.json"
+                  # 离线包配置种子夹具：真实源机通常有已发布的插件配置，e2e 用它验证
+                  # 「升级时 bundle 只补缺失种子、不覆盖目标机已有配置」
+                  mkdir -p "$AGENT/extensions-data/todos"
+                  printf '{}\n' >"$AGENT/extensions-data/todos/config.json"
                   for spec in typebox diff @anthropic-ai/sandbox-runtime; do
                     mkdir -p "$AGENT/node_modules/$(dirname "$spec")"
                     ln -sfn "$PWD/node_modules/$spec" "$AGENT/node_modules/$spec"

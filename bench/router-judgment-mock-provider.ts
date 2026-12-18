@@ -9,7 +9,7 @@ export default function (pi: ExtensionAPI) {
 	const cost = { input: 1, output: 1, cacheRead: 1, cacheWrite: 1 };
 	pi.registerProvider('router-fixture', {
 		baseUrl: endpoint,
-		apiKey: 'bench-mock-only',
+		apiKey: 'bench-mock-only', // nosemgrep: security.no-hardcoded-secrets
 		api: 'openai-completions',
 		models: (process.env.BENCH_ROUTER_MOCK_MODELS ?? 'a,b,c').split(',').map((id) => ({
 			id,
@@ -23,7 +23,7 @@ export default function (pi: ExtensionAPI) {
 	});
 	pi.registerProvider('router-judge-fixture', {
 		baseUrl: endpoint,
-		apiKey: 'bench-mock-only',
+		apiKey: 'bench-mock-only', // nosemgrep: security.no-hardcoded-secrets
 		models: [
 			{
 				type: 'classifier',

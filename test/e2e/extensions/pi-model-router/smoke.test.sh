@@ -47,12 +47,12 @@ test_it "toggles routing off from the status panel with o" <<'TEST'
     > "$work/.pi/extensions-data/pi-model-router/config.json"
 
   tui_expect_test "pi-model-router" '
-    wait_for {router:}
     sleep 1
     send "/model-router\r"
-    sleep 2
+    wait_for {模型路由器}
+    sleep 1
     send "o"
-    sleep 3
+    sleep 2
     send "q"
     sleep 1
     drain_pty 20

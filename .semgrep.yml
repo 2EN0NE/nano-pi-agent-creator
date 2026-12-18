@@ -99,6 +99,10 @@ rules:
           cwe: 'CWE-798'
           owasp: 'A07:2021 – Identification and Authentication Failures'
           confidence: medium
+      paths:
+          exclude:
+              # 上游快照逐字节保留（ADR-0170 D1），不按本仓规则改写；其自带上游测试与门禁
+              - '**/upstream/**'
 
     # --- 不安全的正则表达式（ReDoS） ---
     - id: security.redos-dangerous-regex
@@ -239,6 +243,8 @@ rules:
               - '**/extensions/**/*.ts'
           exclude:
               - '**/extensions/meta/pi-logger/**'
+              # 上游快照逐字节保留（ADR-0170 D1），其日志策略不由本仓 pi-logger 规则约束
+              - '**/upstream/**'
 
     # --- pi-logger：导入但未实例化 ---
     - id: pi.logger-imported-but-unused

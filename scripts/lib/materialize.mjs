@@ -1164,7 +1164,10 @@ export function packageMetadata(dir, kind, id) {
 		version,
 		versionSource: extension ? 'package' : 'frontmatter',
 		sourceName: extension ? pkg.name : null,
-		skills: listEmbeddedSkills(dir),
+		// 顶层技能单元自身没有 package.json（不能走 pi.skills 声明发现）；catalog 沿用
+		// 目录约定把自身技能计入 skills，双加载预检/分发体检靠它拿技能名。
+		skills:
+			kind === 'skill' ? [`skills/${id.slice('skill-'.length)}`] : listEmbeddedSkills(dir),
 	};
 }
 
