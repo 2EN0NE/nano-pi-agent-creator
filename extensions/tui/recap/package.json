@@ -1,6 +1,6 @@
 {
 	"name": "@zenone/pi-recap",
-	"version": "1.0.1",
+	"version": "0.1.0",
 	"description": "PI extension that drafts a one-line recap of where you left off — on demand with /recap and automatically when you return to an idle session",
 	"type": "module",
 	"main": "./src/index.ts",

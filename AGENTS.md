@@ -24,6 +24,13 @@
 就不要顺手提交。每次改变 git 状态前先与该轮请求对齐要 add 哪些文件（剔除不相干文件与
 临时产物），再按技能 `commit` 提交。
 
+### 4. 规范沉淀：能 lint/测试保障的优先写成门禁，只写文档不算保障
+
+收尾把经验沉淀回 `AGENTS.md`/`README.md` 时，先问一句「这条约束能不能机械判定」：
+能 → 写成 lint（`npm run lint:*`）或单测，让 `npm run check` / `npm test` 拦住违规；
+只有判断标准模糊、必须靠语义理解/大模型智能的（如「这次该抬版本号哪一段」），
+才例外地只写进文档靠自觉。文档约束不构成保障，有可机械测的路径就不要停在文档。
+
 ### 临时产物与 pi-rewind 可记录性
 
 pi-rewind 只 checkpoint **会话 cwd 内、未被排除**的文件；cwd 外（`/tmp`、`~`、其它 worktree）
@@ -62,7 +69,7 @@ pi-rewind 只 checkpoint **会话 cwd 内、未被排除**的文件；cwd 外（
 | 提交规范                                          | 技能 `commit`                                                                                                                        |
 | Pi 源码里读不到的坑（事件时序、`getFlag` 时机等） | `docs/pi-ext-knowledge/`                                                                                                             |
 
-验证：逻辑 `npm test`｜交互/e2e `CI=true bash test/e2e/scripts/run-e2e.sh --ext <n>`｜弹框声明 `lint:dialog`｜文档 `lint:adr`+`lint:specs`｜TUI `lint:tui`｜配置 `lint:config:anchor`｜健康度 `node scripts/health.mjs`。
+验证：逻辑 `npm test`｜交互/e2e `CI=true bash test/e2e/scripts/run-e2e.sh --ext <n>`｜弹框声明 `lint:dialog`｜文档 `lint:adr`+`lint:specs`｜TUI `lint:tui`｜配置 `lint:config:anchor`｜插件包 `lint:plugin`｜版本台账 `lint:changelog`｜健康度 `node scripts/health.mjs`。
 
 ## 扩展开发
 
@@ -121,6 +128,9 @@ touch extensions/auto/my-watcher/index.ts
 完整 API 表见 [`extensions/meta/pi-config/README.md`](extensions/meta/pi-config/README.md)。
 
 扩展自带资源：技能放 `skills/<name>/SKILL.md`、prompt 模板放 `prompts/<命令>.md`，并在 `package.json` 的 `pi.skills` / `pi.prompts` 声明（安装式，`npm run lint:plugin` 强制）；运行期贡献（`resources_discover`）是例外，须写 `"skills": []` 关闭目录约定回退。见 ADR-0164 / `docs/extension-authoring.md`。
+包依赖标准：宿主已提供的包（`typebox`、`@earendil-works/pi-*` 等）只写 `peerDependencies`（不写死具体版本，`"*"` 或 `>=x.y.z` 均可；要类型就放 `devDependencies`），写进 `dependencies`/`optionalDependencies` 会被 `npm run lint:plugin` 的 `manifest-host-dep` 拦下。
+插件版本台账：每个扩展目录自带 `CHANGELOG.md`（`# Changelog` + 从新到旧 `## <x.y.z> (<YYYY-MM-DD>)`，最上一节须等于 `package.json` 的 `version`）；抬版本号时同步写一节——不向后兼容升第一段、新能力升第二段、修 bug 升第三段。格式由 `npm run lint:changelog` 强制，选哪一段靠判断。
+**插件有改动、commit 前先调技能 `update-changelog`（插件级）写本插件目录的 `CHANGELOG.md` 并抬版本号，再跑 `npm run lint:changelog`；`dev`/`main` 推送前再写仓库根 `CHANGELOG.md`（可从各插件 changelog 汇总精简）。**
 见 [`docs/extension-authoring.md`](docs/extension-authoring.md)。
 
 快捷键用 `alt` + 插件英文首字母/关联字母；功能多时用二级组合键，一个插件不占太多键。

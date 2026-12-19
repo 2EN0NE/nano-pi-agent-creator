@@ -17,6 +17,16 @@ All notable changes to nano-pi-agent-creator are documented here.
 
 ### 新增
 
+- **插件级版本台账 + `lint:changelog` 门禁（ADR-0175）**：67 个扩展目录各自补 `CHANGELOG.md`（基线节指向根
+  `CHANGELOG.md`），格式固定为 `# Changelog` + 从新到旧 `## <x.y.z> (<YYYY-MM-DD>)`，最上一节必须等于该扩展
+  `package.json` 的 `version`（`scripts/check-plugin-changelog.mjs`，单测在
+  `test/vitest/scripts/plugin-changelog-gate.test.ts`）；全部扩展单元版本一次性统一为 `0.1.0`。升哪一段
+  （第三段修 bug / 第二段新能力 / 第一段不兼容）是语义判断，归技能 `update-changelog`（新增插件级模式）与
+  `AGENTS.md` 一句话：插件改动 commit 前写插件 `CHANGELOG.md` + 跑 `lint:changelog`，`dev`/`main` 推送前写根
+  `CHANGELOG.md`（可从各插件 changelog 汇总精简）。
+- **`lint:plugin` 新增 `manifest-host-dep`**：宿主提供的包（`typebox`、`@earendil-works/pi-*` 等）写进
+  `dependencies`/`optionalDependencies` 即判 error——pi 加载期会报 `[Extension issues]`，且物化器会把它拷成
+  单元内副本、造出重复运行时模块。`pi-model-router` 的 `typebox` 已改到 `peerDependencies: "*"`。
 - **`ui-decision` 提升为用户级**（ADR-0140 修订）：随 `user-install` 同步、离线整包与 `export:plugins --all` 分发；
   `project` profile 保留排除以维持两个 profile 互斥。按用户裁定属对 SPEC-0003 C5「推广先于验收」偏差的逐条追认，
   不构成其它样板或 21 个 A 类面板的推广授权。

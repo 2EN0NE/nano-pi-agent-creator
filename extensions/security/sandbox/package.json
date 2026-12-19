@@ -1,6 +1,6 @@
 {
 	"name": "@zenone/pi-sandbox",
-	"version": "1.5.3",
+	"version": "0.1.0",
 	"type": "module",
 	"pi": {
 		"extensions": [

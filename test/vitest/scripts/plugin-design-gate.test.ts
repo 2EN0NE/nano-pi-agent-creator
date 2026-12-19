@@ -133,6 +133,38 @@ describe('lint:plugin 门禁', () => {
 		expect(code).toBe(1);
 		expect(out).toMatch(/manifest-pi/);
 	});
+
+	it('宿主提供的包写进 dependencies → manifest-host-dep', () => {
+		const root = makeRepo({
+			cat: {
+				demo: {
+					pkg: okPkg({ dependencies: { typebox: '1.3.27' } }),
+					files: { 'index.ts': 'export default 1;\n' },
+				},
+			},
+		});
+		const { code, out } = run(root);
+		expect(code).toBe(1);
+		expect(out).toMatch(/manifest-host-dep/);
+		expect(out).toMatch(/typebox/);
+	});
+
+	it('宿主包写进 peerDependencies 或 devDependencies → 通过', () => {
+		const root = makeRepo({
+			cat: {
+				demo: {
+					pkg: okPkg({
+						peerDependencies: { typebox: '*', '@earendil-works/pi-coding-agent': '*' },
+						devDependencies: { typebox: '1.3.27' },
+					}),
+					files: { 'index.ts': 'export default 1;\n' },
+				},
+			},
+		});
+		const { code, out } = run(root);
+		expect(out).toContain('无违规');
+		expect(code).toBe(0);
+	});
 });
 
 describe('资源声明门禁（ADR-0164）', () => {

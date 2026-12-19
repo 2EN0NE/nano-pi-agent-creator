@@ -1,6 +1,6 @@
 {
 	"name": "@zenone/pi-session-analytics",
-	"version": "1.0.0",
+	"version": "0.1.0",
 	"description": "PI extension: interactive 7/30/90-day session usage analytics with an exportable snapshot (CSV + meta + static HTML)",
 	"type": "module",
 	"main": "./index.ts",

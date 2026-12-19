@@ -1,9 +1,14 @@
 {
 	"name": "@zenone/pi-model-router",
-	"version": "0.0.0",
+	"version": "0.1.0",
 	"description": "Pi 模型路由器：按回合解析能力档位，从配置的模型池里挑一个模型，并留下可归因的路由记录",
 	"dependencies": {
-		"ajv": "^8.20.0",
+		"ajv": "^8.20.0"
+	},
+	"peerDependencies": {
+		"typebox": "*"
+	},
+	"devDependencies": {
 		"typebox": "1.3.27"
 	},
 	"type": "module",

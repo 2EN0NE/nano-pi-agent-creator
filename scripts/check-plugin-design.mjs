@@ -6,7 +6,9 @@
  * 不需要产物、不需要目标机。六组判据：
  *
  *   1. 身份  — manifest 完整（name / semver version / pi.extensions），不是 private，
- *              入口不指向不存在的 dist/（历史残留）。
+ *              入口不指向不存在的 dist/（历史残留），宿主提供的包不得写进 `dependencies`
+ *              （pi 会告警、且物化器会把它当普通依赖拷进单元 `node_modules` 造出重复运行时
+ *              模块；应写 `peerDependencies`，devDependencies 供类型检查不受限）。
  *   2. 边界  — 源码 import 不得逃出单元目录（跨扩展共享只能走 `@zenone/*` 包名）。
  *   3. 闭包  — 源码引用的每个 `@zenone/*` 都必须在本仓解析到（防幽灵依赖）。
  *   4. 可副本化 — 会被拷进宿主 `node_modules` 的库必须显式声明 `piCopySafe`（D13）。
@@ -43,6 +45,20 @@ const REPO_ROOT = rootArg
 	? rootArg.slice('--root='.length)
 	: fileURLToPath(new URL('../', import.meta.url));
 const SOURCE_RE = /\.(?:ts|tsx|js|mjs|cjs)$/;
+// 宿主（pi）自己装载的包：扩展 loader 会把它们别名到宿主那一份，扩展包里再带一份副本就是
+// 同一进程里的重复运行时模块。与 pi 的 HOST_PROVIDED_EXTENSION_PACKAGES 同源（1.10.0）。
+const HOST_PROVIDED_PACKAGES = new Set([
+	'@earendil-works/pi-agent-core',
+	'@earendil-works/pi-ai',
+	'@earendil-works/pi-coding-agent',
+	'@earendil-works/pi-tui',
+	'@mariozechner/pi-agent-core',
+	'@mariozechner/pi-ai',
+	'@mariozechner/pi-coding-agent',
+	'@mariozechner/pi-tui',
+	'@sinclair/typebox',
+	'typebox',
+]);
 const IMPORT_RE = /(?:from\s+|import\s*\(\s*)['"]([^'"]+)['"]/g;
 const SKIP_DIRS = new Set(['node_modules', '.git']);
 // 逐字节外部快照（ADR-0170 D1）：上游自带的测试夹具里含**反例字符串**（如模拟跨层 import
@@ -124,6 +140,20 @@ for (const unit of units) {
 						'manifest-file-dep',
 						`${field}.${name} 用了 file:（跨机必然断链）`,
 					);
+			}
+		}
+
+		// 宿主包进 dependencies/optionalDependencies → 物化器会把它拷进单元 node_modules，
+		// 与宿主那份并存（pi 启动时也会对这份 package.json 报 Extension issues 告警）。
+		for (const field of ['dependencies', 'optionalDependencies']) {
+			for (const name of Object.keys(pkg[field] ?? {}).sort()) {
+				if (!HOST_PROVIDED_PACKAGES.has(name)) continue;
+				add(
+					'error',
+					unit.id,
+					'manifest-host-dep',
+					`${field}.${name} 是宿主提供的包（改用 peerDependencies，要类型就放 devDependencies）`,
+				);
 			}
 		}
 	}

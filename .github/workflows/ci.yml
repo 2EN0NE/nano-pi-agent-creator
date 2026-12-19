@@ -165,6 +165,8 @@ jobs:
               run: npm run lint:specs
             - name: Plugin version sources (blocking)
               run: npm run lint:version-sources
+            - name: Plugin changelog ledger (blocking)
+              run: npm run lint:changelog
             - name: Plugin README contract (blocking)
               run: npm run lint:readme
             - name: Check config anchor rule (blocking)
