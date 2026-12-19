@@ -1951,7 +1951,9 @@ async function showProfileSelector(ctx: ExtensionContext): Promise<ReviewProfile
 		selectList.onCancel = () => done(null);
 
 		container.addChild(selectList);
-		container.addChild(new Text(selectorHint(theme)));
+		// `Text` 默认上下各一空行（paddingY=1），而 `footerAboveBottomBorder` 取 `length-2`
+		// ⇒ 尾部空行会被当成 footer 行，`? 帮助 ·` 被拼到空行上、自成一行。hint 必须紧贴底框。
+		container.addChild(new Text(selectorHint(theme), 0, 0));
 		container.addChild(new DynamicBorder((str) => theme.fg('accent', str)));
 
 		return withReviewHelp<string>(
@@ -2155,7 +2157,7 @@ export function createTargetSelectorComponent(opts: {
 			refreshSettingsEntry();
 			container.addChild(selectList);
 			// 动作标记 accent 且排在导航键之前（ADR-0139 D2/D6）
-			container.addChild(new Text(selectorHint(theme)));
+			container.addChild(new Text(selectorHint(theme), 0, 0));
 		} else if (mode === 'settings') {
 			const rows = settingsRows();
 			for (let i = 0; i < rows.length; i++) {
@@ -2167,8 +2169,9 @@ export function createTargetSelectorComponent(opts: {
 					container.addChild(new Text(theme.fg('muted', `    ${rows[i].description}`)));
 				}
 			}
+			// 不含 `? 帮助`：它由 withPluginHelp 注入到本行行首，写在这里会出现两次
 			container.addChild(
-				new Text(theme.fg('dim', '↑↓ 选择 · Space 切换 · Enter 编辑 · ? 帮助 · Esc 返回')),
+				new Text(theme.fg('dim', '↑↓ 选择 · Space 切换 · Enter 编辑 · Esc 返回'), 0, 0),
 			);
 		} else {
 			const lines = opts.helpLines?.() ?? [];
@@ -2507,7 +2510,7 @@ async function showBranchSelector(
 
 		const listContainer = new Container();
 		container.addChild(listContainer);
-		container.addChild(new Text(selectorHint(theme, '直接输入过滤')));
+		container.addChild(new Text(selectorHint(theme, '直接输入过滤'), 0, 0));
 		container.addChild(new DynamicBorder((str) => theme.fg('accent', str)));
 
 		let filteredItems = items;

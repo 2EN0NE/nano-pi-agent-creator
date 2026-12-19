@@ -85,6 +85,38 @@ describe('目标选择器', () => {
 	});
 });
 
+describe('footer 与底框的关系', () => {
+	// `pi-tui` 的 `Text` 默认 paddingY=1（上下各一空行），而 `footerAboveBottomBorder`
+	// 取 `lines.length - 2` —— 尾部空行会被当成 footer 行，`? 帮助 ·` 被拼到空行上自成一行。
+	it('`? 帮助` 与键位提示同一行、紧贴底框，且只出现一次', () => {
+		const panel = createTargetSelectorComponent({
+			items,
+			title: '审查目标',
+			theme,
+			onSelect: () => {},
+			onCancel: () => {},
+		} as any);
+		const ui: any = {
+			getEditorText: () => '',
+			setEditorText: () => {},
+			confirm: async () => true,
+		};
+		const wrapped: any = withReviewHelp(panel, {
+			ui,
+			theme,
+			done: () => {},
+			refresh: () => {},
+			rows: () => 30,
+		});
+		const lines: string[] = wrapped.render(80).map(stripAnsi);
+		expect(lines.at(-1)!.trim(), '底框必须是最后一行').toMatch(/^─+$/);
+		const footer = lines.at(-2)!;
+		expect(footer, '`? 帮助` 必须落在 footer 行').toContain('? 帮助');
+		expect(footer, 'footer 自身键位不能被拆走').toContain('Enter 确认');
+		expect(lines.filter((l) => l.includes('? 帮助')).length, '`? 帮助` 只能出现一次').toBe(1);
+	});
+});
+
 describe('提交选择器键位提示', () => {
 	it('中文化且动作在前', () => {
 		expect(commitSelectorHint('single')).toContain('审查这一条提交');
