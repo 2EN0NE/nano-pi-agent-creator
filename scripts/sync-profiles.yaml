@@ -111,6 +111,7 @@ profiles:
         skills:
             # 基础
             - commit
+            - pi-extension-authoring # 跨项目 Pi 扩展开发指南，按任务加载
             - pi-classifier-doctor # 判定模型（决策模型）诊断：探针 + 判据表 + 双源 key 陷阱
             # research/ — 信息获取与研究
             - native-web-search
@@ -132,7 +133,7 @@ profiles:
     # smart-context 等）与演示插件（demo-*）。
     #
     # 技能按分类同步：
-    #   - development/ + tooling/ → project profile（开发流程 + 工具链）
+    #   - development/ + tooling/ → 主要在 project profile（全局通用技能例外）
     #   - research/ + analyze/   → user-install profile（信息获取 + 分析规划）
     #   - communication/         → 两个 profile 都不含（沟通文档类按需使用）
     project:
@@ -233,6 +234,9 @@ profiles:
 # 这是本清单的唯一真相；profile 段的注释只说明原因，不重复列名单。
 # 旧键 `retired: string[]` 仍可用，等价于 `retiredAssets.extensions`（读入时告警）。
 retiredAssets:
+    prompts:
+        - init-pi-extension-dev.md # 仅本地尝试过，曾同步的副本需剪枝
+        - init-pi-extension-guide.md
     extensions:
         - tools # 内嵌进 preset（preset/tools.ts 注册 /tools）
         - skills # 内嵌进 preset（preset/skills.ts 注册 /skills）
