@@ -150,7 +150,7 @@ describe('配置解析的可见性', () => {
 	});
 
 	it('filesystem.allowRead 是受支持键：不得报「未知键」（ADR-0163 背景第 2 条）', () => {
-		setConfig('project', { filesystem: { allowRead: ['/etc'] } });
+		setConfig('user', { filesystem: { allowRead: ['/etc'] } });
 		const policy = loadTrusted();
 		const warnings = policy.warnings.join('\n');
 		expect(warnings).not.toContain('allowRead 属');
@@ -158,10 +158,18 @@ describe('配置解析的可见性', () => {
 		expect(policy.filesystem.allowRead.length).toBe(1);
 	});
 
-	it('enabled=false 生效', () => {
-		setConfig('project', { enabled: false });
+	it('用户级 enabled=false 生效', () => {
+		setConfig('user', { enabled: false });
 		const policy = loadTrusted();
 		expect(policy.enabled).toBe(false);
+		expect(policy.enabledSource).toContain('用户级配置');
+	});
+
+	it('项目级 enabled=false 不生效（放宽只在用户级），并留告警', () => {
+		setConfig('project', { enabled: false });
+		const policy = loadTrusted();
+		expect(policy.enabled).toBe(true);
+		expect(policy.warnings.join('\n')).toContain('enabled');
 	});
 
 	it('JSON 写坏的用户级配置：整层不加载，但必须留一条可见告警（不得静默当作空配置）', () => {
@@ -183,22 +191,29 @@ describe('配置解析的可见性', () => {
 		expect(policy.filesystem.allowWrite).toContain(canonicalize(workspace));
 	});
 
-	it('项目层关掉沙箱 / 覆盖网络档位：属 D8 要求的「放宽须留痕」，必须进告警', () => {
+	it('项目层放宽（enabled / 网络档位 / 域名）一律忽略并告警（ADR-0163 修订 2026-12-19）', () => {
 		setConfig('project', { enabled: false });
-		expect(loadTrusted().warnings.join('\n')).toContain('沙箱在该目录被关闭');
+		expect(loadTrusted().warnings.join('\n')).toContain('放宽字段只在用户级配置生效');
 
-		setConfig('project', { network: { mode: 'allowlist' } });
 		setConfig('user', { network: { mode: 'off' } });
-		expect(loadTrusted().warnings.join('\n')).toContain('覆盖为 allowlist');
+		setConfig('project', { network: { mode: 'allowlist' } });
+		expect(loadTrusted().warnings.join('\n')).toContain('放宽为 allowlist');
 	});
 });
 
 describe('并集与锚点', () => {
-	it('项目级域名是追加，不是替换', () => {
-		setConfig('project', { network: { allowedDomains: ['example.com'] } });
+	it('用户级域名是追加，不是替换', () => {
+		setConfig('user', { network: { allowedDomains: ['example.com'] } });
 		const policy = loadTrusted();
 		expect(policy.network.allowedDomains).toContain('example.com');
 		expect(policy.network.allowedDomains).toContain('registry.npmjs.org');
+	});
+
+	it('项目级域名追加被忽略并告警（放宽只在用户级）', () => {
+		setConfig('project', { network: { allowedDomains: ['example.com'] } });
+		const policy = loadTrusted();
+		expect(policy.network.allowedDomains).not.toContain('example.com');
+		expect(policy.warnings.join('\n')).toContain('放宽字段只在用户级配置生效');
 	});
 
 	it('落在锚点与缓存白名单之外的 allowWrite 条目被忽略并告警', () => {
@@ -275,8 +290,11 @@ describe('内置硬 deny（T02）', () => {
 
 describe('面板删除按原文回写（D8 的面板编辑）', () => {
 	it('allowWrite / allowRead 的 sources 同时带原文与最终值', () => {
+		setConfig('user', {
+			filesystem: { allowRead: ['~/allowed'] },
+		});
 		setConfig('project', {
-			filesystem: { allowWrite: ['.', 'sub'], allowRead: ['~/allowed'] },
+			filesystem: { allowWrite: ['.', 'sub'] },
 		});
 		const policy = loadTrusted();
 		const writeSources = policy.sources.filter(
@@ -319,7 +337,7 @@ describe('网络档位', () => {
 	});
 
 	it('open：不产出通配 `*`（本后端表达不了），降级为白名单并留告警', () => {
-		setConfig('project', { network: { mode: 'open', allowedDomains: ['example.com'] } });
+		setConfig('user', { network: { mode: 'open', allowedDomains: ['example.com'] } });
 		const policy = loadTrusted();
 		// 下发 `*` 会让所有域名都连不上（库侧 schema 拒绝 `*`、匹配器只认 `*.example.com`）
 		expect(policy.network.allowedDomains).not.toContain('*');
@@ -328,7 +346,7 @@ describe('网络档位', () => {
 	});
 
 	it('域名形态校验：写错的条目被丢弃并告警（库侧会静默永不命中）', () => {
-		setConfig('project', {
+		setConfig('user', {
 			network: {
 				allowedDomains: [
 					'example.com',
@@ -355,14 +373,14 @@ describe('网络档位', () => {
 	});
 
 	it('域名形态校验：`*` 不能经配置绕过（与 `/sandbox allow domain` 同一判据）', () => {
-		setConfig('project', { network: { allowedDomains: ['*'] } });
+		setConfig('user', { network: { allowedDomains: ['*'] } });
 		const policy = loadTrusted();
 		expect(policy.network.allowedDomains).not.toContain('*');
 		expect(policy.warnings.join('\n')).toContain('*');
 	});
 
 	it('network.allowedDomains 不是数组：整项忽略并告警（不静默、不按字符串拆字）', () => {
-		setConfig('project', { network: { allowedDomains: 'example.com' } });
+		setConfig('user', { network: { allowedDomains: 'example.com' } });
 		const policy = loadTrusted();
 		expect(policy.network.allowedDomains).not.toContain('e');
 		expect(policy.warnings.join('\n')).toContain('不是数组');
@@ -374,17 +392,14 @@ describe('祖先链与信任门控（T03）', () => {
 		const outer = join(workspace, 'a');
 		const inner = join(outer, 'b');
 		mkdirSync(join(inner), { recursive: true });
-		for (const [dir, domains] of [
-			[outer, ['outer.example']],
-			[inner, ['inner.example']],
+		// 祖先链只能收紧（放宽只在用户级，ADR-0163 修订 2026-12-19）：用 denyWrite 验证链合并。
+		for (const [dir, file] of [
+			[outer, 'outer.txt'],
+			[inner, 'inner.txt'],
 		] as const) {
-			const file = join(dir, '.pi', 'extensions-data', 'sandbox', 'config.json');
-			mkdirSync(join(file, '..'), { recursive: true });
-			writeFileSync(
-				file,
-				JSON.stringify({ network: { allowedDomains: [...domains] } }),
-				'utf8',
-			);
+			const config = join(dir, '.pi', 'extensions-data', 'sandbox', 'config.json');
+			mkdirSync(join(config, '..'), { recursive: true });
+			writeFileSync(config, JSON.stringify({ filesystem: { denyWrite: [file] } }), 'utf8');
 		}
 		return { outer, inner };
 	}
@@ -398,8 +413,8 @@ describe('祖先链与信任门控（T03）', () => {
 			projectTrusted: true,
 			chainDisabled: false,
 		});
-		expect(policy.network.allowedDomains).toContain('outer.example');
-		expect(policy.network.allowedDomains).toContain('inner.example');
+		expect(policy.filesystem.denyWrite).toContain(join(canonicalize(inner), 'outer.txt'));
+		expect(policy.filesystem.denyWrite).toContain(join(canonicalize(inner), 'inner.txt'));
 	});
 
 	it('每条规则带来源层级', () => {
@@ -412,7 +427,7 @@ describe('祖先链与信任门控（T03）', () => {
 			chainDisabled: false,
 		});
 		const levels = policy.sources
-			.filter((entry) => entry.key === 'network.allowedDomains')
+			.filter((entry) => entry.key === 'filesystem.denyWrite')
 			.map((entry) => entry.level);
 		expect(levels.some((level) => level.startsWith('ancestor:'))).toBe(true);
 		expect(levels).toContain('cwd');
@@ -427,8 +442,8 @@ describe('祖先链与信任门控（T03）', () => {
 			projectTrusted: false,
 			chainDisabled: false,
 		});
-		expect(policy.network.allowedDomains).not.toContain('outer.example');
-		expect(policy.network.allowedDomains).not.toContain('inner.example');
+		expect(policy.filesystem.denyWrite).not.toContain(join(canonicalize(inner), 'outer.txt'));
+		expect(policy.filesystem.denyWrite).not.toContain(join(canonicalize(inner), 'inner.txt'));
 		expect(policy.warnings.join('\n')).toContain('未被信任');
 	});
 
@@ -441,7 +456,7 @@ describe('祖先链与信任门控（T03）', () => {
 			projectTrusted: true,
 			chainDisabled: true,
 		});
-		expect(policy.network.allowedDomains).not.toContain('inner.example');
+		expect(policy.filesystem.denyWrite).not.toContain(join(canonicalize(inner), 'inner.txt'));
 		expect(policy.warnings.join('\n')).toContain('PI_SANDBOX_CHAIN');
 	});
 
@@ -529,7 +544,7 @@ describe('单调判定（T04）', () => {
 	});
 });
 
-describe('无明确信任记录（D10 自建闸门）', () => {
+describe('收紧随项目，放宽随用户（ADR-0163 修订 2026-12-19）', () => {
 	it('项目层放宽字段（enabled/mode/allowedDomains/allowRead）被忽略并告警，收紧仍生效', () => {
 		setConfig('user', { network: { mode: 'off' } });
 		setConfig('project', {
@@ -541,7 +556,7 @@ describe('无明确信任记录（D10 自建闸门）', () => {
 			},
 			filesystem: { allowRead: [join(home, '.ssh')], denyWrite: ['secret.txt'] },
 		});
-		const policy = loadTrusted({ projectTrustExplicit: false });
+		const policy = loadTrusted();
 
 		expect(policy.enabled).toBe(true);
 		expect(policy.network.mode).toBe('off');
@@ -550,19 +565,145 @@ describe('无明确信任记录（D10 自建闸门）', () => {
 		expect(policy.filesystem.allowRead).toHaveLength(0);
 		expect(policy.filesystem.denyRead).toContain(canonicalize(join(home, '.ssh')));
 		expect(policy.filesystem.denyWrite).toContain(join(canonicalize(workspace), 'secret.txt'));
-		expect(policy.warnings.join('\n')).toContain('没有明确的信任记录');
+		expect(policy.warnings.join('\n')).toContain('放宽字段只在用户级配置生效');
 	});
 
-	it('项目层收紧网络档位（off）仍生效（只能收紧）', () => {
+	it('项目层收紧网络档位（off）仍生效', () => {
 		setConfig('project', { network: { mode: 'off' } });
-		const policy = loadTrusted({ projectTrustExplicit: false });
+		const policy = loadTrusted();
 		expect(policy.network.mode).toBe('off');
 	});
 
-	it('projectTrustExplicit=true（有 trust 记录）时项目层放宽照旧生效', () => {
-		setConfig('project', { enabled: false });
-		const policy = loadTrusted({ projectTrustExplicit: true });
+	it('项目级 cwdOverrides 被忽略并告警（按目录开关只在用户级）', () => {
+		setConfig('project', {
+			cwdOverrides: [{ cwd: workspace, enabled: false }],
+		});
+		const policy = loadTrusted();
+		expect(policy.enabled).toBe(true);
+		expect(policy.warnings.join('\n')).toContain('cwdOverrides 只在用户级配置生效');
+	});
+});
+
+describe('按目录开关（cwdOverrides，仅用户级）', () => {
+	it('canonical cwd 精确匹配：命中即覆盖 enabled 并在来源/告警里点名', () => {
+		setConfig('user', {
+			cwdOverrides: [
+				{ cwd: workspace, enabled: false, note: '某工作流需要局域网与外部目录' },
+			],
+		});
+		const policy = loadTrusted();
 		expect(policy.enabled).toBe(false);
+		expect(policy.enabledSource).toContain('cwdOverrides');
+		expect(policy.enabledSource).toContain('某工作流需要局域网与外部目录');
+		expect(policy.warnings.join('\n')).toContain('按目录开关');
+	});
+
+	it('不走祖先继承：父目录的 override 不影响子目录', () => {
+		const parent = join(workspace, 'parent');
+		const child = join(parent, 'child');
+		mkdirSync(child, { recursive: true });
+		setConfig('user', {
+			cwdOverrides: [{ cwd: parent, enabled: false }],
+		});
+		const policy = loadSandboxPolicy({
+			cwd: child,
+			home,
+			tmpDir: join(workspace, 'tmp'),
+			projectTrusted: true,
+			chainDisabled: false,
+		});
+		expect(policy.enabled).toBe(true);
+	});
+
+	it('其它目录的 override 不影响当前目录；条目形态错误只忽略该条并告警', () => {
+		setConfig('user', {
+			cwdOverrides: [{ cwd: outside, enabled: false }, { cwd: workspace }, 'bad'],
+		});
+		const policy = loadTrusted();
+		expect(policy.enabled).toBe(true);
+		expect(policy.warnings.join('\n')).toContain('缺少布尔 enabled');
+	});
+});
+
+describe('用户授权表（grants.json）', () => {
+	function setGrants(grants: unknown[]): void {
+		files.set(join(home, 'grants.json'), JSON.stringify({ grants }));
+	}
+
+	it('绑定的 cwd 命中时可跨锚点写（写目标进入 allowWrite 并带来源）', () => {
+		setGrants([{ kind: 'write', target: outside, cwd: workspace }]);
+		const policy = loadTrusted();
+		expect(evaluateWrite(join(canonicalize(outside), 'note.md'), policy).allowed).toBe(true);
+		const source = policy.sources.find(
+			(entry) => entry.key === 'filesystem.allowWrite' && entry.level.includes('用户授权'),
+		);
+		expect(source).toBeTruthy();
+		expect(source?.raw).toBe(outside);
+	});
+
+	it('cwd 不匹配的授权不生效（绑定目录，避免全机扩散）', () => {
+		setGrants([{ kind: 'write', target: outside, cwd: join(workspace, 'other') }]);
+		const policy = loadTrusted();
+		expect(evaluateWrite(join(canonicalize(outside), 'note.md'), policy).allowed).toBe(false);
+	});
+
+	it('过宽写目标（根 / 主目录祖先）被忽略并告警', () => {
+		setGrants([{ kind: 'write', target: '/', cwd: workspace }]);
+		const policy = loadTrusted();
+		expect(policy.warnings.join('\n')).toContain('等于关闭沙箱');
+		expect(policy.filesystem.allowWrite).not.toContain('/');
+	});
+
+	it('deny 恒优先：授权写目录里有 denyWrite 规则时仍被拒', () => {
+		setGrants([{ kind: 'write', target: outside, cwd: workspace }]);
+		setConfig('user', { filesystem: { denyWrite: [join(outside, 'blocked.txt')] } });
+		const policy = loadTrusted();
+		expect(evaluateWrite(join(canonicalize(outside), 'blocked.txt'), policy).allowed).toBe(
+			false,
+		);
+		expect(evaluateWrite(join(canonicalize(outside), 'ok.txt'), policy).allowed).toBe(true);
+	});
+
+	it('domain 授权追加到白名单；形态错误的条目被忽略并告警', () => {
+		setGrants([
+			{ kind: 'domain', target: 'example.com', cwd: workspace },
+			{ kind: 'domain', target: 'https://bad.com', cwd: workspace },
+		]);
+		const policy = loadTrusted();
+		expect(policy.network.allowedDomains).toContain('example.com');
+		expect(policy.network.allowedDomains).not.toContain('https://bad.com');
+		expect(policy.warnings.join('\n')).toContain('https://bad.com');
+	});
+
+	it('read 授权覆盖 denyRead（完整覆盖才生效），并写入来源', () => {
+		setGrants([{ kind: 'read', target: join(home, '.ssh'), cwd: workspace }]);
+		const policy = loadTrusted();
+		expect(policy.filesystem.allowRead).toContain(canonicalize(join(home, '.ssh')));
+		expect(evaluateRead(join(home, '.ssh', 'id_rsa'), policy).allowed).toBe(true);
+	});
+
+	it('授权表写坏：整份不加载并告警（不静默当空表）', () => {
+		files.set(join(home, 'grants.json'), '{ broken');
+		const policy = loadTrusted();
+		expect(policy.warnings.join('\n')).toContain('授权文件');
+		expect(policy.warnings.join('\n')).toContain('解析失败');
+	});
+});
+
+describe('私有网段 IP 条目提示', () => {
+	it('已接受但告警说明 NO_PROXY 导致通常不生效', () => {
+		setConfig('user', { network: { allowedDomains: ['192.168.3.5'] } });
+		const policy = loadTrusted();
+		expect(policy.network.allowedDomains).toContain('192.168.3.5');
+		const warnings = policy.warnings.join('\n');
+		expect(warnings).toContain('NO_PROXY');
+		expect(warnings).toContain('通常不会生效');
+	});
+
+	it('公网 IP 与普通域名不产生该告警', () => {
+		setConfig('user', { network: { allowedDomains: ['1.2.3.4', 'example.com'] } });
+		const warnings = loadTrusted().warnings.join('\n');
+		expect(warnings).not.toContain('NO_PROXY');
 	});
 });
 
@@ -793,7 +934,8 @@ describe('git worktree 元数据加白（D8 补充）', () => {
 		]) {
 			mkdirSync(dir, { recursive: true });
 		}
-		writeFileSync(join(commonDir, 'config'), '[core]\n', 'utf8');
+		// 不落 `.git/config` 实体：解析只读 `.git` 文件与 `commondir`，而这行写入会在
+		// 「测试套件自身跑在 sandbox-runtime 里」时撞上游 mandatory deny（`**/.git/config`）。
 		writeFileSync(join(gitDir, 'commondir'), '../..\n', 'utf8');
 		const cwd = join(root, 'feat');
 		mkdirSync(cwd, { recursive: true });

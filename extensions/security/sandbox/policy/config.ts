@@ -1,9 +1,12 @@
 /**
  * 配置加载与解析：把用户级与祖先链上的原始配置解析成可直接喂给后端的策略。
  *
- * 层级（ADR-0163 D9/D10）：内置默认值 → 用户级 → 祖先目录链（远 → 近）→ cwd 项目级。
+ * 层级（ADR-0163 D9/D10 + 修订 2026-12-19）：内置默认值 → 用户级 → 祖先目录链（远 → 近）→ cwd 项目级。
  * - **并集**：数组只能追加，任何层都删不掉上层条目（D8 单调性的一半）；
- * - **信任门控**：项目级与祖先链只在目录被信任时加载（D10）。
+ * - **信任门控**：项目级与祖先链只在目录被信任时加载（D10）；
+ * - **收紧随项目，放宽随用户**（2026-12-19 修订）：项目/祖先层只接受收紧字段（追加 deny、收紧网络档位）；
+ *   所有放宽字段（`enabled`、`network.mode` 放宽、`allowedDomains`、`allowRead`、跨锚点写）只在**用户级**
+ *   配置与用户侧授权表（`grants.json`）生效，出现在项目/祖先层即忽略并告警。
  */
 
 import { join } from 'node:path';
@@ -21,6 +24,7 @@ import {
 	KNOWN_KEYS,
 } from './defaults.js';
 import { canonicalize, isWithin, toAbsolute } from './paths.js';
+import { GRANT_LEVEL, grantWriteRejection, grantsFilePath, parseGrantsFile } from './grants.js';
 import { resolveWorktreeGitMeta } from './worktree.js';
 import type { NetworkMode, ResolvedPolicy, RuleSource, SandboxRawConfig } from './types.js';
 
@@ -32,15 +36,6 @@ export interface LoadPolicyOptions {
 	tmpDir?: string;
 	/** 目录是否被信任（可加载项目级与祖先链策略）。默认 false：默认不放权。 */
 	projectTrusted?: boolean;
-	/**
-	 * 项目层是否**明确**被信任（trust.json 有记录 / 自动信任）。
-	 *
-	 * 无记录时（pi 对「没有 trust-requiring 资源」的目录默认受信）项目层仍可加载，但**只能收紧**：
-	 * `enabled:false` / 放宽 `network.mode` / 追加 `allowedDomains` / 追加 `allowRead` 一律忽略并告警
-	 * （ADR-0163 D10：未表态与缺失同效，不得让仓库靠自己的 `.pi/` 自开后门）。
-	 * 默认跟随 `projectTrusted`（保持直接传 `projectTrusted: true` 的调用/单测语义）。
-	 */
-	projectTrustExplicit?: boolean;
 	/** 覆盖 `PI_SANDBOX_CHAIN` 的测试开关。 */
 	chainDisabled?: boolean;
 }
@@ -84,6 +79,11 @@ function collectKeyWarnings(layer: Layer): string[] {
 		if (!(KNOWN_KEYS.root as readonly string[]).includes(key)) {
 			warnings.push(`${scope}配置 ${file}：未知键 ${key}（会被忽略）`);
 		}
+	}
+	if (level !== 'user' && raw.cwdOverrides !== undefined) {
+		warnings.push(
+			`${scope}配置 ${file}：cwdOverrides 只在用户级配置生效（放宽只能由用户签发），已忽略`,
+		);
 	}
 	if (isRecord(raw.network)) {
 		for (const key of Object.keys(raw.network)) {
@@ -132,7 +132,6 @@ function modeRank(mode: NetworkMode): number {
  */
 function resolveMode(
 	layers: Layer[],
-	projectLooseningAllowed: boolean,
 	ignoreLoosening: (layer: Layer, what: string) => void,
 ): { mode: NetworkMode; layer?: Layer } {
 	let resolved: { mode: NetworkMode; layer?: Layer } = { mode: 'allowlist' };
@@ -145,10 +144,12 @@ function resolveMode(
 		if (layer.level === 'user') continue;
 		const mode = layer.raw.network?.mode;
 		if (mode !== 'off' && mode !== 'allowlist' && mode !== 'open') continue;
-		if (modeRank(mode) > modeRank(resolved.mode) && !projectLooseningAllowed) {
+		// 项目/祖先层只能收紧，不能放宽（ADR-0163 修订 2026-12-19：放宽只在用户级生效）。
+		if (modeRank(mode) > modeRank(resolved.mode)) {
 			ignoreLoosening(layer, `把网络档位放宽为 ${mode}`);
 			continue;
 		}
+		if (modeRank(mode) === modeRank(resolved.mode)) continue;
 		resolved = { mode, layer };
 	}
 	return resolved;
@@ -308,9 +309,39 @@ function acceptDomainEntries(
 			log.warn('域名条目被忽略', { file: layer.file, key, entry });
 			continue;
 		}
+		if (key === 'allowedDomains') {
+			const hint = privateNetworkIpHint(value);
+			if (hint) {
+				warnings.push(`${scope}配置 ${layer.file}：network.${key} 条目 ${hint}`);
+				log.warn('私有网段 IP 条目通常不会生效', { file: layer.file, key, entry });
+			}
+		}
 		accepted.push(value);
 	}
 	return accepted;
+}
+
+/**
+ * 私有/回环网段 IP 字面量的提示（ADR-0163 修订 2026-12-19）。
+ *
+ * 这类条目在形态校验里**合法**（裸 IP 没有冒号/斜杠），但 `sandbox-runtime` 把私网段硬编码进
+ * `NO_PROXY`：遵循它的客户端会绕过代理直连，而内核只放行本地代理端口；裸 TCP 更不走代理。
+ * 所以「已接受」不等于「能连上」——不提示的话用户会以为已放行。条目本身仍保留（公网 IP 走代理可通）。
+ */
+function privateNetworkIpHint(value: string): string | undefined {
+	const match = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(value);
+	if (!match) return undefined;
+	const octets = match.slice(1).map(Number);
+	if (octets.some((part) => part > 255)) return undefined;
+	const [a, b] = octets;
+	const isPrivateOrLoopback =
+		a === 10 ||
+		(a === 172 && b >= 16 && b <= 31) ||
+		(a === 192 && b === 168) ||
+		(a === 169 && b === 254) ||
+		a === 127;
+	if (!isPrivateOrLoopback) return undefined;
+	return `${value} 属私有/回环网段：sandbox-runtime 把它写进 NO_PROXY，客户端会绕过代理直连，而内核只放行本地代理端口——已接受但通常不会生效（裸 TCP 也不走代理）`;
 }
 
 /** 载入并解析策略。只读磁盘，无缓存：`/sandbox` 与会话启动都能拿到最新值。 */
@@ -364,66 +395,108 @@ export function loadSandboxPolicy(options: LoadPolicyOptions): ResolvedPolicy {
 
 	const sources: RuleSource[] = [];
 
-	// 无明确信任记录（pi 对「没有 trust-requiring 资源」的目录默认受信）时，项目/祖先层只能收紧：
-	// 放宽字段一律忽略并留痕，否则恶意仓库只需一份 `.pi/extensions-data/sandbox/config.json`
-	// 就能关掉沙箱或放开域名/凭据读（ADR-0163 D10）。
-	const projectLooseningAllowed = options.projectTrustExplicit ?? projectTrusted;
-	const looseningBlocked = (layer: Layer): boolean =>
-		layer.level !== 'user' && !projectLooseningAllowed;
+	// 收紧随项目，放宽随用户（ADR-0163 修订 2026-12-19）：
+	// 项目/祖先层只能收紧（追加 deny / 收紧网络档位）；放宽字段一律忽略并留痕——
+	// 被约束方（仓库里的 `.pi/`，沙箱内可写）不能给自己签发放宽，放宽只能来自用户级配置与 grants.json。
+	const looseningBlocked = (layer: Layer): boolean => layer.level !== 'user';
 	const ignoreLoosening = (layer: Layer, what: string): void => {
 		warnings.push(
-			`${layer.file}（${layer.level}）试图${what}：该目录没有明确的信任记录（ADR-0163 D10），已忽略`,
+			`${layer.file}（${layer.level}）试图${what}：放宽字段只在用户级配置生效（ADR-0163 修订 2026-12-19），已忽略`,
 		);
-		log.warn('无明确信任记录：项目层放宽被忽略', {
+		log.warn('项目/祖先层放宽被忽略', {
 			file: layer.file,
 			level: layer.level,
 			what,
 		});
 	};
 
-	const enabledDecision = (() => {
-		for (let i = layers.length - 1; i >= 0; i--) {
-			const layer = layers[i];
-			const value = layer.raw.enabled;
-			if (typeof value !== 'boolean') continue;
-			if (!value && looseningBlocked(layer)) {
-				ignoreLoosening(layer, '关闭沙箱（enabled=false）');
+	const userLayer = layers.find((layer) => layer.level === 'user');
+
+	// ── 按目录开关（cwdOverrides，仅用户级）：canonical cwd 精确匹配，不走祖先继承 ──
+	const resolveCwdOverride = (): { enabled: boolean; source: string } | undefined => {
+		const raw = userLayer?.raw.cwdOverrides;
+		if (raw === undefined) return undefined;
+		if (!Array.isArray(raw)) {
+			warnings.push(
+				`用户级配置 ${userLayer?.file}：cwdOverrides 不是数组，整项忽略（期望 [{ "cwd": "...", "enabled": false }]）`,
+			);
+			return undefined;
+		}
+		let matched: { enabled: boolean; source: string } | undefined;
+		for (const [index, entry] of raw.entries()) {
+			if (typeof entry !== 'object' || entry === null || Array.isArray(entry)) {
+				warnings.push(
+					`用户级配置 ${userLayer?.file}：cwdOverrides 第 ${index + 1} 条不是对象，已忽略`,
+				);
 				continue;
 			}
-			return { enabled: value, layer };
+			const record = entry as Record<string, unknown>;
+			const cwdRaw = typeof record.cwd === 'string' ? record.cwd.trim() : '';
+			if (!cwdRaw) {
+				warnings.push(
+					`用户级配置 ${userLayer?.file}：cwdOverrides 第 ${index + 1} 条缺少 cwd，已忽略`,
+				);
+				continue;
+			}
+			const entryCwd = canonicalize(toAbsolute(cwdRaw, anchor, home));
+			if (entryCwd !== anchor) continue;
+			if (typeof record.enabled !== 'boolean') {
+				warnings.push(
+					`用户级配置 ${userLayer?.file}：cwdOverrides 命中 ${entryCwd} 但缺少布尔 enabled，已忽略`,
+				);
+				continue;
+			}
+			const note = typeof record.note === 'string' && record.note ? `（${record.note}）` : '';
+			matched = {
+				enabled: record.enabled,
+				source: `用户级配置 ${userLayer?.file} 的 cwdOverrides 命中 ${entryCwd}${note}`,
+			};
 		}
-		return { enabled: true };
-	})();
+		return matched;
+	};
+
+	const cwdOverride = resolveCwdOverride();
+	const userEnabled =
+		userLayer && typeof userLayer.raw.enabled === 'boolean' ? userLayer.raw.enabled : true;
+	const enabledDecision = cwdOverride
+		? { enabled: cwdOverride.enabled, source: cwdOverride.source }
+		: {
+				enabled: userEnabled,
+				source:
+					userLayer && typeof userLayer.raw.enabled === 'boolean'
+						? `用户级配置 ${userLayer.file}`
+						: '默认（未配置 enabled）',
+			};
 	const enabled = enabledDecision.enabled;
-	// 项目级/祖先层的 `enabled: false` 等于「这个目录关掉沙箱」：它是覆盖而非并集，
-	// 属于 D8 要求「显式且留痕」的放宽，必须能在 /sandbox 与日志里看到是谁关的。
-	if (!enabled && enabledDecision.layer && enabledDecision.layer.level !== 'user') {
-		warnings.push(
-			`${enabledDecision.layer.file}（${enabledDecision.layer.level}）把 enabled 设为 false：沙箱在该目录被关闭（ADR-0163 D8 要求放宽可审计）`,
-		);
-		log.warn('项目层关闭了沙箱', { file: enabledDecision.layer.file });
+	const enabledSource = enabledDecision.source;
+	// 项目/祖先层的 `enabled` 是放宽字段：一律忽略并告警（开关只在用户级 / cwdOverrides 生效）。
+	for (const layer of layers) {
+		if (looseningBlocked(layer) && typeof layer.raw.enabled === 'boolean') {
+			ignoreLoosening(layer, `设置 enabled（沙箱开关只在用户级生效）`);
+		}
+	}
+	// 按目录关沙箱是放宽：生效时必须在 /sandbox 与日志里点名来源（ADR-0163 D8 要求放宽可审计）。
+	if (cwdOverride) {
+		warnings.push(`${cwdOverride.source}：enabled=${String(enabled)}（按目录开关，已留痕）`);
+		log.warn('按目录开关生效', { source: cwdOverride.source, enabled });
+	} else if (userLayer && typeof userLayer.raw.enabled === 'boolean' && !enabled) {
+		warnings.push(`${userLayer.file}：enabled=false（沙箱全局关闭，已留痕）`);
+		log.warn('用户级配置关闭了沙箱', { file: userLayer.file });
 	}
 
-	const { mode, layer: modeLayer } = resolveMode(
-		layers,
-		projectLooseningAllowed,
-		ignoreLoosening,
-	);
+	const { mode, layer: modeLayer } = resolveMode(layers, ignoreLoosening);
 	if (mode === 'open') {
 		warnings.push(
 			'网络档位为 open：本后端表达不了「通配放行」（`*` 被域名校验拒绝），已降级为白名单处理——只放行 network.allowedDomains 里显式枚举的域名',
 		);
 	}
-	// 同理：档位被项目层/祖先层覆盖（例如用户级 `off` → 项目级 `allowlist`）就是放宽网络，
-	// 而 `off` 之外的三档对比无法可靠归因为「收紧」，所以一律点名并留痕。
+	// 档位被项目层/祖先层收紧时点名（收紧合法，但改的是用户设定的强度，留痕便于审计）。
 	if (modeLayer && modeLayer.level !== 'user') {
-		warnings.push(
-			`${modeLayer.file}（${modeLayer.level}）把网络档位覆盖为 ${mode}：项目层调整沙箱强度需人工确认（ADR-0163 D8）`,
-		);
-		log.warn('项目层覆盖了网络档位', { file: modeLayer.file, mode });
+		warnings.push(`${modeLayer.file}（${modeLayer.level}）把网络档位收紧为 ${mode}`);
+		log.info('项目层收紧了网络档位', { file: modeLayer.file, mode });
 	}
 
-	// ── 网络域名：内置基线 + 各层追加（并集） ──
+	// ── 网络域名：内置基线 + 用户级追加 + 用户授权（grants） ──
 	const allowed = [...BUILTIN_ALLOWED_DOMAINS];
 	pushSource(sources, 'network.allowedDomains', 'default', '内置默认', BUILTIN_ALLOWED_DOMAINS);
 	const denied: string[] = [];
@@ -511,7 +584,7 @@ export function loadSandboxPolicy(options: LoadPolicyOptions): ResolvedPolicy {
 			const insideAnchor = isWithin(absolute, anchor);
 			const insideCache = cachePaths.some((cache) => isWithin(absolute, cache));
 			if (!insideAnchor && !insideCache) {
-				const message = `${layer.file}：allowWrite 条目 ${entry} 落在 cwd 锚点与缓存白名单之外，已忽略（ADR-0163 D8）`;
+				const message = `${layer.file}：allowWrite 条目 ${entry} 落在 cwd 锚点与缓存白名单之外，已忽略（跨锚点写入请用用户授权 grants.json，ADR-0163 修订 2026-12-19）`;
 				warnings.push(message);
 				log.warn('allowWrite 条目越界被忽略', { file: layer.file, entry, anchor });
 				continue;
@@ -564,6 +637,63 @@ export function loadSandboxPolicy(options: LoadPolicyOptions): ResolvedPolicy {
 		pushSource(sources, 'filesystem.allowRead', layer.file, layer.level, acceptedSources);
 	}
 
+	// ── 用户授权（grants.json）：跨锚点写 / 追加域名 / 读放行（ADR-0163 修订 2026-12-19） ──
+	// 授权条目绑定 cwd（canonical 精确匹配），只在当前锚点命中的条目生效；
+	// 与配置层同一套校验（域名形态 / 读放行覆盖 / 写目标不得过宽），deny 恒优先（evaluateWrite）。
+	const grantFile = grantsFilePath(paths.userFile);
+	for (const grant of parseGrantsFile(grantFile, warnings)) {
+		if (grant.cwd !== anchor) continue;
+		if (grant.kind === 'domain') {
+			const value = grant.target.trim().toLowerCase();
+			const rejection = domainPatternRejection(value);
+			if (rejection) {
+				warnings.push(
+					`用户授权文件 ${grantFile}：domain 条目 ${grant.target} 被忽略——${rejection}`,
+				);
+				continue;
+			}
+			const hint = privateNetworkIpHint(value);
+			if (hint) warnings.push(`用户授权文件 ${grantFile}：domain 条目 ${hint}`);
+			allowed.push(value);
+			pushSource(sources, 'network.allowedDomains', grantFile, GRANT_LEVEL, [
+				{ value, raw: grant.target },
+			]);
+			continue;
+		}
+		const absolute = canonicalize(toAbsolute(grant.target, anchor, home));
+		if (grant.kind === 'write') {
+			const rejection = grantWriteRejection(absolute, home);
+			if (rejection) {
+				warnings.push(
+					`用户授权文件 ${grantFile}：write 条目 ${grant.target} 被忽略——${rejection}`,
+				);
+				continue;
+			}
+			allowWrite.push(absolute);
+			pushSource(sources, 'filesystem.allowWrite', grantFile, GRANT_LEVEL, [
+				{ value: absolute, raw: grant.target },
+			]);
+			continue;
+		}
+		const rejection = readGrantRejection(denyRead, absolute);
+		if (rejection) {
+			warnings.push(
+				`用户授权文件 ${grantFile}：read 条目 ${grant.target} 被忽略——${rejection}`,
+			);
+			continue;
+		}
+		allowRead.push(absolute);
+		pushSource(sources, 'filesystem.allowRead', grantFile, GRANT_LEVEL, [
+			{ value: absolute, raw: grant.target },
+		]);
+		const shadowing = wildcardShadowingRule(denyRead, absolute);
+		if (shadowing) {
+			warnings.push(
+				`用户授权文件 ${grantFile}：read 条目 ${grant.target} 只对未被通配读拒绝规则 ${shadowing} 罩住的部分生效`,
+			);
+		}
+	}
+
 	const effectiveDenyRead = denyRead.filter(
 		(rule) =>
 			!allowRead.some((allowed) => rule.includes('*') === false && isWithin(rule, allowed)),
@@ -571,6 +701,7 @@ export function loadSandboxPolicy(options: LoadPolicyOptions): ResolvedPolicy {
 
 	const policy: ResolvedPolicy = {
 		enabled,
+		enabledSource,
 		anchor,
 		network: {
 			mode,

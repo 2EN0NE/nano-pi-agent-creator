@@ -4,6 +4,9 @@
 - 日期：2026-12-13
 - 补充（2026-12-14）：D11 的签发入口命令名从 `/sandbox-allow` 收敛为子命令 `/sandbox allow`；`/sandbox` 于
   同一轮收编 `on` / `off` / 状态面板（对齐 `/org` 的子命令式命令面，`?` 列出全部子命令）
+- 补充（2026-12-19）：**收紧随项目，放宽随用户**——放宽字段（`enabled` / `network.mode` 放宽 / `allowedDomains` /
+  `allowRead` / 跨锚点写）只在用户级配置与用户授权表 `grants.json` 生效；D8 / D10 / D11 中涉及放宽签发与
+  `trust.json` 授权语义的部分被修订，见文末「修订（2026-12-19）：收紧随项目，放宽随用户」
 - 关系：延伸 [ADR-0072](0072-cwd-preset-policy-chain.md)（只取链的**发现形态**，合并语义刻意不同，见 D9）；参照
   [ADR-0094](0094-pi-rewind-storage-rollback-model.md) 定下的兜底范围（见 D4）；受
   [ADR-0065](0065-tool-authority-and-default-tool-selection.md)（限制权归属，见 D12）、
@@ -260,6 +263,10 @@ pitfall（勿读成「`.pi/` 整片免门控」）：pi 的 `TRUST_REQUIRING_PRO
 信任后生效时，`/sandbox` 每条放开项都带「来自哪个文件」；`trust-github-repos` 的自动 `yes`（`remember: true`）
 必须在 `/sandbox` 标出「自动信任来源」。
 
+> 修订（2026-12-19）：`trust.json` 的 `true` **不再**是放宽授权——项目/祖先层无论是否被信任都只能收紧，
+> 放宽字段出现在项目层即忽略并告警（见文末修订）。`trust.json` 只保留「未信任目录的项目策略整份不加载」
+> 与 pi 自身资源信任两件事。
+
 ### D11 会话临时放行只由 `/sandbox allow` 的弹框签发，且受 D8 约束
 
 > 补充（2026-12-14）：原命令名 `/sandbox-allow` 已并入子命令 `/sandbox allow <kind> <值>`，语义不变；
@@ -284,6 +291,9 @@ pitfall（勿读成「`.pi/` 整片免门控」）：pi 的 `TRUST_REQUIRING_PRO
 > 补充（2026-12-15）：`@zenone/pi-selector` 的 `SelectOption` 没有 `disabled` 字段，未信任时「项目」这一项
 > 只能**不出现在选项里**；「禁用并说明原因」落地为「少一项 + 弹框正文写清为什么」（`detail` 传
 > 「目录未被信任，项目级配置整份不加载」）。只删选项不写原因的旧做法已去掉——那样用户只会以为漏配。
+>
+> 修订（2026-12-19）：弹框由四选一改为**三选一**（会话 / 用户授权 / 拒绝）——项目级不能放宽；
+> 「用户授权」写用户侧 `grants.json` 并绑定当前 cwd（见文末修订）。
 
 ### D12 沙箱不缩减活动工具集
 
@@ -360,8 +370,8 @@ pitfall（勿读成「`.pi/` 整片免门控」）：pi 的 `TRUST_REQUIRING_PRO
 
 - **正向**：策略有三个可解释的层次与一条明确优先序；每条放开项都能追到来源文件；bash 与文件工具共享一套策略；
   会话内的临时放行不会污染长期状态（与 ADR-0049/0065 的「不污染长期状态」同一条原则）。
-- **代价 / 已知限制**：Linux 上文件系统白名单的 glob 无法强制，须降级为字面路径并提示；祖先链意味着**上层的
-  宽松会影响整个子树**——D10 的 trust 门控是唯一防线，因此「信任一个仓库」的语义从此包含「接受它的沙箱放宽」；
+- **代价 / 已知限制**：Linux 上文件系统白名单的 glob 无法强制，须降级为字面路径并提示；项目/祖先层只能收紧
+  （放宽只在用户级，修订 2026-12-19），信任一个仓库不再意味着接受它的沙箱放宽；
   Windows 无后端，按 ADR-0151 D6 不启用。`edit` 路径引入一条**跨插件契约**（D13）：改 `@zenone/pi-edit` 的落盘
   路径时必须重新校验该契约，否则会变成「看起来受控、实际绕过 worker」——这一条没有门禁能自动发现。
 - **验证方式**：`npm test`（D8 四个方向、D6 的缓存白名单）+ `CI=true bash test/e2e/scripts/run-e2e.sh --ext sandbox`
@@ -372,3 +382,46 @@ pitfall（勿读成「`.pi/` 整片免门控」）：pi 的 `TRUST_REQUIRING_PRO
   其四选一弹框的语义已按 D11 收口（含「拒绝」项）。
 - **人判项**：换一个执行者时，能否只读「考虑过的选项」独立得出「为什么不用 better-sandbox」与「为什么不双层」；
   能否只读 D8 判断出「项目级写 `allowWrite: ["/"]` 会发生什么」——若不能，说明这两处写得不够直白。
+
+## 修订（2026-12-19）：收紧随项目，放宽随用户
+
+起因：原设计把「放宽的声明」放在项目自己的 `.pi/extensions-data/sandbox/config.json`（cwd 是放权区，
+沙箱内的 agent 也能写），把「放宽的授权」放在 `trust.json` 的一个永久布尔上。这有两个问题：
+① 被约束方可以改写自己的约束声明；② 信任一次 = 该目录以后任意改写放宽字段（`enabled:false`、
+追加域名、`allowRead` 开凭据）都自动生效，授权不与内容/目标绑定。同时用户级的 `allowWrite`
+被锚点校验一并拒绝，导致「按目录持续关闭沙箱」成为唯一的持久化出路（用全局放弃沙箱换一个目录）。
+
+### 原则
+
+**收紧随项目，放宽随用户**：项目/祖先层只接受指向更严的字段（追加 `denyRead`/`denyWrite`、网络档位收紧
+为 `off`、追加 `deniedDomains`）；所有放宽字段（`enabled:false`、放宽 `network.mode`、追加
+`allowedDomains` / `allowRead`、跨锚点写）只在用户级配置与用户授权表生效，出现在项目/祖先层即
+忽略并告警（`log.warn` + `/sandbox` 告警）。`trust.json` 只保留「未信任目录的项目策略整份不加载」
+与 pi 自身的资源信任（D10 的放宽部分被本条取代）。
+
+### 按目录开关（cwdOverrides）
+
+用户级配置新增 `cwdOverrides: [{ cwd, enabled, note?, since? }]`：**canonical cwd 精确匹配**
+（不走祖先继承，避免父目录一条误伤整棵子树），命中即覆盖用户级 `enabled`，并在 `/sandbox` 的
+「配置启用」来源、告警与日志里点名；`--no-sandbox` 仍是本次启动最高优先级。
+
+### 用户授权表（grants.json）
+
+放宽的唯一持久载体是 `~/.pi/agent/extensions-data/sandbox/grants.json`（与用户级配置同目录）：
+每条 `{ kind: write|domain|read, target, cwd, grantedAt?, note? }`，**绑定 cwd** 只在该目录启动的
+会话生效；`deny` 与内置硬 deny 恒优先；`write` 目标是 `/` 或包含 `$HOME` 的祖先时拒绝（等于关闭沙箱）。
+写入入口：`/sandbox allow` 的「用户授权」选项与面板 `a`（放宽键）；面板 `d` 按原文删除。
+会话级放行（分支 entry）不变，但用户显式确认的会话写放行可以跨锚点（放宽的合法性来自用户签发，
+不再由锚点校验本身充当授权）。
+
+### 可观测性与边界提示
+
+- 私有/回环网段 IP 字面量在 `allowedDomains` 里**已接受但通常不生效**（上游把私网段硬编码进
+  `NO_PROXY`，客户端绕过代理直连，而内核只放行本地代理端口；裸 TCP 不走代理）——解析期给出告警。
+- `sysctl` / `ps` 等 CLI 在 macOS profile 下不可用（上游 SBPL 白名单硬编码）；`node` 的 `os.totalmem()` /
+  `os.cpus()` 可读。没有配置口，本扩展不自拼 SBPL（D1）。
+
+**判据**：项目层写 `enabled:false` / `allowedDomains` / `allowRead` 一律不生效且有一次告警；
+`cwdOverrides` 只对精确匹配的 cwd 生效、同目录的无关子目录不受影响；`grants.json` 中 `cwd` 不匹配的条目
+不生效、`write` 授权过宽被拒、命中 `denyWrite` 时仍拒；用户授权写入后 `/sandbox` 来源显示
+`用户授权（grants）` 且面板 `d` 可删；私网 IP 条目保留并带 NO_PROXY 告警。

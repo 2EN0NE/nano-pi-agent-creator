@@ -51,7 +51,16 @@ import {
 } from './policy/config.js';
 import { DenialCounter } from './policy/denials.js';
 import { evaluateRead, evaluateWrite } from './policy/evaluate.js';
-import { canonicalize, isWithin, toAbsolute } from './policy/paths.js';
+import {
+	GRANT_LEVEL,
+	grantWriteRejection,
+	grantsFilePath,
+	parseGrantsFile,
+	withGrant,
+	type GrantEntry,
+	type GrantKind,
+} from './policy/grants.js';
+import { canonicalize, toAbsolute } from './policy/paths.js';
 import { resolveProjectTrustLevel } from './policy/trust.js';
 import { renderSandboxHelpText } from './commands.js';
 import { showSandboxPanel, type SandboxPanelActions } from './ui/panel.js';
@@ -222,7 +231,8 @@ interface TrustAutoApi {
  * （ADR-0163 D10 判据）。刻意不写成「生产方事件里写一份、这里读一份」：`project_trust` 要
  * await `git remote get-url`，读方先跑时推送式桥会静默丢标注（AGENTS.md 第 18 条）。
  *
- * `explicit` 区分「有 trust 记录 / 自动信任」（可放宽）与「仅 pi 默认受信（无记录）」（只能收紧）。
+ * `explicit` 只区分信任来源（trust 记录 / 自动信任 vs pi 默认受信）；2026-12-19 修订后它不再授权放宽
+ * （放宽只在用户级配置与 grants.json 生效，见 ADR-0163 修订）。
  */
 export function resolveTrustInfo(cwd: string, trusted: boolean, explicit = true): TrustInfo {
 	if (!trusted) {
@@ -247,7 +257,7 @@ export function resolveTrustInfo(cwd: string, trusted: boolean, explicit = true)
 		return {
 			trusted: true,
 			explicit: false,
-			source: '仅 pi 默认受信（无 trust 记录）：项目级策略只能收紧，放宽字段被忽略（ADR-0163 D10）',
+			source: '仅 pi 默认受信（无 trust 记录）：项目层可收紧、不能放宽（ADR-0163 修订 2026-12-19）',
 		};
 	}
 	return { trusted: true, explicit: true, source: '已信任（trust.json 记录或本会话确认）' };
@@ -255,10 +265,8 @@ export function resolveTrustInfo(cwd: string, trusted: boolean, explicit = true)
 
 interface SessionTrust {
 	info: TrustInfo;
-	/** 是否加载项目级与祖先链策略。 */
+	/** 是否加载项目级与祖先链策略（无法放宽——放宽只在用户级，ADR-0163 修订 2026-12-19）。 */
 	projectTrusted: boolean;
-	/** 项目层是否**明确**受信（可放宽）。 */
-	projectTrustExplicit: boolean;
 	warning?: string;
 }
 
@@ -276,8 +284,7 @@ function resolveSessionTrust(cwd: string, piTrusted: boolean, home: string): Ses
 	return {
 		info,
 		projectTrusted: resolution.level !== 'untrusted',
-		// 自动信任桥也算「明确」（trust-github 的 remember 会写记录；桥是同一决定的另一条读路）。
-		projectTrustExplicit: info.explicit === true,
+		// 放宽只在用户级生效（ADR-0163 修订 2026-12-19）：信任只决定项目层收紧是否加载。
 		warning: resolution.warning,
 	};
 }
@@ -420,38 +427,41 @@ export default function sandboxExtension(pi: ExtensionAPI) {
 		}
 	}
 
-	/** 落盘一条放行到项目级或用户级配置（只追加，不删除任何条目）。 */
-	function persistGrant(
-		kind: 'domain' | 'write' | 'read',
-		value: string,
-		scope: 'project' | 'global',
-	): void {
+	/** 授权表文件路径（与用户级 config.json 同目录）。 */
+	function grantsFile(): string {
 		const paths = resolveConfigPaths('sandbox', {
 			cwd: sessionCwd,
 			homeDir: process.env.HOME ?? homedir(),
 		});
-		const file = scope === 'project' ? paths.projectFile : paths.userFile;
+		return grantsFilePath(paths.userFile);
+	}
+
+	/**
+	 * 落盘一条**用户授权**到 grants.json（ADR-0163 修订 2026-12-19）。
+	 * 授权绑定当前 cwd（anchor），只在同一目录启动的会话生效；只追加不删。
+	 */
+	function persistGrant(kind: GrantKind, value: string): void {
+		const file = grantsFile();
 		const current = readConfigObject(file);
-		const network = (current.network as Record<string, unknown> | undefined) ?? {};
-		const filesystem = (current.filesystem as Record<string, unknown> | undefined) ?? {};
-		if (kind === 'domain') {
-			const list = Array.isArray(network.allowedDomains)
-				? (network.allowedDomains as string[])
-				: [];
-			network.allowedDomains = Array.from(new Set([...list, value]));
-			current.network = network;
-		} else {
-			const key = kind === 'read' ? 'allowRead' : 'allowWrite';
-			const list = Array.isArray(filesystem[key]) ? (filesystem[key] as string[]) : [];
-			filesystem[key] = Array.from(new Set([...list, value]));
-			current.filesystem = filesystem;
+		const existing = parseGrantsFile(file, []);
+		const entry: GrantEntry = {
+			kind,
+			target: value,
+			cwd: canonicalize(sessionCwd),
+			grantedAt: new Date().toISOString(),
+		};
+		const merged = withGrant(existing, entry);
+		if (!merged.added) {
+			log.info('授权已存在，未重复写入', { kind, value, file });
+			return;
 		}
+		current.grants = merged.grants;
 		writeJsonAtomic(file, current);
-		log.warn('放行已写入配置', {
+		log.warn('用户授权已写入', {
 			command: '/sandbox allow',
 			kind,
 			value,
-			scope,
+			cwd: entry.cwd,
 			file,
 		});
 	}
@@ -470,7 +480,6 @@ export default function sandboxExtension(pi: ExtensionAPI) {
 				cwd: ctx.cwd,
 				home,
 				projectTrusted: projectTrust.projectTrusted,
-				projectTrustExplicit: projectTrust.projectTrustExplicit,
 			}),
 		);
 		if (activation.state !== 'active') return;
@@ -676,7 +685,6 @@ export default function sandboxExtension(pi: ExtensionAPI) {
 				cwd: ctx.cwd,
 				home,
 				projectTrusted: projectTrust.projectTrusted,
-				projectTrustExplicit: projectTrust.projectTrustExplicit,
 			}),
 		);
 		log.info('信任状态', {
@@ -794,7 +802,6 @@ export default function sandboxExtension(pi: ExtensionAPI) {
 				cwd: ctx.cwd,
 				home,
 				projectTrusted: projectTrust.projectTrusted,
-				projectTrustExplicit: projectTrust.projectTrustExplicit,
 			}),
 		);
 		// 手动启用同样要过 D5 的前置门禁：不过的话「平台不支持 / 目录过宽」会变成 `failed`，
@@ -849,18 +856,14 @@ export default function sandboxExtension(pi: ExtensionAPI) {
 	}
 
 	/**
-	 * 写放行前的锚点校验：与配置层同一套规则（`allowWrite` 条目必须落在 cwd 锚点或缓存白名单
-	 * 内，ADR-0163 D8）。返回可读原因，`undefined` = 允许。
+	 * 写放行（含跨锚点）的目标校验：目标是 `/` 或包含主目录 → 拒绝（等于关掉沙箱）；
+	 * 其余放行由 deny 恒优先兜底（`evaluateWrite`，ADR-0163 修订 2026-12-19）。
 	 *
-	 * 为什么会话路径也要过这一关：同一条值经配置文件会被丢弃并告警，经 `/sandbox allow` 却生效，
-	 * 会让「策略能不能放宽」变得不可预测（D11 说会话放行同样受 D8 约束）。
+	 * 锚点不再是唯一授权来源：放宽的合法性来自**用户显式签发**（会话弹框 / grants.json），
+	 * 所以跨锚点写（如写另一个目录）可以经弹框或用户授权表放行。
 	 */
 	function writeGrantRejection(absolute: string): string | undefined {
-		if (!policy) return '策略尚未解析，无法校验放行目标';
-		const insideAnchor = isWithin(absolute, policy.anchor);
-		const insideAllow = policy.filesystem.allowWrite.some((rule) => isWithin(absolute, rule));
-		if (insideAnchor || insideAllow) return undefined;
-		return `${absolute} 落在 cwd 锚点 ${policy.anchor} 与缓存白名单之外，已拒绝（ADR-0163 D8）`;
+		return grantWriteRejection(absolute, process.env.HOME ?? homedir());
 	}
 
 	async function allowGrant(
@@ -910,21 +913,15 @@ export default function sandboxExtension(pi: ExtensionAPI) {
 			}
 		}
 
-		const projectAllowed = trust?.explicit === true;
 		const options = [
 			{ value: 'session', label: '会话（本会话有效）' },
-			{ value: 'project', label: '项目（写入 .pi 配置）' },
-			{ value: 'global', label: '全局（写入用户级配置，留审计）' },
+			{ value: 'grant', label: '用户授权（绑定当前目录 → grants.json）' },
 			{ value: 'deny', label: '拒绝' },
-		].filter((option) => option.value !== 'project' || projectAllowed);
+		];
 
 		const choice = await showSelect(ctx, `放行 ${kind}：${value}`, options, {
 			noAgentDefault: 'deny',
-			// 未受明确信任时「项目」不在选项里，必须把原因写进正文——否则用户只看到少了一项，
-			// 以为是自己漏配（ADR-0163 D11 要的是「禁用并说明原因」）。
-			detail: projectAllowed
-				? undefined
-				: '「项目」选项不可用：当前目录没有明确的信任记录（项目级放宽不生效，ADR-0163 D10）。先通过 pi 接受该目录的信任，或选「全局」。',
+			detail: '放宽只在用户级生效（ADR-0163 修订 2026-12-19）：项目级配置不能放宽。用户授权绑定当前 cwd，只在本目录启动的会话生效。',
 		});
 		if (!choice || choice.value === 'deny') {
 			ctx.ui.notify('未放行（已拒绝）', 'info');
@@ -936,11 +933,11 @@ export default function sandboxExtension(pi: ExtensionAPI) {
 			else grants.readPaths.push(normalized);
 			pi.appendEntry('sandbox-grant', { kind, value: normalized });
 		} else {
-			// 写回的是原文（配置层解析时会再规范化一次），所以这里用 `value` 而不是 `normalized`。
+			// 写回的是原文（解析时会再规范化一次），所以这里用 `value` 而不是 `normalized`。
 			try {
-				persistGrant(kind, value, choice.value === 'project' ? 'project' : 'global');
+				persistGrant(kind, value);
 			} catch (error) {
-				// 边界转换：配置文件不是合法 JSON 时 `persistGrant` 会拒绝写回（避免整份覆盖）。
+				// 边界转换：授权表不是合法 JSON 时 `persistGrant` 会拒绝写回（避免整份覆盖）。
 				// 这里必须把原因喊出来，不能继续走「已放行」的回执。
 				const message = error instanceof Error ? error.message : String(error);
 				log.error('放行未写入：%s', message);
@@ -998,6 +995,13 @@ export default function sandboxExtension(pi: ExtensionAPI) {
 		return key === 'allowedDomains' || key === 'deniedDomains' ? 'network' : 'filesystem';
 	}
 
+	/** 放宽键 → 授权 kind（这些键在面板 `a` 里写入用户授权表，不写项目配置）。 */
+	const KEY_GRANT_KIND: Partial<Record<EditableKey, GrantKind>> = {
+		allowedDomains: 'domain',
+		allowWrite: 'write',
+		allowRead: 'read',
+	};
+
 	function readArray(file: string, key: EditableKey): string[] {
 		const current = readConfigObject(file);
 		const section = current[sectionOf(key)] as Record<string, unknown> | undefined;
@@ -1021,26 +1025,37 @@ export default function sandboxExtension(pi: ExtensionAPI) {
 		return scope === 'project' ? paths.projectFile : paths.userFile;
 	}
 
-	/** 面板里的编辑动作：追加 / 删除都**回写配置文件**，再重新解析并重装内核。 */
+	/** 面板里的编辑动作：追加 / 删除都**回写配置文件或授权表**，再重新解析并重装内核。 */
 	function buildEditActions(ctx: ExtensionCommandContext): SandboxPanelActions {
 		return {
 			async add(key) {
 				const label = EDITABLE_KEY_LABEL[key];
-				const projectAllowed = trust?.explicit === true;
+				const grantKind = KEY_GRANT_KIND[key];
 				const scope = await showSelect(
 					ctx,
-					`追加${label}到哪个配置？`,
-					[
-						{ value: 'user', label: '用户级（~/.pi/agent，所有项目）' },
-						{ value: 'project', label: '项目级（<cwd>/.pi）' },
-						{ value: 'deny', label: '取消' },
-					].filter((option) => option.value !== 'project' || projectAllowed),
+					grantKind
+						? `追加${label}（用户授权，绑定当前目录）`
+						: `追加${label}到哪个配置？`,
+					grantKind
+						? [
+								{ value: 'grant', label: '用户授权（绑定当前目录 → grants.json）' },
+								{ value: 'deny', label: '取消' },
+							]
+						: [
+								{ value: 'user', label: '用户级（~/.pi/agent，所有项目）' },
+								...(trust?.trusted
+									? [{ value: 'project', label: '项目级（<cwd>/.pi，只能收紧）' }]
+									: []),
+								{ value: 'deny', label: '取消' },
+							],
 					{
 						noAgentDefault: 'deny',
-						// 同 `/sandbox allow`：未受明确信任时不静默少一项，把原因写进正文（ADR-0163 D11）。
-						detail: projectAllowed
-							? undefined
-							: '「项目级」不可用：当前目录没有明确的信任记录（项目级放宽不生效，ADR-0163 D10）。',
+						// 未受信时「项目级」不出现，必须把原因写进正文（ADR-0163 D11）。
+						detail: grantKind
+							? '放宽只在用户级生效（ADR-0163 修订 2026-12-19）：项目级配置不能放宽；授权绑定当前 cwd。'
+							: trust?.trusted
+								? undefined
+								: '「项目级」不可用：当前目录未被信任（项目策略整份不加载）。',
 					},
 				);
 				if (!scope || scope.value === 'deny') return null;
@@ -1067,6 +1082,32 @@ export default function sandboxExtension(pi: ExtensionAPI) {
 					return { model: currentModel(), notice: `未追加：${rejection}` };
 				}
 
+				if (grantKind) {
+					const file = grantsFile();
+					const existing = parseGrantsFile(file, []);
+					const merged = withGrant(existing, {
+						kind: grantKind,
+						target: value,
+						cwd: canonicalize(sessionCwd),
+						grantedAt: new Date().toISOString(),
+					});
+					if (!merged.added) {
+						return {
+							model: currentModel(),
+							notice: `${label}里已有 ${value}（未重复写入）`,
+						};
+					}
+					const current = readConfigObject(file);
+					current.grants = merged.grants;
+					writeJsonAtomic(file, current);
+					await reinitialize(ctx);
+					log.warn('面板追加用户授权', { key, value, file });
+					return {
+						model: currentModel(),
+						notice: `已追加${label} ${value} → ${file}（${GRANT_LEVEL}，绑定 ${canonicalize(sessionCwd)}）`,
+					};
+				}
+
 				const file = configFile(scope.value === 'project' ? 'project' : 'user');
 				const values = readArray(file, key);
 				if (values.includes(value)) {
@@ -1086,6 +1127,40 @@ export default function sandboxExtension(pi: ExtensionAPI) {
 						model: currentModel(),
 						notice: '内置规则不可删（凭据 deny / 硬 deny）',
 					};
+				}
+				// 用户授权（grants.json）按 kind + 规范化目标从授权表里删。
+				if (edit.level === GRANT_LEVEL) {
+					const kind = KEY_GRANT_KIND[edit.key];
+					if (!kind) {
+						return { model: currentModel(), notice: '未知授权类型，未删除' };
+					}
+					const file = grantsFile();
+					const home = process.env.HOME ?? homedir();
+					const target = canonicalize(toAbsolute(edit.value, sessionCwd, home));
+					const existing = parseGrantsFile(file, []);
+					const same = (grant: GrantEntry): boolean => {
+						if (grant.kind !== kind) return false;
+						if (grant.kind === 'domain') {
+							return (
+								grant.target.trim().toLowerCase() ===
+								edit.value.trim().toLowerCase()
+							);
+						}
+						return canonicalize(toAbsolute(grant.target, sessionCwd, home)) === target;
+					};
+					const next = existing.filter((grant) => !same(grant));
+					if (next.length === existing.length) {
+						return {
+							model: currentModel(),
+							notice: `授权表里没找到 ${edit.value}（可能已被手动改过）`,
+						};
+					}
+					const current = readConfigObject(file);
+					current.grants = next;
+					writeJsonAtomic(file, current);
+					await reinitialize(ctx);
+					log.warn('面板删除用户授权', { key: edit.key, value: edit.value, file });
+					return { model: currentModel(), notice: `已从 ${file} 删除授权 ${edit.value}` };
 				}
 				const values = readArray(edit.file, edit.key);
 				const next = values.filter((entry) => entry !== edit.value);

@@ -53,7 +53,7 @@ export function evaluateWrite(target: string, policy: ResolvedPolicy): Decision 
 	return {
 		allowed: false,
 		kind: 'out-of-anchor',
-		reason: `目标 ${absolute} 不在 cwd 锚点 ${policy.anchor} 与缓存白名单之内（越界写）`,
+		reason: `目标 ${absolute} 不在 cwd 锚点 ${policy.anchor}、缓存白名单或用户授权（grants）之内（越界写）`,
 	};
 }
 

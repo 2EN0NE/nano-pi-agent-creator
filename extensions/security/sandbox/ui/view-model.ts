@@ -77,6 +77,8 @@ export interface SandboxViewModel {
 	backend: string;
 	anchor: string;
 	enabled: boolean;
+	/** 启用判定来源（默认 / 用户级 enabled / 用户级 cwdOverrides）。 */
+	enabledSource?: string;
 	trust?: SandboxViewTrust;
 	denials: { total: number; recent: DenialRecord[] };
 	network: { mode: string; allowed: string[]; denied: string[] };
@@ -108,6 +110,7 @@ export function buildSandboxViewModel(input: SandboxViewModelInput): SandboxView
 		backend,
 		anchor: policy?.anchor ?? '（未解析）',
 		enabled: policy?.enabled ?? false,
+		enabledSource: policy?.enabledSource,
 		trust,
 		denials: {
 			total: denials?.count ?? 0,
@@ -175,7 +178,9 @@ export function viewModelToLines(model: SandboxViewModel): string[] {
 	lines.push(
 		'',
 		`锚点（cwd）：${model.anchor}`,
-		`配置启用：${model.enabled ? '是' : '否'}`,
+		`配置启用：${model.enabled ? '是' : '否'}${
+			model.enabledSource ? `（来源：${model.enabledSource}）` : ''
+		}`,
 		'',
 		`读拒绝：${model.filesystem.denyRead.length} 条`,
 		`读放行：${model.filesystem.allowRead.join(', ') || '（无）'}`,
@@ -269,7 +274,10 @@ function statusRows(model: SandboxViewModel): SandboxRow[] {
 	if (model.reason) rows.push({ label: '未启用原因', detail: model.reason });
 	if (model.trust) rows.push({ label: `信任：${model.trust.source}` });
 	rows.push({ label: '锚点（cwd）', detail: model.anchor });
-	rows.push({ label: `配置启用：${model.enabled ? '是' : '否'}` });
+	rows.push({
+		label: `配置启用：${model.enabled ? '是' : '否'}`,
+		detail: model.enabledSource ? `来源：${model.enabledSource}` : undefined,
+	});
 	for (const record of model.denials.recent) {
 		rows.push({
 			label: `拦截记录：${KIND_LABEL[record.kind]}`,

@@ -110,7 +110,7 @@ export const BUILTIN_HARD_DENY_ANY_DEPTH = ['**/.env*'];
 
 /** 配置文件的合法键（未知键必须报出来，见 ADR-0163「背景·依赖库行为事实」）。 */
 export const KNOWN_KEYS = {
-	root: ['enabled', 'network', 'filesystem'],
+	root: ['enabled', 'network', 'filesystem', 'cwdOverrides'],
 	network: ['mode', 'allowedDomains', 'deniedDomains'],
 	filesystem: ['denyRead', 'allowRead', 'allowWrite', 'denyWrite'],
 } as const;

@@ -3,7 +3,7 @@
  *
  * 用 fake `pi` + mock 后端/选择器，验证接线语义：
  *   - `/sandbox` 视图反映当前生效策略
- *   - `/sandbox allow` 四选一：session 落会话 entry、deny 不落、未信任时「项目」不可选
+ *   - `/sandbox allow` 三选一：session 落会话 entry、用户授权落 grants.json、deny 不落
  *   - 会话 entry 在下次 session_start 恢复；空 entry 时不复活
  *   - `/sandbox off` / `/sandbox on` 切换状态并调用后端
  */
@@ -118,6 +118,7 @@ function createPi(options: FakePiOptions = {}): FakePi {
 
 let workspace: string;
 let home: string;
+let outsideDir: string;
 /** 当前分支的 entry：放行恢复只认它（ADR-0163 D11）。 */
 let branchEntries: Array<{ type: string; customType?: string; data?: unknown }>;
 /** 会话文件里的全部 entry（含其它分支）：只用于「不得被读取」的反证用例。 */
@@ -141,6 +142,7 @@ beforeEach(() => {
 	// home 与 workspace 必须是**兄弟目录**：放 workspace 里的话 home 落在锚点内，
 	// 「目标是否在锚点内」的判定（读拒绕祖先例外）会与真实布局不一致。
 	home = mkdtempSync(join(tmpdir(), 'sandbox-cmd-home-'));
+	outsideDir = mkdtempSync(join(tmpdir(), 'sandbox-cmd-outside-'));
 	// 把 HOME 隔离到临时目录：否则信任闸门会去读真实 `~/.pi/agent/trust.json`，
 	// 用例结果会随开发机的信任记录飘。
 	previousHome = process.env.HOME;
@@ -163,6 +165,7 @@ afterEach(() => {
 	else process.env.HOME = previousHome;
 	rmSync(workspace, { recursive: true, force: true });
 	rmSync(home, { recursive: true, force: true });
+	rmSync(outsideDir, { recursive: true, force: true });
 });
 
 let previousHome: string | undefined;
@@ -243,7 +246,7 @@ describe('/sandbox 命令面', () => {
 	});
 });
 
-describe('/sandbox allow 四选一', () => {
+describe('/sandbox allow 三选一', () => {
 	it('会话放行：落会话 entry，且下次 session_start 从 entry 恢复', async () => {
 		const pi = createPi();
 		await startSession(pi);
@@ -392,32 +395,34 @@ describe('/sandbox allow 四选一', () => {
 		expect(text).not.toContain('example.com');
 	});
 
-	it('未信任目录：选项里没有「项目」', async () => {
+	it('放行弹框只有会话 / 用户授权 / 拒绝三项（项目级不能放宽）', async () => {
 		const pi = createPi();
-		await startSession(pi, false);
+		await startSession(pi, true);
 		showSelectMock.mockResolvedValue({ value: 'deny', label: '拒绝' });
-		await pi.commands.get('sandbox')!('allow write sub', createCtx(false));
+		await pi.commands.get('sandbox')!('allow domain example.com', createCtx(true));
 		const options = showSelectMock.mock.calls.at(-1)?.[2] as Array<{ value: string }>;
-		expect(options.map((option) => option.value)).not.toContain('project');
+		const values = options.map((option) => option.value);
+		expect(values).toEqual(['session', 'grant', 'deny']);
 	});
 
-	it('已信任目录：选项里有「项目」且写入项目配置', async () => {
-		// 有明确信任记录（trust.json → true）才允许项目级放宽（ADR-0163 D10）。
+	it('已有 trust 记录也不能让项目级放宽生效（放宽只在用户级）', async () => {
 		setTrust(true);
 		const pi = createPi();
 		await startSession(pi, true);
-		showSelectMock.mockResolvedValue({ value: 'project', label: '项目' });
+		showSelectMock.mockResolvedValue({ value: 'grant', label: '用户授权' });
 		await pi.commands.get('sandbox')!('allow domain example.com', createCtx(true));
-		const options = showSelectMock.mock.calls.at(-1)?.[2] as Array<{ value: string }>;
-		expect(options.map((option) => option.value)).toContain('project');
-		const written = JSON.parse(files.get(paths.projectFile) as string);
-		expect(written.network.allowedDomains).toContain('example.com');
+		const grants = JSON.parse(files.get(join(home, 'grants.json')) as string);
+		expect(grants.grants).toEqual([
+			expect.objectContaining({
+				kind: 'domain',
+				target: 'example.com',
+				cwd: realpathSync(workspace),
+			}),
+		]);
 	});
 
-	it('无明确信任记录（pi 默认受信）：选项里没有「项目」，项目层放宽被忽略', async () => {
-		// pi 对没有 trust-requiring 资源的目录 `trustStore.get(cwd) ?? true` → 受信；
-		// 但沙箱自建闸门要求明确记录，否则恶意仓库能靠 `.pi/` 自开后门（ADR-0163 D10）。
-		setTrust(undefined);
+	it('用户级配置生效；项目层放宽字段被忽略并告警（ADR-0163 修订 2026-12-19）', async () => {
+		setTrust(true);
 		// 链发现看真实磁盘（`existsSync`），所以项目策略要落到真实文件。
 		const projectFile = join(workspace, '.pi', 'extensions-data', 'sandbox', 'config.json');
 		mkdirSync(join(projectFile, '..'), { recursive: true });
@@ -436,13 +441,11 @@ describe('/sandbox allow 四选一', () => {
 		try {
 			const pi = createPi();
 			await startSession(pi, true);
-			showSelectMock.mockResolvedValue({ value: 'global', label: '全局' });
+			showSelectMock.mockResolvedValue({ value: 'grant', label: '用户授权' });
 			await pi.commands.get('sandbox')!('allow write src', createCtx(true));
-			const options = showSelectMock.mock.calls.at(-1)?.[2] as Array<{ value: string }>;
-			expect(options.map((option) => option.value)).not.toContain('project');
 			const text = await report(pi);
-			expect(text).toContain('仅 pi 默认受信');
-			expect(text).toContain('试图关闭沙箱');
+			expect(text).toContain('放宽字段只在用户级配置生效');
+			expect(text).toContain('试图设置 enabled');
 			expect(text).toContain('试图追加允许域名');
 			expect(text).toContain('网络档位：allowlist');
 			expect(text).not.toContain('未启用原因');
@@ -452,13 +455,22 @@ describe('/sandbox allow 四选一', () => {
 		}
 	});
 
-	it('全局放行：写入用户级配置并留审计 warn', async () => {
+	it('用户授权写入 grants.json（绑定当前 cwd）并留审计 warn', async () => {
 		const pi = createPi();
 		await startSession(pi, true);
-		showSelectMock.mockResolvedValue({ value: 'global', label: '全局' });
+		showSelectMock.mockResolvedValue({ value: 'grant', label: '用户授权' });
 		await pi.commands.get('sandbox')!('allow write src/generated', createCtx(true));
-		const written = JSON.parse(files.get(paths.userFile) as string);
-		expect(written.filesystem.allowWrite).toContain('src/generated');
+		const written = JSON.parse(files.get(join(home, 'grants.json')) as string);
+		expect(written.grants).toEqual([
+			expect.objectContaining({
+				kind: 'write',
+				target: 'src/generated',
+				cwd: realpathSync(workspace),
+			}),
+		]);
+		expect(logWarn.mock.calls.some((call) => String(call[0]).includes('用户授权已写入'))).toBe(
+			true,
+		);
 	});
 
 	it('noAgentDefault 为拒绝（免确认期不会自动放行）', async () => {
@@ -608,19 +620,34 @@ describe('读拒绝覆盖带路径参数的只读工具（D6）', () => {
 	});
 });
 
-describe('写放行的锚点校验（D8/D11）', () => {
-	it('/sandbox allow write <锚点外>：拒绝且不弹框、不落 entry', async () => {
+describe('写放行的目标校验（修订 2026-12-19）', () => {
+	it('/sandbox allow write <根目录或主目录祖先>：拒绝且不弹框、不落 entry', async () => {
 		const pi = createPi();
 		await startSession(pi);
 		notify.mockClear();
 		showSelectMock.mockClear();
-		await pi.commands.get('sandbox')!('allow write /etc', createCtx(true));
+		await pi.commands.get('sandbox')!('allow write /', createCtx(true));
 		expect(showSelectMock).not.toHaveBeenCalled();
 		expect(pi.appendEntry).not.toHaveBeenCalled();
-		expect(String(notify.mock.calls.at(-1)?.[0] ?? '')).toContain('锚点');
+		expect(String(notify.mock.calls.at(-1)?.[0] ?? '')).toContain('等于关闭沙箱');
 	});
 
-	it('/sandbox allow write <锚点内>：照常四选一并落 entry', async () => {
+	it('/sandbox allow write <锚点外>：可经用户显式签发放行（会话 entry）', async () => {
+		const pi = createPi();
+		await startSession(pi);
+		showSelectMock.mockResolvedValue({ value: 'session', label: '会话' });
+		await pi.commands.get('sandbox')!(
+			`allow write ${join(outsideDir, 'vault')}`,
+			createCtx(true),
+		);
+		expect(showSelectMock).toHaveBeenCalled();
+		expect(pi.appendEntry).toHaveBeenCalledWith(
+			'sandbox-grant',
+			expect.objectContaining({ kind: 'write' }),
+		);
+	});
+
+	it('/sandbox allow write <锚点内>：照常三选一并落 entry', async () => {
 		const pi = createPi();
 		await startSession(pi);
 		showSelectMock.mockResolvedValue({ value: 'session', label: '会话' });
@@ -652,16 +679,17 @@ describe('写放行的锚点校验（D8/D11）', () => {
 		).toBeUndefined();
 	});
 
-	it('配置文件不是合法 JSON 时：拒绝写回，喊出原因而不是整份覆盖', async () => {
-		const broken = '{ "network": { "allowedDomains": ["keep.test"], }';
-		files.set(paths.userFile, broken);
+	it('授权表不是合法 JSON 时：拒绝写回，喊出原因而不是整份覆盖', async () => {
+		const grantsFile = join(home, 'grants.json');
+		const broken = '{ "grants": [ { "kind": "write", }';
+		files.set(grantsFile, broken);
 		const pi = createPi();
 		await startSession(pi);
-		showSelectMock.mockResolvedValue({ value: 'global', label: '全局' });
+		showSelectMock.mockResolvedValue({ value: 'grant', label: '用户授权' });
 		notify.mockClear();
 		await pi.commands.get('sandbox')!('allow domain example.com', createCtx(true));
 
-		expect(files.get(paths.userFile)).toBe(broken);
+		expect(files.get(grantsFile)).toBe(broken);
 		expect(String(notify.mock.calls.at(-1)?.[0] ?? '')).toContain('未放行');
 	});
 });
@@ -805,14 +833,20 @@ describe('读放行（/sandbox allow read）', () => {
 		expect(awsRead).toMatchObject({ block: true });
 	});
 
-	it('全局放行写进用户配置的 filesystem.allowRead', async () => {
+	it('用户授权写入 grants.json 的 read 条目（绑定当前 cwd）', async () => {
 		const pi = createPi();
 		await startSession(pi);
-		showSelectMock.mockResolvedValue({ value: 'global', label: '全局' });
+		showSelectMock.mockResolvedValue({ value: 'grant', label: '用户授权' });
 		await pi.commands.get('sandbox')!(`allow read ${join(homedir(), '.ssh')}`, createCtx(true));
 
-		const saved = JSON.parse(files.get(paths.userFile) ?? '{}');
-		expect(saved.filesystem?.allowRead).toContain(join(homedir(), '.ssh'));
+		const saved = JSON.parse(files.get(join(home, 'grants.json')) ?? '{}');
+		expect(saved.grants).toEqual([
+			expect.objectContaining({
+				kind: 'read',
+				target: join(homedir(), '.ssh'),
+				cwd: realpathSync(workspace),
+			}),
+		]);
 	});
 
 	it('会话 entry 恢复：reload 后读放行仍生效', async () => {
@@ -891,11 +925,11 @@ describe('面板里编辑黑白名单（回写配置文件）', () => {
 		return panel;
 	}
 
-	it('a：追加允许域名 → 写用户配置 + 重新初始化内核', async () => {
+	it('a：追加允许域名 → 写用户授权 grants.json + 重新初始化内核', async () => {
 		const pi = createPi();
 		await startSession(pi);
 		backend.init.mockClear();
-		showSelectMock.mockResolvedValue({ value: 'user', label: '用户级' });
+		showSelectMock.mockResolvedValue({ value: 'grant', label: '用户授权' });
 		const input = vi.fn(async () => 'new.example.com');
 
 		const panel = await openPanel(pi, input);
@@ -904,18 +938,29 @@ describe('面板里编辑黑白名单（回写配置文件）', () => {
 		panel.handleInput('a');
 		await vi.waitFor(() => expect(backend.init).toHaveBeenCalled());
 
-		const saved = JSON.parse(files.get(paths.userFile) ?? '{}');
-		expect(saved.network?.allowedDomains).toContain('new.example.com');
+		const saved = JSON.parse(files.get(join(home, 'grants.json')) ?? '{}');
+		expect(saved.grants).toEqual([
+			expect.objectContaining({
+				kind: 'domain',
+				target: 'new.example.com',
+				cwd: realpathSync(workspace),
+			}),
+		]);
 		expect(panel.render(100).join('\n')).toContain('new.example.com');
 	});
 
 	it('a：已有同值不重复写入（幂等）', async () => {
 		const pi = createPi();
 		await startSession(pi);
-		files.set(paths.userFile, JSON.stringify({ network: { allowedDomains: ['dup.test'] } }));
+		files.set(
+			join(home, 'grants.json'),
+			JSON.stringify({
+				grants: [{ kind: 'domain', target: 'dup.test', cwd: realpathSync(workspace) }],
+			}),
+		);
 		await pi.commands.get('sandbox')!('on', createCtx(true));
 		backend.init.mockClear();
-		showSelectMock.mockResolvedValue({ value: 'user', label: '用户级' });
+		showSelectMock.mockResolvedValue({ value: 'grant', label: '用户授权' });
 		const input = vi.fn(async () => 'dup.test');
 
 		const panel = await openPanel(pi, input);
@@ -925,8 +970,8 @@ describe('面板里编辑黑白名单（回写配置文件）', () => {
 		await vi.waitFor(() => expect(input).toHaveBeenCalled());
 		await vi.waitFor(() => expect(panel.render(100).join('\n')).toContain('未重复写入'));
 
-		const saved = JSON.parse(files.get(paths.userFile) ?? '{}');
-		expect(saved.network.allowedDomains).toEqual(['dup.test']);
+		const saved = JSON.parse(files.get(join(home, 'grants.json')) ?? '{}');
+		expect(saved.grants).toHaveLength(1);
 	});
 
 	/** 按 ↓ 直到选中含 text 的那一行（选中行以 ` > ` 开头）。 */
@@ -944,10 +989,10 @@ describe('面板里编辑黑白名单（回写配置文件）', () => {
 		throw new Error(`没找到可选中行：${text}`);
 	}
 
-	it('a：追加「部分读放行」（内核表达不了）→ 不写配置，回执说明未追加', async () => {
+	it('a：追加「部分读放行」（内核表达不了）→ 不写授权表，回执说明未追加', async () => {
 		const pi = createPi();
 		await startSession(pi);
-		showSelectMock.mockResolvedValue({ value: 'user', label: '用户级' });
+		showSelectMock.mockResolvedValue({ value: 'grant', label: '用户授权' });
 		const input = vi.fn(async () => '~/.ssh/id_rsa');
 
 		const panel = await openPanel(pi, input);
@@ -958,7 +1003,7 @@ describe('面板里编辑黑白名单（回写配置文件）', () => {
 		await vi.waitFor(() => expect(panel.render(100).join('\n')).toContain('未追加'));
 
 		// 写进去也会在解析时被丢弃（内核无法只放行目录里的单个文件），所以根本不该写。
-		expect(files.get(paths.userFile)).toBeUndefined();
+		expect(files.get(join(home, 'grants.json'))).toBeUndefined();
 	});
 
 	it('d：删除配置里的条目 → 文件里也没了；内置条目只提示', async () => {
@@ -990,11 +1035,10 @@ describe('面板里编辑黑白名单（回写配置文件）', () => {
 		});
 	});
 
-	it('未信任目录：项目级选项不出现（只给用户级/取消）', async () => {
+	it('放宽键（允许域名等）的面板追加只给「用户授权 / 取消」，不出现项目级', async () => {
 		const pi = createPi();
 		await startSession(pi, false);
 		const input = vi.fn(async () => undefined);
-		await openPanel(pi, input, false);
 		const panel = await openPanel(pi, input, false);
 		panel.handleInput(RIGHT);
 		panel.handleInput(DOWN);
@@ -1002,7 +1046,7 @@ describe('面板里编辑黑白名单（回写配置文件）', () => {
 		await vi.waitFor(() => expect(showSelectMock).toHaveBeenCalled());
 
 		const options = showSelectMock.mock.calls.at(-1)?.[2] as { value: string }[];
-		expect(options.map((option) => option.value)).not.toContain('project');
+		expect(options.map((option) => option.value)).toEqual(['grant', 'deny']);
 		expect(input).not.toHaveBeenCalled();
 	});
 });

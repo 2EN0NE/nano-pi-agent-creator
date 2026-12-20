@@ -16,7 +16,7 @@ export const sandboxCommands: readonly HelpCommand[] = [
 	{ usage: '/sandbox off', description: '本次会话禁用（已在跑的命令不受影响）' },
 	{
 		usage: '/sandbox allow <domain|write|read> <值>',
-		description: '四选一放行：会话 / 项目 / 全局 / 拒绝',
+		description: '三选一放行：会话 / 用户授权（绑定当前目录 → grants.json）/ 拒绝',
 	},
 	{ usage: '/sandbox ?', description: '打印本帮助（与面板内 `?` 同源）' },
 ];

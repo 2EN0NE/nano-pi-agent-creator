@@ -10,9 +10,12 @@
  *
  * 这里自建闸门：pi 的布尔投影只作必要前提（false → 一定不信任），另读 pi 的信任存储
  * `~/.pi/agent/trust.json` 看当前目录（或某个祖先）有没有**明确记录**：
- * - `true` → `explicit`：允许项目层放宽（D8/D10 的「显式且留痕」）；
- * - 无记录 → `default`：项目级仍可加载，但**只能收紧**，放宽字段会被忽略并告警；
+ * - `true` → `explicit`：允许项目层加载（收紧）；
+ * - 无记录 → `default`：项目级仍可加载，只能收紧；
  * - `false` / pi 判未信任 / 存储读坏 → `untrusted`：项目级与祖先链整份不加载。
+ *
+ * 2026-12-19 修订：放宽字段只在用户级配置与 grants.json 生效，`explicit` **不再**授权任何放宽
+ * （项目/祖先层无论是否信任都只能收紧）。
  */
 
 import { existsSync, readFileSync } from 'node:fs';

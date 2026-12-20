@@ -26,6 +26,8 @@ export interface SandboxRawConfig {
 	enabled?: boolean;
 	network?: RawNetworkConfig;
 	filesystem?: RawFilesystemConfig;
+	/** 用户级配置：按 cwd 精确匹配的开关覆盖（只在用户级生效，项目层出现即忽略）。 */
+	cwdOverrides?: unknown;
 }
 
 /** 一条生效规则带上它的来源，供 `/sandbox` 展示（ADR-0163 D9 判据）。 */
@@ -50,7 +52,10 @@ export interface RuleSource {
 /** 解析后的、可直接喂给 `@anthropic-ai/sandbox-runtime` 的策略。 */
 export interface ResolvedPolicy {
 	enabled: boolean;
-	/** 放权锚点：cwd。所有写白名单条目必须落在它之内或内置缓存白名单里（ADR-0163 D8）。 */
+	/** 启用判定来自哪里（默认 / 用户级 enabled / 用户级 cwdOverrides），供 `/sandbox` 点名来源。 */
+	enabledSource?: string;
+	/** 放权锚点：cwd。所有写白名单条目必须落在它之内或内置缓存白名单里（ADR-0163 D8），
+	 * 跨锚点写只能来自用户侧授权表（grants.json）。 */
 	anchor: string;
 	network: {
 		mode: NetworkMode;
