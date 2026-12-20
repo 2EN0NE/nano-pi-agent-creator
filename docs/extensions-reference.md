@@ -365,10 +365,15 @@ CLI 桥接（用于 shell 脚本/后台任务）：
 
 路径: `extensions/meta/pi-session-tree/index.ts`
 
+**快捷键**
+
+- `l` （子键） — 标签模式: …
+
 **命令**
 
 - `/tree-stats` — 显示会话树结构指标
 - `/custom-session-tree` — 打开会话树检查器 TUI 面板
+- `/label` — 标记节点: /label <…|status|reload>
 
 **工具**
 
@@ -600,18 +605,6 @@ CLI 桥接（用于 shell 脚本/后台任务）：
 **命令**
 
 - `/recap` — 总结你本次会话进行到哪了
-
-### session-tree-label
-
-路径: `extensions/tui/session-tree-label/index.ts`
-
-**快捷键**
-
-- `l` （子键） — 标签模式: …
-
-**命令**
-
-- `/label` — 标记节点: /label <…|status|reload>
 
 ### split-fork
 

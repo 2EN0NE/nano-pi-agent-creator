@@ -231,7 +231,6 @@
 | `tui/message-time`                       | 小工具                                  | 无面板                                                                                                       |
 | `tui/quit`                               | 退出时段输出                            | 不是交互覆盖层面板，不按面板规则硬套                                                                         |
 | `tui/recap`                              | notify                                  | 一次性摘要，暂不面板化；若加长结果滚动另立需求                                                               |
-| `tui/session-tree-label`                 | notify/status                           | 无面板                                                                                                       |
 | `tui/split-fork`                         | notify/命令                             | 无面板                                                                                                       |
 | `tui/whimsical`                          | status 标签                             | 状态栏文本，无面板；不改变已有字符白名单/豁免裁决                                                            |
 

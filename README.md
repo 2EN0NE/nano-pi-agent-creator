@@ -350,7 +350,6 @@ flowchart LR
 | [`questionnaire.ts`](extensions/tui/questionnaire/index.ts) | 问卷工具，支持单选/多标签页                                        |                 |
 | [`split-fork.ts`](extensions/tui/split-fork/index.ts)       | `/split-fork` 命令，分叉到 Ghostty 分屏新 pi 进程                  |                 |
 | [`whimsical/`](extensions/tui/whimsical/)                   | working 行显示「Pi 此刻在干什么」的俏皮话（事件驱动，见 ADR-0114） |                 |
-| [`session-tree-label/`](extensions/tui/session-tree-label/) | 快捷键给会话树节点打标签（子键 `l` + g/b 标记）                    | `l`             |
 
 #### 🧩 [context/](extensions/context) — 上下文组装
 

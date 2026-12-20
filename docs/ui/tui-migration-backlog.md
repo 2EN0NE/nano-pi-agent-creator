@@ -254,7 +254,6 @@
 | `security/sandbox`                | `notify` + `setStatus`                          | 接管 operations 后只剩状态与拒绝原因                         |
 | `security/secret-firewall`        | `notify`                                        | 纯替换占位符，无交互                                         |
 | `tui/recap`                       | `notify`                                        | 摘要文本输出，无浏览需求                                     |
-| `tui/session-tree-label`          | `notify` + `setStatus`                          | 给会话打标签的副作用，结果在 `/tree` 里看                    |
 | `tui/split-fork`                  | `notify`                                        | 分叉动作由 Pi 会话树承担，插件只报告结果                     |
 
 ## 五、D 类：不迁移（非产品代码，16 个）

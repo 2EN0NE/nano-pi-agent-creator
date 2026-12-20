@@ -2,7 +2,7 @@
 
 <!-- 自动生成，请勿手改：npm run adr:index（ADR-0117 D1） -->
 
-共 174 份。按编号升序；状态取自各 ADR 的状态行，标题取自 H1。检索示例：`grep -i '关键字' docs/adr/INDEX.md`。
+共 176 份。按编号升序；状态取自各 ADR 的状态行，标题取自 H1。检索示例：`grep -i '关键字' docs/adr/INDEX.md`。
 
 | 编号     | 标题                                                                                     | 状态                   | 日期       |
 | -------- | ---------------------------------------------------------------------------------------- | ---------------------- | ---------- |
@@ -19,7 +19,7 @@
 | ADR-0014 | pi-lab 面板定位：展示分析结论，不做切换推荐                                              | 未标注                 | —          |
 | ADR-0015 | 快捷键体系 — leader-key 前缀 + pi-shortcuts 中心                                         | accepted               | —          |
 | ADR-0016 | pi-lab 注册身份模型与三语义裁决                                                          | 未标注                 | —          |
-| ADR-0017 | custom-compaction 分层写入与压缩实验接入                                                 | 未标注                 | —          |
+| ADR-0017 | custom-compaction 分层写入与压缩实验接入                                                 | accepted               | 2026-08    |
 | ADR-0018 | worktree 变基的执行目录约束（Worktree-Local Rebase）                                     | accepted               | —          |
 | ADR-0019 | pi-worktree 职责边界——本地 git 操作，远端 push 归用户                                    | accepted               | —          |
 | ADR-0020 | TUI 交互模式三轴分类与规范落地三件套                                                     | accepted               | —          |
@@ -180,5 +180,7 @@
 | ADR-0175 | 插件级版本台账与 CHANGELOG 门禁                                                          | accepted               | 2026-12-19 |
 | ADR-0176 | review 的 ADR 评审：修复形态分档与已处置对账                                             | proposed               | 2026-12-14 |
 | ADR-0177 | 模型路由决策审计：状态转换去重、outcome 与 decisionId                                    | accepted               | 2026-12-20 |
+| ADR-0178 | 标签状态行与快速打标归 pi-session-tree（合并 session-tree-label）                        | proposed               | 2026-12-20 |
+| ADR-0179 | review 旁支标签打在本轮旁支节点，不再打在下标分叉点                                      | proposed               | 2026-12-20 |
 
-> 存量债：21 份未标注状态（最大编号 0092）、94 份未标注日期（最大编号 0097）；`lint:adr` 的骨架检查不覆盖它们，见 ADR-0117「后果」。
+> 存量债：20 份未标注状态（最大编号 0092）、93 份未标注日期（最大编号 0097）；`lint:adr` 的骨架检查不覆盖它们，见 ADR-0117「后果」。

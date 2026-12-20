@@ -1762,6 +1762,104 @@ async function waitForLoopTurnToStart(
 	return false;
 }
 
+/**
+ * 从 `entries` 里找出**本次审查提示词**落盘后的 user 消息条目 id（ADR-0179 D1）。
+ *
+ * 判据必须是「新增的 user 消息」，不能只看 `leaf !== 分叉点`：`appendFact` 等扩展写入的
+ * `custom` 条目也会推进 leaf（`sessionManager.appendCustomEntry`），而 pi 的 `/tree` 默认
+ * 视图把 `custom` 这类 bookkeeping 条目隐藏——那样标签会打在一个看不见的节点上。
+ */
+export function findNewUserMessageId(
+	entries: ReadonlyArray<{ id: string; type: string; message?: { role?: string } }>,
+	seenIds: ReadonlySet<string>,
+): string | undefined {
+	for (let i = entries.length - 1; i >= 0; i--) {
+		const entry = entries[i];
+		if (
+			entry &&
+			entry.type === 'message' &&
+			entry.message?.role === 'user' &&
+			!seenIds.has(entry.id)
+		) {
+			return entry.id;
+		}
+	}
+	return undefined;
+}
+
+/** `labelReviewBranch` 的结果：区分成功、超时、写入失败（日志口径不同，ADR-0179 D3）。 */
+export type LabelReviewBranchOutcome = 'labeled' | 'timeout' | 'set-label-failed';
+
+/** `labelReviewBranch` 的入参（DI 以便单测：真实调用由 executeReview 注入 ctx/pi）。 */
+export interface LabelReviewBranchInput {
+	label: string;
+	/** 审查提示词节点 id；尚未落盘时返回 `undefined` */
+	getPromptNodeId: () => string | undefined;
+	setLabel: (entryId: string, label: string) => void;
+	timeoutMs?: number;
+	pollMs?: number;
+}
+
+/**
+ * 等审查提示词落盘（旁支长出 user 消息节点），把标签打在**该节点**上（ADR-0179 D1）。
+ *
+ * 不打在分叉点上：分叉点（会话第一条 user 消息）是所有分支的共享祖先，主线也会显示它，
+ * 于是状态行常驻一条几百轮前的 `code-review pN`。返回 `'labeled'` 表示已打上；
+ * 等待超时返回 `'timeout'`，`setLabel` 抛错返回 `'set-label-failed'`（不抛——标签失败
+ * 不得中断审查，ADR-0179 D3）。
+ */
+export async function labelReviewBranch(
+	input: LabelReviewBranchInput,
+): Promise<LabelReviewBranchOutcome> {
+	const deadline = Date.now() + (input.timeoutMs ?? REVIEW_LOOP_START_TIMEOUT_MS);
+	const pollMs = input.pollMs ?? REVIEW_LOOP_START_POLL_MS;
+	for (;;) {
+		const nodeId = input.getPromptNodeId();
+		if (nodeId) {
+			try {
+				input.setLabel(nodeId, input.label);
+				return 'labeled';
+			} catch (error) {
+				// 边界：标签失败不得中断审查（ADR-0179 D3），但原因必须落地可查。
+				log.warn('Review branch label failed: %s', String(error));
+				return 'set-label-failed';
+			}
+		}
+		if (Date.now() >= deadline) return 'timeout';
+		await sleep(pollMs);
+	}
+}
+
+/**
+ * 从分叉点的 label 里摘掉旧布局的 review 标签（ADR-0179 D2）。
+ *
+ * 旧布局把 `<profileId>` / `<profileId> p<N>` 整串写在分叉点上（`navigateTree` 的 label 是
+ * **替换**，通常只剩这一串；但用户/规则可能后来又叠了别的片段）。只摘匹配的片段、保留其余
+ * （用户标签、`#` 规则标签等）；没有任何片段被摘掉时**原样返回**（不触发多余的 label 写入）。
+ */
+export function stripLegacyReviewLabels(
+	existing: string | undefined,
+	profileId: string,
+): string | undefined {
+	if (!existing) return existing;
+	const escaped = profileId.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+	const legacy = new RegExp(`^${escaped}(?: p\\d+)?$`);
+	// 保留未匹配片段的原样文本（含原有 `, ` 间隔），只摘匹配的整段。
+	let removed = false;
+	const kept: string[] = [];
+	for (const part of existing.split(',')) {
+		const trimmed = part.trim();
+		if (legacy.test(trimmed)) {
+			removed = true;
+			continue;
+		}
+		if (trimmed !== '') kept.push(part);
+	}
+	if (!removed) return existing;
+	const joined = kept.join(',').trim();
+	return joined === '' ? undefined : joined;
+}
+
 // ═══════════════════════════════════════════════════════════════════════════
 // 选择器
 // ═══════════════════════════════════════════════════════════════════════════
@@ -3163,6 +3261,63 @@ export default function reviewExtension(pi: ExtensionAPI) {
 	 */
 	type ReviewStartResult = 'ok' | 'cancelled' | 'error';
 
+	/** 打标任务序号：每次 executeReview 递增，旧的后台任务据此作废。 */
+	let branchLabelTaskSeq = 0;
+
+	/** 摘掉旧布局打在分叉点上的自身标签（ADR-0179 D2）；失败只告警不中断。 */
+	function clearLegacyReviewLabel(
+		ctx: ExtensionContext,
+		entryId: string,
+		profileId: string,
+	): void {
+		const existing = ctx.sessionManager.getLabel(entryId);
+		const cleaned = stripLegacyReviewLabels(existing, profileId);
+		if (cleaned === existing) return;
+		try {
+			pi.setLabel(entryId, cleaned);
+			log.info(
+				'Cleared legacy review label on fork point: label=%s kept=%s',
+				String(existing),
+				String(cleaned ?? '-'),
+			);
+		} catch (error) {
+			log.warn('Clearing legacy review label failed: %s', String(error));
+		}
+	}
+
+	/** 打标结果的日志口径（ADR-0179 D3：成功/超时/写入失败三种文案分开）。 */
+	function logBranchLabelOutcome(outcome: LabelReviewBranchOutcome, label: string): void {
+		if (outcome === 'labeled') log.info('Review branch labeled: label=%s', label);
+		else if (outcome === 'timeout')
+			log.warn('Review branch label skipped: branch did not grow in time (label=%s)', label);
+		// 'set-label-failed' 的具体原因已由 labelReviewBranch 记录 warn，这里不重复。
+	}
+
+	/** 会话仍在 streaming 时的后台打标：不阻塞命令（ADR-0179 D1）。 */
+	function scheduleBranchLabel(
+		ctx: ExtensionContext,
+		anchorId: string,
+		profileId: string,
+		label: string,
+		getPromptNodeId: () => string | undefined,
+	): void {
+		const seq = branchLabelTaskSeq;
+		log.info('Review branch label deferred: session busy (label=%s)', label);
+		void (async () => {
+			const outcome = await labelReviewBranch({
+				label,
+				// 作废判定必须放在取节点这一步：labelReviewBranch 一拿到 id 就立刻写标签，
+				// 写在 await 之后的 seq 检查拦不住已经落盘的标签（旧标签会打到别的 user 消息上）。
+				getPromptNodeId: () => (seq === branchLabelTaskSeq ? getPromptNodeId() : undefined),
+				setLabel: (entryId, value) => pi.setLabel(entryId, value),
+			});
+			// 被新一轮 executeReview 取代则作废（陈旧任务此时已按超时返回，直接静默退出）。
+			if (seq !== branchLabelTaskSeq) return;
+			logBranchLabelOutcome(outcome, label);
+			if (outcome === 'labeled') clearLegacyReviewLabel(ctx, anchorId, profileId);
+		})();
+	}
+
 	async function executeReview(
 		ctx: ExtensionCommandContext,
 		profile: ReviewProfile,
@@ -3178,7 +3333,11 @@ export default function reviewExtension(pi: ExtensionAPI) {
 			 * `branch` 模式主线叶子在循环期间不动，必须传循环起点，否则返回目标会变成旁支末端。
 			 */
 			originOverride?: string;
-			/** 审查分支在 /tree 里的标签；缺省用 profile id（循环传入带轮次的标签） */
+			/**
+			 * 审查分支在 /tree 里的标签；缺省用 profile id（循环传入带轮次的标签）。
+			 *
+			 * 落点是**审查旁支的第一个节点**，不是分叉点（ADR-0179 D1）。
+			 */
 			label?: string;
 		},
 	): Promise<ReviewStartResult> {
@@ -3198,6 +3357,7 @@ export default function reviewExtension(pi: ExtensionAPI) {
 		);
 		log.debug('Review target details: %j', target);
 
+		let reviewBranchAnchorId: string | undefined;
 		if (useFreshSession) {
 			let originId = options?.originOverride ?? ctx.sessionManager.getLeafId() ?? undefined;
 			if (!originId) {
@@ -3223,12 +3383,14 @@ export default function reviewExtension(pi: ExtensionAPI) {
 				try {
 					const result = await ctx.navigateTree(firstUserMessage.id, {
 						summarize: false,
-						label: options?.label ?? profile.id,
 					});
 					if (result.cancelled) {
 						reviewOriginId = undefined;
 						return 'cancelled';
 					}
+					// 分叉点上可能留着旧布局（ADR-0179 之前）写的自身标签，摘除放到下方新标签落位
+					// 之后（D2）；超时/写入失败时不摘，旧标签原样保留（ADR-0179 后果）。
+					reviewBranchAnchorId = firstUserMessage.id;
 				} catch (error) {
 					reviewOriginId = undefined;
 					ctx.ui.notify(
@@ -3290,6 +3452,11 @@ export default function reviewExtension(pi: ExtensionAPI) {
 		// executeReview 里有多处 await（读 git diff / 项目规范文件）。若期间用户又发起了
 		// 一轮对话，这里就处于 streaming；不带 deliverAs 会 throw（见 AGENTS.md #6）。
 		// 空闲时 followUp 与不传等价，故恒带 followUp。
+		// 提示词节点判据：只看**新增的 user 消息**（appendFact 的 custom 条目也会推进 leaf，
+		// 但它在 /tree 默认视图里是隐藏的，不能当标签落点，ADR-0179 D1）。
+		const seenEntryIds = new Set(ctx.sessionManager.getEntries().map((entry) => entry.id));
+		const getPromptNodeId = () =>
+			findNewUserMessageId(ctx.sessionManager.getEntries(), seenEntryIds);
 		appendFact(
 			pi,
 			makeFact({
@@ -3302,6 +3469,26 @@ export default function reviewExtension(pi: ExtensionAPI) {
 			}),
 		);
 		pi.sendUserMessage(fullPrompt, { deliverAs: 'followUp' });
+		if (reviewBranchAnchorId) {
+			const label = options?.label ?? profile.id;
+			branchLabelTaskSeq += 1;
+			if (ctx.isIdle()) {
+				// 空闲时提示词落盘是毫秒级，同步等（打完即返回）。
+				const outcome = await labelReviewBranch({
+					label,
+					getPromptNodeId,
+					setLabel: (entryId, value) => pi.setLabel(entryId, value),
+				});
+				logBranchLabelOutcome(outcome, label);
+				if (outcome === 'labeled') {
+					// 新标签落位后才摘旧布局留在分叉点的自身标签（ADR-0179 D2）。
+					clearLegacyReviewLabel(ctx, reviewBranchAnchorId, profile.id);
+				}
+			} else {
+				// streaming 时 followUp 消息排队不落盘，不能阻塞命令（ADR-0179 D1）。
+				scheduleBranchLabel(ctx, reviewBranchAnchorId, profile.id, label, getPromptNodeId);
+			}
+		}
 		return 'ok';
 	}
 

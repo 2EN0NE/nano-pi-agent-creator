@@ -100,7 +100,6 @@ profiles:
             # ── 元管理 ──
             - preset # preset 管理（聚合 tools/skills 等 4 子模块）⚠ flag: --preset
             - ui-decision # 判定模型能力总控（/ui-decision，ADR-0140）
-            - session-tree-label # 快捷键进行session-tree打标
             - ci-watch
             - worktree # /worktree git worktree 隔离开发管理 ⚠ flag: --worktree
         # ── 全局通用技能（research/ 和分析类 analyze/） ──
@@ -207,7 +206,6 @@ profiles:
                 - pi-model-router # 已放 user-install（ADR-0166 D5 默认开启）：漏排除会重复注册
                 - preset
                 - quit
-                - session-tree-label
                 - ci-watch
                 - worktree
                 - goal
@@ -264,6 +262,8 @@ retiredAssets:
         # 最早的无前缀名（重命名为 `DEMO:input-transform-streaming` 之前的形态）：
         # 留在目标里会与改名后的新副本双装，故一并列入剪枝。
         - input-transform-streaming
+        # 2026-12 退役：/label 与 leader 快捷键并入 pi-session-tree（ADR-0178 D5）
+        - session-tree-label
     # 曾由本仓维护的中文翻译副本，2026-11 单源化改走 ~/.agents/skills（Matt Pocock 技能包，英文上游）。
     # 代价：新机器 / 未装上游技能包的环境没有这些技能；中文 reading 变为英文。
     skills:

@@ -13,13 +13,23 @@
 import type {
 	ExtensionAPI,
 	ExtensionCommandContext,
+	ExtensionContext,
 	SessionEntry,
 	SessionTreeNode,
 } from '@earendil-works/pi-coding-agent';
+import { Key, matchesKey } from '@earendil-works/pi-tui';
 // pi-lens-ignore: pi-lens/no-unused-vars
-import { createConfigStore } from '@zenone/pi-config';
+import { createConfigStore, readJsonFile, resolveConfigPaths } from '@zenone/pi-config';
 import type { TagRule } from './types.js';
 import { applyRules, computeScanWindow, type MatchableEntry } from './tag-engine.js';
+import {
+	DEFAULT_LABEL_MARK_CONFIG,
+	buildLabelHint,
+	resolveLabelMarkConfig,
+	type LabelEntry,
+	type LabelMarkConfig,
+} from './label-config.js';
+import { LABEL_STATUS_KEY, collectBranchLabelNodes, planLabelStatus } from './label-status.js';
 import type {
 	TreeNode,
 	EntryType,
@@ -873,7 +883,7 @@ export default function piSessionTreeExtension(pi: ExtensionAPI) {
 		const tree = createSessionTreeWithPi(sm);
 		// 面板需要读到 config 规则（ctrl+l 的规则列表/tag summary/rescanLabels），
 		// 该实例独立于 session_start 实例，须单独注入
-		tree.setTagRules(tagStore.get().rules);
+		tree.setTagRules(configStore.get().rules);
 		const sessionId = sm.getSessionId();
 		const { openPanel } = await import('./ui/panel.js');
 		await openPanel(ctx, tree, sessionId);
@@ -995,23 +1005,267 @@ export default function piSessionTreeExtension(pi: ExtensionAPI) {
 
 	// ── Tag rules engine ─────────────────────────────────────
 
-	const tagStore = createConfigStore<{ rules: TagRule[] }>({
+	const configStore = createConfigStore<{
+		rules: TagRule[];
+		leaderKey: string;
+		labels: LabelEntry[];
+		timeout: number;
+	}>({
 		pluginName: 'pi-session-tree',
-		defaults: { rules: [] },
+		defaults: {
+			rules: [],
+			leaderKey: DEFAULT_LABEL_MARK_CONFIG.leaderKey,
+			labels: DEFAULT_LABEL_MARK_CONFIG.labels,
+			timeout: DEFAULT_LABEL_MARK_CONFIG.timeout,
+		},
 	});
 
 	let sessionTree: SessionTreeAPI | null = null;
 	let lastScannedEntryId: string | null = null;
 	let lastRulesKey: string | null = null;
-	/** 是否已设置了打标提醒 status（无新标签时需清除，避免状态栏残留） */
-	let tagNotifyActive = false;
+
+	// ── 标签状态行（ADR-0178 D2/D3/D4） ───────────────────────────────
+
+	/** 标签状态行的重算触发点（ADR-0178 D4：只认这五个，别的事件不得读树）。 */
+	type LabelTrigger = 'session_start' | 'turn_start' | 'turn_end' | 'session_tree' | 'agent_end';
+
+	/**
+	 * 重算标签状态行并写状态栏 key `pi-session-tree-label`。
+	 *
+	 * 两处顺序是有意的：
+	 * - **先日志再 UI**：`-p` 下 `hasUI` 为假、`setStatus` 不会发生，但 e2e 断言的是
+	 *   日志里的 `pi-session-tree:label-refresh`，所以日志必须在 UI 守卫之前。
+	 * - **异常只 warn 不抛**：读树失败不该中断事件派发。
+	 */
+	function refreshLabelStatus(context: ExtensionContext, trigger: LabelTrigger): void {
+		let plan: ReturnType<typeof planLabelStatus>;
+		try {
+			const branch = context.sessionManager.getBranch();
+			const nodes = collectBranchLabelNodes(
+				branch.map((entry) => entry.id),
+				(id) => context.sessionManager.getLabel(id),
+			);
+			plan = planLabelStatus(nodes);
+		} catch (error) {
+			log.warn('pi-session-tree:label-refresh failed trigger=%s: %s', trigger, String(error));
+			return;
+		}
+		log.info(
+			'pi-session-tree:label-refresh trigger=%s nodes=%d items=%d shown=%d',
+			trigger,
+			plan.nodes,
+			plan.items,
+			plan.shown,
+		);
+		if (!context.hasUI) return;
+		// undefined 才是删除条目；空串会留一条永久空状态行
+		context.ui.setStatus(LABEL_STATUS_KEY, plan.text);
+	}
+
+	// ── 快速打标（ADR-0178 D5：自 session-tree-label 并入） ─────────────
+
+	/**
+	 * 读打标配置：新配置（`pi-session-tree` 的 user/project 层）里有任一打标键就按新配置走；
+	 * 否则退回旧路径 `session-tree-label` 的配置兜底读一次并 warn（ADR-0178 D5）。
+	 */
+	function loadLabelMarkConfig(): LabelMarkConfig {
+		const nextPaths = resolveConfigPaths('pi-session-tree');
+		const legacyPaths = resolveConfigPaths('session-tree-label');
+		const nextLayers = [nextPaths.userFile, nextPaths.projectFile].map((file) =>
+			file ? readJsonFile(file) : null,
+		);
+		const legacyLayers = [legacyPaths.userFile, legacyPaths.projectFile].map((file) =>
+			file ? readJsonFile(file) : null,
+		);
+		const { config, migratedFromLegacy } = resolveLabelMarkConfig(nextLayers, legacyLayers);
+		if (migratedFromLegacy) {
+			log.warn(
+				'打标配置仍在旧路径 extensions-data/session-tree-label/config.json，已兜底读取一次；请迁移到 extensions-data/pi-session-tree/config.json（与 rules 并列）',
+			);
+		}
+		return config;
+	}
+
+	let labelMarkConfig: LabelMarkConfig = loadLabelMarkConfig();
+	let labelModeCleanup: (() => void) | null = null;
+
+	function safeNotify(
+		ctx: ExtensionContext,
+		msg: string,
+		type?: 'info' | 'warning' | 'error',
+	): void {
+		if (ctx.hasUI) ctx.ui.notify(msg, type);
+		log.info('[notify] %s %s', type ?? 'info', msg);
+	}
+
+	/**
+	 * 调用 SessionManager.appendLabelChange，带运行时守卫。
+	 * ctx.sessionManager 类型为 ReadonlySessionManager（缺少 write 方法），
+	 * 但运行时对象是完整的 SessionManager。
+	 */
+	function safeAppendLabelChange(ctx: ExtensionContext, targetId: string, label: string): void {
+		// SAFETY: ctx.sessionManager 的静态类型是 ReadonlySessionManager（无写方法），运行时对象是完整 SessionManager
+		const sm = ctx.sessionManager as unknown as Record<string, unknown>;
+		if (typeof sm.appendLabelChange !== 'function') {
+			throw new Error(
+				'sessionManager.appendLabelChange 不可用 — 此 pi 版本可能不支持标签条目',
+			);
+		}
+		(sm.appendLabelChange as (targetId: string, label: string | undefined) => string)(
+			targetId,
+			label,
+		);
+	}
+
+	/** 从当前叶子向上找最近的 message 节点打标（避免打到 custom/compaction 条目上）。 */
+	function applyLabelToLeaf(ctx: ExtensionContext, labelCfg: LabelEntry): boolean {
+		const leafId = ctx.sessionManager.getLeafId();
+		if (!leafId) {
+			safeNotify(ctx, '没有可标记的节点', 'warning');
+			return false;
+		}
+		const branch = ctx.sessionManager.getBranch();
+		let targetId = leafId;
+		for (let i = branch.length - 1; i >= 0; i--) {
+			const entry = branch[i];
+			if (entry?.type === 'message') {
+				const msg = entry.message as { role?: string };
+				if (msg.role === 'user' || msg.role === 'assistant') {
+					targetId = entry.id;
+					break;
+				}
+			}
+		}
+		try {
+			safeAppendLabelChange(ctx, targetId, labelCfg.label);
+			safeNotify(ctx, `[完成] ${labelCfg.label}`, 'info');
+			log.info('Label applied', { targetId, label: labelCfg.label });
+			return true;
+		} catch (err) {
+			const msg = err instanceof Error ? err.message : String(err);
+			safeNotify(ctx, `标签应用失败: ${msg}`, 'error');
+			log.error('Failed to apply label', { err: msg, targetId });
+			return false;
+		}
+	}
+
+	/** leader 快捷键进入标签模式：提示 → 等一个键 → 打标或超时/取消退出。 */
+	async function handleLabelMode(ctx: ExtensionContext): Promise<void> {
+		if (!ctx.hasUI) return;
+		const leafId = ctx.sessionManager.getLeafId();
+		if (!leafId) return;
+		const existing = ctx.sessionManager.getLabel(leafId);
+		const hint = buildLabelHint(labelMarkConfig.labels);
+		ctx.ui.notify(existing ? `当前: ${existing} | ${hint}` : `无标签 | ${hint}`, 'info');
+
+		labelModeCleanup?.();
+		let cleaned = false;
+		const clean = () => {
+			if (cleaned) return;
+			cleaned = true;
+			clearTimeout(timer);
+			unsub();
+			labelModeCleanup = null;
+		};
+		const timer = setTimeout(clean, labelMarkConfig.timeout);
+		const unsub = ctx.ui.onTerminalInput((data: string) => {
+			if (matchesKey(data, Key.escape) || matchesKey(data, Key.ctrl('c'))) {
+				clean();
+				return { consume: true };
+			}
+			for (const lc of labelMarkConfig.labels) {
+				if (matchesKey(data, lc.key as Parameters<typeof matchesKey>[1])) {
+					applyLabelToLeaf(ctx, lc);
+					clean();
+					return { consume: true };
+				}
+			}
+			return { consume: true };
+		});
+		labelModeCleanup = clean;
+	}
+
+	function registerLabelShortcut(piApi: ExtensionAPI): void {
+		// SAFETY: __shortcutsApi 由 shortcuts 中心扩展在 session_start 后挂载，静态类型不可见
+		const shortcutHub = (
+			globalThis as unknown as { __shortcutsApi?: { register?: (entry: unknown) => void } }
+		).__shortcutsApi;
+		if (shortcutHub?.register) {
+			shortcutHub.register({
+				name: 'pi-session-tree-label',
+				keys: ['l'],
+				description: `标签模式: ${buildLabelHint(labelMarkConfig.labels)}`,
+				handler: handleLabelMode,
+			});
+		} else {
+			piApi.registerShortcut(
+				labelMarkConfig.leaderKey as Parameters<ExtensionAPI['registerShortcut']>[0],
+				{
+					description: `标签模式: ${buildLabelHint(labelMarkConfig.labels)}`,
+					handler: handleLabelMode,
+				},
+			);
+		}
+	}
+
+	pi.registerCommand('label', {
+		description: `标记节点: /label <${labelMarkConfig.labels.map((l) => l.aliases?.join('|') ?? l.key).join('|')}|status|reload>`,
+		handler: async (args: string, ctx: ExtensionContext) => {
+			const trimmed = args?.trim().toLowerCase();
+			if (!trimmed || trimmed === 'status') {
+				const leafId = ctx.sessionManager.getLeafId();
+				if (!leafId) {
+					safeNotify(ctx, '没有可标记的节点', 'info');
+					return;
+				}
+				const existing = ctx.sessionManager.getLabel(leafId);
+				safeNotify(ctx, existing ? `当前标签: ${existing}` : '当前节点无标签', 'info');
+				return;
+			}
+			if (trimmed === 'reload') {
+				configStore.reload();
+				labelMarkConfig = loadLabelMarkConfig();
+				safeNotify(ctx, `配置已重载 (${buildLabelHint(labelMarkConfig.labels)})`, 'info');
+				log.info('Config reloaded', {
+					leaderKey: labelMarkConfig.leaderKey,
+					labels: buildLabelHint(labelMarkConfig.labels),
+				});
+				return;
+			}
+			for (const lc of labelMarkConfig.labels) {
+				if (lc.key === trimmed || lc.aliases?.includes(trimmed)) {
+					applyLabelToLeaf(ctx, lc);
+					return;
+				}
+			}
+			safeNotify(
+				ctx,
+				`未知标签「${trimmed}」。可用: ${labelMarkConfig.labels.map((l) => `${l.key}(${l.label})`).join(' ')}`,
+				'warning',
+			);
+		},
+	});
 
 	pi.on('session_start', async (_event, ctx) => {
-		tagStore.reload();
+		configStore.reload();
+		labelMarkConfig = loadLabelMarkConfig();
 		const sm = ctx.sessionManager as Parameters<typeof createSessionTree>[0];
 		sessionTree = createSessionTreeWithPi(sm);
-		sessionTree.setTagRules(tagStore.get().rules);
-		tagNotifyActive = false;
+		sessionTree.setTagRules(configStore.get().rules);
+		registerLabelShortcut(pi);
+		refreshLabelStatus(ctx, 'session_start');
+	});
+
+	pi.on('turn_start', (_event, ctx) => {
+		refreshLabelStatus(ctx, 'turn_start');
+	});
+
+	pi.on('session_tree', (_event, ctx) => {
+		refreshLabelStatus(ctx, 'session_tree');
+	});
+
+	pi.on('agent_end', (_event, ctx) => {
+		refreshLabelStatus(ctx, 'agent_end');
 	});
 
 	// 自动打标：turn_end 时用配置规则扫描新增条目。
@@ -1020,10 +1274,10 @@ export default function piSessionTreeExtension(pi: ExtensionAPI) {
 		if (!sessionTree) {
 			const sm = ctx.sessionManager as Parameters<typeof createSessionTree>[0];
 			sessionTree = createSessionTreeWithPi(sm);
-			sessionTree.setTagRules(tagStore.get().rules);
+			sessionTree.setTagRules(configStore.get().rules);
 		}
 		const tree = sessionTree;
-		const rules = tagStore.get().rules;
+		const rules = configStore.get().rules;
 
 		const entries = tree.getAllEntries();
 		// 规则集合变化（含清空）时全量重扫：对每个条目写入当前匹配标签，
@@ -1054,21 +1308,17 @@ export default function piSessionTreeExtension(pi: ExtensionAPI) {
 			if (lastScannedEntryId !== null) {
 				const newLabels = summarizeNewLabels(labelMap);
 				if (newLabels) {
+					// 可见反馈由常驻标签状态行承担（ADR-0178 D6：不再写瞬时 key）
 					log.info('Auto-tag applied (turn_end):', newLabels);
-					if (ctx.hasUI) {
-						ctx.ui.setStatus('pi-session-tree-tag', `|打标:${newLabels}`);
-					}
-					tagNotifyActive = true;
-				} else if (tagNotifyActive) {
-					// 本轮无新标签 → 清除旧提醒，避免状态栏残留过期信息
-					if (ctx.hasUI) {
-						ctx.ui.setStatus('pi-session-tree-tag', '');
-					}
-					tagNotifyActive = false;
 				}
 			}
 		}
 		lastScannedEntryId = entries[entries.length - 1]?.id ?? null;
+	});
+
+	// 注册在自动打标之后：turn_end 打标落盘后紧接着刷新标签状态行（ADR-0178 D4）
+	pi.on('turn_end', (_event, ctx) => {
+		refreshLabelStatus(ctx, 'turn_end');
 	});
 
 	log.info('Tag rules engine initialized');

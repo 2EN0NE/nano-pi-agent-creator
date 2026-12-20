@@ -351,3 +351,18 @@ whimsical 与 project-subpath-context 的 vitest / e2e 共 12 个测试文件。
 | 0162   | 0176   | review 的 ADR 评审：修复形态分档与已处置对账 | `0176-review-adr-fix-forms-and-disposition.md` |
 
 合并完成后 `0162`（dev 侧）由 `dev` 侧 todos ADR 占用，编号无空洞，故 `RETIRED.md` 不登记墓碑。
+
+## 第八批（2026-12-20，`wt/observability` → `dev` 合并前）
+
+`wt/observability` 先取号 `0177`（标签状态行归 pi-session-tree）与 `0178`（review 旁支标签落点），与 `dev`
+上并行的 `0177`（`0177-router-decision-audit-record.md`，先进入 dev）撞号。按「进入 dev 的先后」
+`wt/observability` 一侧让号，整体顺延到 `dev` 当时最大号（`0177`）之后：`0177` → `0178`、`0178` → `0179`，
+同步替换 `wt/observability` 侧文件里这两号的 `ADR-####` 形式文本引用与文件名。本批只改
+`wt/observability` 侧文件，**不碰** router 的 `0177`。
+
+| 旧编号 | 新编号 | 主题                                   | 文件                                                        |
+| ------ | ------ | -------------------------------------- | ----------------------------------------------------------- |
+| 0177   | 0178   | 标签状态行与快速打标归 pi-session-tree | `0178-label-status-line-and-quick-label-in-session-tree.md` |
+| 0178   | 0179   | review 旁支标签打在本轮旁支节点        | `0179-review-branch-label-on-branch-node.md`                |
+
+合并完成后 `0177`（dev 侧）由 router 的决策审计记录占用，编号无空洞，故 `RETIRED.md` 不登记墓碑。
