@@ -325,6 +325,33 @@ describe('派活顾问子页（ADR-0132 D3）', () => {
 		}
 	});
 
+	it('标签改名输入屏按 Esc 取消，回到词表页（不是停在输入屏）', async () => {
+		const board = await makeBoard();
+		await gotoSettingsRow(board, '派活顾问');
+		board.handleInput('\r');
+		await sleep(20);
+		for (let i = 0; i < 6; i++) {
+			const sel =
+				board
+					.render(100)
+					.map(stripAnsi)
+					.find((l) => l.startsWith('>')) ?? '';
+			if (sel.includes('标签词表')) break;
+			board.handleInput('\u001b[B');
+		}
+		board.handleInput('\r'); // 进入词表
+		await sleep(20);
+		board.handleInput('\r'); // 「＋ 新增标签」→ 输入屏
+		await sleep(20);
+		for (const ch of '草稿') board.handleInput(ch);
+		await sleep(10);
+		expect(view(board)).toContain('新增标签');
+		board.handleInput('\u001b'); // Esc 取消
+		await sleep(20);
+		expect(view(board)).toContain('标签词表（本组织）');
+		expect(view(board)).not.toContain('名称:');
+	});
+
 	it('最近判定：空态有文案；有记录时显示动作与依据', async () => {
 		const board = await makeBoard();
 		await gotoSettingsRow(board, '派活顾问');
@@ -478,5 +505,81 @@ describe('成员标签勾选（成员视角 t）', () => {
 		board.handleInput('t');
 		await sleep(30);
 		expect(view(board)).toContain('词表为空');
+	});
+
+	it('打标签入口可见：成员列表 / 详情 footer 写 t，词表页常驻指向成员视角的提示', async () => {
+		const board = await makeBoard();
+		board.handleInput('\u001b[C'); // → 成员视角（列表）
+		await sleep(30);
+		expect(view(board)).toContain('t 擅长标签');
+		// 进成员详情：同样看得见 t
+		for (let i = 0; i < 10; i++) {
+			const sel =
+				board
+					.render(100)
+					.map(stripAnsi)
+					.find((l) => l.startsWith('>')) ?? '';
+			if (sel.includes('notes')) break;
+			board.handleInput('\u001b[B');
+		}
+		board.handleInput('\r');
+		await sleep(60);
+		expect(view(board)).toContain('t 擅长标签');
+		board.handleInput('\u001b'); // 回列表
+		await sleep(20);
+		// 设置 → 派活顾问 → 标签词表：词表非空时也有指向成员视角的提示
+		const board2 = await makeBoard();
+		await gotoSettingsRow(board2, '派活顾问');
+		board2.handleInput('\r');
+		await sleep(20);
+		for (let i = 0; i < 6; i++) {
+			const sel =
+				board2
+					.render(100)
+					.map(stripAnsi)
+					.find((l) => l.startsWith('>')) ?? '';
+			if (sel.includes('标签词表')) break;
+			board2.handleInput('\u001b[B');
+		}
+		board2.handleInput('\r');
+		await sleep(20);
+		expect(view(board2)).toContain('按 t');
+	});
+
+	it('成员列表姓名后显示擅长标签 #标签（过长压缩且不超宽）', async () => {
+		const { setAdvisorTags, setMemberTags } =
+			await import('../../../extensions/auto/org/orgstore.js');
+		await setAdvisorTags(ORG, [{ id: 'tag-1', label: '笔记检索' }]);
+		await setMemberTags(ORG, 'notes', ['tag-1']);
+		const board = await makeBoard();
+		board.handleInput('\u001b[C'); // → 成员视角
+		await sleep(30);
+		expect(view(board)).toContain('#笔记检索');
+		// 不提前截断：30 列宽的标签在 100 列下应完整显示（不再受旧的 24 列硬上限限制）
+		const wide = '决策记录（可结算预测、复盘、口径）';
+		await setAdvisorTags(ORG, [{ id: 'tag-1', label: wide }]);
+		const boardWide = await makeBoard();
+		boardWide.handleInput('\u001b[C');
+		await sleep(30);
+		const wideRow = boardWide
+			.render(100)
+			.map(stripAnsi)
+			.find((l) => l.includes('○ notes')) as string;
+		expect(visibleWidth(wide), '用例标签自身应宽于旧上限 24 列').toBeGreaterThan(24);
+		expect(wideRow).toContain(`#${wide}`);
+		// 超长标签：在 60 列下压成 `…`，且不超宽
+		await setAdvisorTags(ORG, [
+			{ id: 'tag-1', label: '非常非常非常非常非常长的领域标签名' },
+			{ id: 'tag-2', label: '第二个同样很长的标签名' },
+		]);
+		await setMemberTags(ORG, 'notes', ['tag-1', 'tag-2']);
+		const board2 = await makeBoard();
+		board2.handleInput('\u001b[C');
+		await sleep(30);
+		const rows = board2.render(60).map(stripAnsi);
+		expect(rows.some((l) => l.includes('#') && l.includes('…'))).toBe(true);
+		for (const line of board2.render(60)) {
+			expect(visibleWidth(stripAnsi(line))).toBeLessThanOrEqual(60);
+		}
 	});
 });

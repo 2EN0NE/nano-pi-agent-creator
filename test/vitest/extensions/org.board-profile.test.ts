@@ -65,49 +65,101 @@ async function peopleLines(width: number): Promise<string[]> {
 }
 
 function rowOf(lines: string[], name: string): string {
-	// 目录列用沙箱目录名定位（临时目录在 /var/folders 下，不会被 home 化成 ~/）
-	const row = lines.find((l) => l.includes(name) && l.includes('org-bp-'));
-	if (!row) throw new Error(`未找到 ${name} 的成员行；实际：\n${lines.join('\n')}`);
-	return row;
+	const hit = lines.find((l) => l.includes(`○ ${name}`));
+	if (!hit) throw new Error(`未找到 ${name} 的成员行；实际：\n${lines.join('\n')}`);
+	return hit;
 }
 
-describe('成员列表：简介缩略列（ADR-0042 D7）', () => {
-	it('120 列：短简介完整、长简介截断、空简介显示 (无)', async () => {
+/** 取某成员块的简介行（名字行的后续缩进行，最多 2 行） */
+function descOf(lines: string[], name: string): string[] {
+	const i = lines.findIndex((l) => l.includes(`○ ${name}`));
+	if (i < 0) throw new Error(`未找到 ${name} 的成员行；实际：\n${lines.join('\n')}`);
+	const out: string[] = [];
+	for (let j = i + 1; j < lines.length && out.length < 2; j++) {
+		if (!lines[j]?.startsWith('    ')) break;
+		out.push(lines[j] as string);
+	}
+	return out;
+}
+
+describe('成员列表：名字+标签 一行、简介最多 2 行', () => {
+	it('120 列：短简介一行显示、长简介最多 2 行且以 … 收尾、空简介显 (无)', async () => {
+		// 加一名起长简介成员：120 列下肯定超过 2 行
+		const d = join(tmpdir(), 'org-bp-long');
+		mkdirSync(d, { recursive: true });
+		const veryLong = LONG.repeat(6);
+		await joinOrg(ORG, {
+			manifest: { name: 'm-long', role: 'member', description: veryLong },
+			dir: d,
+		});
+		const board = await makeBoard();
+		board.handleInput('\u001b[C'); // 任务 → 成员
+		const lines = board.render(120).map(stripAnsi);
+		expect(rowOf(lines, 'worker-a')).toContain('○ worker-a');
+		expect(descOf(lines, 'worker-a').length).toBe(1);
+		expect(descOf(lines, 'worker-a').join(' ')).toContain(SHORT);
+		expect(descOf(lines, 'm-long').length).toBe(2);
+		expect(descOf(lines, 'm-long')[1]).toContain('…');
+		expect(descOf(lines, 'm-long').join('')).not.toContain(veryLong);
+		expect(descOf(lines, 'chief').join(' ')).toContain('(无)');
+	});
+
+	it('名字行不再放目录与简介（只有名字 + 标记/标签）', async () => {
 		const lines = await peopleLines(120);
-		expect(rowOf(lines, 'worker-a')).toContain(SHORT);
-		// 截断列有界：保留开头、不出现全文（全貌只在详情页）
-		expect(rowOf(lines, 'worker-b')).toContain('这是一个');
-		expect(rowOf(lines, 'worker-b')).not.toContain(LONG);
-		expect(rowOf(lines, 'chief')).toContain('(无)');
-	});
-
-	// 取两个**目录长度相同**的成员：目录列渲染一致 ⇒ 总宽一致 ⟺ 简介列是定宽列
-	it('120 列：简介列是**定宽**列（长短简介的两行总宽一致）', async () => {
-		const lines = await peopleLines(120);
-		expect(visibleWidth(rowOf(lines, 'worker-a'))).toBe(visibleWidth(rowOf(lines, 'worker-b')));
-	});
-
-	it('100 列：缩略降到 10 列（短简介仍在，长简介仍截断）', async () => {
-		const lines = await peopleLines(100);
-		expect(rowOf(lines, 'worker-a')).toContain(SHORT);
-		expect(rowOf(lines, 'worker-b')).toContain('这是一个');
-		expect(rowOf(lines, 'worker-b')).not.toContain(LONG);
-	});
-
-	it('70 列：整列隐藏（既无 (无)、也无简介文字）', async () => {
-		const lines = await peopleLines(70);
-		expect(rowOf(lines, 'worker-b')).not.toContain('这是一个');
+		expect(rowOf(lines, 'worker-a')).not.toContain('org-bp-');
 		expect(rowOf(lines, 'worker-a')).not.toContain(SHORT);
-		expect(rowOf(lines, 'chief')).not.toContain('(无)');
 	});
 
-	it('80/100/120 列三档均不超宽，且目录列仍可见', async () => {
+	it('80/70 列：窄终端下简介仍可见、每行不超宽', async () => {
+		for (const width of [80, 70]) {
+			const lines = await peopleLines(width);
+			expect(descOf(lines, 'worker-a').join(' ')).toContain(SHORT);
+			for (const l of lines) expect(visibleWidth(l)).toBeLessThanOrEqual(width);
+		}
+	});
+
+	it('80/100/120 列三档均不超宽，且成员名单都在', async () => {
 		for (const width of [80, 100, 120]) {
 			const lines = await peopleLines(width);
 			for (const l of lines) expect(visibleWidth(l)).toBeLessThanOrEqual(width);
 			for (const name of ['chief', 'worker-a', 'worker-b']) {
-				expect(rowOf(lines, name)).toContain('org-bp-');
+				expect(lines.some((l) => l.includes(`○ ${name}`))).toBe(true);
 			}
+		}
+	});
+
+	it('成员多时可上下滚动：光标行始终可见，窗口随光标滚动', async () => {
+		// 再加 10 名成员（共 13），超过一屏能容纳的块数
+		for (let i = 0; i < 10; i++) {
+			const d = join(tmpdir(), `org-bp-extra-${i}`);
+			mkdirSync(d, { recursive: true });
+			await joinOrg(ORG, {
+				manifest: { name: `m${i}`, role: 'member', description: `额外成员 ${i} 的介绍` },
+				dir: d,
+			});
+		}
+		const board = await makeBoard();
+		board.handleInput('\u001b[C'); // → 成员
+		const selected = () =>
+			board
+				.render(100)
+				.map(stripAnsi)
+				.find((l) => l.startsWith('>'));
+		const first = selected();
+		expect(first).toBeDefined();
+		// 一路 ↓ 到底：每步选中行都必须在渲染结果里（不被尾部裁剪吹掉）
+		for (let i = 0; i < 12; i++) {
+			expect(selected(), `第 ${i} 步看不到选中行`).toBeDefined();
+			board.handleInput('\u001b[B');
+		}
+		expect(selected()).toBeDefined();
+		expect(selected()).not.toBe(first); // 窗口确实滚动了
+		// 到底后再 ↓ 不越界
+		board.handleInput('\u001b[B');
+		expect(selected()).toBeDefined();
+		// 渲染总行数不超终端视口
+		for (const line of board.render(100)) {
+			expect(visibleWidth(stripAnsi(line))).toBeLessThanOrEqual(100);
 		}
 	});
 });

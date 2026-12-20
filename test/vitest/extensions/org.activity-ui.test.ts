@@ -2,7 +2,7 @@
  * 看板上的「成员动态」与「中断」（ADR-0052 / ADR-0053）
  *
  * 用**假 control socket**（应答 ping / get_history / abort）驱动，验证：
- * - 列表页：每个成员一行"最近一句话"；不在岗成员显示"（无动态：不在岗）"
+ * - 列表页：不再放动态（2 行简介占位）；动态只在详情屏展示
  * - 详情屏："最近动态："区块 + 诊断行给出**可复制执行**的 `tmux attach -t …`（据实：仅 tmux 托管）
  * - 中断：成功回执 / 旧版 control 据实失败 / 不在岗无需中断
  *
@@ -178,7 +178,7 @@ async function waitFor(board: OrgBoard, needle: string): Promise<string> {
 const entry = (text: string) => ({ role: 'assistant', kind: 'text', text, timestamp: Date.now() });
 
 describe('看板 · 成员动态', () => {
-	it('列表页：在岗成员显示"最近一句话"，不在岗显示"（无动态：不在岗）"', async () => {
+	it('列表页：不放最近一句话（列表只留 名字+标签 / 2 行简介）', async () => {
 		await setupOrg();
 		const sock = join(root, 'a.sock');
 		await fakeControl(sock, { entries: [entry('正在改 applyTools 覆写')] });
@@ -189,8 +189,8 @@ describe('看板 · 成员动态', () => {
 		board.handleInput('\u001b[C'); // → 成员视角
 		const out = view(board);
 
-		expect(out).toContain('最近 正在改 applyTools 覆写');
-		expect(out).toContain('（无动态：不在岗）');
+		expect(out).not.toContain('最近 正在改 applyTools 覆写');
+		expect(out).not.toContain('（无动态');
 	});
 
 	it('详情屏：显示"最近动态："区块 + 可复制执行的 tmux attach 提示（据实）', async () => {

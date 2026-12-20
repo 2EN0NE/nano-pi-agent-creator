@@ -9,7 +9,6 @@
 //   - 每行 truncateToWidth 兜底
 //   - 总行数 ≤ 24 上限（铁律 1：不超终端视口），列表内部滚动
 // 数据为快照式：打开加载一次 + `r` 手动刷新 + 在岗巡检定时器（presence polling，ADR-0040 D4/F1）
-import * as os from 'node:os';
 import {
 	orgConfigStore,
 	DEFAULT_BOARD_PREFS,
@@ -97,7 +96,6 @@ import {
 	fetchActivity,
 	formatActivityLine,
 	interruptMember,
-	summariseForList,
 	type ActivityEntry,
 } from './activity.js';
 import { dirExists, nowIso, realDir } from './util.js';
@@ -753,14 +751,6 @@ export class OrgBoard implements Component {
 		if (prev === next) return false;
 		this.activity.set(key, res.entries);
 		return true;
-	}
-
-	/** 列表页：某成员的"最近一句话"（无动态时据实说明；沿用列表缩进） */
-	private memberActivityLine(member: string): string {
-		const state = this.presence.get(member)?.state;
-		if (!state || state === 'sleeping') return '（无动态：不在岗）';
-		const s = summariseForList(this.activity.get(this.cacheKey(member)) ?? []);
-		return s ? `最近 ${s.text}` : '（无动态）';
 	}
 
 	/** 详情屏：最近动态若干行（纯文本；最新在下，像"跟读"） */
@@ -1619,19 +1609,26 @@ export class OrgBoard implements Component {
 			);
 		}
 
-		// 成员列表：四态圆点 + 名字（[负责人] / （我））+ **成员简介缩略列** + 工作目录（home 化）
-		// 简介列宽随终端降级（ADR-0042 D7）：≥100 列 → 20 列；≥80 列 → 10 列；更窄 → 隐藏。
-		const descCol = width >= 100 ? 20 : width >= 80 ? 10 : 0;
+		// 成员列表：每个成员 = 第 1 行「名字 + 擅长标签」+ 第 2/3 行简介（折行，最多 2 行）
 		if (members.length === 0) {
 			out.push(L('    暂无成员', th.dim));
 			return this.withFooter(out, `Esc 关闭${this.tabHint()}`, width, this.dutyMark());
 		}
 		if (this.selIdx >= members.length) this.selIdx = members.length - 1;
-		// 每个成员占两行（主行 + 最近动态摘要），可见成员数相应减半——否则会撑破总高上限（铁律 1）
-		const page = Math.max(2, Math.floor(this.listRows() / 2));
-		const start = Math.max(0, Math.min(this.selIdx, members.length - page));
+		if (this.selIdx < 0) this.selIdx = 0;
+		// 每个成员最多 3 行（名字 1 + 简介 2），可见块数按 3 行预算（并留 1 行给溢出提示）——铁律 1
+		const page = Math.max(1, Math.floor((this.listRows() - 1) / 3));
+		// 窗口跟随光标（成员多时上下滚动）：光标尽量居中，首/尾不越界
+		const start = Math.max(
+			0,
+			Math.min(this.selIdx - Math.floor(page / 2), members.length - page),
+		);
+		// 成员擅长标签（ADR-0132 D3）：id → 词表标签名；词表里已删的 id 不臆断，直接不显示
+		const tagLabels = new Map(this.advisorTags().map((t) => [t.id, t.label]));
+		const descAvail = Math.max(8, width - 4);
 		for (let i = start; i < Math.min(members.length, start + page); i++) {
 			const m = members[i];
+			const isSel = i === this.selIdx;
 			// 行尾标签：负责人优先于「我」。styled 供渲染、plain 供宽度计算——
 			// 两处文案同源，避免「改了带色的忘了改参与宽度计算的」漂移。
 			let tag = '';
@@ -1646,30 +1643,38 @@ export class OrgBoard implements Component {
 			// 未探测到的成员不臆断状态：留空位（列宽恒为 2，不破坏对齐）
 			const state = this.presence.get(m.name)?.state;
 			const dot = state ? presenceDot(state, th) : ' ';
-			// 简介缩略（定宽，不足补空格 → 目录列右端对齐；空显示 (无)）
-			const descCell = descCol > 0 ? this.fitDesc(m.manifest.description, descCol) : '';
 			// 注册目录已失效：不能只显示「睡眠」——那会让人/agent 按 w 白试一次（唤醒必失败）
 			const dirGone = !dirExists(m.dir);
-			// plain 用定宽占位（●○ 宽度均为 1）参与宽度计算，供 fitDir 留出目录空间
-			const plain = `${i === this.selIdx ? '>' : ' '} ○ ${m.name}${plainTag}${
-				descCol > 0 ? `  ${descCell}` : ''
-			}${dirGone ? `  [${DIR_MISSING_WORD}]` : ''}`;
-			const dirShown = th.dim(
-				this.fitDir(m.dir, Math.max(8, width - visibleWidth(plain) - 2)),
-			);
-			const parts = [`${i === this.selIdx ? '>' : ' '} ${dot} ${m.name}${tag}`];
-			if (descCol > 0) parts.push(th.dim(descCell));
+			const basePlain = `${isSel ? '>' : ' '} ○ ${m.name}${plainTag}${
+				dirGone ? `  [${DIR_MISSING_WORD}]` : ''
+			}`;
+			// 擅长标签：`#标签` 高亮；占满本行剩余宽度，真的放不下才压成 `…`
+			const rawTags = (m.tags ?? [])
+				.map((id) => tagLabels.get(id))
+				.filter((l): l is string => Boolean(l))
+				.map((l) => `#${l}`)
+				.join(' ');
+			const tagAvail = Math.max(0, width - visibleWidth(basePlain) - 2);
+			const shownTagText = rawTags ? truncateToWidth(rawTags, tagAvail, '…') : '';
+			const parts = [`${isSel ? '>' : ' '} ${dot} ${m.name}${tag}`];
+			if (shownTagText) parts.push(th.accent(shownTagText));
 			if (dirGone) parts.push(th.error(`[${DIR_MISSING_WORD}]`));
-			parts.push(dirShown);
-			out.push(L(parts.join('  '), i === this.selIdx ? th.selectedBg : undefined));
-			out.push(L(`    ${this.memberActivityLine(m.name)}`, th.dim));
+			out.push(L(parts.join('  '), isSel ? th.selectedBg : undefined));
+			// 简介：最多 2 行（超出第 2 行以 `…` 收尾；空简介显示 (无)）
+			const desc = (m.manifest.description ?? '').trim() || '(无)';
+			const wrapped = wrapTextWithAnsi(desc, descAvail);
+			const shown = wrapped.slice(0, 2);
+			if (wrapped.length > 2) {
+				shown[1] = truncateToWidth(shown[1] ?? '', Math.max(1, descAvail - 1)) + '…';
+			}
+			for (const line of shown) out.push(L(`    ${line}`, th.dim));
 		}
 		if (members.length > page) {
 			out.push(L(`      …共 ${members.length} 名成员（↑↓ 滚动）`, th.dim));
 		}
 		return this.withFooter(
 			out,
-			`↑↓ 选择 · Enter 看名下任务 · d 踢退 · m 设负责人`,
+			`↑↓ 选择 · Enter 看名下任务 · t 擅长标签 · d 踢退 · m 设负责人`,
 			width,
 			this.lifecycleMark(this.focusedMember()) + this.dutyMark(),
 			` · r 刷新 · ←→ 视角 · Esc 关闭${this.launchArgsHint()}${this.tabHint()}`,
@@ -2461,6 +2466,7 @@ export class OrgBoard implements Component {
 		const win = this.tagWindow(rows.length, this.selIdx);
 		const out: string[] = [];
 		out.push(L('  标签词表（本组织）', th.bold));
+		out.push(L('  给成员勾选擅长标签：到成员视角，选中成员后按 t', th.dim));
 		if (rows.length === 1) {
 			out.push(L('  （空）先新增一个标签，再去成员视角按 t 勾给人', th.dim));
 		}
@@ -2792,13 +2798,13 @@ export class OrgBoard implements Component {
 	}
 
 	/**
-	 * 成员详情底部提示：改简介/领地（`e`）。
+	 * 成员详情底部提示：改简介/领地（`e`）、标擅长标签（`t`）。
 	 *
 	 * 键位存在就必须可见：`/org health` 的补全文案直接让人「在成员视角按 `e`」，
 	 * footer 不写就会变成「文档说能按，屏幕上找不到」。
 	 */
 	private profileEditHint(): string {
-		return ' · e 简介/领地';
+		return ' · e 简介/领地 · t 擅长标签';
 	}
 
 	/**
@@ -2854,6 +2860,7 @@ export class OrgBoard implements Component {
 		this.inputMode = null;
 		this.launchArgsEdit = null;
 		this.profileEdit = null;
+		this.tagEdit = null;
 		this.policyInput = '';
 		this.createErr = '';
 		this.refresh();
@@ -3302,28 +3309,6 @@ export class OrgBoard implements Component {
 			: (res.error ?? '停止失败。');
 		await this.refreshPresence({ sweep: true });
 		this.refresh();
-	}
-
-	/** 成员简介缩略：定宽 colWidth 显示列；超出以 … 截断、不足补空格（空简介显示 (无)） */
-	private fitDesc(desc: string | undefined, colWidth: number): string {
-		const text = (desc ?? '').trim();
-		return truncateToWidth(text || '(无)', colWidth, '…', true);
-	}
-
-	private fitDir(dir: string, avail: number): string {
-		if (avail < 8) return '…';
-		const home = os.homedir();
-		const s = dir.startsWith(home) ? '~' + dir.slice(home.length) : dir;
-		if (visibleWidth(s) <= avail) return s;
-		const out: string[] = [];
-		let w = 0;
-		for (const ch of [...s].reverse()) {
-			const cw = visibleWidth(ch);
-			if (w + cw > avail - 1) break;
-			out.unshift(ch);
-			w += cw;
-		}
-		return '…' + out.join('');
 	}
 
 	// ── 键盘 ─────────────────────────────────────────────────────────────────

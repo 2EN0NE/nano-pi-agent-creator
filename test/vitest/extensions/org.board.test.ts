@@ -648,7 +648,7 @@ describe('org TUI 任务看板', () => {
 		expect(lines.length).toBeLessThanOrEqual(22);
 	});
 
-	it('成员视角：chief 名字后 [负责人]（无员工/label/任务计数），行尾显示工作目录', async () => {
+	it('成员视角：chief 名字后 [负责人]（无员工/label/任务计数），列表不再显示目录与简介外的旧信息', async () => {
 		const board = await makeBoard('chief', async (org) => {
 			await setupOrg(org); // chief + worker-a(阿A) + worker-b(阿B)
 			await seedTask(org, { title: 'T' });
@@ -659,8 +659,9 @@ describe('org TUI 任务看板', () => {
 		expect(j).not.toContain('员工');
 		expect(j).not.toContain('阿A');
 		expect(j).not.toContain('任务0');
-		expect(j).toContain('org-board-chief'); // 目录路径（tmp 绝对路径含固定段）
-		expect(j).toContain('org-board-worker');
+		// 目录列已从列表移除（目录/失效提示仍在详情与异常标记里）
+		expect(j).not.toContain('org-board-chief');
+		expect(j).not.toContain('org-board-worker');
 	});
 
 	it('成员注册目录已失效 → 列表标注「注册目录不存在」（与「睡眠可唤醒」区分）', async () => {
