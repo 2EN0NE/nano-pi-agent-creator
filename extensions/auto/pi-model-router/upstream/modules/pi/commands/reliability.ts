@@ -149,7 +149,9 @@ function prepareV2Store(ctx: ExtensionContext, state: ReliabilityState): Reliabi
     try {
       store.readSnapshot();
     } catch {
-      log(ctx, "An existing reliability v2 sidecar is invalid or unsafe; repair it explicitly before migration.", "error");
+      // 非法 JSON / schema 不符已在建 store 时隔离归档（runtime-reliability-v2.ts healCorruptSidecar），
+      // 走到这里只剩「读不了」：不安全目标（符号链接/目录）或 IO 失败。
+      log(ctx, "An existing reliability v2 sidecar could not be read (unsafe target or IO failure); migration left it unchanged.", "error");
       return undefined;
     }
     state.reliabilityV2Store = store;

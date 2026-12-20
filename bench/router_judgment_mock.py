@@ -31,6 +31,11 @@ def require(condition, message):
         raise RuntimeError(message)
 
 
+def decision_key(record):
+    """决策记录关联键（ADR-0177 D3）：新记录写在 `decisionId`，旧记录回退 `judgmentId`。"""
+    return record.get("decisionId") or record.get("judgmentId")
+
+
 def decode(raw):
     try:
         return json.loads(raw)
@@ -218,8 +223,9 @@ def run_cell(output, arm, checkout, budget, pi, env, frozen=None):
         pool = next((d for d in decisions if d.get("poolJudgment", {}).get("outcome") == "accepted"), None)
         if pool is None:
             raise RuntimeError(f"{arm}: missing accepted judgment")
-        judgment_id = pool["judgmentId"]
-        require(any(d.get("judgmentId") == judgment_id and d.get("model") == record["model"] for d in decisions),
+        judgment_id = decision_key(pool)
+        require(judgment_id is not None, f"{arm}: pool judgment has no decisionId")
+        require(any(decision_key(d) == judgment_id and d.get("model") == record["model"] for d in decisions),
                 f"{arm}: judgment and dispatch do not correlate")
         require(round(pool["classifierCostUsd"] * 1_000_000) == charges["pool"], f"{arm}: pool bill differs from transport")
         record["poolOutcome"] = pool["poolJudgment"]["outcome"]

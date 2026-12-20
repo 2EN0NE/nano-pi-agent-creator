@@ -26,15 +26,17 @@ export interface RouterPanelView {
 	pinned: string | null;
 }
 
-/** 池里的一行：口径是「成功/尝试」次数，不是百分比（比率在样本少时会骗人）。 */
+/** 池里的一行：熔断区看「冷却 / 最近失败」，结果区看真实 `outcome` 派生的成功/尝试。 */
 export interface PoolRow {
 	model: string;
-	success: number;
-	attempts: number;
+	/** 熔断：可靠性窗口内的最近失败次数 */
+	recentFailures: number;
 	/** 冷却剩余分钟；未冷却为 null（渲染成 `—`） */
 	cooldownMinutes: number | null;
 	/** provider 级冷却剩余分钟（票 16 遗留项）；未冷却或未启用 provider 冷却为 null */
 	providerCooldownMinutes?: number | null;
+	/** 结果：来自 `outcome` 记录的真实成功/尝试；尚未采集时缺省（ADR-0177 D4） */
+	result?: { success: number; attempts: number };
 }
 
 export interface PoolTier {
@@ -42,14 +44,45 @@ export interface PoolTier {
 	rows: PoolRow[];
 }
 
+/** 存储是 UTC ISO（分片也按 UTC 日）；面板显示本机时区 `MM-DD HH:MM`（原先 slice(11,16) 显示 UTC 时刻）。 */
+export function localStamp(ts: string): string {
+	const date = new Date(ts);
+	if (Number.isNaN(date.getTime())) return ts;
+	const pad = (n: number) => String(n).padStart(2, "0");
+	return `${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+/** 决策记录的 kind 展示名；旧记录没有 kind 字段时按 `dispatch` 对待。 */
+export const DECISION_KIND_TEXT: Record<string, string> = {
+	dispatch: "派发",
+	"paused-by-preset": "预设接管",
+	"not-opted-in": "未开启",
+	"cooldown-reset": "恢复冷却",
+	"pool-judgment": "池判定",
+	"tier-judgment": "档位判定",
+	pinned: "钉住",
+	disabled: "已关闭",
+};
+
+/** outcome 展示名（ADR-0177 D3）。 */
+export const OUTCOME_TEXT: Record<string, string> = {
+	success: "成功",
+	failure: "失败",
+	cancelled: "取消",
+};
+
 /** 一条决策记录（来自 decisions/*.jsonl，不解析日志文案）。 */
 export interface DecisionRecordView {
 	ts: string;
+	/** 记录种类（dispatch / paused-by-preset / cooldown-reset / pool-judgment / tier-judgment）；缺省视为 dispatch */
+	kind?: string;
 	tier: string;
 	tierSource: string;
 	model: string;
 	skipped: { model: string; reason: string; evidence: string }[];
 	selection?: WeightedSelectionRecord;
+	/** 按 `decisionId` 合入的 outcome（ADR-0177 D3）；缺省 = 尚无结果记录 */
+	outcome?: { status: string; durationMs?: number };
 }
 
 /** 分类器 tab 的数据（真实状态 + 可操作项）。 */
@@ -118,6 +151,8 @@ export interface PanelActionResult {
 export interface PanelData {
 	status: RouterPanelView;
 	pool: PoolTier[];
+	/** 池健康的数据源不可用时的原因（可靠性快照读不出）；缺省 = 正常 */
+	poolHealthIssue?: string;
 	decisions: DecisionRecordView[];
 	cost: { execution: CostBucket; classifier: CostBucket; total: CostBucket };
 	/** 配置视图数据（缺省时从 pool/status 只读推导，兼容旧调用）。 */

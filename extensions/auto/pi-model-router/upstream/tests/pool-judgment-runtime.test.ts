@@ -128,11 +128,11 @@ it("explicit tier bypasses tier judgment but lets independently authorized Jev c
     assert.equal(pool.filter(record => record.poolJudgment?.outcome === "rejected").length, 1);
     assert.equal(evidence.filter(record => record.kind === "dispatch" && record.model === "fixture/b").length, 3,
       "activation failure must not look like dispatch of the recommendation");
-    assert.ok(pool.every(record => record.classifierCostUsd === null && record.judgmentId));
-    const paired = pool.filter(record => evidence.some(dispatch => dispatch.kind === "dispatch" && dispatch.judgmentId === record.judgmentId));
+    assert.ok(pool.every(record => record.classifierCostUsd === null && record.decisionId));
+    const paired = pool.filter(record => evidence.some(dispatch => dispatch.kind === "dispatch" && dispatch.decisionId === record.decisionId));
     assert.equal(paired.length, 4, "each dispatch must identify the exact decision; failed activation has no matching dispatch");
     assert.ok(!JSON.stringify(evidence).includes("private-sentinel"));
-    assert.ok(pool.every(record => evidence.some(tier => tier.kind === "tier-judgment" && tier.judgmentId === record.judgmentId)));
+    assert.ok(pool.every(record => evidence.some(tier => tier.kind === "tier-judgment" && tier.decisionId === record.decisionId)));
 
     activate = true;
     confidence = 0.79;
@@ -251,4 +251,82 @@ it("V2 keeps the complete V1 request and only appends the frozen openness instru
   assert.deepEqual(defaulted, v2, "unversioned pool judgment must use native V2");
   const appended = "区分目标与验收是否明确，以及实现路径是否已知。若目标和路径明确，优先匹配具体执行所需的能力；若需要探索未知根因、权衡多种设计或协调跨模块变更，优先考虑推理和跨上下文整合能力。不要仅凭请求长短或用词模糊判断任务难度。";
   assert.deepEqual(v2, { ...v1, questions: { model: { ...v1!.questions.model, instructions: `${v1!.questions.model!.instructions}\n${appended}` } } });
+});
+
+it("池内选模开箱即用：未配置 poolSelection.model 时继承 classifier 判定模型", async () => {
+  const originalCwd = process.cwd();
+  const originalAgent = process.env.PI_CODING_AGENT_DIR;
+  const cwd = mkdtempSync(join(tmpdir(), "router-pool-model-inherit-"));
+  const agent = join(cwd, "agent");
+  const configPath = join(agent, "extensions-data", "pi-model-router", "config.json");
+  mkdirSync(dirname(configPath), { recursive: true });
+  writeFileSync(configPath, JSON.stringify({
+    default: "general",
+    strategy: "weighted",
+    classifier: { enabled: false, piNative: { model: "fixture/jev" } },
+    poolSelection: { enabled: true },
+    models: { general: ["fixture/a", "fixture/b"] },
+    reliability: { enabled: false },
+  }));
+  const jev = makePiClassifierModel("fixture", "jev");
+  type DiscoverItem = { id: string; takeover: (ctx: ExtensionContext) => Promise<string> };
+  type DiscoverReply = (item: DiscoverItem) => void;
+  const discoverHandlers: ((reply: DiscoverReply) => void)[] = [];
+  const api = {
+    on: () => () => {},
+    registerCommand: () => {},
+    registerVirtualModel: () => {},
+    events: {
+      on: (event: string, handler: (payload: unknown) => void) => {
+        if (event === "ui-decision:discover") discoverHandlers.push(handler as (reply: DiscoverReply) => void);
+        return () => {};
+      },
+      emit: (event: string, payload: { id?: string; begin?: () => void; reply?: (value: string | null) => void }) => {
+        if (event !== "ui-decision:query") return;
+        payload.begin?.();
+        payload.reply?.(payload.id === "pi-model-router:pool-selection" ? "token" : null);
+      },
+    },
+    setModel: async () => true,
+  } as unknown as ExtensionAPI;
+  const baseCtx = {
+    cwd, mode: "rpc", hasUI: false, model: makeModel("fixture", "active"), thinkingLevel: "low",
+    sessionManager: { getHeader: () => ({ id: "pool-inherit" }), getBranch: () => [] },
+    ui: { setWidget: () => {}, setStatus: () => {}, setWorkingMessage: () => {}, setWorkingVisible: () => {}, notify: () => {} },
+    modelRegistry: {
+      getAvailable: () => [makeModel("fixture", "a"), makeModel("fixture", "b")],
+      find: (provider: string, id: string) => provider === "fixture" && (id === "a" || id === "b") ? makeModel("fixture", id) : undefined,
+      getProviderAuthStatus: () => ({ configured: true }),
+      hasConfiguredAuth: (model: { id?: string }) => model?.id === "jev",
+      getModelOfType: (_kind: string, provider: string, id: string) => provider === "fixture" && id === "jev" ? jev : undefined,
+      getAvailableOfType: async () => [jev],
+      classify: async () => ({}),
+    },
+  } as unknown as ExtensionContext;
+  try {
+    process.chdir(cwd);
+    process.env.PI_CODING_AGENT_DIR = agent;
+    extension(api);
+    const deliverFn = discoverHandlers[0];
+    if (!deliverFn) throw new Error("discover handler missing");
+    const items: DiscoverItem[] = [];
+    deliverFn((item: DiscoverItem) => {
+      items.push(item);
+    });
+    const poolItem = items.find((item) => item.id === "pi-model-router:pool-selection");
+    assert.ok(poolItem);
+    assert.equal(await poolItem.takeover(baseCtx), "按合规候选判定",
+      "poolSelection.model 缺省时继承 classifier.piNative.model");
+    const missingCtx = {
+      ...baseCtx,
+      modelRegistry: { ...baseCtx.modelRegistry, getModelOfType: () => undefined },
+    } as unknown as ExtensionContext;
+    assert.equal(await poolItem.takeover(missingCtx), "模型不可用",
+      "继承的模型解析不到时仍如实报不可用");
+  } finally {
+    process.chdir(originalCwd);
+    if (originalAgent === undefined) delete process.env.PI_CODING_AGENT_DIR;
+    else process.env.PI_CODING_AGENT_DIR = originalAgent;
+    rmSync(cwd, { recursive: true, force: true });
+  }
 });

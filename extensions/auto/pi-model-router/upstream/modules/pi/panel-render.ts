@@ -29,6 +29,9 @@ import {
 	classifierTargets,
 	configTargets,
 	configViewOf,
+	DECISION_KIND_TEXT,
+	OUTCOME_TEXT,
+	localStamp,
 	strategyText,
 	tierSourceText,
 	withUnknown,
@@ -287,7 +290,8 @@ export function poolLines(state: PanelState): string[] {
 			const cool = row.cooldownMinutes === null ? DASH : `${row.cooldownMinutes}m`;
 			const providerCool =
 				row.providerCooldownMinutes != null ? `  provider冷却 ${row.providerCooldownMinutes}m` : "";
-			flat.push(`${mark}${row.model}  ${row.success}/${row.attempts}  冷却 ${cool}${providerCool}`);
+			const resultText = row.result ? `成功 ${row.result.success}/${row.result.attempts}` : "结果 尚未采集";
+			flat.push(`${mark}${row.model}  冷却 ${cool} · 最近失败 ${row.recentFailures} · ${resultText}${providerCool}`);
 			modelIndex += 1;
 		}
 	}
@@ -330,8 +334,15 @@ export function decisionLines(state: PanelState): string[] {
 	state.data.decisions.forEach((record, index) => {
 		const selected = index === state.selected;
 		const mark = selected ? "> " : "  ";
-		const time = record.ts.slice(11, 16) || record.ts;
-		lines.push(`${mark}${time}  ${record.tier}（来源 ${tierSourceText(record.tierSource)}） → ${record.model}`);
+		const time = localStamp(record.ts);
+		const kind = record.kind ?? "dispatch";
+		if (kind === "dispatch") {
+			const badge = record.outcome ? ` · ${OUTCOME_TEXT[record.outcome.status] ?? record.outcome.status}` : "";
+			lines.push(`${mark}${time}  ${record.tier}（来源 ${tierSourceText(record.tierSource)}） → ${record.model}${badge}`);
+		} else {
+			const label = DECISION_KIND_TEXT[kind] ?? kind;
+			lines.push(`${mark}${time}  ${label} · ${record.model}`);
+		}
 		if (selected && state.expanded) {
 			if (record.skipped.length === 0 && record.selection === undefined) lines.push("     （无被剔除候选）");
 			for (const skip of record.skipped) {
@@ -407,7 +418,7 @@ export function costLines(state: PanelState): string[] {
 
 const VIEW_DESCRIPTIONS: Record<PanelViewName, string> = {
 	status: "说明  看当前谁在决定模型；o 开关路由，p 钉住/取消，改动影响后续请求",
-	pool: "说明  看模型池健康（成功/尝试与冷却）；c 只恢复当前选中模型",
+	pool: "说明  熔断（冷却/最近失败）与结果（成功/尝试）；c 只恢复当前选中模型",
 	decisions: "说明  最近路由决策；↑↓ 选行，Enter 或 ^⇧O 展开候选与加权明细",
 	cost: "说明  本会话成本估算（执行/判定/合计）；unknown 表示 provider 未上报",
 	config: "说明  模型池与评分/权重/信号；Space 把选中档位设为默认，Enter 进入编辑",
@@ -530,12 +541,13 @@ function selectedContextFor(state: PanelState): string {
 			return `当前：${takeover} · 模型 ${view.model}`;
 		}
 		case "pool": {
+			if (state.data.poolHealthIssue) return `可靠性数据不可用（${state.data.poolHealthIssue}）：成功/尝试与冷却不可信`;
 			let index = 0;
 			for (const tier of state.data.pool) {
 				for (const row of tier.rows) {
 					if (index === state.selected) {
 						const cool = row.cooldownMinutes === null ? DASH : `${row.cooldownMinutes}m`;
-						return `选中：${row.model}（${tier.tier}）冷却 ${cool} → c 恢复冷却`;
+						return `选中：${row.model}（${tier.tier}）冷却 ${cool} · 最近失败 ${row.recentFailures} → c 恢复冷却`;
 					}
 					index += 1;
 				}
@@ -545,7 +557,7 @@ function selectedContextFor(state: PanelState): string {
 		case "decisions": {
 			const record = state.data.decisions[state.selected];
 			if (!record) return "暂无决策记录";
-			const time = record.ts.slice(11, 16) || record.ts;
+			const time = localStamp(record.ts);
 			return `选中：${time} ${record.tier}（${tierSourceText(record.tierSource)}）→ ${record.model} · ${state.expanded ? "折叠" : "展开"}`;
 		}
 		case "cost":

@@ -67,8 +67,8 @@ function baseData(): PanelData {
 			{
 				tier: 'general',
 				rows: [
-					{ model: 'fixture/a', success: 1, attempts: 2, cooldownMinutes: 12 },
-					{ model: 'fixture/b', success: 2, attempts: 2, cooldownMinutes: null },
+					{ model: 'fixture/a', recentFailures: 1, cooldownMinutes: 12 },
+					{ model: 'fixture/b', recentFailures: 0, cooldownMinutes: null },
 				],
 			},
 		],

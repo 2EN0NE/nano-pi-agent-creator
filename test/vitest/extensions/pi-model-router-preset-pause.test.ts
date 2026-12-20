@@ -5,6 +5,9 @@
  * 但桥存在却读不出可信快照（抛错 / 形态不符）时**fail-closed**视为被接管（ADR-0049：不让权威静默回落）；
  * ② preset 声明 model 时面板把接管方显示为 preset 而不是 auto/physical。
  */
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { visibleWidth } from '@earendil-works/pi-tui';
 import {
@@ -34,7 +37,22 @@ function installBridge(api: unknown): void {
 
 afterEach(() => {
 	delete (globalThis as { __presetApi?: unknown }).__presetApi;
+	if (previousAgent === undefined) delete process.env.PI_CODING_AGENT_DIR;
+	else process.env.PI_CODING_AGENT_DIR = previousAgent;
+	for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
+
+const dirs: string[] = [];
+const previousAgent = process.env.PI_CODING_AGENT_DIR;
+
+function isolateAgentDir(): string {
+	const dir = mkdtempSync(join(tmpdir(), 'router-preset-pause-'));
+	dirs.push(dir);
+	const agent = join(dir, 'agent');
+	mkdirSync(agent, { recursive: true });
+	process.env.PI_CODING_AGENT_DIR = agent;
+	return agent;
+}
 
 describe('preset 只读桥（消费侧）', () => {
 	it('preset 扩展未加载 → null（router 自有模型权威，路由照常）', () => {
@@ -184,9 +202,20 @@ describe('/model-router pin 在 preset 接管时被拒（票 14）', () => {
 		installBridge({ getState: () => snapshot(false) });
 		const { ctx } = makeCtx();
 		const { state } = makeState();
+		const agent = isolateAgentDir();
 
 		await handleModePin(ctx as never, state as never);
 
 		expect(state.pinned).toBe(true);
+		const decisionsDir = join(
+			agent,
+			'extensions-data',
+			'pi-model-router',
+			'runtime',
+			'decisions',
+		);
+		const shard = join(decisionsDir, `${new Date().toISOString().slice(0, 10)}.jsonl`);
+		expect(existsSync(shard)).toBe(true);
+		expect(readFileSync(shard, 'utf8')).toContain('"kind":"pinned"');
 	});
 });

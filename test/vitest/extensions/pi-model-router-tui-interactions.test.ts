@@ -81,8 +81,8 @@ function baseData(patch: Partial<PanelData> = {}): PanelData {
 			{
 				tier: 'general',
 				rows: [
-					{ model: 'fixture/a', success: 1, attempts: 2, cooldownMinutes: 12 },
-					{ model: 'fixture/b', success: 2, attempts: 2, cooldownMinutes: null },
+					{ model: 'fixture/a', recentFailures: 1, cooldownMinutes: 12 },
+					{ model: 'fixture/b', recentFailures: 0, cooldownMinutes: null },
 				],
 			},
 		],
@@ -273,7 +273,7 @@ describe('面板导航状态保持与自解释页脚', () => {
 		expect(component.render(100).join('\n')).toContain('> fixture/b');
 		component.handleInput('\t'); // decisions
 		component.handleInput('\x1b[B'); // 选中第 2 条
-		expect(component.render(100).join('\n')).toContain('> 06:31');
+		expect(component.render(100).join('\n')).toContain('> 12-15 06:31');
 		component.handleInput('\t'); // cost
 		component.handleInput('\t'); // config
 		for (let i = 0; i < 5; i += 1) component.handleInput('\x1b[B'); // fixture/b
@@ -283,7 +283,7 @@ describe('面板导航状态保持与自解释页脚', () => {
 		expect(component.render(100).join('\n')).toContain('>   fixture/b');
 		component.handleInput('\x1b[D'); // 回 cost
 		component.handleInput('\x1b[D'); // 回 decisions：保留第 2 条
-		expect(component.render(100).join('\n')).toContain('> 06:31');
+		expect(component.render(100).join('\n')).toContain('> 12-15 06:31');
 		component.handleInput('\x1b[D'); // 回 pool：保留第 2 个模型
 		expect(component.render(100).join('\n')).toContain('> fixture/b');
 	});

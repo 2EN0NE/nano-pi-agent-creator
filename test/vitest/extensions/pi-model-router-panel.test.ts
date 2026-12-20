@@ -114,8 +114,18 @@ const baseData = (): PanelData => ({
 		{
 			tier: 'general',
 			rows: [
-				{ model: 'fixture/a', success: 7, attempts: 9, cooldownMinutes: 12 },
-				{ model: 'fixture/b', success: 3, attempts: 3, cooldownMinutes: null },
+				{
+					model: 'fixture/a',
+					recentFailures: 2,
+					cooldownMinutes: 12,
+					result: { success: 7, attempts: 9 },
+				},
+				{
+					model: 'fixture/b',
+					recentFailures: 0,
+					cooldownMinutes: null,
+					result: { success: 3, attempts: 3 },
+				},
 			],
 		},
 	],
@@ -139,11 +149,11 @@ const render = (patch: Partial<PanelState>): string =>
 	).join('\n');
 
 describe('池健康视图（票 16）', () => {
-	it('显示成功/尝试次数与冷却分钟，不是百分比', () => {
+	it('显示熔断（冷却/最近失败）与真实 outcome 的结果（成功/尝试），不是百分比', () => {
 		const text = render({ view: 'pool' });
 		expect(text).toContain('[general]');
-		expect(text).toContain('fixture/a  7/9  冷却 12m');
-		expect(text).toContain('fixture/b  3/3  冷却 —');
+		expect(text).toContain('fixture/a  冷却 12m · 最近失败 2 · 成功 7/9');
+		expect(text).toContain('fixture/b  冷却 — · 最近失败 0 · 成功 3/3');
 		expect(text).not.toMatch(/%/);
 	});
 
@@ -163,7 +173,7 @@ describe('池健康视图（票 16）', () => {
 					pool: [
 						{
 							tier: 'general',
-							rows: [{ model: 'x', success: 0, attempts: 0, cooldownMinutes: 5 }],
+							rows: [{ model: 'x', recentFailures: 0, cooldownMinutes: 5 }],
 						},
 					],
 				},
@@ -183,7 +193,7 @@ describe('池健康视图（票 16）', () => {
 			pool: [
 				{
 					tier: 'general',
-					rows: [{ model: 'fixture/a', success: 7, attempts: 9, cooldownMinutes: null }],
+					rows: [{ model: 'fixture/a', recentFailures: 2, cooldownMinutes: null }],
 				},
 			],
 		};
@@ -205,8 +215,7 @@ describe('池健康视图（票 16）', () => {
 					rows: [
 						{
 							model: 'provider/*',
-							success: 2,
-							attempts: 2,
+							recentFailures: 0,
 							cooldownMinutes: null,
 							providerCooldownMinutes: 30,
 						},
@@ -219,7 +228,9 @@ describe('池健康视图（票 16）', () => {
 			80,
 			theme,
 		).join('\n');
-		expect(text).toContain('冷却 —  provider冷却 30m');
+		expect(text).toContain('冷却 — · 最近失败 0 · 结果 尚未采集  provider冷却 30m');
+		expect(text).toContain('结果 尚未采集');
+		expect(text).not.toContain('成功 ');
 		// provider 冷却不触发「全部模型冷却中」——那一判据只看模型级 openUntil
 		expect(text).not.toContain('全部模型冷却中');
 	});
@@ -329,6 +340,114 @@ describe('决策记录视图（票 17）', () => {
 		).join('\n');
 		expect(text).toContain('（暂无决策记录）');
 	});
+
+	it('时间按本机时区显示并带日期，不是 UTC 切片（06:30Z 在 UTC+9 是 15:30）', () => {
+		const previous = process.env.TZ;
+		process.env.TZ = 'Asia/Tokyo';
+		try {
+			const text = render({ view: 'decisions' });
+			expect(text).toContain('12-14 15:30');
+			expect(text).not.toContain('12-14 06:30');
+		} finally {
+			if (previous === undefined) delete process.env.TZ;
+			else process.env.TZ = previous;
+		}
+	});
+
+	it('按 kind 区分渲染：非派发记录不冒充「tier（来源）→ 模型」', () => {
+		const data = baseData();
+		const text = renderPanel(
+			{
+				view: 'decisions',
+				data: {
+					...data,
+					decisions: [
+						{
+							...data.decisions[0]!,
+							kind: 'paused-by-preset',
+							tier: '?',
+							tierSource: 'preset:plan',
+						},
+					],
+				},
+				selected: 0,
+				expanded: false,
+			},
+			80,
+			theme,
+		).join('\n');
+		expect(text).toContain('预设接管 · fixture/a');
+		expect(text).not.toContain('来源');
+	});
+
+	it('派发行按 decisionId 合入 outcome 标记（成功/失败/取消）', () => {
+		const data = baseData();
+		const text = renderPanel(
+			{
+				view: 'decisions',
+				data: {
+					...data,
+					decisions: [
+						{ ...data.decisions[0]!, outcome: { status: 'success', durationMs: 1200 } },
+						{
+							...data.decisions[0]!,
+							model: 'fixture/b',
+							outcome: { status: 'failure' },
+						},
+					],
+				},
+				selected: 0,
+				expanded: false,
+			},
+			80,
+			theme,
+		).join('\n');
+		expect(text).toContain('→ fixture/a · 成功');
+		expect(text).toContain('→ fixture/b · 失败');
+	});
+
+	it('状态转换 kind 用中文标签（钉住/已关闭），不冒充派发行', () => {
+		const data = baseData();
+		const text = renderPanel(
+			{
+				view: 'decisions',
+				data: {
+					...data,
+					decisions: [
+						{ ...data.decisions[0]!, kind: 'pinned', tier: '?' },
+						{ ...data.decisions[0]!, kind: 'disabled', tier: '?' },
+					],
+				},
+				selected: 0,
+				expanded: false,
+			},
+			80,
+			theme,
+		).join('\n');
+		expect(text).toContain('钉住 · fixture/a');
+		expect(text).toContain('已关闭 · fixture/a');
+		expect(text).not.toContain('来源');
+	});
+});
+
+describe('池健康降级提示', () => {
+	it('可靠性数据不可用时在页脚点名，而不是静默显示全部 —', () => {
+		const text = renderPanel(
+			{
+				view: 'pool',
+				data: {
+					...baseData(),
+					poolHealthIssue: 'Reliability v2 state contains invalid JSON',
+				},
+				selected: 0,
+				expanded: false,
+			},
+			80,
+			theme,
+		).join('\n');
+		expect(text).toContain('可靠性数据不可用');
+		expect(text).toContain('invalid JSON');
+	});
 });
 
 describe('成本视图（票 18）', () => {
@@ -396,9 +515,7 @@ describe('池视图 c 恢复冷却（票 16 验收：恢复后该行随即变 �
 			pool: [
 				{
 					tier: 'general',
-					rows: [
-						{ model: 'fixture/a', success: 1, attempts: 2, cooldownMinutes: cooldown },
-					],
+					rows: [{ model: 'fixture/a', recentFailures: 0, cooldownMinutes: cooldown }],
 				},
 			],
 			decisions: [],
@@ -553,8 +670,7 @@ describe('配置视图 CRUD 与选择器', () => {
 			tier: tier.tier,
 			rows: tier.models.map((model) => ({
 				model,
-				success: 0,
-				attempts: 0,
+				recentFailures: 0,
 				cooldownMinutes: null,
 			})),
 		})),

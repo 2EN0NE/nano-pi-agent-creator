@@ -70,7 +70,7 @@ function baseData(patch: Partial<PanelData> = {}): PanelData {
 		pool: [
 			{
 				tier: 'general',
-				rows: [{ model: 'fixture/a', success: 0, attempts: 0, cooldownMinutes: null }],
+				rows: [{ model: 'fixture/a', recentFailures: 0, cooldownMinutes: null }],
 			},
 		],
 		decisions: [],

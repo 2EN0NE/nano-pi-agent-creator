@@ -24,6 +24,7 @@
 | `/model-router reliability reset` | Clear one provider pause and its trial state with `--provider <exact-id>`. Model reliability records stay unchanged. |
 | `/model-router cache stats` | Inspect local classification cache |
 | `/model-router cost` | Browse usage recorded in this Pi session and Pi-reported cost estimates |
+| `/model-router decisions` | Summarize routing decision records for the last 7 days (flags: `--days N`, `--json`, `--export <dir>`) |
 | `/model-router cache clear` | Empty saved local classification-cache entries |
 | `/model-router classifier` | Choose `prompt`, `typesafe`, or `pi-native`. The Pi-native picker can select a catalog model or use the default |
 | `/model-router classifier on` | Enable classifier for this Pi session after classifier validation |

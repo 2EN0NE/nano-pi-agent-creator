@@ -1,7 +1,10 @@
 import { randomUUID } from "node:crypto";
+import { existsSync, lstatSync, readFileSync, renameSync } from "node:fs";
 import { resolveStoragePath } from "./storage.ts";
+import { logWarn } from "./logging.ts";
 import type { ReliabilityConfig } from "./reliability.ts";
 import type { ReliabilityV2Config, ReliabilityV2LeaseReference } from "./reliability-v2.ts";
+import { validateReliabilityV2State } from "./reliability-v2.ts";
 import { ReliabilityV2Store } from "./reliability-v2-store.ts";
 import { ProviderCooldownStore } from "./provider-cooldowns.ts";
 import type { FailureObservation } from "./failure-observations.ts";
@@ -35,11 +38,94 @@ export function reliabilityV2Config(config?: ReliabilityConfig): ReliabilityV2Co
   };
 }
 
+/**
+ * [pi-model-router patch-23] 损坏 sidecar 自愈（ticket 02）。
+ *
+ * 只在**安全的重建时机**隔离（建 store / 打开面板、可靠性命令前）：坏文件改名归档为
+ * `<path>.corrupt-<YYYY-MM-DD>[-n]`，之后的读取按空状态继续、首次写入重建。
+ * **不挂在读路径上**：路由进行中发现 sidecar 损坏仍按上游契约 `corrupt_state` fail-closed
+ * （否则一次视图读取会把坏文件删掉，后续事务误以为状态完好继续派发）。
+ *
+ * 副作用（已登记）：`createReliabilityV2Store` 会 heal，因而 `/model-router reliability migrate`
+ * 在坏 sidecar 上不再拒绝，而是「隔离归档后当作空状态导入 v1」（坏文件仍保留在 `.corrupt-*`）。
+ */
+const warnedQuarantine = new Set<string>();
+
+/** 与 store 的 `MAX_STATE_BYTES` 同口径：超过就不读入内存，直接按损坏隔离。 */
+const MAX_HEAL_BYTES = 32 * 1024 * 1024;
+
+export function quarantineCorruptSidecar(path: string, now = new Date(), reason?: string): string | undefined {
+  try {
+    const stats = lstatSync(path);
+    if (stats.isSymbolicLink() || !stats.isFile()) return undefined;
+    const day = now.toISOString().slice(0, 10);
+    let target = `${path}.corrupt-${day}`;
+    for (let index = 1; existsSync(target) && index < 1000; index += 1) {
+      target = `${path}.corrupt-${day}-${index}`;
+    }
+    renameSync(path, target);
+    if (!warnedQuarantine.has(path)) {
+      warnedQuarantine.add(path);
+      logWarn(`[bifrost] reliability sidecar corrupt${reason ? ` (${reason})` : ""}; quarantined to ${target}`);
+    }
+    return target;
+  } catch (error) {
+    logWarn(
+      `[bifrost] corrupt reliability sidecar could not be quarantined (${path}): ${
+        error instanceof Error ? error.message : String(error)
+      }`,
+    );
+    return undefined;
+  }
+}
+
+/** 校验 sidecar 内容；非法 JSON / schema 不符时隔离归档，返回归档路径；合法或不可读时返回 undefined。 */
+export function healCorruptSidecar(path: string, config?: ReliabilityConfig, now = new Date()): string | undefined {
+  try {
+    const stats = lstatSync(path);
+    if (stats.isSymbolicLink() || !stats.isFile()) return undefined;
+    // 有界：超过 store 上限的文件不读入内存，直接隔离（rename 不动内容）。
+    if (stats.size > MAX_HEAL_BYTES) return quarantineCorruptSidecar(path, now, "sidecar exceeds size limit");
+    const text = readFileSync(path, "utf8");
+    let valid = false;
+    try {
+      valid = validateReliabilityV2State(JSON.parse(text), reliabilityV2Config(config));
+    } catch {
+      valid = false;
+    }
+    return valid ? undefined : quarantineCorruptSidecar(path, now, "invalid reliability state");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    logWarn(
+      `[bifrost] reliability sidecar could not be checked (${path}): ${
+        error instanceof Error ? error.message : String(error)
+      }`,
+    );
+    return undefined;
+  }
+}
+
+/** 按 cwd 定位并修复本插件的可靠性 sidecar（面板/启动/可靠性命令前调用）。 */
+export function healCorruptReliabilityV2(cwd: string, config?: ReliabilityConfig, now = new Date()): string | undefined {
+  return healCorruptSidecar(reliabilityV2Path(cwd), config, now);
+}
+
+/** 测试用：清掉「已告警路径」记忆。 */
+export function resetQuarantineWarnings(): void {
+  warnedQuarantine.clear();
+}
+
 export function createReliabilityV2Store(cwd: string, config?: ReliabilityConfig): ReliabilityV2Store {
   // [pi-model-router patch-22 / ADR-0167] v2 是**唯一**可靠性实现：sidecar 缺失视为空状态
   // （requireInitialized: false），首次写入时自动落盘；不再要求先跑 `/model-router reliability migrate`。
   // `migrate` 仍保留，用于把旧 v1 文件一次性导入（票 09）。
-  return new ReliabilityV2Store({ path: reliabilityV2Path(cwd), config: reliabilityV2Config(config), requireInitialized: false });
+  const path = reliabilityV2Path(cwd);
+  healCorruptSidecar(path, config);
+  return new ReliabilityV2Store({
+    path,
+    config: reliabilityV2Config(config),
+    requireInitialized: false,
+  });
 }
 
 export function createProviderCooldownStore(cwd: string, config?: ReliabilityConfig): ProviderCooldownStore {
@@ -50,8 +136,14 @@ export function createProviderCooldownStore(cwd: string, config?: ReliabilityCon
   const cooldownMinutes = Number.isSafeInteger(configuredCooldown) && configuredCooldown >= 1
     ? Math.min(configuredCooldown, 1_000_000)
     : 60;
+  const providerPath = providerReliabilityPath(cwd);
+  healCorruptSidecar(providerPath, { cooldownMinutes });
   return new ProviderCooldownStore(
-    new ReliabilityV2Store({ path: providerReliabilityPath(cwd), config: reliabilityV2Config({ cooldownMinutes }), requireInitialized: false }),
+    new ReliabilityV2Store({
+      path: providerPath,
+      config: reliabilityV2Config({ cooldownMinutes }),
+      requireInitialized: false,
+    }),
     cooldownMinutes * 60_000,
   );
 }

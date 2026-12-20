@@ -3,6 +3,7 @@
 - 状态：accepted
 - 日期：2026-12-14
 - 关系：延伸 [ADR-0170](0170-pi-bifrost-vendor-internalization.md)、[ADR-0172](0172-model-router-capability-scope.md)；延伸 [ADR-0127](0127-context-assembler-identity.md) 的职责切分
+- ⚠️ **部分被修订**（2026-12-20，ADR-0177）：D5 的字段封闭集与「仅凭决策目录复算触发比例」判据已被 ADR-0177 D2/D3 修订
 - 涉及路径：`extensions/auto/pi-model-router/`、`extensions/meta/preset/`、`extensions/context/smart-context/`
 
 ## 背景
@@ -74,6 +75,9 @@ model / thinking）。router 只读它，不写它。
 判据：bench 能只读该目录复算「触发比例 / 派发分布 / 分类器成本」，不解析日志文案、不依赖 journal schema。
 理由：bench 口径必须稳定；journal 是会话事实流水，schema 会随会话功能演进，不适合做评测数据源。
 
+> **2026-12-20 部分修订（ADR-0177 D2/D3）**：字段封闭集追加 `decisionId` 与 `outcome` kind，`promptTokens` 废弃恒 `null`；
+> 「仅凭决策目录复算触发比例」的口径取消，改为 `dispatch` + 会话记录推导。本段原文保留作为历史。
+
 ### D6 用户手选模型 = pin，但 pin 不能覆盖 preset
 
 用户主动选模型时 router 记 `pinned`（本次会话不再路由），`/model-router unpin` 或新会话恢复；
@@ -108,3 +112,4 @@ D3 的成本是给 preset 加接口——一个基础设施改动。它换来的
   「项目级实现会让 `cwd/.pi/` 出现新文件」的歧义）；D1/D4 判据里的 `/model-router status` 明确归入 ADR-0172 D6 的
   hidden 可调用集合（消除「封闭集里没有 status」的矛盾）；原「D4 必须留记录 + D5 记录契约」两处对同一
   jsonl 路径的重复要求已拆清：D4 管**显示**，D5 管**字段与可复算**。
+- 2026-12-20 部分修订（ADR-0177 D2/D3）：D5 的字段封闭集与「仅凭决策目录复算触发比例」判据被修订，原文保留。

@@ -1,6 +1,6 @@
 import { logError, logWarn } from "./logging.ts";
 import { askPoolJudgment, poolCandidates, resolvePoolJudgmentVersion, POOL_CAPABILITY, POOL_TIMEOUT_MS } from "./pool-judgment.ts";
-import { appendDecision, readRecentDecisions, recordNotOptedIn, recordPausedByPreset, recordRouteDecision } from "./router-decisions.ts";
+import { appendDecision, decisionIdOf, readRecentDecisions, recordNotOptedIn, recordOutcome, recordPausedByPreset, recordRouteDecision, recordStateTransition, resetStateTransitions, ROUTING_DECISION_KINDS, type OutcomeUsage } from "./router-decisions.ts";
 import { openRouterPanel, type PanelClassifierView, type PanelData, type PanelConfigView, type PoolTier, type RouterPanelView } from "./router-panel.ts";
 import { applyPanelConfigMutation, panelCatalogModels } from "./modules/pi/commands/panel-config.ts";
 import { RUNTIME_STATE_HINT, runtimeFile } from "./router-paths.ts";
@@ -79,7 +79,7 @@ import { registerDimoutRuntimeSources, publishDimoutRuntimeEvidence, describeAll
 import { emptyEconomicSnapshot, evaluateReserves, hasHardEconomicAdmission } from "./economic-signals.ts";
 import { effectiveWindowStamp, isRuntimeEconomicSignal, isRuntimeEconomicSource, runtimeAllowanceBinding } from "./modules/economics/immutability.ts";
 import type { ReliabilityV2Store } from "./reliability-v2-store.ts";
-import { getCircuitState, nativeFailoverEnabled, reliabilityView } from "./reliability.ts";
+import { getCircuitState, nativeFailoverEnabled, reliabilityView, reliabilityViewWithIssue } from "./reliability.ts";
 import { projectReliabilityV2ForRouting } from "./reliability-v2-routing.ts";
 import { projectProviderCooldownsForRouting, type ProviderTrialClaim } from "./provider-cooldowns.ts";
 import { hasExplicit429StatusText, normalizeFailureObservation, providerPauseIntent, runtimeAllowanceEvidence, type ProviderPauseIntent } from "./failure-observations.ts";
@@ -90,6 +90,7 @@ import {
   AutoDispatchReceiptBook,
   createReliabilityV2Store,
   createProviderCooldownStore,
+  healCorruptReliabilityV2,
   reliabilityV2Config,
   serializeReceiptOperation,
   V2_LEASE_TTL_MS,
@@ -876,6 +877,9 @@ export default function bifrostExtension(pi: ExtensionAPI) {
     affinityObservationEnabled(value.affinity?.mode);
   let affinityStore: RuntimeAffinityStore | undefined = usesRuntimeAffinity(config) ? createRuntimeAffinityStore() : undefined;
   let pendingAffinityBySession = new WeakMap<object, Map<string, PendingAffinityProof>>();
+  /** 最近一次派发：turn_end 时据此归因 outcome（ADR-0177 D3）。 */
+  interface PendingDispatchOutcome { decisionId: string; modelKey: string; dispatchedAt: number }
+  let pendingOutcomeBySession = new WeakMap<ExtensionContext["sessionManager"], PendingDispatchOutcome>();
   function pendingAffinity(session: IdentityObject, create = false): Map<string, PendingAffinityProof> | undefined {
     let pending = pendingAffinityBySession.get(session);
     if (!pending && create) {
@@ -1109,15 +1113,25 @@ export default function bifrostExtension(pi: ExtensionAPI) {
   const classifierDecisionGate = createClassifierDecisionGate(pi.events, CLASSIFIER_DECISION_CAPABILITY);
   const poolDecisionGate = createClassifierDecisionGate(pi.events, POOL_CAPABILITY);
 
+  /**
+   * 池内选模实际使用的判定模型键（`provider/id`）。
+   * 开箱即用：未显式配置 `poolSelection.model` 时，继承档位判定已配置的 classifier 模型
+   * （`classifier.piNative.model`，其次单字符串的 `classifier.model`）；显式配置始终优先。
+   */
   function configuredPoolModel(ctx: ExtensionContext): string | undefined {
     const config = state.config.poolSelection;
-    if (!config?.enabled || !config.model || !piClassificationSupported(ctx.modelRegistry)) return undefined;
-    const slash = config.model.indexOf("/");
-    const provider = config.model.slice(0, slash);
+    if (!config?.enabled || !piClassificationSupported(ctx.modelRegistry)) return undefined;
+    const classifierModel = state.config.classifier?.model;
+    const configured = config.model
+      ?? state.config.classifier?.piNative?.model
+      ?? (typeof classifierModel === "string" ? classifierModel : undefined);
+    if (!configured) return undefined;
+    const slash = configured.indexOf("/");
+    const provider = configured.slice(0, slash);
     if (slash <= 0) return undefined;
-    const model = ctx.modelRegistry.getModelOfType("classifier", provider, config.model.slice(slash + 1));
+    const model = ctx.modelRegistry.getModelOfType("classifier", provider, configured.slice(slash + 1));
     const registry = ctx.modelRegistry as unknown as { hasConfiguredAuth?: (model: unknown) => boolean };
-    return model && registry.hasConfiguredAuth?.(model) !== false ? config.model : undefined;
+    return model && registry.hasConfiguredAuth?.(model) !== false ? configured : undefined;
   }
 
   function tierJudgmentEvidence(result: ClassificationResult, started: number) {
@@ -1129,9 +1143,67 @@ export default function bifrostExtension(pi: ExtensionAPI) {
     };
   }
 
+  /** 待归因派发的有效期：超过后不再归因（阻断「陈旧 pending 被后续无关回合消费」）。 */
+  const OUTCOME_PENDING_TTL_MS = 60 * 60_000;
+
+  /** 把一次派发登记为待归因：下一次 turn_end 的 assistant 消息若模型一致，就写 outcome（ADR-0177 D3）。 */
+  function rememberDispatchOutcome(session: ExtensionContext["sessionManager"], decisionId: string, modelKeyValue: string | undefined): void {
+    if (!modelKeyValue) return;
+    pendingOutcomeBySession.set(session, { decisionId, modelKey: modelKeyValue, dispatchedAt: Date.now() });
+  }
+
+  function outcomeUsageOf(message: unknown): OutcomeUsage | undefined {
+    const raw = (message as { usage?: unknown } | null | undefined)?.usage;
+    if (!raw || typeof raw !== "object") return undefined;
+    const value = raw as Record<string, unknown>;
+    const num = (key: string) => (typeof value[key] === "number" ? (value[key] as number) : null);
+    const cost = value.cost && typeof value.cost === "object" ? (value.cost as Record<string, unknown>).total : undefined;
+    return {
+      input: num("input"), output: num("output"), cacheRead: num("cacheRead"), cacheWrite: num("cacheWrite"),
+      costUsd: typeof cost === "number" ? cost : null,
+    };
+  }
+
+  /** turn_end 归因：中间轮（toolUse/pending/deferred）不落；模型不一致不归因；未知结局不写成成功。 */
+  function recordTurnOutcome(
+    event: { message: { role?: string; stopReason?: string; provider?: string; model?: string; usage?: unknown } },
+    ctx: ExtensionContext,
+  ): void {
+    const pending = pendingOutcomeBySession.get(ctx.sessionManager);
+    if (!pending || event.message?.role !== "assistant") return;
+    const stopReason = event.message.stopReason;
+    if (stopReason === "toolUse" || stopReason === "pending" || stopReason === "deferred") return;
+    pendingOutcomeBySession.delete(ctx.sessionManager);
+    // 陈旧登记不归因：本轮未真正派发的 pending 不能被后续无关回合写成 outcome。
+    if (Date.now() - pending.dispatchedAt > OUTCOME_PENDING_TTL_MS) return;
+    const actualKey = event.message.provider && event.message.model
+      ? `${event.message.provider}/${event.message.model}`
+      : undefined;
+    if (!actualKey) return;
+    const outcome = stopReason === "error"
+      ? "failure"
+      : stopReason === "aborted"
+        ? "cancelled"
+        : stopReason === "stop" || stopReason === "length"
+          ? "success"
+          : undefined;
+    if (!outcome) return;
+    const usage = outcomeUsageOf(event.message);
+    const attribution = actualKey === pending.modelKey ? undefined : ("model-mismatch" as const);
+    recordOutcome({
+      decisionId: pending.decisionId,
+      model: attribution ? actualKey : pending.modelKey,
+      outcome,
+      ...(attribution ? { attribution } : {}),
+      durationMs: Math.max(0, Date.now() - pending.dispatchedAt),
+      ...(typeof stopReason === "string" ? { stopReason } : {}),
+      ...(usage ? { usage } : {}),
+    });
+  }
+
   function recordTierJudgment(id: string, result: ClassificationResult, tierJudgment: ReturnType<typeof tierJudgmentEvidence>): void {
     const attempt = result.classifierAttempt;
-    appendDecision({ ts: new Date().toISOString(), kind: "tier-judgment", judgmentId: id,
+    appendDecision({ ts: new Date().toISOString(), kind: "tier-judgment", decisionId: id,
       tier: result.kind === "unclassified" ? undefined : result.tier,
       candidatePool: [], skipped: [], classifierCostUsd: attempt?.fallbackKind === "prompt" ? null : attempt?.costUsd ?? null, promptTokens: null,
       tierJudgment,
@@ -1156,7 +1228,7 @@ export default function bifrostExtension(pi: ExtensionAPI) {
     const candidates = poolCandidates(initial.resolution, prompt);
     const timeoutMs = Math.min(POOL_TIMEOUT_MS, Math.floor(deadline - performance.now()));
     if (!model || !tier || token === null || !current() || candidates.length < 2 || timeoutMs <= 0) {
-      appendDecision({ ts: new Date().toISOString(), kind: "pool-judgment", tier, judgmentId: input.judgmentId,
+      appendDecision({ ts: new Date().toISOString(), kind: "pool-judgment", tier, decisionId: input.judgmentId,
         candidatePool: candidates.map(modelKey), skipped: [], classifierCostUsd: null, promptTokens: null,
         poolJudgment: { version, outcome: "not-called", durationMs: 0,
           reason: !current() ? "authority-changed" : !model ? "model-unavailable" : token === null ? "unauthorized"
@@ -1184,7 +1256,7 @@ export default function bifrostExtension(pi: ExtensionAPI) {
     const admitted = authorityCurrent && recommended && !callerSignal.aborted && authorized && fresh.resolution.selectedTier === tier
       ? poolCandidates(fresh.resolution, prompt).find(candidate => modelKey(candidate) === recommended) : undefined;
     appendDecision({
-      ts: new Date().toISOString(), kind: "pool-judgment", tier, judgmentId: input.judgmentId, candidatePool: candidates.map(modelKey), skipped: [],
+      ts: new Date().toISOString(), kind: "pool-judgment", tier, decisionId: input.judgmentId, candidatePool: candidates.map(modelKey), skipped: [],
       classifierCostUsd: answer?.costUsd ?? null, promptTokens: null,
       poolJudgment: { version, outcome: !answer ? "not-called" : admitted ? "accepted" : "rejected",
         ...(!admitted ? { reason: !authorityCurrent ? "authority-changed" : !authorized ? "unauthorized"
@@ -1330,6 +1402,12 @@ export default function bifrostExtension(pi: ExtensionAPI) {
     lastRegistryRefreshAt: undefined,
     forceRegistryRefresh: false,
   };
+
+  /** 进入「不派发」状态（disabled / pinned）时各写一条状态转换记录（ADR-0177 D2）。 */
+  function recordDispatchBlockedTransition(ctx: ExtensionContext): void {
+    const requestedModel = ctx.model ? modelKey(ctx.model) : undefined;
+    recordStateTransition(state.enabled ? "pinned" : "disabled", { requestedModel });
+  }
 
   const dimoutObservations = createDimoutObservations();
   const allowanceAcquisition = createActiveAllowanceAcquisition(usageProviders);
@@ -3824,6 +3902,7 @@ export default function bifrostExtension(pi: ExtensionAPI) {
           }
           if (!state.enabled || state.pinned) {
             terminalRouteCategory = "disabled_or_pinned";
+            recordDispatchBlockedTransition(ctx);
             throw new Error("Bifrost: virtual auto is disabled or pinned; select a physical model");
           }
           // ADR-0166 D5 + ADR-0168 D10：路由被关掉时不得再花一次分类（可能是真实的
@@ -4039,8 +4118,9 @@ export default function bifrostExtension(pi: ExtensionAPI) {
             state.config.dimoutWidget);
           dimoutGeneration = resolved.primary.dimout?.status === "preferred" ? dimoutGeneration : undefined;
           const routeDecision = buildRouteDecisionSummary(classification, attempt);
+          let virtualDecisionId: string | undefined;
           if (poolDeadline !== undefined) pendingPoolDispatch = routeDecision;
-          else recordRouteDecision(routeDecision, undefined, undefined, tierEvidence);
+          else virtualDecisionId = recordRouteDecision(routeDecision, undefined, undefined, tierEvidence);
           if (state.config.debug?.enabled) {
             debugLifecycle("virtual", "route_decision", ctx.sessionManager, correlationTurn, {
               request_correlation_id: requestCorrelationId ?? null,
@@ -4049,6 +4129,7 @@ export default function bifrostExtension(pi: ExtensionAPI) {
             });
           }
           const model = resolved.selected;
+          if (virtualDecisionId && model) rememberDispatchOutcome(ctx.sessionManager, virtualDecisionId, modelKey(model));
           if (!model) {
             state.forceRegistryRefresh = true;
             const lastPhysical = request.reason === "user" && !v2Active ? lastDispatchedPhysical(ctx) : undefined;
@@ -4096,7 +4177,10 @@ export default function bifrostExtension(pi: ExtensionAPI) {
           activeRouteTier = resolved.selectedTier ?? classification.tier;
           activeRouteRequestedTier = classification.tier;
           activeRouteExplicitTier = activeRecoveryToken?.explicitTier ?? (activeRouteOrigin === "explicit_tier");
-          if (!state.enabled || state.pinned) throw new Error("Bifrost: virtual auto was disabled or pinned during routing; select a physical model");
+          if (!state.enabled || state.pinned) {
+            recordDispatchBlockedTransition(ctx);
+            throw new Error("Bifrost: virtual auto was disabled or pinned during routing; select a physical model");
+          }
           debug("virtual", "select", { tier: classification.tier, model: modelKey(model), source: classification.kind === "classified" ? classification.source : "fallback", ...classifierIdentity, skipped: resolved.skipped, routingDurationMs });
           debugLifecycle("virtual", "selected", ctx.sessionManager, correlationTurn, {
             request_correlation_id: requestCorrelationId ?? null,
@@ -4149,7 +4233,10 @@ export default function bifrostExtension(pi: ExtensionAPI) {
           assertNativeTransitionCurrent();
           assertClassifierCurrent();
           const key = modelKey(model);
-          if (pendingPoolDispatch) recordRouteDecision({ ...pendingPoolDispatch, selected: key }, undefined, poolJudgmentId);
+          if (pendingPoolDispatch) {
+            const id = recordRouteDecision({ ...pendingPoolDispatch, selected: key }, undefined, poolJudgmentId);
+            rememberDispatchOutcome(ctx.sessionManager, id, key);
+          }
           if (nativeTransition) {
             recordAutoRouteProof(ctx.sessionManager, nativeTransition);
             log(ctx, `Bifrost: Pi retry selected ${key} after ${nativeSource!.modelKey} failed.`, "warning");
@@ -4558,7 +4645,9 @@ export default function bifrostExtension(pi: ExtensionAPI) {
             ? "auto"
             : "physical";
     // 默认档位取当前配置（改完默认档位立即反映）；最近一条决策另列，避免旧记录冒充当前配置。
-    const latest = readRecentDecisions(process.cwd(), 1)[0];
+    // 最近判定只取真正的路由决策：状态转换（not-opted-in / pinned / disabled）不是「判定」，
+    // 列在这里会把「最近判定」显示成「未开启 · 来源 opt-in:none」。
+    const latest = readRecentDecisions(process.cwd(), 1, new Date(), ["dispatch", "paused-by-preset"])[0];
     return {
       enabled,
       takeover,
@@ -4605,38 +4694,59 @@ export default function bifrostExtension(pi: ExtensionAPI) {
     return expanded;
   };
 
+  /** 池健康结果区的读取窗口：同一次读取里同时收 dispatch 与 outcome，保证两边口径对齐。 */
+  const POOL_RESULT_WINDOW = 2000;
+
   /** 池健康：尝试数来自决策记录，失败数来自可靠性状态，冷却来自 openUntil。 */
-  const routerPanelPool = (ctx: ExtensionContext): PoolTier[] => {
+  const routerPanelPool = (ctx: ExtensionContext): { pool: PoolTier[]; issue?: string } => {
     const cwd = process.cwd();
     const now = Date.now();
-    const reliability = reliabilityView(state.reliabilityV2Store, state.config.reliability, now);
-    const dispatched: string[] = [];
-    for (const record of readRecentDecisions(cwd, 500)) {
-      if (record.kind === "dispatch" && record.model) dispatched.push(record.model);
-    }
-    return Object.entries(state.config.models ?? {}).map(([tier, configured]) => {
+    // 打开面板是安全的重建时机：损坏 sidecar 先隔离归档，页脚不再长期挂着故障提示（ticket 02）。
+    healCorruptReliabilityV2(cwd, state.config.reliability);
+    const { view: reliability, issue } = reliabilityViewWithIssue(state.reliabilityV2Store, state.config.reliability, now);
+    // 结果区只认真实 outcome（ADR-0177 D4）：不再用 dispatch 计数 − recentFailures 派生「成功/尝试」。
+    // 且必须能对上某条 dispatch（ADR-0177 D3：孤立 outcome 不计入成功统计）。
+    // dispatch 与 outcome 必须来自**同一次**读取：两次独立截断会让较早的 dispatch 落选，
+    // 其 outcome 被静默判为「对不上派发」并从成功/尝试里剔除（逐请求一条 dispatch 时很容易超过 N）。
+    const nowDate = new Date();
+    const recentResults = readRecentDecisions(cwd, POOL_RESULT_WINDOW, nowDate, ["dispatch", "outcome"]);
+    const dispatchIds = new Set(
+      recentResults
+        .filter((record) => record.kind === "dispatch")
+        .map((record) => decisionIdOf(record))
+        .filter((id): id is string => !!id),
+    );
+    const outcomes = recentResults
+      .filter((record) => record.kind === "outcome" && record.outcome && record.model
+        && record.attribution !== "model-mismatch"
+        && dispatchIds.has(decisionIdOf(record) ?? ""));
+    const pool = Object.entries(state.config.models ?? {}).map(([tier, configured]) => {
       const patterns = Array.isArray(configured) ? configured : [configured];
       return {
         tier,
         rows: patterns.map((entry) => {
           const keys = poolConcreteKeys(ctx, entry);
-          const tries = dispatched.filter((model) => keys.includes(model)).length;
           const circuits = keys.map((key) => getCircuitState(reliability, key, now, state.config.reliability));
-          const failures = Math.min(circuits.reduce((sum, item) => sum + item.recentFailures, 0), tries);
+          const recentFailures = circuits.reduce((sum, item) => sum + item.recentFailures, 0);
           const openUntil = circuits.reduce<number | undefined>(
             (max, item) => (item.openUntil !== undefined && (max === undefined || item.openUntil > max) ? item.openUntil : max),
             undefined,
           );
+          const tagged = outcomes.filter((record) => keys.includes(record.model ?? ""));
+          const result = tagged.length > 0
+            ? { attempts: tagged.length, success: tagged.filter((record) => record.outcome === "success").length }
+            : undefined;
           return {
             model: entry,
-            attempts: tries,
-            success: Math.max(0, tries - failures),
+            recentFailures,
+            ...(result ? { result } : {}),
             cooldownMinutes: openUntil !== undefined && openUntil > now ? Math.ceil((openUntil - now) / 60_000) : null,
             providerCooldownMinutes: providerCooldownMinutesFor(entry, now),
           };
         }),
       };
     });
+    return { pool, ...(issue ? { issue } : {}) };
   };
 
   /** 成本：执行 = 活动分支，判定 = auxiliary，合计 = 全量保留条目。 */
@@ -4691,31 +4801,52 @@ export default function bifrostExtension(pi: ExtensionAPI) {
     }
   };
 
-  const loadPanelData = (ctx: ExtensionContext): PanelData => ({
-    status: routerPanelStatus(ctx),
-    pool: routerPanelPool(ctx),
-    decisions: readRecentDecisions(process.cwd(), 50).map((record) => ({
-      ts: record.ts,
-      tier: record.tier ?? "?",
-      tierSource: record.tierSource ?? "?",
-      model: record.model ?? "?",
-      skipped: record.skipped.map((skip) => ({ ...skip })),
-      ...(record.selection ? { selection: record.selection } : {}),
-    })),
-    cost: routerPanelCost(ctx),
-    config: routerPanelConfig(),
-    catalog: panelCatalogModels(ctx),
-    profiles: loadModelProfiles(process.cwd()),
-    classifier: routerPanelClassifier(ctx),
-    poolSelection: {
-      enabled: state.config.poolSelection?.enabled === true,
-      label: !state.config.poolSelection?.enabled ? "本地关闭"
-        : poolDecisionGate.token() === null ? "总控禁用"
-        : configuredPoolModel(ctx) ?? "判定模型不可用（配置 poolSelection.model）",
-    },
-    classifierCatalog: classifierCatalogModels(ctx),
-    catalogMeta: panelCatalogMeta(ctx),
-  });
+  const loadPanelData = (ctx: ExtensionContext): PanelData => {
+    const { pool, issue } = routerPanelPool(ctx);
+    // 决策列表只列路由决策与状态转换；outcome 按 decisionId 并到对应 dispatch 行（ADR-0177 D6）。
+    const outcomesByDecision = new Map<string, { status: string; durationMs?: number }>();
+    for (const record of readRecentDecisions(process.cwd(), 500, new Date(), ["outcome"])) {
+      const id = decisionIdOf(record);
+      if (id && record.outcome && record.attribution !== "model-mismatch") {
+        outcomesByDecision.set(id, {
+          status: record.outcome,
+          ...(record.durationMs !== undefined ? { durationMs: record.durationMs } : {}),
+        });
+      }
+    }
+    return {
+      status: routerPanelStatus(ctx),
+      pool,
+      ...(issue ? { poolHealthIssue: issue } : {}),
+      decisions: readRecentDecisions(process.cwd(), 50, new Date(), ROUTING_DECISION_KINDS).map((record) => {
+        const id = decisionIdOf(record);
+        const outcome = id ? outcomesByDecision.get(id) : undefined;
+        return {
+          ts: record.ts,
+          kind: record.kind,
+          tier: record.tier ?? "?",
+          tierSource: record.tierSource ?? "?",
+          model: record.model ?? "?",
+          skipped: record.skipped.map((skip) => ({ ...skip })),
+          ...(record.selection ? { selection: record.selection } : {}),
+          ...(outcome ? { outcome } : {}),
+        };
+      }),
+      cost: routerPanelCost(ctx),
+      config: routerPanelConfig(),
+      catalog: panelCatalogModels(ctx),
+      profiles: loadModelProfiles(process.cwd()),
+      classifier: routerPanelClassifier(ctx),
+      poolSelection: {
+        enabled: state.config.poolSelection?.enabled === true,
+        label: !state.config.poolSelection?.enabled ? "本地关闭"
+          : poolDecisionGate.token() === null ? "总控禁用"
+          : configuredPoolModel(ctx) ?? "判定模型不可用（配置 poolSelection.model）",
+      },
+      classifierCatalog: classifierCatalogModels(ctx),
+      catalogMeta: panelCatalogMeta(ctx),
+    };
+  };
 
   /**
    * 恢复冷却：清选中行（其具体模型键）的 v2 scope cooldown。
@@ -4849,6 +4980,10 @@ export default function bifrostExtension(pi: ExtensionAPI) {
     dimoutInputs.delete(ctx.sessionManager);
     pendingInferredRateBySession.delete(ctx.sessionManager);
     allowanceActivityBySession.delete(ctx.sessionManager);
+    pendingOutcomeBySession.delete(ctx.sessionManager);
+    // 新会话的 pinned 恒为 false（runtime-state：pinned 是 session-local、不继承）：
+    // 上一次会话钉住留下的去重标记在这里清掉，否则再次 pin 会因「已标记」而不落记录。
+    resetStateTransitions(["pinned"]);
     classifierSessionFor(ctx.sessionManager);
     advanceAutoBootstrapLifecycle(ctx.sessionManager, false, ctx);
     cancelAutoBootstrap(ctx.sessionManager, ctx);
@@ -4950,6 +5085,7 @@ export default function bifrostExtension(pi: ExtensionAPI) {
   });
 
   pi.on("turn_end", async (event, ctx) => {
+    recordTurnOutcome(event, ctx);
     pendingInferredRateBySession.delete(ctx.sessionManager);
     if (ctx.signal?.aborted) return;
     const allowanceRetryEnabled = state.config.reliability?.enabled !== false
@@ -5219,6 +5355,7 @@ export default function bifrostExtension(pi: ExtensionAPI) {
       await cleanupProviderTrials(ctx.sessionManager);
       overrideFor(ctx).clear();
       state.pinned = false;
+      resetStateTransitions(["pinned"]);
       state.enabled = true;
       startAutoBootstrap(ctx);
       state.saveModeState();
@@ -5256,6 +5393,8 @@ export default function bifrostExtension(pi: ExtensionAPI) {
 
   pi.on("input", async (event, ctx): Promise<InputEventResult> => {
     recordDimoutInput(ctx, event);
+    // 新用户回合开始：上一回合没被 turn_end 消费的待归因派发已作废，不带进本轮。
+    pendingOutcomeBySession.delete(ctx.sessionManager);
     installPendingBootstrapConfig(ctx.sessionManager);
     const admissionSession = ctx.sessionManager;
     selfSetModelChangeBySession.delete(admissionSession);
@@ -5427,7 +5566,10 @@ export default function bifrostExtension(pi: ExtensionAPI) {
         }
       }
 
-      if (!state.enabled || state.pinned) return { action: "continue" };
+      if (!state.enabled || state.pinned) {
+        recordDispatchBlockedTransition(ctx);
+        return { action: "continue" };
+      }
       if (routingPolicyInvalid(state)) {
         return strictInputHandled(ctx, state, originalText, editorTextAtInput, "Bifrost routing is blocked by an invalid routing or economic policy config; fix the config and run /model-router reload.");
       }
@@ -5602,12 +5744,14 @@ export default function bifrostExtension(pi: ExtensionAPI) {
         state.config.dimoutWidget);
       recordPressureModel(resolved);
       const routeDecision = buildRouteDecisionSummary(classification, attempt);
+      let physicalDecisionId: string | undefined;
       if (routeJudgmentDeadline !== undefined) pendingPoolDispatch = routeDecision;
-      else recordRouteDecision(routeDecision, undefined, undefined, tierEvidence);
+      else physicalDecisionId = recordRouteDecision(routeDecision, undefined, undefined, tierEvidence);
       if (state.config.debug?.enabled) {
         debug("input", "route_decision", { decision: routeDecision });
       }
       const model = resolved.selected;
+      if (physicalDecisionId && model) rememberDispatchOutcome(ctx.sessionManager, physicalDecisionId, modelKey(model));
       const selectedTier = resolved.selectedTier ?? tier;
 
       // Claim the single half-open trial before using the selected model.
@@ -5912,7 +6056,10 @@ export default function bifrostExtension(pi: ExtensionAPI) {
     if (acceptedAction && poolDispatchToken !== undefined && poolDecisionGate.token() !== poolDispatchToken) {
       return strictInputHandled(ctx, state, event.text, readEditorText(ctx), "Bifrost: pool selection authorization changed before dispatch.");
     }
-    if (acceptedAction && poolRouteActivated && pendingPoolDispatch?.selected) recordRouteDecision(pendingPoolDispatch, undefined, poolJudgmentId);
+    if (acceptedAction && poolRouteActivated && pendingPoolDispatch?.selected) {
+      const id = recordRouteDecision(pendingPoolDispatch, undefined, poolJudgmentId);
+      rememberDispatchOutcome(ctx.sessionManager, id, pendingPoolDispatch.selected);
+    }
     if (acceptedAction && deferredPressureDispatch) trackerFor(ctx).begin(deferredPressureDispatch.key);
     pressureAccepted = acceptedAction === true;
     return result;

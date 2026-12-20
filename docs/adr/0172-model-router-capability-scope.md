@@ -4,6 +4,7 @@
 - 日期：2026-12-14
 - 关系：延伸 [ADR-0170](0170-pi-bifrost-vendor-internalization.md)、[ADR-0171](0171-model-router-authority-boundary.md)；评测形态见 [ADR-0166](0166-model-router-evaluation-form.md)（不在本条）
 - ⚠️ **部分被修订**（2026-12-15，ADR-0168）：D4 补充用户级 `model-profiles.json` 画像文件，并把上游命令的配置写入统一到双层 `config.json`。
+- ⚠️ **部分被修订**（2026-12-20，ADR-0177）：D6 的 hidden 可调用集合追加 `decisions`，可见 10 条不变。
 - 涉及路径：`extensions/auto/pi-model-router/`、`extensions/meta/pi-config/`、`eslint.config.js`
 
 ## 背景
@@ -119,3 +120,4 @@ D2 的收敛不可逆（v1 代码删了就没了），代价有限：v1 只服�
   **消解 D2 ↔ D5 的已登记矛盾**：v1 迁移读取是 D5 的唯一例外，且以「迁移标记」划界（原两条对同一批
   `cwd/.pi/bifrost-*.json` 给出相反处置）；D7（评测形态）移出为由 [ADR-0166](0166-model-router-evaluation-form.md)
   承载，本条只留能力边界；D6 明确 `status` 归 hidden 可调用集合。
+- 2026-12-20 部分修订（ADR-0177 D6）：D6 的 hidden 可调用集合追加 `decisions`，可见 10 条不变。

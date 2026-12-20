@@ -186,6 +186,7 @@ import { handleModeOff, handleModeOn, handleModePin, handleModeUnpin } from "./m
 import { handleCacheClear, handleCacheStats } from "./modules/pi/commands/cache.ts";
 import { handleProviders } from "./modules/pi/commands/providers.ts";
 import { handleCost } from "./modules/pi/commands/cost.ts";
+import { handleDecisions } from "./modules/pi/commands/decisions.ts";
 import { handleDiagnosticsCommand } from "./modules/pi/commands/diagnostics.ts";
 import { handlePreview } from "./modules/pi/commands/preview.ts";
 import { handleReliabilityCommand } from "./modules/pi/commands/reliability.ts";
@@ -2789,6 +2790,7 @@ export function createCommandRouter(
 ): (args: string, ctx: ExtensionContext) => Promise<void> {
   const routes: CommandEntry[] = [
     exact("cost", (_args, ctx) => handleCost(ctx)),
+    spaced("decisions", (args, ctx) => handleDecisions(ctx, args)),
     exact("on", (_args, ctx) => handleModeOn(ctx, state)),
     exact("off", (_args, ctx) => handleModeOff(ctx, state)),
     exact("pin", (_args, ctx) => handleModePin(ctx, state)),

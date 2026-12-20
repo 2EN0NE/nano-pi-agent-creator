@@ -6,7 +6,15 @@
  * 为什么有它：e2e 的交互用例需要真实 PTY（本机 pty 紧张时不可跑）；这一层锁住
  * 「面板按键 → index.ts 接线 → 同一份状态落盘」的链路，e2e 仍保留作真实 Pi 验收。
  */
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readdirSync,
+	readFileSync,
+	rmSync,
+	writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -153,6 +161,22 @@ describe('/model-router 面板交互接线（状态视图 o 开关）', () => {
 				version: 1,
 				enabled: false,
 			});
+			// 进入 disabled 状态写一条状态转换记录（ticket 01）
+			const decisionsDir = join(
+				agent,
+				'extensions-data',
+				'pi-model-router',
+				'runtime',
+				'decisions',
+			);
+			const lines = existsSync(decisionsDir)
+				? readdirSync(decisionsDir)
+						.filter((name) => name.endsWith('.jsonl'))
+						.flatMap((name) =>
+							readFileSync(join(decisionsDir, name), 'utf8').trim().split('\n'),
+						)
+				: [];
+			expect(lines.some((line) => line.includes('"kind":"disabled"'))).toBe(true);
 			const after = component!.render(80).join('\n');
 			expect(after).toMatch(/开关\s+关/);
 			expect(after).toContain('关闭（路由关闭）');

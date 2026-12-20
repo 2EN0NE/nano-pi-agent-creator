@@ -107,6 +107,11 @@ export const BIFROST_COMMAND_OPTIONS: readonly CommandSpec[] = [
   // Everything else, in declaration order.
   { value: "cache stats", description: "查看分类缓存统计" },
   { value: "cost", description: "查看本会话用量与成本估算" },
+  {
+    value: "decisions",
+    description: "查看路由决策汇总（窗口/派发/结果）",
+    argumentHint: "[--days N] [--json] [--export <dir>]",
+  },
   // Reachable from the dashboard now that the menu is derived from the
   // registry, and still unconfirmed: this writes the cache file immediately.
   // docs/ui-enhancements.md lists "Destructive confirmation - Confirm cache

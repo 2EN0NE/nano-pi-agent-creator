@@ -134,6 +134,24 @@ export function reliabilityPolicyEvidence(enabled: boolean): Evidence {
   return { source: "reliability", status: enabled ? "available" : "disabled", facts: { enabled } };
 }
 
+/** 只读视图 + 投影故障原因：池健康要能区分「读不到」与「没模型在冷却」。 */
+export function reliabilityViewWithIssue(
+  store: { readSnapshot(): Readonly<ReliabilityV2State> } | undefined,
+  config: ReliabilityConfig | undefined,
+  now = Date.now(),
+): { view: ReliabilityState; issue?: string } {
+  if (!store) return { view: emptyReliabilityState() };
+  try {
+    return { view: projectReliabilityV2ForRouting(store.readSnapshot(), reliabilityV2Config(config), now) };
+  } catch (error) {
+    const issue = error instanceof Error ? error.message : String(error);
+    logWarn(
+      `[bifrost] reliability v2 snapshot could not be projected; circuit view is empty for this read: ${issue}`,
+    );
+    return { view: emptyReliabilityState(), issue };
+  }
+}
+
 /**
  * v2 store → 只读电路视图（ADR-0167：只剩 v2）。
  *
@@ -145,15 +163,5 @@ export function reliabilityView(
   config: ReliabilityConfig | undefined,
   now = Date.now(),
 ): ReliabilityState {
-  if (!store) return emptyReliabilityState();
-  try {
-    return projectReliabilityV2ForRouting(store.readSnapshot(), reliabilityV2Config(config), now);
-  } catch (error) {
-    logWarn(
-      `[bifrost] reliability v2 snapshot could not be projected; circuit view is empty for this read: ${
-        error instanceof Error ? error.message : String(error)
-      }`,
-    );
-    return emptyReliabilityState();
-  }
+  return reliabilityViewWithIssue(store, config, now).view;
 }
