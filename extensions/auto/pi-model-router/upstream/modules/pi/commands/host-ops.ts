@@ -57,8 +57,9 @@ export function uiBusy(ctx: ExtensionContext, message: string) {
 
 export function uiDone(ctx: ExtensionContext) {
   if (ctx.mode === "tui" && ctx.hasUI) {
+    // 只还原文案，不动 workingVisible：显隐归 pi 的 turn_start / agent_settled 生命周期管，
+    // 这里设 false 会把整个进程的 working 行永久隐藏（直到 /reload），连 whimsical 等改写也看不到（本地补丁 #56）。
     ctx.ui.setWorkingMessage(undefined);
-    ctx.ui.setWorkingVisible(false);
   }
 }
 

@@ -5001,7 +5001,7 @@ describe("route dispatch", () => {
     assert.equal(messages.at(-1), "", "busy message was cleared");
     const visible = calls.filter((c) => c.kind === "working-visible").map((c) => c.value);
     assert.equal(visible[0], true);
-    assert.equal(visible.at(-1), false, "working indicator was hidden");
+    assert.equal(visible.includes(false), false, "working indicator visibility is never turned off");
     const modeStatuses = calls
       .filter((c) => c.kind === "status" && String(c.value).startsWith("router:"))
       .map((c) => String(c.value));
@@ -5023,7 +5023,7 @@ describe("route dispatch", () => {
     const messages = calls.filter((c) => c.kind === "working-message").map((c) => String(c.value));
     assert.equal(messages.at(-1), "", "busy message was cleared");
     const visible = calls.filter((c) => c.kind === "working-visible").map((c) => c.value);
-    assert.equal(visible.at(-1), false, "working indicator was hidden");
+    assert.equal(visible.includes(false), false, "working indicator visibility is never turned off");
     const modeStatuses = calls
       .filter((c) => c.kind === "status" && String(c.value).startsWith("router:"))
       .map((c) => String(c.value));

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.1 (2026-12-21)
+
+- 修复 working 行被永久隐藏：`uiDone` 不再调 `ui.setWorkingVisible(false)`（只还原文案），
+  显隐交给 pi 的 `turn_start`/`agent_settled` 生命周期（本地补丁 #56）。此前路由每轮 `uiBusy→uiDone`
+  后 `workingVisible` 一直为 `false`，直到 `/reload` 才恢复，导致 whimsical 等改写 working 行的插件全部看不到。
+
 ## 0.2.0 (2026-12-20)
 
 - 决策审计改造（ADR-0177）：`dispatch` 记录带 `decisionId`（旧 `judgmentId` 读侧兼容）；新增 `outcome`
