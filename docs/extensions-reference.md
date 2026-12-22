@@ -251,6 +251,14 @@ CLI 桥接（用于 shell 脚本/后台任务）：
 - `create_goal` — 仅当用户或系统/开发者指令明确要求时才创建目标；不要从普通任务推断目标。仅当明确请求 token 预算时才设置 token_budget。若存在未完成目标则失败；若前一个目标已完成则被替换。
 - `update_goal` — 更新现有目标。仅用此工具将目标标记为已达成或确实被阻塞。仅当目标真正达成且没有剩余必需工作时，才将 status 设为 complete。仅当相同的阻塞条件已连续重复至少三个目标轮次且 agent 陷入僵局时，才将 status 设为 blocked。不要仅仅因为预算即将耗尽或你正在停止工作就将目标标记为完成。
 
+### pi-sleep-memory
+
+路径: `extensions/context/pi-sleep-memory/index.ts`
+
+**命令**
+
+- `/sleep` — Nightly memory review: /sleep [status|doctor|review|memories|settings|schedule|run|help]
+
 ### project-subpath-context
 
 路径: `extensions/context/project-subpath-context/index.ts`

@@ -1,0 +1,25 @@
+{
+	"name": "@zenone/pi-sleep-memory",
+	"version": "0.1.0",
+	"description": "Personal nightly memory review: capture authorized input, consolidate into candidates, review and approve formal memories in a Chinese TUI",
+	"type": "module",
+	"license": "MIT",
+	"pi": {
+		"extensions": [
+			"./index.ts"
+		],
+		"skills": [],
+		"prompts": []
+	},
+	"repository": {
+		"type": "git",
+		"url": "https://github.com/2EN0NE/nano-pi-agent-creator.git",
+		"directory": "extensions/context/pi-sleep-memory"
+	},
+	"keywords": [
+		"pi-extension",
+		"memory",
+		"sleep",
+		"tui"
+	]
+}

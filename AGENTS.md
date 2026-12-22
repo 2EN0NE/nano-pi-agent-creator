@@ -176,6 +176,7 @@ TUI 用例的写法（`tui_expect_test` / 就绪门 / 收尾两段式）见 [`te
 - **`render()` 返回的每一行都必须 `truncateToWidth(line, width)` 兜底**；对齐/截断只用 `visibleWidth`，禁止混用 `.length`。
 - **`ctx.ui.setStatus(key, text)` 的文本必须以半角 `|` 开头**（`| prefix:text`）。widget-wrangler 会自动补前缀并 `log.warn`——那是兜底不是许可。
 - **禁双宽 emoji / Unicode 图标**（宽度不确定会撑爆行宽），单宽箭头 `↑↓←→` 例外。纯横线范式（顶框带插件名、内容行缩进、底框纯横线）见 [ADR-0084](docs/adr/0084-tui-visual-spec-completion.md)。
+- **时间显示与调度统一用本机时区**：持久化/日志用 UTC ISO，面向用户展示必须转本地时间，禁止直接打印带 Z 的 ISO 串。调度窗口与系统定时器按本机时间解释，跨进程比较避免用 UTC 日期直接判断“今天/窗口”。
 
 ### TUI 测试强制要求 【强制】
 

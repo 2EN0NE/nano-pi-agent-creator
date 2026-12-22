@@ -35,6 +35,9 @@ const EXEMPT_FILES = new Set([
 	// （`@zenone/*` 内部 `.js` 后缀导入在 `node --experimental-strip-types` 下解析不了，
 	// 而上游套件正是那个 loader 跑的），因此它必然手写路径与 raw JSON IO。
 	'extensions/auto/pi-model-router/upstream',
+	// pi-sleep-memory（ADR-0185 D10）：独立运维入口在原生 Node 下运行、不引 `@zenone/pi-config`；
+	// 配置层自实现仍保持用户级+项目级双层、原子写与 0600/0700 权限，例外已登记。
+	'extensions/context/pi-sleep-memory',
 ]);
 
 interface Finding {

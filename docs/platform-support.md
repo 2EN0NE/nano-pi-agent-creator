@@ -6,13 +6,14 @@
 
 ## 总表
 
-| 能力                                               | macOS / Linux        | Windows（原生）                                                       | Windows（Git Bash / WSL） |
-| -------------------------------------------------- | -------------------- | --------------------------------------------------------------------- | ------------------------- |
-| `git clone` / `npm install`                        | ✅                   | ✅                                                                    | ✅                        |
-| `npm test`（vitest）、`format:check`、`lint*`      | ✅                   | ✅（少数用例需 POSIX shell 或符号链接特权，见 [例外清单](#例外清单)） | ✅                        |
-| `npm run sync`（含 `@zenone/*` 链接、npm install） | ✅                   | ✅（用 junction，无需特权）                                           | ✅                        |
-| `npm run e2e`                                      | ✅                   | ❌                                                                    | ✅                        |
-| `scripts/offline.sh` 打包 / `install.sh`           | ✅（目标是老 Linux） | ❌                                                                    | ❌                        |
+| 能力                                               | macOS / Linux                                  | Windows（原生）                                                       | Windows（Git Bash / WSL） |
+| -------------------------------------------------- | ---------------------------------------------- | --------------------------------------------------------------------- | ------------------------- |
+| `git clone` / `npm install`                        | ✅                                             | ✅                                                                    | ✅                        |
+| `npm test`（vitest）、`format:check`、`lint*`      | ✅                                             | ✅（少数用例需 POSIX shell 或符号链接特权，见 [例外清单](#例外清单)） | ✅                        |
+| `npm run sync`（含 `@zenone/*` 链接、npm install） | ✅                                             | ✅（用 junction，无需特权）                                           | ✅                        |
+| `npm run e2e`                                      | ✅                                             | ❌                                                                    | ✅                        |
+| `scripts/offline.sh` 打包 / `install.sh`           | ✅（目标是老 Linux）                           | ❌                                                                    | ❌                        |
+| 插件系统调度注册（pi-sleep-memory）                | ✅（macOS LaunchAgent / Linux crontab 标记块） | ❌（`unsupported-platform`，状态显示不支持）                          | ❌                        |
 
 ## Windows 用户需要知道的六件事
 
