@@ -20,17 +20,37 @@
 # 用法：copy_extension_entry_with_siblings <入口源文件> <目标扩展根目录> <目标名>
 copy_extension_entry_with_siblings() {
 	local src="$1" dest_root="$2" name="$3"
-	local refs
-	refs=$(sed -n "s/.*from '\.\/\([^']*\)\.js'.*/\1/p" "$src" | sort -u)
-	if [[ -z "$refs" ]]; then
+	local src_dir="${src%/*}"
+	local first_refs
+	first_refs=$(sed -n "s/.*from '\.\/\([^']*\)\.js'.*/\1/p" "$src" | sort -u)
+	if [[ -z "$first_refs" ]]; then
 		cp "$src" "$dest_root/$name.ts"
 		return 0
 	fi
 	mkdir -p "$dest_root/$name"
 	cp "$src" "$dest_root/$name/index.ts"
-	local ref
-	for ref in $refs; do
-		[[ -f "${src%/*}/$ref.ts" ]] && cp "${src%/*}/$ref.ts" "$dest_root/$name/$ref.ts"
+	# 依赖可能传递（如 preset/skills.ts → locked-toggle.ts → panel.ts）：按队列递归拷贝
+	# 每个相对模块及其子目录，避免沙箱里只拷到第一层后报 Cannot find module。
+	local -a queue=("$src")
+	local seen=$'\n'"$src"$'\n'
+	local file refs ref cand rel dest
+	while [[ ${#queue[@]} -gt 0 ]]; do
+		file="${queue[0]}"
+		queue=("${queue[@]:1}")
+		refs=$(sed -n "s/.*from '\.\/\([^']*\)\.js'.*/\1/p" "$file" | sort -u)
+		for ref in $refs; do
+			cand="${file%/*}/$ref.ts"
+			[[ -f "$cand" ]] || continue
+			case "$seen" in
+				*$'\n'"$cand"$'\n'*) continue ;;
+			esac
+			seen+="$cand"$'\n'
+			rel="${cand#"$src_dir"/}"
+			dest="$dest_root/$name/$rel"
+			mkdir -p "$(dirname "$dest")"
+			cp "$cand" "$dest"
+			queue+=("$cand")
+		done
 	done
 	return 0
 }

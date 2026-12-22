@@ -88,7 +88,7 @@ JSON
     echo "FAIL: unexpected exit code $TUI_EXIT_CODE"
     F=$((F + 1))
   fi
-  tui_assert_contains "选择预设" "面板标题应显示" || F=$((F + 1))
+  tui_assert_contains "当前生效：" "预设现状行应显示" || F=$((F + 1))
   tui_assert_contains "[全局] plan" "来源标记应显示" || F=$((F + 1))
 
   rm -rf "$preset_home"
@@ -252,8 +252,9 @@ JSON
   exit $F
 TEST
 
-test_it "expect: 激活后 /tools 写操作被拒绝并告警（ADR-0049 契约4）" <<'TEST'
-  # 激活带 tools 白名单的 preset → 在 /tools 面板 toggle（写操作）应被拒绝 + error 告警
+test_it "expect: 激活后 /tools 写操作由锁定项面板拦截（ADR-0181 D1）" <<'TEST'
+  # 激活带 tools 白名单的 preset → 在 /tools 面板 toggle（写操作）应弹出锁定项三选一面板，
+  # 不再只弹旧版「修改不被允许」错误；确认前活动集不变。
   local preset_home="$ROOT_DIR/.pi/tmp/preset-e2e-home-$$"
   mkdir -p "$preset_home/.pi/agent/extensions-data/preset"
   cat > "$preset_home/.pi/agent/extensions-data/preset/config.json" <<'JSON'
@@ -283,8 +284,9 @@ JSON
   ' 30 110 "" "$preset_home"
 
   local F=0
-  tui_assert_contains "修改不被允许" "写操作应被拒绝并告警" || F=$((F + 1))
-  tui_assert_contains "已启用工具：1/" "拒绝后活动集不应变化（仍为白名单 1/N）" || F=$((F + 1))
+  tui_assert_contains "临时突破" "锁定项面板应给出临时突破选项" || F=$((F + 1))
+  tui_assert_contains "取消" "锁定项面板应给出取消选项" || F=$((F + 1))
+  tui_assert_contains "已启用工具：1/" "确认前活动集不应变化（仍为白名单 1/N）" || F=$((F + 1))
 
   rm -rf "$preset_home"
   tui_cleanup

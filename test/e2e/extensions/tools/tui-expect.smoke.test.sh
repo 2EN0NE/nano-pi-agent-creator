@@ -114,7 +114,7 @@ test_it "expect: /tools 的 F1 帮助在真实 Pi 里可达，回填关闭也不
     send "\025"
     sleep 0.3
     drain_pty 20
-    send_and_wait "/preset\r" {选择预设}
+    send_and_wait "/preset\r" {当前生效}
     drain_pty 40
   ' 40 110
 
@@ -123,7 +123,7 @@ test_it "expect: /tools 的 F1 帮助在真实 Pi 里可达，回填关闭也不
   fi
   tui_assert_contains "preset · 工具 · 帮助" "F1 应真的打开帮助面板" || exit 1
   tui_assert_contains "Enter 回填" "帮助面板应给出回填键位" || exit 1
-  tui_assert_contains "选择预设" "回填关面板后命令仍可用" || exit 1
+  tui_assert_contains "当前生效" "回填关面板后命令仍可用" || exit 1
 
   # 留痕：帮助回填关闭也必须走到收尾（`tools config closed`）。
   local padded log_dir
@@ -144,7 +144,7 @@ test_it "expect: Esc 关闭面板后输入路径仍可用（无残留覆盖层�
     send "\033"
     sleep 1
     drain_pty 20
-    send_and_wait "/preset\r" {选择预设}
+    send_and_wait "/preset\r" {当前生效}
     drain_pty 40
   ' 40 110
 
@@ -152,7 +152,7 @@ test_it "expect: Esc 关闭面板后输入路径仍可用（无残留覆盖层�
     echo "FAIL: TUI exited with code $TUI_EXIT_CODE"; exit 1
   fi
   # Esc 之后还能用斜杠命令打开另一个面板 → 覆盖层已关、主输入未被吞
-  tui_assert_contains "选择预设" "Esc 后 /preset 面板应正常打开" || exit 1
+  tui_assert_contains "当前生效" "Esc 后 /preset 面板应正常打开" || exit 1
   echo "PASS: Esc 关闭 /tools 后命令面板仍可用"
 
   tui_cleanup
