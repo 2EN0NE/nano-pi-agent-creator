@@ -25,6 +25,7 @@ import { presetListPanel, renderToolsHelpText, toolsCommands } from './command-h
 import { createLogger } from '@zenone/pi-logger';
 import { applyToolEntries } from './chain.js';
 import { loadLayeredConfig } from '@zenone/pi-config';
+import { createLockedToggleRunner, type LockedToggleApi } from './locked-toggle.js';
 
 const log = createLogger('tools');
 
@@ -208,6 +209,12 @@ export default function toolsExtension(pi: ExtensionAPI) {
 			}
 
 			allTools = pi.getAllTools();
+			(
+				globalThis as {
+					__presetGovernanceApi?: { notifyHints?: (ctx: ExtensionContext) => void };
+				}
+			).__presetGovernanceApi?.notifyHints?.(ctx);
+			const runLockedToggle = createLockedToggleRunner();
 
 			// dialog-source: human 命令/面板入口：仅人类主动调用（ADR-0161 B 类）
 			await ctx.ui.custom((tui, theme, keybindings, done) => {
@@ -325,7 +332,29 @@ export default function toolsExtension(pi: ExtensionAPI) {
 						if (guard) {
 							const r = guard.canModify('tools', [...nextTools]);
 							if (!r.allowed) {
-								ctx.ui.notify(r.reason ?? 'tools 修改不被允许', 'error');
+								const governance = (
+									globalThis as {
+										__presetGovernanceApi?: LockedToggleApi;
+									}
+								).__presetGovernanceApi;
+								if (!governance) {
+									ctx.ui.notify(r.reason ?? 'tools 修改不被允许', 'error');
+									return;
+								}
+								runLockedToggle(
+									ctx,
+									{ dimension: 'tools', item: id, enable: willEnable },
+									governance,
+									{
+										lockedReason: r.reason ?? 'tools 修改不被允许',
+										onApplied: () => {
+											for (const item of items) {
+												item.label = `${effectiveTools().includes(item.id) ? '• ' : '  '}${item.id}`;
+											}
+											tui.requestRender();
+										},
+									},
+								);
 								return;
 							}
 						}
@@ -350,6 +379,18 @@ export default function toolsExtension(pi: ExtensionAPI) {
 						const names = new Set(toolNames());
 						const applied = [...nextTools].filter((n) => names.has(n));
 						pi.setActiveTools(applied);
+						(
+							globalThis as {
+								__presetGovernanceApi?: {
+									recordManualChange?: (
+										d: 'tools' | 'skills',
+										i: string,
+										e: boolean,
+										c: ExtensionContext,
+									) => void;
+								};
+							}
+						).__presetGovernanceApi?.recordManualChange?.('tools', id, willEnable, ctx);
 						log.info('tools applied', {
 							source: 'manual',
 							effectiveCount: applied.length,

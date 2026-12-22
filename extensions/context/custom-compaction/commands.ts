@@ -21,4 +21,9 @@ export const compactionCommands = [
 		draft: '/custom-compact ',
 		description: '手动触发压缩；不指定方法时打开选择器。',
 	},
+	{
+		usage: '/custom-compaction-rule',
+		draft: '/custom-compaction-rule',
+		description: '为最近命中的自动规则提交明确方法反馈，或查看/采纳/撤销规则提升候选。',
+	},
 ] as const;

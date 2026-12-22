@@ -11,6 +11,7 @@
 
 import { existsSync, copyFileSync, mkdirSync, readFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { dirname, join } from 'node:path';
 import { readJsonFile, resolveConfigPaths, writeJsonAtomic } from '@zenone/pi-config';
 import { createLogger } from '@zenone/pi-logger';
@@ -87,11 +88,71 @@ export interface Condition {
 export const USE_WAIT = 'wait';
 
 export interface ConditionRow {
+	/** 稳定规则身份；旧配置缺失时由 normalizePolicy 按语义指纹补全 */
+	id?: string;
 	/** 省略 = 无条件（只允许末行，且至多一行） */
 	when?: Condition;
 	/** 方法 id 或 USE_WAIT */
 	use: string;
 	alternatives?: string[];
+}
+
+type CanonicalRuleValue =
+	string | number | boolean | null | CanonicalRuleValue[] | { [key: string]: CanonicalRuleValue };
+
+function canonicalRuleValue(value: unknown): CanonicalRuleValue {
+	if (Array.isArray(value)) return value.map(canonicalRuleValue);
+	if (value && typeof value === 'object') {
+		const out: { [key: string]: CanonicalRuleValue } = {};
+		for (const [k, v] of Object.entries(value as Record<string, unknown>)
+			.filter(([, item]) => item !== undefined)
+			.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
+			out[k] = canonicalRuleValue(v);
+		}
+		return out;
+	}
+	if (value === undefined) return null;
+	return value as string | number | boolean | null;
+}
+
+/** 规则语义指纹：条件、目标方法与替补构成，不含列表位置。 */
+export function ruleSemanticFingerprint(row: ConditionRow): string {
+	const payload = JSON.stringify(
+		canonicalRuleValue({
+			when: row.when ?? {},
+			use: row.use,
+			alternatives: row.alternatives ?? [],
+		}),
+	);
+	return createHash('sha256').update(payload).digest('hex').slice(0, 16);
+}
+
+/** 规则稳定身份：显式 id 优先；旧配置无 id 时用语义指纹生成。 */
+export function ruleIdentity(row: ConditionRow): string {
+	const explicit = typeof row.id === 'string' ? row.id.trim() : '';
+	return explicit || `rule-${ruleSemanticFingerprint(row)}`;
+}
+
+/**
+ * 给一组规则行补稳定 id（副本，不改入参）。同一数组内语义相同的重复行按出现顺序追加
+ * `-2`/`-3` 后缀。
+ *
+ * 读路径（`normalizePolicy`）与「直接解析磁盘原文定位规则」（`rule-promotion.ts` 的
+ * 预览/撤销）必须用同一个分配算法，否则文件里没有显式 id 的行在内存里拿到的后缀 id
+ * 永远对不上原文推导出的 id。
+ */
+export function assignStableRuleIds(rows: readonly ConditionRow[]): ConditionRow[] {
+	const used = new Set<string>();
+	return rows.map((row) => {
+		const base = ruleIdentity(row);
+		let id = base;
+		let n = 2;
+		while (used.has(id)) {
+			id = `${base}-${n++}`;
+		}
+		used.add(id);
+		return row.id === id ? row : { ...row, id };
+	});
 }
 
 export interface ModelRuleGroup {
@@ -394,17 +455,39 @@ export interface DecideInput {
 	projectedRemaining?: number;
 }
 
+export interface MatchedRuleRef {
+	id: string;
+	fingerprint: string;
+	use: string;
+	index: number;
+	alternatives?: string[];
+	group?: string;
+}
+
 export interface Decision {
 	kind: 'compact' | 'wait';
 	plan: string[];
 	/** 命中的行索引（0 基）；无命中 = undefined */
 	rowIndex?: number;
 	rowText?: string;
+	/** 实际命中的规则身份、语义指纹与当时使用的方法（fallback 无此字段） */
+	matchedRule?: MatchedRuleRef;
 	reason: string;
 	group?: string;
 	skipped?: Array<{ index: number; reason: string }>;
 	/** 在给定状态下永远走不到的行索引（首命中的遮蔽效应） */
 	maskedRows: number[];
+}
+
+function matchedRuleRef(row: ConditionRow, index: number, group?: string): MatchedRuleRef {
+	return {
+		id: ruleIdentity(row),
+		fingerprint: ruleSemanticFingerprint(row),
+		use: row.use,
+		index,
+		...(row.alternatives ? { alternatives: [...row.alternatives] } : {}),
+		...(group ? { group } : {}),
+	};
 }
 
 function modelMatches(pattern: string, spec: string): boolean {
@@ -639,12 +722,14 @@ export function decide(
 	if (hitIndex !== undefined) {
 		const row = policy.rows[hitIndex];
 		const rowText = describeRow(row);
+		const matchedRule = matchedRuleRef(row, hitIndex);
 		if (row.use === USE_WAIT) {
 			return {
 				kind: 'wait',
 				plan: [],
 				rowIndex: hitIndex,
 				rowText,
+				matchedRule,
 				reason: 'row:wait',
 				maskedRows,
 			};
@@ -655,6 +740,7 @@ export function decide(
 				plan: [],
 				rowIndex: hitIndex,
 				rowText,
+				matchedRule,
 				reason: `row:${row.use}:unavailable`,
 				maskedRows,
 			};
@@ -665,6 +751,7 @@ export function decide(
 			plan: [row.use, ...rest],
 			rowIndex: hitIndex,
 			rowText,
+			matchedRule,
 			reason: `row:${row.use}`,
 			maskedRows,
 		};
@@ -779,6 +866,7 @@ function decideModelGroup(
 			skipped,
 			rowIndex: index,
 			rowText: describeRow(row),
+			matchedRule: matchedRuleRef(row, index, group),
 			reason: `row:${row.use}`,
 			maskedRows,
 		};
@@ -1195,15 +1283,22 @@ export function normalizePolicy(raw: PolicyConfig): PolicyConfig {
 	// 写了 `policy.modelGroups` 就是 v2 的意图：丢字段等于把用户的专用规则静默换成全局阈值
 	// （ADR-0133 要消除的正是这种提前压缩）。缺 `v` 只在读取处大声告警，不在归一化里改写语义。
 	const grouped = Array.isArray(p.modelGroups);
+	const rows = assignStableRuleIds(Array.isArray(p.rows) ? p.rows : base.policy.rows);
+	const modelGroups = Array.isArray(p.modelGroups)
+		? p.modelGroups.map((group) => ({
+				...group,
+				rows: assignStableRuleIds(group.rows ?? []),
+			}))
+		: undefined;
 	return {
 		v: grouped ? 2 : POLICY_SCHEMA_VERSION,
 		methods,
 		policy: {
-			...(grouped ? { modelGroups: p.modelGroups } : {}),
+			...(modelGroups ? { modelGroups } : {}),
 			id: p.id ?? 'policy',
 			label: p.label ?? '策略',
 			gates: { ...base.policy.gates, ...(p.gates ?? {}) },
-			rows: Array.isArray(p.rows) ? p.rows : base.policy.rows,
+			rows,
 			fallback: p.fallback ?? 'wait',
 			// 显式空数组 = "不自动压缩"（与 ADR-0071 的空集语义一致）：
 			// 只有**缺字段**时才回落默认候选集，不能把用户手写的 `[]` 静默改成"全部方法"。

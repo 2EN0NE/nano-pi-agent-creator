@@ -76,7 +76,7 @@ import {
 	truncateToWidth,
 	wrapTextWithAnsi,
 } from '@earendil-works/pi-tui';
-import { readJsonFile, resolveConfigPaths, writeJsonAtomic } from '@zenone/pi-config';
+import { readJsonFile, writeJsonAtomic } from '@zenone/pi-config';
 import { createStateStore } from '@zenone/pi-state';
 import { showConfirm, showSelect } from '@zenone/pi-selector';
 import { withPluginHelp } from '@zenone/pi-tui-helpers';
@@ -96,6 +96,31 @@ import skillsExtension from './skills.js';
 import commandsExtension from './commands.js';
 import promptEditorExtension from './prompt-editor.js';
 import modelExtension, { pickModel } from './model.js';
+import {
+	appendDriftEvents,
+	applyUndoRecord,
+	buildDisableExtensionPlan,
+	buildPreferencePromotionPlan,
+	candidateSatisfiedByPreset,
+	commitConfigPlan,
+	ignorePreferenceCandidate,
+	listDriftCandidates,
+	listPreferenceCandidates,
+	listUndoRecords,
+	presetConfigPaths,
+	recordPreferenceEvidence,
+	type DriftCandidate,
+	type DriftEventRecord,
+	type PreferenceCandidate,
+	type PromotionScope,
+} from './governance.js';
+import {
+	showPresetConfirmPanel,
+	showPresetGovernancePanel,
+	showPresetListPanel,
+	type PresetGovernanceView,
+	type PresetPanelItem as GovernancePanelItem,
+} from './panel.js';
 
 const log = createLogger('preset');
 
@@ -170,7 +195,7 @@ function normalizePresets(config: PresetsConfig): PresetsConfig {
  * Uses @zenone/pi-config standard paths.
  */
 function loadFilePresets(cwd: string): FilePresets {
-	const paths = resolveConfigPaths('preset', { cwd });
+	const paths = presetConfigPaths(cwd);
 	// 用户级文件缺失时用**内存里**的默认值，不落盘。
 	// 曾经的做法是 session_start 里 seed 一份用户级 config.json，但那是一次
 	// 「读取即写入」的副作用：任何跑 pi 的进程（含 e2e）都会在 `$HOME/.pi/agent/
@@ -277,7 +302,7 @@ export function nextCopyName(name: string, exists: (n: string) => boolean): stri
  * 纯函数（除文件 IO），供提升（promote）逻辑与测试复用。
  */
 export function persistPresetToProject(cwd: string, name: string, preset: Preset): PresetsConfig {
-	const paths = resolveConfigPaths('preset', { cwd });
+	const paths = presetConfigPaths(cwd);
 	const projectRaw = (readJsonFile(paths.projectFile) as PresetsConfig | null) ?? {};
 	projectRaw[name] = preset;
 	writeJsonAtomic(paths.projectFile, projectRaw);
@@ -289,7 +314,7 @@ export function persistPresetToProject(cwd: string, name: string, preset: Preset
  * 与 persistPresetToProject 对称，供 instructions 等多行字段编辑后写回全局级 preset。
  */
 export function persistPresetToUser(cwd: string, name: string, preset: Preset): PresetsConfig {
-	const paths = resolveConfigPaths('preset', { cwd });
+	const paths = presetConfigPaths(cwd);
 	// 与 loadFilePresets 同源：文件不存在时以内存默认值为基底，
 	// 否则首次保存只会写回被编辑的那一个 preset，其余内置默认项会消失。
 	// 同样必须**克隆**（同 loadFilePresets 的理由）：浅拷贝仍与 DEFAULT_PRESETS 共享
@@ -378,6 +403,27 @@ export default function presetExtension(pi: ExtensionAPI) {
 	 */
 	let activeSource: PresetSource | undefined;
 	let originalState: OriginalState | undefined;
+	/**
+	 * 本次 preset 激活内的人工临时突破（ADR-0181 D2）。
+	 * 只在内存中、随激活生命周期存在；切换/清除/会话恢复/reload 后清空。
+	 */
+	let tempOverrides: Partial<Record<'tools' | 'skills', string[]>> = {};
+	/** 激活时刻已注册的工具名：用于区分运行时动态注册与其它漂移来源。 */
+	let activationToolNames = new Set<string>();
+	const fallbackSessionId = `local-${process.pid}-${Date.now()}`;
+
+	function currentSessionId(ctx?: ExtensionContext): string {
+		return ctx?.sessionManager?.getSessionId?.() ?? fallbackSessionId;
+	}
+
+	function effectivePolicy(): Preset | undefined {
+		if (!activePreset) return undefined;
+		return {
+			...activePreset,
+			...(tempOverrides.tools !== undefined ? { tools: tempOverrides.tools } : {}),
+			...(tempOverrides.skills !== undefined ? { skills: tempOverrides.skills } : {}),
+		};
+	}
 	// 面板的只读来源行（ADR-0144 D2）：闭包读上面三处状态 + 链报告里**真正施加策略的最近一层**路径
 	// （`pickChainLayerPath` 跳过解析失败与零贡献的层——它们不是「为什么被锁」的答案）
 	setPresetSourceProvider(() => ({
@@ -568,6 +614,9 @@ export default function presetExtension(pi: ExtensionAPI) {
 		/** 展示名（默认同身份）。链用固定身份 + 链文件里的展示名，见 CHAIN_PRESET_ID。 */
 		label?: string,
 	): Promise<boolean> {
+		// 新一次激活：丢弃上一次的临时突破，并记录激活时刻工具清单（供漂移归因）
+		tempOverrides = {};
+		activationToolNames = new Set(pi.getAllTools().map((t) => t.name));
 		// Snapshot state before the first preset is applied (i.e. only when transitioning from no-preset)
 		if (activePresetName === undefined) {
 			originalState = {
@@ -652,6 +701,7 @@ export default function presetExtension(pi: ExtensionAPI) {
 
 		if (name === '(none)') {
 			// Clear preset and restore original state
+			tempOverrides = {};
 			activePresetName = undefined;
 			activePreset = undefined;
 			activeSource = undefined;
@@ -789,7 +839,17 @@ export default function presetExtension(pi: ExtensionAPI) {
 	/**
 	 * Show preset selector UI — master-detail 两级导航面板（ADR-0093）。
 	 */
+	function currentGovernanceBadge(ctx: ExtensionContext): string {
+		const counts = readGovernanceCounts(ctx);
+		if (!counts) return '';
+		const parts: string[] = [];
+		if (counts.prefs > 0) parts.push(`建议 ${counts.prefs}`);
+		if (counts.drift > 0) parts.push(`漂移 ${counts.drift}`);
+		return parts.join(' / ');
+	}
+
 	async function showPresetSelector(ctx: ExtensionContext): Promise<void> {
+		let initialPresetIndex: number | undefined;
 		const buildItems = (): PresetPanelItem[] => {
 			const list = listScopedPresets();
 			const items: PresetPanelItem[] = list.map((s) => ({
@@ -818,9 +878,14 @@ export default function presetExtension(pi: ExtensionAPI) {
 				return;
 			}
 
-			// 初始选中 = 当前激活项（无则第一项）
+			// 初始选中 = 当前激活项（无则第一项）；从治理页签返回时保留预设页签的光标
 			const activeIndex = items.findIndex((it) => it.isActive);
-			const initialIndex = activeIndex >= 0 ? activeIndex : 0;
+			const initialIndex =
+				initialPresetIndex !== undefined
+					? Math.max(0, Math.min(initialPresetIndex, items.length - 1))
+					: activeIndex >= 0
+						? activeIndex
+						: 0;
 
 			// 面板 actions：连接 UI 与数据层（闭包捕获 ctx + presetExtension 数据）
 			const actions: PresetPanelActions = {
@@ -1003,26 +1068,32 @@ export default function presetExtension(pi: ExtensionAPI) {
 				},
 			};
 
-			const result = await ctx.ui.custom<string | null | EditInstructionsRequest>(
-				(tui, theme, _kb, done) => {
-					const panel = new PresetPanelComponent(
-						items,
-						tui,
-						theme,
-						done,
-						initialIndex,
-						actions,
-					);
-					// `n` 新建名字、`e` 编辑时面板会切到输入态：`?` 在输入态让位由
-					// `canOpenWhen` 负责（ADR-0144 D3）
-					return withPresetPanelHelp(panel, {
-						tui,
-						theme,
-						ui: ctx.ui,
-						done,
-					});
-				},
-			);
+			const result = await ctx.ui.custom<PresetPanelResult>((tui, theme, _kb, done) => {
+				const panel = new PresetPanelComponent(
+					items,
+					tui,
+					theme,
+					done,
+					initialIndex,
+					actions,
+					currentGovernanceBadge(ctx),
+				);
+				// `n` 新建名字、`e` 编辑时面板会切到输入态：`?` 在输入态让位由
+				// `canOpenWhen` 负责（ADR-0144 D3）
+				return withPresetPanelHelp(panel, {
+					tui,
+					theme,
+					ui: ctx.ui,
+					done,
+				});
+			});
+
+			if (isOpenGovernanceRequest(result)) {
+				initialPresetIndex = result.selectedIndex;
+				const next = await showGovernanceHub(ctx);
+				if (next === 'preset') continue;
+				return;
+			}
 
 			// 多行 instructions 编辑：关面板后调 ctx.ui.editor（预填当前值），写回后重开面板
 			if (isEditInstructionsRequest(result)) {
@@ -1271,40 +1342,63 @@ export default function presetExtension(pi: ExtensionAPI) {
 	}
 
 	/**
-	 * 检测当前实际状态是否偏离 activePreset 的设定。
-	 * 返回偏离维度短名，空数组 = 未偏离。
-	 * 用于状态栏「已偏离」括号说明：用户手动改 preset 设定的维度时提示。
-	 * 仅提示类别（维度名），不展开具体内容。
+	 * 检测当前实际状态是否偏离生效策略（含本次临时突破）。
+	 * 返回结构化差异供状态栏与漂移归因使用。
 	 */
-	function detectDrift(ctx: ExtensionContext): string[] {
-		if (!activePreset) return [];
-		const p = activePreset;
-		const drift: string[] = [];
-		// model 偏离（preset 指定了 model，但当前 model 不一致）
+	function detectDriftDetails(ctx: ExtensionContext): Array<{
+		dimension: string;
+		expected: string[];
+		actual: string[];
+		added: string[];
+		removed: string[];
+	}> {
+		const p = effectivePolicy();
+		if (!p) return [];
+		const drift: Array<{
+			dimension: string;
+			expected: string[];
+			actual: string[];
+			added: string[];
+			removed: string[];
+		}> = [];
 		if (p.provider && p.model) {
 			const m = ctx.model;
 			if (!m || m.provider !== p.provider || m.id !== p.model) {
-				drift.push('model');
+				drift.push({
+					dimension: 'model',
+					expected: [`${p.provider}/${p.model}`],
+					actual: [m ? `${m.provider}/${m.id}` : 'none'],
+					added: m ? [`${m.provider}/${m.id}`] : [],
+					removed: [`${p.provider}/${p.model}`],
+				});
 			}
 		}
-		// thinking 偏离
 		if (p.thinkingLevel && pi.getThinkingLevel() !== p.thinkingLevel) {
-			drift.push('thinking');
+			drift.push({
+				dimension: 'thinking',
+				expected: [p.thinkingLevel],
+				actual: [pi.getThinkingLevel()],
+				added: [pi.getThinkingLevel()],
+				removed: [p.thinkingLevel],
+			});
 		}
-		// tools 偏离（preset 声明了 tools，当前启用集不一致）。
-		// 用有效名过滤后比较：非空白名单全部无效时 applyPreset 不改变工具状态，不判定偏离；
-		// `[]`（空集，ADR-0071）是真实断言——期望集就是空，必须参与比较。
 		if (p.tools !== undefined) {
 			const expected = validToolNames(p.tools).sort();
 			if (p.tools.length === 0 || expected.length > 0) {
 				const active = [...pi.getActiveTools()].sort();
 				if (active.join('\u0000') !== expected.join('\u0000')) {
-					drift.push('tools');
+					const expectedSet = new Set(expected);
+					const activeSet = new Set(active);
+					drift.push({
+						dimension: 'tools',
+						expected,
+						actual: active,
+						added: active.filter((x) => !expectedSet.has(x)),
+						removed: expected.filter((x) => !activeSet.has(x)),
+					});
 				}
 			}
 		}
-		// skills 偏离（preset 指定了 skills 白名单/禁止，当前启用集不一致）。
-		// 用有效名过滤后比较（[] 仍表示「全部禁止」，过滤后仍是空集）。
 		if (p.skills !== undefined) {
 			const skillsApi = (
 				globalThis as {
@@ -1314,10 +1408,17 @@ export default function presetExtension(pi: ExtensionAPI) {
 			const active = [...(skillsApi?.getEnabledSkills?.() ?? [])].sort();
 			const expected = validSkillNames(p.skills).sort();
 			if (active.join('\u0000') !== expected.join('\u0000')) {
-				drift.push('skills');
+				const expectedSet = new Set(expected);
+				const activeSet = new Set(active);
+				drift.push({
+					dimension: 'skills',
+					expected,
+					actual: active,
+					added: active.filter((x) => !expectedSet.has(x)),
+					removed: expected.filter((x) => !activeSet.has(x)),
+				});
 			}
 		}
-		// instructions 偏离（preset 指定了 instructions，但被 /prompt 覆盖禁用或改内容）
 		if (p.instructions) {
 			const promptApi = (
 				globalThis as {
@@ -1334,10 +1435,20 @@ export default function presetExtension(pi: ExtensionAPI) {
 				(ov.enabled === false ||
 					(ov.content !== undefined && ov.content !== p.instructions))
 			) {
-				drift.push('instructions');
+				drift.push({
+					dimension: 'instructions',
+					expected: ['preset'],
+					actual: [ov.enabled === false ? 'disabled' : 'modified'],
+					added: [ov.enabled === false ? 'disabled' : 'modified'],
+					removed: [],
+				});
 			}
 		}
 		return drift;
+	}
+
+	function detectDrift(ctx: ExtensionContext): string[] {
+		return detectDriftDetails(ctx).map((d) => d.dimension);
 	}
 
 	/** 偏离维度 → 中文标签（notify 用）。 */
@@ -1354,7 +1465,7 @@ export default function presetExtension(pi: ExtensionAPI) {
 	 * 返回是否真正执行了回滚（false = 该维度无对应回滚手段，跳过）。
 	 */
 	async function rollbackDimension(dim: string, ctx: ExtensionContext): Promise<boolean> {
-		const p = activePreset;
+		const p = effectivePolicy();
 		if (!p) return false;
 		switch (dim) {
 			case 'model': {
@@ -1411,13 +1522,102 @@ export default function presetExtension(pi: ExtensionAPI) {
 	 */
 	async function rollbackDrift(ctx: ExtensionContext): Promise<void> {
 		if (!activePreset || !activePresetName) return;
-		const drift = detectDrift(ctx);
-		if (drift.length === 0) return;
-		for (const dim of drift) {
-			const rolledBack = await rollbackDimension(dim, ctx);
-			if (rolledBack) {
-				const label = DIMENSION_LABEL[dim] ?? dim;
-				ctx.ui.notify(`preset 已锁定，「${label}」偏离已被改回`, 'warning');
+		const details = detectDriftDetails(ctx);
+		if (details.length === 0) return;
+		const events: DriftEventRecord[] = [];
+		const time = new Date().toISOString();
+		const sessionId = currentSessionId(ctx);
+		const toolMeta = pi.getAllTools();
+		const defaultSelection = (
+			globalThis as { __toolsApi?: { getDefaultSelection?: () => string[] } }
+		).__toolsApi?.getDefaultSelection?.();
+		const defaultKey = defaultSelection ? [...defaultSelection].sort().join('\u0000') : '';
+		const pushEvent = (
+			detail: (typeof details)[number],
+			item: string,
+			direction: 'added' | 'removed',
+			writerCategory: DriftEventRecord['writerCategory'],
+			extension?: { id: string; scope?: string; origin?: string },
+		) => {
+			events.push({
+				time,
+				sessionId,
+				project: ctx.cwd,
+				presetSource: activeSource ?? 'manual',
+				preset: activePresetName ?? '',
+				dimension: detail.dimension,
+				item,
+				direction,
+				writerCategory,
+				...(extension ? { extensionId: extension.id } : {}),
+				...(extension?.scope ? { extensionScope: extension.scope } : {}),
+				...(extension?.origin ? { extensionOrigin: extension.origin } : {}),
+				expected: detail.expected,
+				actual: detail.actual,
+			});
+		};
+		for (const detail of details) {
+			const rolledBack = await rollbackDimension(detail.dimension, ctx);
+			if (!rolledBack) continue;
+			const label = DIMENSION_LABEL[detail.dimension] ?? detail.dimension;
+			ctx.ui.notify(`preset 已锁定，「${label}」偏离已被改回`, 'warning');
+			if (detail.dimension === 'tools') {
+				const actualKey = [...detail.actual].sort().join('\u0000');
+				const sessionRestore = Boolean(defaultKey) && actualKey === defaultKey;
+				for (const item of detail.added) {
+					const meta = toolMeta.find((t) => t.name === item);
+					const path = meta?.sourceInfo?.path;
+					const source = meta?.sourceInfo?.source;
+					// ADR-0181 D6：**工具提供者 ≠ 写者**。`sourceInfo.path` 只说明「这个工具由谁
+					// 提供」，不说明「谁把活动集改成了这样」（也可能是其它扩展重置活动集、宿主
+					// 会话装载，或 preset 自身之外的另一位写入者）。没有写者证据时只能记
+					// unattributed，让 `disableEligible=false`——不猜最可能的扩展。提供者身份仍
+					// 作为「来源证据」保留（面板按提供者展示，不构成停用建议）。
+					const provider =
+						path && !path.startsWith('builtin:') && source !== 'builtin'
+							? {
+									id: path,
+									scope: meta?.sourceInfo?.scope,
+									origin: meta?.sourceInfo?.origin,
+								}
+							: undefined;
+					if (sessionRestore) {
+						pushEvent(detail, item, 'added', 'session-restore');
+					} else if (provider) {
+						pushEvent(detail, item, 'added', 'unattributed', provider);
+					} else if (!activationToolNames.has(item)) {
+						pushEvent(detail, item, 'added', 'dynamic-registration');
+					} else {
+						pushEvent(detail, item, 'added', 'unattributed');
+					}
+				}
+				for (const item of detail.removed) {
+					pushEvent(
+						detail,
+						item,
+						'removed',
+						sessionRestore ? 'session-restore' : 'unattributed',
+					);
+				}
+			} else if (detail.dimension === 'skills') {
+				for (const item of detail.added) pushEvent(detail, item, 'added', 'unattributed');
+				for (const item of detail.removed)
+					pushEvent(detail, item, 'removed', 'unattributed');
+			} else {
+				// model/thinking/instructions：期望值未生效 = 缺失（非「多出」，面板文案随 direction 变）
+				const changed = detail.actual[0] ?? 'changed';
+				pushEvent(detail, detail.dimension, 'removed', 'unattributed');
+				log.info('preset drift other dimension', { dimension: detail.dimension, changed });
+			}
+		}
+		if (events.length > 0) {
+			try {
+				appendDriftEvents(ctx.cwd, events);
+				log.info('preset drift recorded', { count: events.length });
+			} catch (err) {
+				log.warn('preset drift record failed', {
+					error: err instanceof Error ? err.message : String(err),
+				});
 			}
 		}
 	}
@@ -1425,7 +1625,12 @@ export default function presetExtension(pi: ExtensionAPI) {
 	function updateStatus(ctx: ExtensionContext) {
 		if (activePresetName) {
 			const drift = detectDrift(ctx);
-			const suffix = drift.length > 0 ? ` (已偏离:${drift.join('/')})` : '';
+			const tempDims = Object.entries(tempOverrides)
+				.filter(([, v]) => v !== undefined)
+				.map(([k]) => k);
+			const suffix =
+				`${drift.length > 0 ? ` (已偏离:${drift.join('/')})` : ''}` +
+				`${tempDims.length > 0 ? ` (临时:${tempDims.join('/')})` : ''}`;
 			// 来源标记（ADR-0072 D7）：策略链下的「项目默认」与手动切换必须可区分，
 			// 否则用户以为切走了、下次启动又被拉回来。
 			const sourceLabel =
@@ -1508,6 +1713,743 @@ export default function presetExtension(pi: ExtensionAPI) {
 		},
 	});
 
+	// ── ADR-0181：锁定项选择、临时突破、证据提升与漂移治理 ──────────────────
+	/**
+	 * 切换预选的差异说明（ADR-0181 D1）：必须给出**会一并改变**的工具/技能/模型/思考等级，
+	 * 而不是一个计数——用户要能看出这次切换会失去什么。只列与当前生效策略不同的维度。
+	 */
+	function describeSwitchTarget(target: Preset): string {
+		const current = effectivePolicy();
+		const diffDimension = (
+			label: string,
+			cur: string[] | undefined,
+			next: string[] | undefined,
+		): string | null => {
+			if (cur === undefined && next === undefined) return null;
+			const curSet = new Set(cur ?? []);
+			const nextSet = new Set(next ?? []);
+			if (
+				cur !== undefined &&
+				next !== undefined &&
+				curSet.size === nextSet.size &&
+				[...curSet].every((x) => nextSet.has(x))
+			) {
+				return null;
+			}
+			if (next === undefined) return `${label}：解除限制（不再锁定）`;
+			if (next.length === 0) return `${label}：空集（全部禁用）`;
+			if (cur === undefined) return `${label}：封闭白名单 ${next.join(', ')}（其余全部禁用）`;
+			const added = next.filter((x) => !curSet.has(x));
+			const removed = cur.filter((x) => !nextSet.has(x));
+			return `${label}：启用[${added.join(', ') || '无'}] 停用[${removed.join(', ') || '无'}]`;
+		};
+		// 标量维度（模型/思考等级）同样要比对两侧：目标未声明时会**解除**当前锁定，
+		// 只输出目标值会把这种「会一并改变」的维度从摘要里漏掉（ADR-0181 D1）。
+		const diffScalar = (
+			label: string,
+			cur: string | undefined,
+			next: string | undefined,
+		): string | null => {
+			if (cur === next) return null;
+			if (cur === undefined) return `${label}：${next}`;
+			if (next === undefined) return `${label}：解除锁定`;
+			return `${label}：${cur} → ${next}`;
+		};
+		const curModel =
+			current?.provider && current.model ? `${current.provider}/${current.model}` : undefined;
+		const nextModel =
+			target.provider && target.model ? `${target.provider}/${target.model}` : undefined;
+		const parts = [
+			diffDimension('工具', current?.tools, target.tools),
+			diffDimension('技能', current?.skills, target.skills),
+			diffScalar('模型', curModel, nextModel),
+			diffScalar('thinking', current?.thinkingLevel, target.thinkingLevel),
+		].filter((x): x is string => Boolean(x));
+		return parts.length > 0 ? `切换后 ${parts.join(' · ')}` : '切换后各维度与当前一致';
+	}
+
+	function findSwitchCandidates(dimension: 'tools' | 'skills', item: string, enable: boolean) {
+		return listScopedPresets()
+			.filter((s) => s.name !== activePresetName && s.name !== CHAIN_PRESET_ID)
+			.filter((s) => {
+				const list = s.preset[dimension];
+				if (list === undefined) return true;
+				return enable ? list.includes(item) : !list.includes(item);
+			})
+			.map((s) => ({
+				name: s.name,
+				label: s.name,
+				summary: describeSwitchTarget(s.preset),
+			}));
+	}
+
+	async function switchPresetForToggle(name: string, ctx: ExtensionContext): Promise<boolean> {
+		await applySelection(name, ctx);
+		return activePresetName === name;
+	}
+
+	function temporaryOverride(
+		dimension: 'tools' | 'skills',
+		item: string,
+		enable: boolean,
+		ctx: ExtensionContext,
+	): boolean {
+		if (!activePreset || !activePresetName) return false;
+		const baseList = activePreset[dimension];
+		if (baseList === undefined) return false;
+		const current = tempOverrides[dimension] ?? baseList;
+		let next: string[];
+		if (enable) {
+			if (current.includes(item)) return true;
+			next = [...current, item];
+		} else {
+			if (!current.includes(item)) return true;
+			next = current.filter((x) => x !== item);
+		}
+		// 改回 preset 原值时不能留下 `tempOverrides[dimension]`：否则 `effectivePolicy()`
+		// 与 activePreset 已一致，状态栏却一直挂着「(临时:tools)」。
+		const sameAsBase =
+			next.length === baseList.length && next.every((x) => baseList.includes(x));
+		if (sameAsBase) delete tempOverrides[dimension];
+		else tempOverrides[dimension] = next;
+		if (dimension === 'tools') applyToolsOverlay(next);
+		else applySkillsOverlay(next);
+		const source = activeSource === 'cwd-chain' ? 'cwd-chain' : 'named-preset';
+		const presetId = activeSource === 'cwd-chain' ? CHAIN_PRESET_ID : activePresetName;
+		try {
+			recordPreferenceEvidence(ctx.cwd, {
+				project: ctx.cwd,
+				source,
+				preset: presetId,
+				dimension,
+				item,
+				direction: enable ? 'enable' : 'disable',
+				sessionId: currentSessionId(ctx),
+			});
+		} catch (err) {
+			const message = err instanceof Error ? err.message : String(err);
+			log.error('preference evidence record failed', { error: message });
+			// 临时突破已生效（D1 确认一次即执行），但该次人工确认没进证据链：必须让用户看见，
+			// 否则会以为它已计入 D3 的偏好建议。
+			ctx.ui.notify(`临时突破已生效，但偏好证据未记录：${message}`, 'warning');
+		}
+		log.info('preset temporary override', {
+			preset: activePresetName,
+			dimension,
+			item,
+			enable,
+			effectiveCount: next.length,
+		});
+		updateStatus(latestCtx ?? ctx);
+		return true;
+	}
+
+	function recordManualChange(
+		dimension: 'tools' | 'skills',
+		item: string,
+		enable: boolean,
+		ctx: ExtensionContext,
+	): void {
+		if (activePreset) return;
+		try {
+			recordPreferenceEvidence(ctx.cwd, {
+				project: ctx.cwd,
+				source: 'no-preset',
+				preset: '',
+				dimension,
+				item,
+				direction: enable ? 'enable' : 'disable',
+				sessionId: currentSessionId(ctx),
+			});
+		} catch (err) {
+			const message = err instanceof Error ? err.message : String(err);
+			log.error('no-preset preference evidence record failed', { error: message });
+			// 开关已生效（工具/技能集已改），但这次人工确认没进证据链：在屏上提示，不静默吞掉。
+			ctx.ui.notify(`本次开关已生效，但偏好证据未记录：${message}`, 'warning');
+		}
+	}
+
+	(
+		globalThis as {
+			__presetGovernanceApi?: {
+				describeActive: () => { preset: string; reason: string } | null;
+				findSwitchCandidates: typeof findSwitchCandidates;
+				switchPreset: typeof switchPresetForToggle;
+				temporaryOverride: typeof temporaryOverride;
+				notifyHints: (ctx: ExtensionContext) => void;
+				recordManualChange: typeof recordManualChange;
+			};
+		}
+	).__presetGovernanceApi = {
+		describeActive: () => {
+			if (!activePreset) return null;
+			const name = activeLabel ?? activePresetName ?? '';
+			const scope = activePresetName
+				? resolveScopedPreset(activePresetName)?.scope
+				: undefined;
+			let sourceText: string;
+			if (activeSource === 'cwd-chain') {
+				// ADR-0072 D4：链激活时必须指出是哪一层的 `.agents/preset.jsonc`，
+				// 否则用户看不懂「凭什么是这个 preset 锁的」。
+				const layer = pickChainLayerPath(chainBannerState?.chain.layers);
+				sourceText = layer ? `目录策略链 ${layer}` : '目录策略链 (.agents/preset.jsonc)';
+			} else if (activeSource === 'flag') {
+				sourceText = '--preset 启动参数';
+			} else if (scope === 'project') {
+				sourceText = '项目级配置';
+			} else if (scope === 'user') {
+				sourceText = '用户级配置';
+			} else if (scope === 'session') {
+				sourceText = '会话级配置';
+			} else {
+				sourceText = '内置默认';
+			}
+			return {
+				preset: name,
+				reason: `来源：${sourceText}；该维度由此预设声明为封闭策略`,
+			};
+		},
+		findSwitchCandidates,
+		switchPreset: switchPresetForToggle,
+		temporaryOverride,
+		notifyHints: (ctx) => notifyGovernanceHints(ctx),
+		recordManualChange,
+	};
+
+	function visiblePreferenceCandidates(cwd: string): PreferenceCandidate[] {
+		// `listPreferenceCandidates` 已按项目过滤（证据库全局一份），这里只剔除目标 preset
+		// 已经满足的候选。
+		return listPreferenceCandidates(cwd).filter((c) => {
+			if (c.source !== 'named-preset') return true;
+			const scoped = resolveScopedPreset(c.preset);
+			return !(
+				scoped &&
+				candidateSatisfiedByPreset(scoped.preset, c.dimension, c.item, c.direction)
+			);
+		});
+	}
+
+	function governanceCounts(cwd: string): { prefs: number; drift: number; undos: number } {
+		return {
+			prefs: visiblePreferenceCandidates(cwd).length,
+			drift: listDriftCandidates(cwd).length,
+			undos: listUndoRecords(cwd).length,
+		};
+	}
+
+	/**
+	 * 读治理计数。证据库损坏时 `loadEvidenceStore` 会抛（禁止静默覆写），这里作为 UI 边界
+	 * 把失败转成可见的 error 通知，而不是假装「没有建议」。
+	 */
+	function readGovernanceCounts(
+		ctx: ExtensionContext,
+	): { prefs: number; drift: number; undos: number } | null {
+		try {
+			return governanceCounts(ctx.cwd);
+		} catch (err) {
+			const message = err instanceof Error ? err.message : String(err);
+			log.error('governance store unreadable', { error: message });
+			ctx.ui.notify(`治理数据读取失败：${message}`, 'error');
+			return null;
+		}
+	}
+
+	function notifyGovernanceHints(ctx: ExtensionContext): void {
+		if (!ctx.hasUI) return;
+		const counts = readGovernanceCounts(ctx);
+		if (!counts) return;
+		// 提示只针对「待看建议/报告」：已完成的写入会留下 90 天的撤销记录，计进 total 会让
+		// 用户每次打开 /tools、/skills 都被同一条已确认动作反复打扰（且只能靠撤销消除）。
+		const actionable = counts.prefs + counts.drift;
+		if (actionable === 0) return;
+		// D8：提示也留审计记录（谁被提示了哪些可看项）
+		log.info('governance hints notified', {
+			sessionId: currentSessionId(ctx),
+			...counts,
+		});
+		ctx.ui.notify(
+			`有 ${counts.prefs} 条偏好建议、${counts.drift} 条策略漂移报告可查看（打开 /preset）`,
+			'info',
+		);
+	}
+
+	function refreshFilePresets(ctx: ExtensionContext): void {
+		try {
+			const files = loadFilePresets(ctx.cwd);
+			userPresets = files.user;
+			projectPresets = files.project;
+		} catch (err) {
+			log.warn('reload file presets after governance write failed', {
+				error: err instanceof Error ? err.message : String(err),
+			});
+		}
+	}
+
+	async function handlePreferenceCandidate(
+		ctx: ExtensionContext,
+		cand: PreferenceCandidate,
+	): Promise<void> {
+		const evidenceLine = `证据：${cand.count} 个独立会话确认（最近：${cand.lastAt}）；反向选择 ${cand.reverseCount} 次（最近：${cand.reverseLastAt ?? '无'}）`;
+		const scopePick = await showPresetListPanel(ctx, {
+			title: `偏好建议：${cand.direction === 'enable' ? '允许' : '禁止'} ${cand.dimension === 'tools' ? '工具' : '技能'}「${cand.item}」`,
+			hint: `只写选定作用域；${evidenceLine}`,
+			keys: '↑↓ 选择 · Enter 确认 · Esc 取消',
+			items: [
+				{
+					value: 'project',
+					label: '提升到项目级（默认）',
+					detail: [
+						cand.source === 'cwd-chain'
+							? '写当前项目目录策略近层，不写共享祖先'
+							: cand.source === 'no-preset'
+								? '选择或新建项目级具名 preset，仅当前项目生效'
+								: '写项目级同名 preset，仅当前项目生效',
+						evidenceLine,
+					],
+					hint: 'Enter 进入确认页：写入选定作用域（项目级）',
+				},
+				{
+					value: 'user',
+					label: '提升到用户级（显式）',
+					detail: ['跨项目生效；下一屏会展示影响与遮蔽提示', evidenceLine],
+					hint: 'Enter 进入确认页：写入用户级并核对遮蔽影响',
+				},
+				{
+					value: 'ignore',
+					label: '忽略此建议',
+					detail: ['不再提示这条偏好（保留证据；本面板无解除入口）', evidenceLine],
+					hint: 'Enter 忽略此建议：保留证据，不再提示',
+				},
+				{
+					value: 'cancel',
+					label: '取消',
+					detail: ['不改任何配置', evidenceLine],
+					hint: 'Enter 取消：不改任何配置',
+				},
+			],
+		});
+		if (!scopePick || scopePick === 'cancel') {
+			log.info('preset preference promotion cancelled', {
+				sessionId: currentSessionId(ctx),
+				candidate: cand.key,
+				stage: 'scope',
+			});
+			return;
+		}
+		if (scopePick === 'ignore') {
+			ignorePreferenceCandidate(ctx.cwd, cand.key);
+			// D8：消失的候选必须留下「谁在何时忽略的」记录（ignored 列表只有 key，补日志）
+			log.info('preset preference candidate ignored', {
+				sessionId: currentSessionId(ctx),
+				candidate: cand.key,
+				dimension: cand.dimension,
+				item: cand.item,
+				direction: cand.direction,
+			});
+			ctx.ui.notify('已忽略这条偏好建议', 'info');
+			return;
+		}
+		const scope = scopePick as PromotionScope;
+		let targetPresetName: string | undefined;
+		if (cand.source === 'no-preset') {
+			const pool = scope === 'project' ? projectPresets : userPresets;
+			const names = Object.keys(pool);
+			const pick = await showPresetListPanel(ctx, {
+				title: `无 preset 偏好：选择${scope === 'project' ? '项目级' : '用户级'}具名 preset`,
+				hint: '选择已有 preset 或明确新建；不接管启动规则',
+				keys: '↑↓ 选择 · Enter 确认 · Esc 取消',
+				items: [
+					...names.map((n) => ({
+						value: `use:${n}`,
+						label: `加入预设「${n}」`,
+						detail: [
+							`写${scope === 'project' ? '项目级' : '用户级'}同名 preset`,
+							evidenceLine,
+						],
+						hint: 'Enter 选定该 preset 并进入确认页',
+					})),
+					{
+						value: 'new',
+						label: '新建一套 preset…',
+						detail: ['明确创建并写入；不接管启动规则', evidenceLine],
+						hint: 'Enter 输入新 preset 名称',
+					},
+					{
+						value: 'cancel',
+						label: '取消',
+						detail: ['不改配置', evidenceLine],
+						hint: 'Enter 取消：不改配置',
+					},
+				],
+			});
+			if (!pick || pick === 'cancel') {
+				log.info('preset preference promotion cancelled', {
+					sessionId: currentSessionId(ctx),
+					candidate: cand.key,
+					stage: 'target-preset',
+				});
+				return;
+			}
+			if (pick === 'new') {
+				const input = await showTextInput(
+					ctx,
+					`新${scope === 'project' ? '项目级' : '用户级'} preset 名称`,
+				);
+				const name = input?.trim();
+				if (!name) {
+					log.info('preset preference promotion cancelled', {
+						sessionId: currentSessionId(ctx),
+						candidate: cand.key,
+						stage: 'preset-name',
+					});
+					return;
+				}
+				targetPresetName = name;
+			} else if (pick.startsWith('use:')) {
+				targetPresetName = pick.slice('use:'.length);
+			}
+			if (!targetPresetName) return;
+		}
+		const selectedPresetName = cand.source === 'no-preset' ? targetPresetName : cand.preset;
+		const existingTarget = selectedPresetName
+			? scope === 'project'
+				? projectPresets[selectedPresetName]
+				: userPresets[selectedPresetName]
+			: undefined;
+		// 基底必须按**目标作用域**取：`resolveScopedPreset` 的优先级是 session > project > user，
+		// 拿它当用户级写入的基底会把项目级/会话级定义整份拷进用户配置、跨项目生效。
+		// 用户级没有同名定义时不给基底（拒绝而不是拷贝）；项目级仍允许把用户级定义落成本地覆盖。
+		const basePreset =
+			cand.source === 'named-preset'
+				? scope === 'project'
+					? (projectPresets[cand.preset] ?? resolveScopedPreset(cand.preset)?.preset)
+					: userPresets[cand.preset]
+				: existingTarget;
+		// 目标配置里没有同名 preset 时，写入的是整份基底（不只改动的那一维）：
+		// 把基底来源作用域交给计划生成器，供确认页披露（ADR-0181 D5）。
+		const userFile = presetConfigPaths(ctx.cwd).userFile;
+		let basePresetOrigin: string | undefined;
+		if (cand.source === 'named-preset' && scope === 'project' && !projectPresets[cand.preset]) {
+			const scoped = resolveScopedPreset(cand.preset);
+			if (scoped?.scope === 'session') basePresetOrigin = '会话级 preset';
+			else if (scoped?.scope === 'user')
+				basePresetOrigin = existsSync(userFile) ? '用户级 preset' : '内置默认 preset';
+		} else if (scope === 'user' && !existsSync(userFile)) {
+			basePresetOrigin = '内置默认 preset';
+		}
+		const allItems =
+			cand.dimension === 'tools'
+				? pi.getAllTools().map((t) => t.name)
+				: ((
+						globalThis as { __skillsApi?: { getSkillNames?: () => string[] } }
+					).__skillsApi?.getSkillNames?.() ?? []);
+		const plan = buildPreferencePromotionPlan({
+			cwd: ctx.cwd,
+			candidate: cand,
+			scope,
+			basePreset,
+			basePresetOrigin,
+			allItems,
+			targetPresetName,
+			// 用户配置文件不存在时以内存里的生效集合（内置默认 preset）为基底，
+			// 否则首次提升只写出被改的那一个 preset，implement/raw 会从用户配置里消失。
+			...(scope === 'user' ? { absentRoot: userPresets } : {}),
+		});
+		if (!plan.canApply) {
+			ctx.ui.notify(plan.reason ?? '当前无法生成这次改动', 'warning');
+			return;
+		}
+		const ok = await showPresetConfirmPanel(ctx, {
+			title: `确认提升：${plan.summary}`,
+			details: plan.details,
+			hint: '确认后写入选定作用域；写入前会校验目标配置，目标规则变化会拒绝',
+			context: `确认对象：${plan.summary}`,
+			confirmLabel: '确认提升',
+		});
+		if (!ok) {
+			log.info('preset preference promotion cancelled', {
+				sessionId: currentSessionId(ctx),
+				candidate: cand.key,
+				stage: 'confirm',
+			});
+			return;
+		}
+		const res = commitConfigPlan(ctx.cwd, plan);
+		if (!res.ok) {
+			ctx.ui.notify(res.reason ?? '写入失败', 'error');
+			return;
+		}
+		refreshFilePresets(ctx);
+		ctx.ui.notify(`已写入 ${plan.targetPath}`, 'info');
+		log.info('preset preference promoted', {
+			candidate: cand.key,
+			scope,
+			targetPath: plan.targetPath,
+		});
+	}
+
+	async function handleUndo(ctx: ExtensionContext, undoId: string): Promise<void> {
+		const undo = listUndoRecords(ctx.cwd).find((u) => u.id === undoId);
+		if (!undo) {
+			ctx.ui.notify('找不到撤销记录', 'warning');
+			return;
+		}
+		const ok = await showPresetConfirmPanel(ctx, {
+			title: `撤销：${undo.summary}`,
+			details: [
+				`目标：${undo.targetPath}`,
+				'只移除/恢复本次提升改动并保留后续无关编辑；目标规则已变化时拒绝执行',
+				'撤销同样是一次受控写入，确认后生效',
+			],
+			hint: '只回滚本次提升改动，保留后续无关编辑；目标规则变化会拒绝',
+			context: `确认对象：${undo.summary}`,
+			confirmLabel: '确认撤销',
+		});
+		if (!ok) {
+			log.info('preset governance undo cancelled', {
+				sessionId: currentSessionId(ctx),
+				id: undo.id,
+				targetPath: undo.targetPath,
+			});
+			return;
+		}
+		const res = applyUndoRecord(ctx.cwd, undo.id);
+		if (!res.ok) {
+			ctx.ui.notify(res.reason ?? '撤销失败', 'error');
+			return;
+		}
+		refreshFilePresets(ctx);
+		ctx.ui.notify('已撤销该次写入', 'info');
+		log.info('preset governance undo', { id: undo.id, targetPath: undo.targetPath });
+	}
+
+	async function showDriftReport(ctx: ExtensionContext, cand: DriftCandidate): Promise<void> {
+		// 归因类别不是「扩展写者」时，扩展路径只是该项的**提供者**——不能写成「扩展」，
+		// 否则报告读起来像已归因到具体写者（ADR-0181 D6：归因不明不暗示最可能的扩展）。
+		const providerLabel = cand.writerCategory === 'extension-tool-provider' ? '扩展' : '提供者';
+		const detailLines = [
+			`目标项：${cand.dimension}:${cand.item}`,
+			`方向：${cand.direction === 'added' ? '多出' : '缺失'}`,
+			`次数：${cand.count} 次 / ${cand.sessions} 个会话`,
+			`来源类别：${cand.writerCategory}`,
+			cand.extensionId
+				? `${providerLabel}：${cand.extensionName ?? '未知'}（${cand.extensionId}）`
+				: '写者证据：无（未观察到可归因的写者身份）',
+			...(cand.extensionOrigin || cand.extensionScope
+				? [
+						`加载来源：origin=${cand.extensionOrigin ?? '未知'} scope=${cand.extensionScope ?? '未知'}`,
+					]
+				: []),
+			`期望：${cand.expected.join(', ') || '(空)'}`,
+			`实际：${cand.actual.join(', ') || '(空)'}`,
+		];
+		if (!cand.disableEligible) {
+			const disabledReason = `归因/可控性不足：${cand.disabledReason ?? '不提供停用建议'}`;
+			await showPresetListPanel(ctx, {
+				title: '策略漂移报告（仅报告）',
+				hint: `仅报告，不改配置；${disabledReason}`,
+				keys: 'Enter 关闭 · Esc 关闭',
+				items: [
+					{
+						value: 'ok',
+						label: '知道了',
+						detail: [disabledReason, ...detailLines],
+						hint: 'Enter/Esc 关闭报告；不改配置',
+					},
+				],
+			});
+			return;
+		}
+		// 只提供「所选作用域的 Pi 配置确实能控制该扩展」的作用域（ADR-0181 D5/D7）：
+		// 控制不了的写进去就是无效按钮。
+		const scopeOptions: GovernancePanelItem[] = [];
+		if (cand.disableScopes.includes('project')) {
+			scopeOptions.push({
+				value: 'project',
+				label: '停用扩展（项目级，默认）',
+				detail: ['写项目级 Pi 配置；下次启动或 /reload 生效', ...detailLines],
+				hint: 'Enter 进入停用确认页（项目级）',
+			});
+		}
+		if (cand.disableScopes.includes('user')) {
+			scopeOptions.push({
+				value: 'user',
+				label: '停用扩展（用户级，作用于本机所有项目）',
+				detail: [
+					cand.disableScopes.includes('project')
+						? '跨项目生效；写用户级 Pi 配置'
+						: '该扩展由用户级目录加载，项目级配置控制不了它；写用户级 Pi 配置',
+					...detailLines,
+				],
+				hint: 'Enter 进入停用确认页（用户级）',
+			});
+		}
+		const pick = await showPresetListPanel(ctx, {
+			title: '策略漂移：可停用扩展',
+			hint: '只在能控制该扩展的作用域提供停用动作；写配置前会再次确认',
+			keys: '↑↓ 选择 · Enter 确认 · Esc 取消',
+			items: [
+				...scopeOptions,
+				{
+					value: 'report',
+					label: '仅查看报告',
+					detail: ['不改配置', ...detailLines],
+					hint: 'Enter 查看完整报告（不改配置）',
+				},
+				{
+					value: 'cancel',
+					label: '取消',
+					detail: ['不改配置', ...detailLines],
+					hint: 'Enter 取消：不改配置',
+				},
+			],
+		});
+		if (!pick || pick === 'cancel') {
+			log.info('preset drift report dismissed', {
+				sessionId: currentSessionId(ctx),
+				candidate: cand.key,
+			});
+			return;
+		}
+		if (pick === 'report') {
+			await showPresetListPanel(ctx, {
+				title: '策略漂移报告',
+				hint: '仅查看报告，不改配置',
+				keys: 'Enter 关闭 · Esc 关闭',
+				items: [
+					{
+						value: 'ok',
+						label: '知道了',
+						detail: detailLines,
+						hint: 'Enter/Esc 关闭报告；不改配置',
+					},
+				],
+			});
+			return;
+		}
+		if (!cand.extensionId) return;
+		const scope = pick as PromotionScope;
+		const plan = buildDisableExtensionPlan({
+			cwd: ctx.cwd,
+			extensionPath: cand.extensionId,
+			extensionName: cand.extensionName,
+			scope,
+			observedCount: cand.count,
+			affectedItems: [cand.item],
+			sourceScope: cand.extensionScope,
+			sourceOrigin: cand.extensionOrigin,
+			candidateKey: cand.key,
+		});
+		if (!plan.canApply) {
+			ctx.ui.notify(plan.reason ?? '当前作用域无法停用该扩展', 'warning');
+			return;
+		}
+		const ok = await showPresetConfirmPanel(ctx, {
+			title: `确认停用扩展：${cand.extensionName ?? cand.extensionId}`,
+			details: plan.details,
+			hint: '写入 Pi 配置；下次启动或 /reload 生效',
+			context: `确认对象：${cand.extensionName ?? cand.extensionId}（${scope === 'project' ? '项目级' : '用户级'}）`,
+			confirmLabel: '确认停用',
+		});
+		if (!ok) {
+			log.info('extension disable cancelled', {
+				sessionId: currentSessionId(ctx),
+				extension: cand.extensionId,
+				scope,
+			});
+			return;
+		}
+		const res = commitConfigPlan(ctx.cwd, plan);
+		if (!res.ok) {
+			ctx.ui.notify(res.reason ?? '写入失败', 'error');
+			return;
+		}
+		ctx.ui.notify(`已写入 ${plan.targetPath}（下次启动或 /reload 生效）`, 'info');
+		log.info('extension disable planned via pi settings', {
+			extension: cand.extensionId,
+			targetPath: plan.targetPath,
+		});
+	}
+
+	async function showGovernanceHub(ctx: ExtensionContext): Promise<'preset' | 'close'> {
+		let initialView: Partial<PresetGovernanceView> | undefined;
+		while (ctx.hasUI) {
+			const prefs = visiblePreferenceCandidates(ctx.cwd);
+			const drifts = listDriftCandidates(ctx.cwd);
+			const undos = listUndoRecords(ctx.cwd);
+			const prefItems: GovernancePanelItem[] = [];
+			for (const cand of prefs) {
+				const sourceLabel =
+					cand.source === 'cwd-chain'
+						? '目录策略链'
+						: cand.source === 'no-preset'
+							? '无 preset 偏好'
+							: `预设 ${cand.preset}`;
+				prefItems.push({
+					value: `pref:${cand.key}`,
+					label: `偏好建议：${cand.direction === 'enable' ? '允许' : '禁止'} ${cand.dimension}:${cand.item}`,
+					detail: [
+						`${cand.count} 个会话 · 最近 ${cand.lastAt} · 反向 ${cand.reverseCount} · ${sourceLabel}`,
+					],
+					hint: 'Enter 查看证据并选择作用域（项目级/用户级/忽略/取消）',
+				});
+			}
+			const driftItems: GovernancePanelItem[] = [];
+			for (const cand of drifts) {
+				driftItems.push({
+					value: `drift:${cand.key}`,
+					label: `漂移报告：${cand.dimension}:${cand.item} ${cand.direction === 'added' ? '多出' : '缺失'} ×${cand.count}`,
+					detail: [
+						`${cand.sessions} 个会话 · ${cand.writerCategory}${cand.disableEligible ? ' · 可停用扩展' : ' · 仅报告'}`,
+					],
+					hint: 'Enter 查看报告与其允许的后续动作',
+				});
+			}
+			const undoItems: GovernancePanelItem[] = [];
+			for (const undo of undos) {
+				undoItems.push({
+					value: `undo:${undo.id}`,
+					label: `撤销：${undo.summary}`,
+					detail: [undo.targetPath],
+					hint: 'Enter 查看撤销影响并确认',
+				});
+			}
+			const result = await showPresetGovernancePanel(
+				ctx,
+				{ prefs: prefItems, drifts: driftItems, undos: undoItems },
+				initialView,
+			);
+			if (!result || result.action === 'close') {
+				log.info('preset governance hub closed', {
+					sessionId: currentSessionId(ctx),
+					prefs: prefs.length,
+					undos: undos.length,
+				});
+				return 'close';
+			}
+			initialView = result.view;
+			if (result.action === 'open-preset') return 'preset';
+			const picked = result.value;
+			if (picked.startsWith('pref:')) {
+				const key = picked.slice('pref:'.length);
+				const cand = prefs.find((c) => c.key === key);
+				if (cand) await handlePreferenceCandidate(ctx, cand);
+				continue;
+			}
+			if (picked.startsWith('drift:')) {
+				const key = picked.slice('drift:'.length);
+				const cand = drifts.find((c) => c.key === key);
+				if (cand) await showDriftReport(ctx, cand);
+				continue;
+			}
+			if (picked.startsWith('undo:')) {
+				await handleUndo(ctx, picked.slice('undo:'.length));
+				continue;
+			}
+		}
+		return 'close';
+	}
+
 	pi.registerCommand('preset', {
 		description: '切换预设配置',
 		handler: async (args, ctx) => {
@@ -1517,6 +2459,17 @@ export default function presetExtension(pi: ExtensionAPI) {
 				const scoped = resolveScopedPreset(name);
 
 				if (!scoped) {
+					// `governance` 是显式治理入口（撤销记录会留 90 天，不能靠每次 `/preset`
+					// 强制弹面板来暴露，见下面的 prefs/drift 门）；同名 preset 存在时以 preset 为准。
+					if (name === 'governance') {
+						if (!ctx.hasUI) {
+							ctx.ui.notify(renderPresetHelpText(), 'info');
+							return;
+						}
+						const next = await showGovernanceHub(ctx);
+						if (next === 'preset') await showPresetSelector(ctx);
+						return;
+					}
 					const available =
 						listScopedPresets()
 							.map((s) => s.name)
@@ -1537,6 +2490,7 @@ export default function presetExtension(pi: ExtensionAPI) {
 				ctx.ui.notify(renderPresetHelpText(), 'info');
 				return;
 			}
+			// 默认入口始终是预设现状与选择；建议/漂移只体现在页签数量，不抢占首屏。
 			await showPresetSelector(ctx);
 		},
 	});
@@ -1940,6 +2894,10 @@ export default function presetExtension(pi: ExtensionAPI) {
 	pi.on('session_start', async (_event, ctx) => {
 		log.debug('event: session_start');
 		latestCtx = ctx;
+		tempOverrides = {};
+		// 恢复会话走的是下面的恢复分支（不经 applyPreset），这里必须同步刷新一次，
+		// 否则空的快照会把「非动态注册」的漂移全归因成 dynamic-registration（ADR-0181 D6）。
+		activationToolNames = new Set(pi.getAllTools().map((t) => t.name));
 		// 首次启动生成默认全局 preset（plan/implement/raw），已存在则跳过
 
 		// Load file-level presets from config files (user + project 分层)
@@ -2205,12 +3163,22 @@ interface EditInstructionsRequest {
 	name: string;
 }
 
+interface OpenGovernanceRequest {
+	action: 'open-governance';
+	selectedIndex: number;
+}
+
+type PresetPanelResult = string | null | EditInstructionsRequest | OpenGovernanceRequest;
+
 /** 类型守卫：收窄 custom 面板返回值中的 instructions 编辑请求。 */
-function isEditInstructionsRequest(
-	r: string | null | EditInstructionsRequest,
-): r is EditInstructionsRequest {
+function isEditInstructionsRequest(r: PresetPanelResult): r is EditInstructionsRequest {
 	if (r === null || typeof r === 'string') return false;
 	return r.action === 'edit-instructions';
+}
+
+function isOpenGovernanceRequest(r: PresetPanelResult): r is OpenGovernanceRequest {
+	if (r === null || typeof r === 'string') return false;
+	return r.action === 'open-governance';
 }
 
 export interface PresetPanelActions {
@@ -2314,13 +3282,15 @@ export class PresetPanelComponent implements Component {
 	private editFieldIndex = 0;
 	private items: PresetPanelItem[];
 	private readonly tui: TUI;
-	private readonly onDone: (result: string | null | EditInstructionsRequest) => void;
+	private readonly onDone: (result: PresetPanelResult) => void;
 	private readonly actions?: PresetPanelActions;
+	private readonly governanceBadge: string;
 
 	// themed colors (makeThemeColors)
 	private dim!: StyleFn;
 	private cyan!: StyleFn;
 	private yellow!: StyleFn;
+	private bold!: StyleFn;
 
 	private cachedWidth?: number;
 	private cachedLines?: string[];
@@ -2334,14 +3304,16 @@ export class PresetPanelComponent implements Component {
 		items: PresetPanelItem[],
 		tui: TUI,
 		theme: Theme,
-		onDone: (result: string | null | EditInstructionsRequest) => void,
+		onDone: (result: PresetPanelResult) => void,
 		initialIndex = 0,
 		actions?: PresetPanelActions,
+		governanceBadge = '',
 	) {
 		this.items = items;
 		this.tui = tui;
 		this.onDone = onDone;
 		this.actions = actions;
+		this.governanceBadge = governanceBadge;
 		this.selectedIndex = Math.max(0, Math.min(initialIndex, items.length - 1));
 		Object.assign(this, makeThemeColors(theme));
 	}
@@ -2362,6 +3334,10 @@ export class PresetPanelComponent implements Component {
 	}
 
 	private handleListInput(data: string): void {
+		if (matchesKey(data, Key.tab) || matchesKey(data, 'shift+tab')) {
+			this.onDone({ action: 'open-governance', selectedIndex: this.selectedIndex });
+			return;
+		}
 		if (matchesKey(data, Key.up)) {
 			this.selectedIndex = Math.max(0, this.selectedIndex - 1);
 			if (this.selectedIndex < this.listScrollOffset) {
@@ -2446,10 +3422,17 @@ export class PresetPanelComponent implements Component {
 	}
 
 	private handleDetailInput(data: string): void {
+		if (matchesKey(data, Key.tab) || matchesKey(data, 'shift+tab')) {
+			this.onDone({ action: 'open-governance', selectedIndex: this.selectedIndex });
+			return;
+		}
 		if (matchesKey(data, Key.left)) {
 			this.mode = 'list';
 			this.invalidate();
 			this.tui.requestRender();
+		} else if (matchesKey(data, Key.space)) {
+			const item = this.items[this.selectedIndex];
+			if (item) this.onDone(item.isActive ? '(none)' : item.name);
 		} else if (matchesKey(data, 'e')) {
 			const item = this.items[this.selectedIndex];
 			if (!this.actions) return;
@@ -2488,6 +3471,10 @@ export class PresetPanelComponent implements Component {
 	}
 
 	private handleEditInput(data: string): void {
+		if (matchesKey(data, Key.tab) || matchesKey(data, 'shift+tab')) {
+			this.onDone({ action: 'open-governance', selectedIndex: this.selectedIndex });
+			return;
+		}
 		if (matchesKey(data, Key.up)) {
 			this.editFieldIndex = Math.max(0, this.editFieldIndex - 1);
 			this.invalidate();
@@ -2540,6 +3527,7 @@ export class PresetPanelComponent implements Component {
 		const item = this.items[this.selectedIndex];
 		if (!item) return lines;
 		lines.push(this.cyan(topBorder(`── 编辑预设: ${item.name} `, width)));
+		lines.push(truncateToWidth(PANEL_INDENT + this.tabLine(), width));
 
 		const contentWidth = Math.max(0, width - PANEL_INDENT.length);
 		const p = item.preset ?? {};
@@ -2601,11 +3589,47 @@ export class PresetPanelComponent implements Component {
 		this.cachedLines = lines;
 		return lines;
 	}
+	private tabLine(): string {
+		const badge = this.governanceBadge ? ` · ${this.governanceBadge}` : '';
+		return this.cyan(this.bold('[预设]')) + '  ' + this.dim(`治理${badge}`);
+	}
+
+	private lockedDimensions(preset: Preset | null): string[] {
+		if (!preset) return [];
+		const locks: string[] = [];
+		if (preset.provider && preset.model) locks.push('模型');
+		if (preset.thinkingLevel) locks.push('思考');
+		if (preset.tools !== undefined) locks.push('工具');
+		if (preset.skills !== undefined) locks.push('技能');
+		if (preset.instructions) locks.push('指令');
+		return locks;
+	}
+
 	private renderList(width: number): string[] {
 		const lines: string[] = [];
-		lines.push(this.cyan(topBorder('── preset · 选择预设 ', width)));
+		lines.push(this.cyan(topBorder('── preset ', width)));
+		lines.push(truncateToWidth(PANEL_INDENT + this.tabLine(), width));
+		const active = this.items.find((it) => it.isActive);
+		const activeName = active && active.name !== '(none)' ? active.name : '不使用预设';
 		lines.push(
-			truncateToWidth(PANEL_INDENT + this.dim(`来源：${currentPresetSource()}`), width),
+			truncateToWidth(
+				PANEL_INDENT +
+					this.cyan(`当前生效：${activeName}`) +
+					this.dim(` · 来源：${currentPresetSource()}`),
+				width,
+			),
+		);
+		const locks = this.lockedDimensions(active?.preset ?? null);
+		lines.push(
+			truncateToWidth(
+				PANEL_INDENT +
+					this.dim(
+						locks.length > 0
+							? `锁定：${locks.join('、')} · 其他维度不锁定`
+							: '锁定：无',
+					),
+				width,
+			),
 		);
 
 		const contentWidth = Math.max(0, width - PANEL_INDENT.length);
@@ -2664,6 +3688,7 @@ export class PresetPanelComponent implements Component {
 		const item = this.items[this.selectedIndex];
 		if (!item) return lines;
 		lines.push(this.cyan(topBorder(`── preset · 详情: ${item.name} `, width)));
+		lines.push(truncateToWidth(PANEL_INDENT + this.tabLine(), width));
 
 		const contentWidth = Math.max(0, width - PANEL_INDENT.length);
 		const body = this.buildDetailBody(item, contentWidth);
@@ -2694,11 +3719,11 @@ export class PresetPanelComponent implements Component {
 		lines.push(' ' + this.dim(bottomBorder(Math.max(0, width - 2))));
 		// 详情页没有「选用」键位（选用是列表页的 Space，见 handleListInput）：footer 只列
 		// 这里真能按的键，command 等价动作的标记留给列表页（ADR-0139 D6 / SPEC-0003 C6）。
-		let footerKeys = '← 返回 · Esc 关闭';
+		let footerKeys = 'Space 启用/清除 · ← 返回 · Esc 关闭';
 		if (item.scope === 'session') {
-			footerKeys = 'e 编辑 · s 存为项目级 · l 锁定 · ← 返回 · Esc 关闭';
+			footerKeys = 'e 编辑 · s 存为项目级 · l 锁定 · Space 启用/清除 · ← 返回 · Esc 关闭';
 		} else if (item.preset) {
-			footerKeys = 'e 复制为临时 · l 锁定 · ← 返回 · Esc 关闭';
+			footerKeys = 'e 复制为临时 · l 锁定 · Space 启用/清除 · ← 返回 · Esc 关闭';
 		}
 		lines.push(truncateToWidth(PANEL_INDENT + this.dim(footerKeys), width));
 		lines.push(this.cyan(bottomBorder(width)));

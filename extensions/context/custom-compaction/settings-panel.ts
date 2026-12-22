@@ -58,6 +58,8 @@ import { compactionCommands } from './commands.js';
 import { createLogger } from '@zenone/pi-logger';
 import { isAttended } from '@zenone/pi-selector';
 import { deleteMethodCommand, type MethodScope } from './delete-method-menu.js';
+import { listRuleCandidates } from './rule-promotion.js';
+import { openRulePromotion } from './rule-promotion-ui.js';
 
 const log = createLogger('custom-compaction:panel');
 
@@ -1439,6 +1441,8 @@ export async function openPolicyPanel(
 		if (data.grouped) {
 			data.settings = data.settings.filter((item) => item.key !== 'fallback');
 			data.settings.push({ key: 'host', label: 'Pi 保底', value: '由 Pi 设置管理 · 只读' });
+		} else {
+			data.promotionCount = listRuleCandidates(ctx.cwd ?? process.cwd(), cfg).length;
 		}
 		let comp: PolicyPanelComponent | undefined;
 		const action = await ctx.ui.custom<PolicyAction>((_tui, theme, _kb, done) => {
@@ -1616,6 +1620,10 @@ export async function openPolicyPanel(
 		}
 		if (action.type === 'history') {
 			await openHistoryPage(ctx);
+			continue;
+		}
+		if (action.type === 'open-promotion') {
+			await openRulePromotion(ctx);
 			continue;
 		}
 		if (action.type === 'adapter-template') {

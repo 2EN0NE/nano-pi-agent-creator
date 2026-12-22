@@ -12,6 +12,8 @@ import { join, resolve } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import {
 	adoptPromotion,
+	buildPromotionPlan,
+	buildRevokePreview,
 	listPromoted,
 	promotionLevels,
 	revokePromotion,
@@ -224,6 +226,226 @@ describe('范围扩大（台阶 = 父目录 / 目标根）', () => {
 		});
 		expect(r.ok).toBe(true);
 		expect(r.shadowedByProject).toBe(true);
+	});
+});
+
+describe('提升预览与陈旧校验', () => {
+	it('预览展示目标文件、最小改动、作用域、生效时机与撤销后果', () => {
+		recordApproval('warning', ['tool:rm']);
+		const dir = join(tmpdir(), 'probe', 'nested');
+		const plan = buildPromotionPlan({
+			cwd: tmpCwd,
+			candidate: candidate(dir),
+			level: 'root',
+			requireProvenance: true,
+			homeDir: tmpHome,
+		});
+		expect(plan.canApply).toBe(true);
+		expect(plan.targetPath).toBe(userConfigFile());
+		const details = plan.details.join('\n');
+		expect(details).toContain(`目标文件：${userConfigFile()}`);
+		expect(details).toContain('计数层');
+		expect(details).toContain('信任范围');
+		expect(details).toContain(resolve(tmpdir()));
+		expect(details).toContain('仅限本会话创建的路径');
+		expect(details).toContain('生效时机');
+		expect(details).toContain('撤销');
+	});
+
+	it('确认后目标配置被外部修改：拒绝写入且不迁移计数', () => {
+		recordApproval('warning', ['tool:rm']);
+		const dir = join(tmpdir(), 'probe', 'nested');
+		const plan = buildPromotionPlan({
+			cwd: tmpCwd,
+			candidate: candidate(dir),
+			level: 'root',
+			homeDir: tmpHome,
+		});
+		mkdirSync(join(tmpHome, '.pi', 'agent', 'extensions-data', 'permission-gate'), {
+			recursive: true,
+		});
+		writeFileSync(userConfigFile(), JSON.stringify({ unrelated: true }));
+		const r = adoptPromotion({
+			cwd: tmpCwd,
+			candidate: candidate(dir),
+			level: 'root',
+			homeDir: tmpHome,
+			preview: plan,
+		});
+		expect(r.ok).toBe(false);
+		expect(r.error).toContain('预览后已被修改');
+		expect(getRuleCountsByLayer().project['tool:rm']).toBe(1);
+		expect(readUserConfig()).toEqual({ unrelated: true });
+	});
+
+	it('匹配预览时正常采纳', () => {
+		recordApproval('warning', ['tool:rm']);
+		const dir = join(tmpdir(), 'probe', 'nested');
+		const plan = buildPromotionPlan({
+			cwd: tmpCwd,
+			candidate: candidate(dir),
+			level: 'root',
+			homeDir: tmpHome,
+		});
+		const r = adoptPromotion({
+			cwd: tmpCwd,
+			candidate: candidate(dir),
+			level: 'root',
+			homeDir: tmpHome,
+			preview: plan,
+		});
+		expect(r.ok).toBe(true);
+		expect(getRuleCountsByLayer().user['tool:rm']).toBe(1);
+	});
+});
+
+describe('撤销预览与后续编辑保护', () => {
+	it('预览展示目标文件、回滚范围与生效时机', () => {
+		recordApproval('warning', ['tool:rm']);
+		const dir = join(tmpdir(), 'probe', 'nested');
+		adoptPromotion({ cwd: tmpCwd, candidate: candidate(dir), level: 'root', homeDir: tmpHome });
+		const preview = buildRevokePreview(tmpCwd, 'tool:rm', tmpHome);
+		expect(preview.canApply).toBe(true);
+		expect(preview.targetPath).toBe(userConfigFile());
+		const details = preview.details.join('\n');
+		expect(details).toContain(`目标文件：${userConfigFile()}`);
+		expect(details).toContain('tool:rm');
+		expect(details).toContain('移除信任范围根');
+		expect(details).toContain('生效时机');
+	});
+
+	it('预览后配置只有无关编辑：确认撤销仍可保留这些编辑', () => {
+		recordApproval('warning', ['tool:rm']);
+		const dir = join(tmpdir(), 'probe', 'nested');
+		adoptPromotion({ cwd: tmpCwd, candidate: candidate(dir), level: 'root', homeDir: tmpHome });
+		const preview = buildRevokePreview(tmpCwd, 'tool:rm', tmpHome);
+		const raw = JSON.parse(readFileSync(userConfigFile(), 'utf8')) as Record<string, unknown>;
+		raw.unrelated = { kept: true };
+		writeFileSync(userConfigFile(), JSON.stringify(raw, null, 2));
+		const r = revokePromotion(tmpCwd, 'tool:rm', tmpHome, preview);
+		expect(r.ok).toBe(true);
+		const after = JSON.parse(readFileSync(userConfigFile(), 'utf8')) as Record<string, unknown>;
+		expect(after.unrelated).toEqual({ kept: true });
+		expect(getRuleCountsByLayer().user['tool:rm']).toBeUndefined();
+	});
+
+	it('根已存在且未挂出处条件：预览披露条件不会生效，登记不虚报条件，采纳后可正常撤销', () => {
+		recordApproval('warning', ['tool:rm']);
+		const dir = join(tmpdir(), 'probe', 'nested');
+		const targetRoot = resolve(tmpdir());
+		mkdirSync(join(tmpHome, '.pi', 'agent', 'extensions-data', 'permission-gate'), {
+			recursive: true,
+		});
+		// 用户级 scope 里已有这个根，但未挂「仅限本会话创建的路径」
+		writeFileSync(
+			userConfigFile(),
+			JSON.stringify({ dynamicPolicy: { scope: [{ root: targetRoot }] } }, null, 2),
+		);
+		const plan = buildPromotionPlan({
+			cwd: tmpCwd,
+			candidate: candidate(dir),
+			level: 'root',
+			requireProvenance: true,
+			homeDir: tmpHome,
+		});
+		expect(plan.canApply).toBe(true);
+		const details = plan.details.join('\n');
+		expect(details).toContain(`已包含 ${targetRoot}`);
+		expect(details).toContain('勾选的条件不会生效');
+		const adopted = adoptPromotion({
+			cwd: tmpCwd,
+			candidate: candidate(dir),
+			level: 'root',
+			requireProvenance: true,
+			homeDir: tmpHome,
+			preview: plan,
+		});
+		expect(adopted.ok).toBe(true);
+		const raw = JSON.parse(readFileSync(userConfigFile(), 'utf8')) as {
+			dynamicPolicy: {
+				promoted: Array<{ key: string; requireSessionProvenance?: boolean }>;
+				scope: Array<{ root: string; requireSessionProvenance?: boolean }>;
+			};
+		};
+		// 登记不得虚报条件（否则撤销校验永失配），scope 条目也保持不变
+		expect(raw.dynamicPolicy.scope[0]?.requireSessionProvenance).toBeUndefined();
+		expect(raw.dynamicPolicy.promoted[0]?.requireSessionProvenance).toBeUndefined();
+		const preview = buildRevokePreview(tmpCwd, 'tool:rm', tmpHome);
+		expect(preview.canApply).toBe(true);
+		expect(revokePromotion(tmpCwd, 'tool:rm', tmpHome, preview).ok).toBe(true);
+	});
+
+	it('根已存在且已挂出处条件但勾选被取消：预览披露取消不解除条件，登记保持条件且可撤销', () => {
+		recordApproval('warning', ['tool:rm']);
+		const dir = join(tmpdir(), 'probe', 'nested');
+		const targetRoot = resolve(tmpdir());
+		mkdirSync(join(tmpHome, '.pi', 'agent', 'extensions-data', 'permission-gate'), {
+			recursive: true,
+		});
+		writeFileSync(
+			userConfigFile(),
+			JSON.stringify(
+				{
+					dynamicPolicy: {
+						scope: [{ root: targetRoot, requireSessionProvenance: true }],
+					},
+				},
+				null,
+				2,
+			),
+		);
+		const plan = buildPromotionPlan({
+			cwd: tmpCwd,
+			candidate: candidate(dir),
+			level: 'root',
+			requireProvenance: false,
+			homeDir: tmpHome,
+		});
+		expect(plan.canApply).toBe(true);
+		expect(plan.details.join('\n')).toContain('取消勾选不会解除该条件');
+		expect(
+			adoptPromotion({
+				cwd: tmpCwd,
+				candidate: candidate(dir),
+				level: 'root',
+				requireProvenance: false,
+				homeDir: tmpHome,
+				preview: plan,
+			}).ok,
+		).toBe(true);
+		const raw = JSON.parse(readFileSync(userConfigFile(), 'utf8')) as {
+			dynamicPolicy: {
+				promoted: Array<{ key: string; requireSessionProvenance?: boolean }>;
+				scope: Array<{ root: string; requireSessionProvenance?: boolean }>;
+			};
+		};
+		expect(raw.dynamicPolicy.scope[0]?.requireSessionProvenance).toBe(true);
+		expect(raw.dynamicPolicy.promoted[0]?.requireSessionProvenance).toBe(true);
+		const preview = buildRevokePreview(tmpCwd, 'tool:rm', tmpHome);
+		expect(preview.canApply).toBe(true);
+		expect(revokePromotion(tmpCwd, 'tool:rm', tmpHome, preview).ok).toBe(true);
+	});
+
+	it('目标作用域被后续改动：拒绝自动撤销且不删除计数', () => {
+		recordApproval('warning', ['tool:rm']);
+		const dir = join(tmpdir(), 'probe', 'nested');
+		adoptPromotion({ cwd: tmpCwd, candidate: candidate(dir), level: 'root', homeDir: tmpHome });
+		const preview = buildRevokePreview(tmpCwd, 'tool:rm', tmpHome);
+		const raw = JSON.parse(readFileSync(userConfigFile(), 'utf8')) as {
+			dynamicPolicy: { scope: Array<{ root: string; requireSessionProvenance?: boolean }> };
+		};
+		const targetRoot = resolve(tmpdir());
+		for (const entry of raw.dynamicPolicy.scope) {
+			if (entry.root === targetRoot) delete entry.requireSessionProvenance;
+		}
+		writeFileSync(userConfigFile(), JSON.stringify(raw, null, 2));
+		const changed = buildRevokePreview(tmpCwd, 'tool:rm', tmpHome);
+		expect(changed.canApply).toBe(false);
+		expect(changed.reason).toContain('变化');
+		const r = revokePromotion(tmpCwd, 'tool:rm', tmpHome, preview);
+		expect(r.ok).toBe(false);
+		expect(r.error).toContain('预览后已变化');
+		expect(getRuleCountsByLayer().user['tool:rm']).toBe(1);
 	});
 });
 

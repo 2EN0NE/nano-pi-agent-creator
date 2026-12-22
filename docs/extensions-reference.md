@@ -190,7 +190,7 @@ CLI 桥接（用于 shell 脚本/后台任务）：
 
 **命令**
 
-- `/pricing` — 查看动态定价规则与当前判定（TUI 面板内可编辑）
+- `/pricing` — 查看动态定价规则与当前判定（/pricing help 查看带参命令）
 
 ### pi-model-router
 
@@ -234,6 +234,7 @@ CLI 桥接（用于 shell 脚本/后台任务）：
 **命令**
 
 - `/custom-compaction-setting` — 打开压缩策略设置。
+- `/custom-compaction-rule` — 为最近命中的自动规则提交明确方法反馈，或查看/采纳/撤销规则提升候选。
 - `/custom-compact` — 手动触发压缩；不指定方法时打开选择器。
 
 ### goal
@@ -445,7 +446,7 @@ CLI 桥接（用于 shell 脚本/后台任务）：
 
 **命令**
 
-- `/ui-decision` — 管理各插件的决策模型能力开关。Space 切换；总控允许不等于模型接管。
+- `/ui-decision` — 管理各插件的决策模型能力开关；总控允许不等于模型接管
 
 ### worktree
 

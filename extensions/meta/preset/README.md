@@ -91,7 +91,12 @@ cwd = 仓库/pkg/sub
 ## 子工具锁定：按维度
 
 preset 激活期间，**只有它声明过的维度**才锁死（ADR-0049 头部「部分修订（2026-11-01）」注记）：声明了 `tools` → `/tools` 写操作
-被拒绝并告警；未声明 → 用户可以自由改（「不约束就不锁定」）。`skills`、`instructions` 同理。
+被拒绝；未声明 → 用户可以自由改（「不约束就不锁定」）。`skills`、`instructions` 同理。
+
+被锁定时 `/tools`、`/skills` 不再只拒绝：给出并列选项「切换到满足要求的预设 / 在当前预设中临时突破 / 取消」，
+并说明锁定来源（ADR-0181 D1）。临时突破只作用于本次激活（切换预设 / 清除 / `/reload` / 恢复会话后消失，不落盘），
+同一偏好跨 3 个独立会话人工确认后进入治理面板的建议列表，逐项预览确认后才写入项目级 / 用户级配置（D2–D5）。
+`/prompt`（instructions 维度）仍是拒绝并告警，不在该机制内。
 
 例外：`model` / `thinking` 维度一旦声明，仍由 `model_select` / `thinking_level_select` 事件**硬回滚**
 （内置命令没有前置拦截点）。
@@ -132,6 +137,7 @@ preset 激活期间，**只有它声明过的维度**才锁死（ADR-0049 头部
 - `pi --preset plan` — 以 plan 预设启动（一次性覆盖策略链）
 - `/preset` — 打开选择面板
 - `/preset implement` — 直接切换到 implement 预设
+- `/preset governance` — 打开治理面板（偏好建议 / 漂移报告 / 可撤销写入；同名 preset 存在时按 preset 处理）
 - `alt+. p` — 打开面板快捷键（降级键 Ctrl+Shift+P）
 - `?` — 面板内帮助（列出当前子工具的命令）；`Enter` 只回填命令、不执行。
   `/skills` 列表**没有搜索框**，帮助走 `?`；`/tools`、`/commands` 的列表开了
@@ -218,13 +224,17 @@ preset 的 skills 子模块通过 `globalThis.__skillsApi` 对其他扩展暴露
 
 ## 可观测性
 
-| 想确认什么         | 看哪里                                                      |
-| ------------------ | ----------------------------------------------------------- |
-| 本次启动施加了什么 | 启动横幅的「净效果」行 + `~/.pi/logs/preset_<YYYYMMDD>.log` |
+| 想确认什么                        | 看哪里                                                                                                                                   |
+| --------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| 本次启动施加了什么                | 启动横幅的「净效果」行 + `~/.pi/logs/preset_<YYYYMMDD>.log`                                                                              |
+| 谁确认过哪些偏好                  | `~/.pi/agent/extensions-data/preset/preference-evidence.json`（按会话去重、有界）                                                        |
+| 自动纠偏过哪些偏离                | 同目录 `drift-events.jsonl`（90 天滚动、容量有界）                                                                                       |
+| 临时突破 / 提升 / 撤销 / 停用扩展 | 日志 `preset temporary override` / `preset preference promoted` / `preset governance undo` / `extension disable planned via pi settings` |
 
 ## 已知边界
 
-- 激活即锁定声明维度；要改只能走 `/preset` 或先清除。
+- 激活即锁定声明维度；要改走 `/preset`、先清除，或在 `/tools` `/skills` 里确认「临时突破」（仅本次激活）。
+- 偏好提升只由人类在 TUI 逐项确认后写入；漂移归因把「工具提供者」当来源证据而非写者，归因不明时只报告、不给停用按钮（ADR-0181 D6）。
 - 与 `tool-range` 实验叠加时退避（ADR-0050）。
 - 目录级策略链在测试环境由 `PI_PRESET_CHAIN=off` 关闭。
 

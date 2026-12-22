@@ -366,3 +366,40 @@ whimsical 与 project-subpath-context 的 vitest / e2e 共 12 个测试文件。
 | 0178   | 0179   | review 旁支标签打在本轮旁支节点        | `0179-review-branch-label-on-branch-node.md`                |
 
 合并完成后 `0177`（dev 侧）由 router 的决策审计记录占用，编号无空洞，故 `RETIRED.md` 不登记墓碑。
+
+## 第九批（2026-12-20，`wt/tool` → `dev` 合并前）
+
+`wt/tool` 新增两份 ADR 时基线停在 `790c5664`，而 `dev` 之后已合并三份 ADR：
+`0177-router-decision-audit-record.md`、`0178-label-status-line-and-quick-label-in-session-tree.md`、
+`0179-review-branch-label-on-branch-node.md`（`dfb51776` / `2cd50aab`，已入 `dev`）。因此本分支：
+
+- **本分支内**两份 ADR 取 `0177` 与 `0178`（连续，无空洞——`lint:adr` 的 `adr-number-retired`
+  要求「墓碑 ∪ 现存编号」在 `[最小号, 最大号]` 内无空洞，曾经写成 `0177` + `0180` 留出
+  `0178`/`0179` 空洞，已把 0180 那份改回 `0178`）；
+- **合入 `dev` 时两支都撞号**，按「后合入侧让号」顺延到 `dev` 当前最大号 `0179` 之后 →
+  `0178` 那份变 `0180`，`0177` 那份变 `0181`（正好是两个连续号）。
+
+**不要补墓碑、也不要复用编号**——空洞由 `dev` 合入来填（登记「已删除」反而会禁止 `dev` 的
+`0177`–`0179` 被文件占用，与合并后的现状冲突）。
+
+| 旧编号（本分支） | 新编号（`dev` 上） | 主题                                     | 文件                                                             |
+| ---------------- | ------------------ | ---------------------------------------- | ---------------------------------------------------------------- |
+| 0178             | 0180               | 跨插件的人工确认规则提升：先试点，后抽取 | `0180-human-confirmed-rule-promotion.md`                         |
+| 0177             | 0181               | preset 人工确认的偏好沉淀与漂移治理      | `0181-preset-human-confirmed-preference-and-drift-governance.md` |
+
+合入 `dev`（`0177`–`0179` 已就位）时已一次完成：两份都改文件名 + H1，再全仓替换 `ADR-0177` 与
+`ADR-0178` 引用（`0049`、`0144` 的修订注记、`INDEX.md`、`GLOSSARY.md`、`docs/specs/0007`、
+`docs/specs/0008`、`docs/ui/template-ui/tui-interaction-patterns.md`、
+`extensions/meta/preset/{index,governance,locked-toggle}.ts` 与 `README.md`/`CHANGELOG.md`、
+`extensions/context/custom-compaction/rule-promotion.ts`、
+`extensions/security/permission-gate/{promotion-card.ts,README.md}`、
+两份 `preset-governance*.test.ts`、`test/e2e/extensions/tools/tui-expect.smoke.test.sh`），
+然后 `npm run adr:index`。
+
+改号时还要顺手改掉**相对文件链接**（`adr-ref-dangling` 只认 `ADR-\d{4}` 记号，查不到这种死链）：
+`0178-human-confirmed-rule-promotion.md` 头部 `关系` 行的
+`[preset 偏好治理](0177-preset-human-confirmed-preference-and-drift-governance.md)`，
+以及 `docs/ui/template-ui/tui-interaction-patterns.md` §3.10 的
+`[preset](../../adr/0177-preset-human-confirmed-preference-and-drift-governance.md)`。
+
+> 注：`rule-promotion.ts` 头部注释按归口 ADR 现为 `ADR-0180 / SPEC-0008`；`preset` 侧引用统一为 `ADR-0181`。

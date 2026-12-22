@@ -36,6 +36,8 @@ import {
 } from './model-policy-runtime.js';
 import { takeGroupedFocus } from './panel-focus.js';
 import { toModelSpec } from './types.js';
+import { listRuleCandidates } from './rule-promotion.js';
+import { openRulePromotion } from './rule-promotion-ui.js';
 
 interface Sources {
 	getSettings: ReadSettings;
@@ -400,6 +402,7 @@ export function buildGroupedLines(view: {
 	alternateGroup?: string;
 	hasCommonGroup: boolean;
 	hostLine: string;
+	promotionCount?: number;
 }): string[] {
 	const { cfg, group, preview, alternateGroup, hasCommonGroup } = view;
 	const rows = group?.rows ?? [];
@@ -419,6 +422,9 @@ export function buildGroupedLines(view: {
 				? ['查看任意模型（当前不参与匹配）']
 				: []),
 		'管理模型组与规则顺序',
+		...(view.promotionCount !== undefined
+			? [`规则反馈与提升 · 待看 ${view.promotionCount} 条`]
+			: []),
 	];
 }
 
@@ -527,6 +533,7 @@ export async function openGroupedPanel(ctx: ExtensionCommandContext, sources: So
 		const atLine = hostEnabled && input ? hostThreshold(input, sources.getSettings) : undefined;
 		const gate = simulated ? undefined : sources.gate();
 		const rows = group?.rows ?? [];
+		const promotionCount = listRuleCandidates(ctx.cwd, cfg).length;
 		const lines = buildGroupedLines({
 			cfg,
 			group,
@@ -534,6 +541,7 @@ export async function openGroupedPanel(ctx: ExtensionCommandContext, sources: So
 			alternateGroup,
 			hasCommonGroup: groups.some((g) => !g.model),
 			hostLine: hostLine(hostEnabled, atLine),
+			promotionCount,
 		});
 		let selected = Math.min(
 			cursor ??
@@ -614,6 +622,8 @@ export async function openGroupedPanel(ctx: ExtensionCommandContext, sources: So
 				composition: simulated ? undefined : sources.composition(),
 			});
 		} else if (picked === lines.length - 1) {
+			await openRulePromotion(ctx);
+		} else if (picked === lines.length - 2) {
 			if ((await manage(ctx, group)) === 'other')
 				await openPolicyPanel(ctx, sources.skillNames, 'methods');
 		} else if (picked > rows.length + 1) {

@@ -1370,7 +1370,7 @@ export class TwoTabPanel {
 	/** 提升建议行的右侧摘要（待处理 / 已提升条数）。 */
 	private promotionSummaryText(): string {
 		const s = this.getPromotionSummary?.();
-		return s ? `待处理 ${s.pending} 条 / 已提升 ${s.promoted} 条` : '打开';
+		return s ? `待看 ${s.pending} 条` : '打开';
 	}
 
 	/** 一级设置项的 enter 处理（开关 toggle / 进入二级） */

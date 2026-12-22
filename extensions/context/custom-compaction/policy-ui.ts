@@ -86,6 +86,8 @@ export interface PolicyPanelData {
 	enabled: boolean;
 	/** 内嵌 adapter 技能是否可见（ADR-0112 D8：两态文案） */
 	adapterSkill?: { name: string; available: boolean };
+	/** 规则提升待看数量；有值时规则页提供可选中入口 */
+	promotionCount?: number;
 }
 
 export type PolicyAction =
@@ -114,6 +116,7 @@ export type PolicyAction =
 	| { type: 'set-fallback' }
 	| { type: 'switch-layer' }
 	| { type: 'history' }
+	| { type: 'open-promotion' }
 	| { type: 'adapter-template'; methodId: string };
 
 /** 二级页栈条目（ADR-0112 D6）：目前只有"条件行详情" */
@@ -251,7 +254,9 @@ export class PolicyPanelComponent implements Component {
 	}
 
 	private items(): number {
-		if (this.tab === 'table') return this.data.rows.length;
+		if (this.tab === 'table') {
+			return this.data.rows.length + (this.data.promotionCount !== undefined ? 1 : 0);
+		}
 		if (this.tab === 'methods') return this.data.methods.length;
 		return this.data.settings.length;
 	}
@@ -300,13 +305,20 @@ export class PolicyPanelComponent implements Component {
 			return true;
 		}
 		if (this.tab === 'table') {
+			if (input === 'a') {
+				this.onDone({ type: 'add-row' });
+				return true;
+			}
+			if (this.selected >= this.data.rows.length) {
+				if (this.data.promotionCount !== undefined && input === 'p') {
+					this.onDone({ type: 'open-promotion' });
+					return true;
+				}
+				return false;
+			}
 			if (input === 'J' || input === 'K') {
 				const delta: -1 | 1 = input === 'K' ? -1 : 1;
 				this.onDone({ type: 'reorder-row', index: this.selected, delta });
-				return true;
-			}
-			if (input === 'a') {
-				this.onDone({ type: 'add-row' });
 				return true;
 			}
 			if (input === 'd') {
@@ -367,6 +379,10 @@ export class PolicyPanelComponent implements Component {
 	/** Enter：进入下一级 / 打开编辑器 / 打开二级页，不改变任何状态 */
 	private handleEnter(): void {
 		if (this.tab === 'table') {
+			if (this.data.promotionCount !== undefined && this.selected >= this.data.rows.length) {
+				this.onDone({ type: 'open-promotion' });
+				return;
+			}
 			const row = this.data.rows[this.selected];
 			if (!row) return;
 			// 失效引用先修（ADR-0112 D5）：把"看到问题"和"能处理"放在同一个键上
@@ -570,8 +586,16 @@ export class PolicyPanelComponent implements Component {
 	}
 
 	private renderTableBody(content: string[], row: (s: string) => string): void {
+		const hasPromotion = this.data.promotionCount !== undefined;
 		if (this.data.rows.length === 0) content.push(row(this.dim('   (无条件行)')));
-		for (const r of this.viewport(this.data.rows)) {
+		const cap = Math.max(1, VIEWPORT - (hasPromotion ? 2 : 1));
+		const selectedRow =
+			this.selected < this.data.rows.length ? this.selected : this.data.rows.length - 1;
+		const start = Math.max(
+			0,
+			Math.min(selectedRow - Math.floor(cap / 2), Math.max(0, this.data.rows.length - cap)),
+		);
+		for (const r of this.data.rows.slice(start, start + cap)) {
 			const mark = r.index === this.selected ? '>' : ' ';
 			const label = `${mark} ${r.index + 1}  ${r.text}`;
 			const flags = [r.masked ? '被遮蔽' : '', r.missing ? '方法库未启用' : '']
@@ -594,6 +618,11 @@ export class PolicyPanelComponent implements Component {
 				),
 			),
 		);
+		if (hasPromotion) {
+			const selected = this.selected === this.data.rows.length;
+			const label = `${selected ? '>' : ' '} 规则反馈与提升 · 待看 ${this.data.promotionCount} 条`;
+			content.push(row(selected ? this.cyan(this.bold(label)) : label));
+		}
 	}
 
 	private renderMethodsBody(content: string[], row: (s: string) => string): void {
@@ -700,6 +729,9 @@ export class PolicyPanelComponent implements Component {
 
 	/** 决策表选中行的上下文：命中条件、目标方法，以及"失效/遮蔽"要不要处理 */
 	private selectedRowHint(): string {
+		if (this.data.promotionCount !== undefined && this.selected >= this.data.rows.length) {
+			return `规则反馈与提升 · 待看 ${this.data.promotionCount} 条 → Enter 打开（p）`;
+		}
 		const r = this.data.rows[this.selected];
 		if (!r) return '当前没有条件行 → a 新增一行（否则永远不会自动压缩）';
 		if (r.missing) return `第 ${r.index + 1} 行：引用的方法不在候选集 → Enter 处理这个问题`;

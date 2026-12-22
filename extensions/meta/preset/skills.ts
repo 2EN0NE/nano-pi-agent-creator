@@ -23,6 +23,7 @@ import { dirname } from 'node:path';
 import { factDetails, makeFact } from '@zenone/pi-journal';
 import { createLogger } from '@zenone/pi-logger';
 import { resolveConfigPaths } from '@zenone/pi-config';
+import { createLockedToggleRunner, type LockedToggleApi } from './locked-toggle.js';
 
 const log = createLogger('skills');
 
@@ -323,6 +324,12 @@ export default function skillsExtension(pi: ExtensionAPI) {
 			allSkills = dedupeSkills(skills);
 			skillsKnown = true;
 			initialize(ctx);
+			(
+				globalThis as {
+					__presetGovernanceApi?: { notifyHints?: (ctx: ExtensionContext) => void };
+				}
+			).__presetGovernanceApi?.notifyHints?.(ctx);
+			const runLockedToggle = createLockedToggleRunner();
 
 			// ── Build tool name list for fuzzy matching ──
 			const snippetTools = Object.keys(options.toolSnippets || {});
@@ -420,12 +427,35 @@ export default function skillsExtension(pi: ExtensionAPI) {
 						).__presetGuard;
 						if (guard) {
 							// 计算变更后的启用集
+							const willEnable = !isSkillEnabled(id);
 							const nextSkills = new Set(enabledSkills);
-							if (enabledSkills.has(id)) nextSkills.delete(id);
-							else nextSkills.add(id);
+							if (willEnable) nextSkills.add(id);
+							else nextSkills.delete(id);
 							const r = guard.canModify('skills', [...nextSkills]);
 							if (!r.allowed) {
-								ctx.ui.notify(r.reason ?? 'skills 修改不被允许', 'error');
+								const governance = (
+									globalThis as {
+										__presetGovernanceApi?: LockedToggleApi;
+									}
+								).__presetGovernanceApi;
+								if (!governance) {
+									ctx.ui.notify(r.reason ?? 'skills 修改不被允许', 'error');
+									return;
+								}
+								runLockedToggle(
+									ctx,
+									{ dimension: 'skills', item: id, enable: willEnable },
+									governance,
+									{
+										lockedReason: r.reason ?? 'skills 修改不被允许',
+										onApplied: () => {
+											for (const item of items) {
+												item.label = `${isSkillEnabled(item.id) ? '• ' : '  '}${item.id}`;
+											}
+											tui.requestRender();
+										},
+									},
+								);
 								return;
 							}
 						}
@@ -456,6 +486,23 @@ export default function skillsExtension(pi: ExtensionAPI) {
 						}
 
 						persistState();
+						(
+							globalThis as {
+								__presetGovernanceApi?: {
+									recordManualChange?: (
+										d: 'tools' | 'skills',
+										i: string,
+										e: boolean,
+										c: ExtensionContext,
+									) => void;
+								};
+							}
+						).__presetGovernanceApi?.recordManualChange?.(
+							'skills',
+							id,
+							enabledSkills.has(id),
+							ctx,
+						);
 						tui.requestRender();
 					},
 					onCancel: () => finishPanel(),

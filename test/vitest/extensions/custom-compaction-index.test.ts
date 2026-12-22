@@ -457,7 +457,15 @@ describe('策略发起的决策记录口径', () => {
 		expect(records).toHaveLength(1);
 		expect(records[0].decision).toBe('wait');
 		expect(records[0].reason).toBe('row:wait');
-		expect(records[0].rows).toEqual([{ index: 0, text: expect.any(String) }]);
+		expect(records[0].rows).toEqual([
+			{
+				index: 0,
+				text: expect.any(String),
+				id: expect.any(String),
+				fingerprint: expect.any(String),
+				use: 'wait',
+			},
+		]);
 	});
 
 	it('被门抑制时仍落记录（gate 字段区分"没压"的原因）', async () => {

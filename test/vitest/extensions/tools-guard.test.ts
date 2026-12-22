@@ -18,6 +18,15 @@ import { randomUUID } from 'node:crypto';
 
 const hooks = vi.hoisted(() => ({
 	onChange: null as null | ((id: string, newValue: string) => void),
+	showSelect: vi.fn(),
+}));
+
+vi.mock('@zenone/pi-selector', () => ({
+	showSelect: hooks.showSelect,
+	showConfirm: vi.fn(),
+	showConfirmDestructive: vi.fn(),
+	isSelecting: () => false,
+	isAttended: () => true,
 }));
 
 vi.mock('@earendil-works/pi-coding-agent', () => ({
@@ -46,6 +55,25 @@ vi.mock('@earendil-works/pi-tui', () => ({
 	},
 	Text: class {},
 	truncateToWidth: (s: string) => s,
+	visibleWidth: (s: string) => s.length,
+	Key: {
+		up: 'up',
+		down: 'down',
+		enter: 'enter',
+		return: 'return',
+		escape: 'escape',
+		ctrl: (key: string) => `ctrl+${key}`,
+	},
+	matchesKey: (data: string, key: string) => {
+		const map: Record<string, string> = {
+			up: '\x1b[A',
+			down: '\x1b[B',
+			enter: '\r',
+			return: '\r',
+			escape: '\x1b',
+		};
+		return map[key] === data;
+	},
 	// 面板接线会探一次 F1 键位冲突（f1HelpAvailable）
 	getKeybindings: () => ({ getResolvedBindings: () => ({}) }),
 }));
@@ -122,6 +150,7 @@ async function openToolsPanel(guard: { allowed: boolean; reason?: string }) {
 
 	const ctx = {
 		mode: 'tui',
+		hasUI: true,
 		cwd: tmpCwd,
 		ui: {
 			notify: (message: string, type: string) => notifyCalls.push({ message, type }),
@@ -141,6 +170,7 @@ async function openToolsPanel(guard: { allowed: boolean; reason?: string }) {
 
 	await commands['tools']('', ctx);
 	return {
+		ctx,
 		notifyCalls,
 		setActiveToolsCalls,
 		toggle: (id: string) => hooks.onChange?.(id, ''),
@@ -151,7 +181,9 @@ describe('toolsExtension 锁定守卫（ADR-0035）', () => {
 	afterEach(() => {
 		delete (globalThis as Record<string, unknown>).__presetGuard;
 		delete (globalThis as Record<string, unknown>).__toolsApi;
+		delete (globalThis as Record<string, unknown>).__presetGovernanceApi;
 		hooks.onChange = null;
+		hooks.showSelect.mockReset();
 		cleanupDirs();
 	});
 
@@ -186,5 +218,43 @@ describe('toolsExtension 锁定守卫（ADR-0035）', () => {
 		expect(setActiveToolsCalls.length).toBeGreaterThanOrEqual(1);
 		expect(setActiveToolsCalls.at(-1)).toEqual(['bash']);
 		expect(notifyCalls.some((c) => c.type === 'error')).toBe(false);
+	});
+
+	it('锁定时通过治理 API 确认临时突破，子工具不直接改活动集', async () => {
+		setupDirs();
+		const temporaryOverride = vi.fn(() => true);
+		(globalThis as Record<string, unknown>).__presetGovernanceApi = {
+			describeActive: () => ({ preset: 'plan', reason: '当前维度已声明并被锁定' }),
+			findSwitchCandidates: () => [],
+			switchPreset: vi.fn(async () => true),
+			temporaryOverride,
+			notifyHints: () => {},
+			recordManualChange: () => {},
+		};
+		const { ctx, setActiveToolsCalls, toggle } = await openToolsPanel({
+			allowed: false,
+			reason: 'preset 已锁定',
+		});
+		ctx.ui.custom = ((
+			cb: (
+				tui: unknown,
+				theme: unknown,
+				kb: unknown,
+				done: unknown,
+			) => { handleInput(data: string): void },
+		) =>
+			new Promise((resolve) => {
+				const panel = cb(
+					{ requestRender: () => {}, terminal: { rows: 30 } },
+					mockTheme(),
+					{ matches: () => false, getResolvedBindings: () => ({}) },
+					resolve,
+				);
+				panel.handleInput('\r');
+			})) as typeof ctx.ui.custom;
+		toggle('read');
+		await new Promise((r) => setTimeout(r, 0));
+		expect(temporaryOverride).toHaveBeenCalledWith('tools', 'read', false, expect.anything());
+		expect(setActiveToolsCalls).toHaveLength(0);
 	});
 });

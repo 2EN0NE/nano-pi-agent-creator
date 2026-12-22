@@ -89,7 +89,8 @@ describe('PresetPanelComponent', () => {
 		expect(text).not.toContain('┐');
 		expect(text).not.toContain('└');
 		expect(text).not.toContain('┘');
-		expect(text).toContain('── preset · 选择预设');
+		expect(text).toContain('── preset ');
+		expect(text).toContain('[预设]  治理');
 	});
 
 	it('2+ 宽度下渲染不超宽', () => {
@@ -148,7 +149,8 @@ describe('PresetPanelComponent', () => {
 		comp.handleInput('\u001b[C'); // → 详情
 		comp.handleInput('\u001b[D'); // ← 返回列表
 		const text = comp.render(80).map(stripAnsi).join('\n');
-		expect(text).toContain('── preset · 选择预设');
+		expect(text).toContain('── preset ');
+		expect(text).toContain('[预设]  治理');
 
 		comp.handleInput('\r'); // Enter 进详情（不再是选用）
 		const detailText = comp.render(80).map(stripAnsi).join('\n');

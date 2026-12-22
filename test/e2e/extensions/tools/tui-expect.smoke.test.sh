@@ -157,3 +157,97 @@ test_it "expect: Esc 关闭面板后输入路径仍可用（无残留覆盖层�
 
   tui_cleanup
 TEST
+
+test_it "expect: 锁定项给出并列选项，临时突破即时生效、落证据，重新激活后不复活（ADR-0181 D1/D2/D3）" <<'TEST'
+  # 预置用户级 preset：plan 声明 tools 白名单（4 项）→ /tools 维度被锁定。
+  # 用户级 config 只有 plan 一套 → 无「切换预设」候选，选项确定为 [临时突破, 取消]，
+  # 用例不必赌首项顺序（有候选时回车会选到「切换预设」）。
+  local preset_home="$ROOT_DIR/.pi/tmp/preset-e2e-gov-home-$$"
+  mkdir -p "$preset_home/.pi/agent/extensions-data/preset"
+  cat >"$preset_home/.pi/agent/extensions-data/preset/config.json" <<'JSON'
+{ "plan": { "tools": ["read", "grep", "find", "ls"] } }
+JSON
+
+  tui_expect_test "pi-logger,preset" '
+    send_and_wait "/preset plan\r" {已激活}
+    drain_pty 20
+    send_and_wait "/tools\r" {已启用工具}
+    drain_pty 20
+    send "\r"
+    wait_for {临时突破}
+    drain_pty 20
+    send "\r"
+    wait_for {已临时突破}
+    sleep 1
+    drain_pty 30
+    send "\033"
+    sleep 1
+    drain_pty 20
+    send_and_wait "/preset plan\r" {已激活}
+    drain_pty 20
+    send_and_wait "/tools\r" {已启用工具}
+    drain_pty 40
+  ' 60 110 "" "$preset_home"
+
+  if [[ "$TUI_EXIT_CODE" -ne 0 && "$TUI_EXIT_CODE" -ne 124 ]]; then
+    echo "FAIL: TUI exited with code $TUI_EXIT_CODE"; exit 1
+  fi
+
+  # ① D1：锁定时必须给出并列选项（三个选项的名字都出自 preset 的治理入口），并说明锁定来源
+  tui_assert_contains "临时突破" "锁定时应给出「临时突破」选项" || exit 1
+  tui_assert_contains "取消" "锁定时应给出「取消」选项" || exit 1
+  tui_assert_contains "来源：用户级配置" "锁定提示应说明锁定来源（D1）" || exit 1
+
+  # ② D2：临时突破立即可用——面板计数从 4 项白名单掉到 3 项
+  if ! strip_ansi <"$TUI_OUTPUT_FILE" | grep -qE "已启用工具：3/"; then
+    echo "FAIL: 临时突破未即时生效（未见「已启用工具：3/」）"
+    strip_ansi <"$TUI_OUTPUT_FILE" | grep -oE "已启用工具：[0-9]+/[0-9]+" | head -5
+    exit 1
+  fi
+  echo "PASS: 临时突破即时生效（白名单 4 → 3）"
+
+  # ③ D2：重新激活预设（= 换一次激活，`/reload`/重启同理）后不得复活（最后一帧计数回到 4/）
+  local final_count
+  final_count=$(strip_ansi <"$TUI_OUTPUT_FILE" | grep -oE "已启用工具：[0-9]+/" | tail -1)
+  if [[ "$final_count" != "已启用工具：4/" ]]; then
+    echo "FAIL: 重新激活预设后临时突破仍在生效（最后计数=$final_count，期望 已启用工具：4/）"; exit 1
+  fi
+  echo "PASS: 重新激活后临时突破已回退"
+
+  # ④ D3：人工确认的临时突破必须落一条偏好证据（按会话去重、独立于策略文件）
+  local evidence="$TUI_TEST_HOME/home/.pi/agent/extensions-data/preset/preference-evidence.json"
+  if [[ ! -f "$evidence" ]]; then
+    echo "FAIL: 未记录偏好证据文件：$evidence"; exit 1
+  fi
+  node -e '
+    const fs = require("node:fs");
+    const data = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+    const r = data.records ?? [];
+    if (r.length !== 1) {
+      console.error("FAIL: 期望 1 条证据（浏览/取消不计证据），实际 " + r.length);
+      process.exit(1);
+    }
+    const rec = r[0];
+    if (rec.source !== "named-preset" || rec.preset !== "plan" || rec.dimension !== "tools") {
+      console.error("FAIL: 证据字段不符: " + JSON.stringify(rec));
+      process.exit(1);
+    }
+    if (!Array.isArray(rec.sessions) || rec.sessions.length !== 1) {
+      console.error("FAIL: 证据未按会话去重: " + JSON.stringify(rec.sessions));
+      process.exit(1);
+    }
+    console.log("PASS: 偏好证据（" + rec.item + " " + rec.direction + "）");
+  ' "$evidence" || exit 1
+
+  # ⑤ 留痕：临时突破走 preset 日志，供事后审计
+  local padded log_dir
+  padded=$(printf '%03d' "$CASE_INDEX")
+  log_dir="$CASE_DIR/${padded}-logs"
+  if ! grep -rqs "preset temporary override" "$log_dir"; then
+    echo "FAIL: 日志缺 preset temporary override"; exit 1
+  fi
+  echo "PASS: 日志记录了 preset temporary override"
+
+  rm -rf "$preset_home"
+  tui_cleanup
+TEST

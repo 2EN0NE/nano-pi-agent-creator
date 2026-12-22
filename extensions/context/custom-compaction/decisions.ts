@@ -32,8 +32,16 @@ export interface DecisionRecord {
 	usage: { tokens: number; percent: number | null; window?: number };
 	/** 参与评估的方法（策略候选集） */
 	enabled: string[];
-	/** 命中行（索引从 0 计）与其文本；无命中时为空数组 */
-	rows: Array<{ index?: number; text?: string }>;
+	/** 命中行（索引从 0 计）、文本与规则身份；无命中时为空数组 */
+	rows: Array<{
+		index?: number;
+		text?: string;
+		id?: string;
+		fingerprint?: string;
+		use?: string;
+		/** 命中所在 modelGroup 的 `model`（兜底分组记 `*`）；顶层 rows 无此字段 */
+		group?: string;
+	}>;
 	basePlan: string[];
 	finalPlan: string[];
 	maskedRows: number[];
@@ -167,8 +175,19 @@ export function buildDecisionRecord(input: {
 		usage: input.usage,
 		// 候选集而非计划：`enabled` 与 `basePlan` 必须是两个可区分的字段
 		enabled: input.candidates ?? [],
-		rows:
-			decision.rowIndex === undefined && decision.rowText === undefined
+		rows: decision.matchedRule
+			? [
+					{
+						index: decision.matchedRule.index,
+						text: decision.rowText,
+						id: decision.matchedRule.id,
+						fingerprint: decision.matchedRule.fingerprint,
+						use: decision.matchedRule.use,
+						// 命中分组：modelGroups 存在时顶层 rows 不参与评估，定位必须靠它区分
+						group: decision.matchedRule.group,
+					},
+				]
+			: decision.rowIndex === undefined && decision.rowText === undefined
 				? []
 				: [{ index: decision.rowIndex, text: decision.rowText }],
 		basePlan: decision.plan,

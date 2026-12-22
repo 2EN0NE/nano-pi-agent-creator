@@ -146,7 +146,8 @@ describe('preset 面板', () => {
 	it('顶框带插件名、状态词用「（已应用）」', () => {
 		const { wrapped } = mount();
 		const lines: string[] = wrapped.render(80);
-		expect(stripAnsi(lines[0]!)).toContain('── preset · 选择预设');
+		expect(stripAnsi(lines[0]!)).toContain('── preset ');
+		expect(stripAnsi(lines[1]!)).toContain('[预设]  治理');
 		expect(stripAnsi(lines.join('\n'))).toContain('plan（已应用）');
 		expect(stripAnsi(lines.join('\n'))).not.toContain('(active)');
 		assertWithinWidth(lines, 80);
@@ -424,7 +425,7 @@ describe('策略来源行（ADR-0144 D2）', () => {
 				0,
 			);
 			const lines = panel.render(70).map(stripAnsi);
-			expect(lines[1]).toContain('来源：会话记忆 · x');
+			expect(lines[2]).toContain('来源：会话记忆 · x');
 		} finally {
 			setPresetSourceProvider(undefined);
 		}

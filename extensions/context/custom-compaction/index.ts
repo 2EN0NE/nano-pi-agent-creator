@@ -44,6 +44,7 @@ import {
 import { createDeleteMethodMenu, parseDeleteMethodArgs } from './delete-method-menu.js';
 import { compactionCommands } from './commands.js';
 import { openGroupedPanel } from './model-policy-ui.js';
+import { openRulePromotion } from './rule-promotion-ui.js';
 import {
 	GrowthForecast,
 	historyEvidence,
@@ -1076,6 +1077,14 @@ export default function (pi: ExtensionAPI) {
 					gate: () => lastGateNote,
 				});
 			}
+			safeStatusRefresh(ctx);
+		},
+	});
+
+	pi.registerCommand('custom-compaction-rule', {
+		description: '为最近命中的自动规则提交明确方法反馈，或查看/采纳/撤销规则提升候选。',
+		handler: async (_args, ctx) => {
+			await openRulePromotion(ctx);
 			safeStatusRefresh(ctx);
 		},
 	});

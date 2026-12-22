@@ -1,6 +1,6 @@
 {
 	"name": "@zenone/pi-custom-compaction",
-	"version": "0.1.0",
+	"version": "0.2.0",
 	"description": "Custom compaction strategies for pi — method library + ordered condition table + decision records",
 	"type": "module",
 	"exports": {
