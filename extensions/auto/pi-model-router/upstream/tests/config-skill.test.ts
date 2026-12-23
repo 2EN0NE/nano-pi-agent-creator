@@ -1,4 +1,4 @@
-// Packaging and discovery coverage for the configure-bifrost skill.
+// Packaging and discovery coverage for the configure-router skill.
 // The skill must ship with the published package, be discoverable from its
 // description, stay within the documented structure, and keep the limitations
 // that the tool depends on.
@@ -13,7 +13,7 @@ import bifrostExtension from "../index.ts";
 import { BIFROST_CONFIG_TOOL_NAME } from "../config-agent.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
-const skillDir = join(root, "skills", "configure-bifrost");
+const skillDir = join(root, "skills", "configure-router");
 const skillPath = join(skillDir, "SKILL.md");
 
 function read(path: string): string {
@@ -52,11 +52,11 @@ function packageJson(): {
   return JSON.parse(read(join(root, "package.json"))) as ReturnType<typeof packageJson>;
 }
 
-describe("configure-bifrost skill packaging", () => {
+describe("configure-router skill packaging", () => {
   it("ships a discoverable skill with valid frontmatter", () => {
-    assert.ok(existsSync(skillPath), "the skill must live at skills/configure-bifrost/SKILL.md");
+    assert.ok(existsSync(skillPath), "the skill must live at skills/configure-router/SKILL.md");
     const { fields } = parseFrontmatter(read(skillPath));
-    assert.equal(fields.name, "configure-bifrost", "the declared name must match the directory");
+    assert.equal(fields.name, "configure-router", "the declared name must match the directory");
     assert.ok(fields.description, "the description decides when the skill loads");
     assert.ok((fields.description ?? "").length <= 1024, "descriptions are capped at 1024 characters");
     assert.equal(fields["disable-model-invocation"], undefined, "the skill must stay model-invocable");
@@ -64,7 +64,7 @@ describe("configure-bifrost skill packaging", () => {
     // The description has to carry the requests users actually type.
     const description = fields.description!.toLowerCase();
     for (const phrase of [
-      "bifrost", "路由", "档位", "可用模型", "成本", "质量",
+      "模型路由", "路由", "档位", "可用模型", "成本", "质量",
       "多智能体", "订阅", "工作流", "路由配置", "dimout", "额度",
     ]) {
       assert.match(description, new RegExp(phrase), `description is missing "${phrase}"`);
@@ -73,7 +73,7 @@ describe("configure-bifrost skill packaging", () => {
 
   it("is included in the published package", () => {
     const manifest = packageJson();
-    assert.ok(manifest.pi?.skills?.includes("./skills/configure-bifrost"), "pi.skills must declare the skill directory");
+    assert.ok(manifest.pi?.skills?.includes("./skills/configure-router"), "pi.skills must declare the skill directory");
     assert.ok((manifest.files ?? []).some((entry) => entry === "skills/" || entry.startsWith("skills")), "files must include the skill directory");
     assert.deepEqual(manifest.pi?.extensions, ["./index.ts"], "the tool and the skill ship from the same package");
 
@@ -195,7 +195,7 @@ describe("bifrost_config tool registration", () => {
 
 describe("repository skill layout", () => {
   it("keeps skill directories under the packaged root", () => {
-    assert.equal(relative(root, skillDir), join("skills", "configure-bifrost"));
+    assert.equal(relative(root, skillDir), join("skills", "configure-router"));
     assert.ok(existsSync(join(skillDir, "references", "configuration-reference.md")));
   });
 });

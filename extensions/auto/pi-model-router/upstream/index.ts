@@ -4347,7 +4347,7 @@ export default function bifrostExtension(pi: ExtensionAPI) {
 
   const handleCommand = createCommandRouter(state);
 
-  // Agent-facing configuration tool. The companion `configure-bifrost` skill
+  // Agent-facing configuration tool. The companion `configure-router` skill
   // teaches the agent how to compose a policy from the user's goal; this tool
   // owns inspection, validation, offline preview, and the approved write.
   if (typeof pi.registerTool === "function") {

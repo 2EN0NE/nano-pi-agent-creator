@@ -72,7 +72,7 @@ Replace the example IDs with models available in Pi. The [configuration guide](d
 
 ### Describe the goal instead
 
-Bifrost ships a `configure-bifrost` skill and a `bifrost_config` tool, so you can describe the outcome you want instead of assembling the JSON yourself:
+Bifrost ships a `configure-router` skill and a `bifrost_config` tool, so you can describe the outcome you want instead of assembling the JSON yourself:
 
 ```text
 Configure Bifrost for my coding workflow: cheap implementation with a strong
@@ -80,9 +80,9 @@ orchestrator and an independent reviewer, and no silent escalation to an
 expensive model. Use the models I already have.
 ```
 
-The agent reads Pi's model list and your configuration layers. For a requested change, it builds and checks a focused proposal, previews routes when useful, and applies it. Your request authorizes that change without a separate Bifrost confirmation in TUI, RPC, or headless sessions. Requests to inspect, explain, or recommend do not authorize writes. The agent asks when intent, the target layer, or a consequential tradeoff is unclear. Bifrost writes one source atomically, reloads, and reports whether the saved configuration is active. Live probes require separate informed consent and can incur charges. See the [configuration workflow](skills/configure-bifrost/SKILL.md#workflow).
+The agent reads Pi's model list and your configuration layers. For a requested change, it builds and checks a focused proposal, previews routes when useful, and applies it. Your request authorizes that change without a separate Bifrost confirmation in TUI, RPC, or headless sessions. Requests to inspect, explain, or recommend do not authorize writes. The agent asks when intent, the target layer, or a consequential tradeoff is unclear. Bifrost writes one source atomically, reloads, and reports whether the saved configuration is active. Live probes require separate informed consent and can incur charges. See the [configuration workflow](skills/configure-router/SKILL.md#workflow).
 
-You can also ask for the single tool directly. It has four operations: `inspect`, `check`, `preview`, and `apply`. See [the skill](skills/configure-bifrost/SKILL.md).
+You can also ask for the single tool directly. It has four operations: `inspect`, `check`, `preview`, and `apply`. See [the skill](skills/configure-router/SKILL.md).
 
 ## Inspect and control routes
 

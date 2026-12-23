@@ -341,16 +341,16 @@ describe("packed experimental router consumer", () => {
       assert.deepEqual(packageJsonOf(packageRoot).pi.extensions, ["./index.ts"], "the Pi extension entry stays unchanged");
       // The agent skill must be discoverable from the installed package: Pi reads
       // the declared skill directory, which has to contain a readable SKILL.md.
-      assert.deepEqual(packageJsonOf(packageRoot).pi.skills, ["./skills/configure-bifrost"], "the package declares its agent skill");
-      const installedSkill = join(packageRoot, "skills", "configure-bifrost", "SKILL.md");
+      assert.deepEqual(packageJsonOf(packageRoot).pi.skills, ["./skills/configure-router"], "the package declares its agent skill");
+      const installedSkill = join(packageRoot, "skills", "configure-router", "SKILL.md");
       assert.ok(existsSync(installedSkill), "the installed package ships the agent skill");
-      assert.match(readFileSync(installedSkill, "utf8"), /^---\nname: configure-bifrost\ndescription: /, "the installed skill has loadable frontmatter");
-      assert.ok(existsSync(join(packageRoot, "skills", "configure-bifrost", "references", "configuration-reference.md")));
+      assert.match(readFileSync(installedSkill, "utf8"), /^---\nname: configure-router\ndescription: /, "the installed skill has loadable frontmatter");
+      assert.ok(existsSync(join(packageRoot, "skills", "configure-router", "references", "configuration-reference.md")));
       assert.ok(readFileSync(join(packageRoot, "index.ts"), "utf8"));
       assertOptionalPiPeers(packageRoot);
       const agentSkill = [
-        "skills/configure-bifrost/SKILL.md",
-        "skills/configure-bifrost/references/configuration-reference.md",
+        "skills/configure-router/SKILL.md",
+        "skills/configure-router/references/configuration-reference.md",
       ];
       for (const required of [...rootSources, ...uiSources, ...moduleSources, ...expectedRouterFiles, "bifrost.json", "schema.json", "package.json", "README.md", "CHANGELOG.md", "LICENSE", "docs/router-api.md", ...agentSkill]) {
         assert.ok(archivePaths.includes(required), `release archive missing ${required}`);

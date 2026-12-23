@@ -1,9 +1,9 @@
 ---
-name: configure-bifrost
-description: 按自然语言目标组合并安全应用 Pi-Bifrost 路由配置：为省钱编码、强推理、审查或多智能体工作流挑选档位（tier）与策略，控制成本上限、设置只订阅模型偏好、从可用模型搭建模型分层；也可权衡质量与成本、解释当前路由配置、配置 Dimout，或更新额度（allowance）读数。当用户要求「为我的工作流配置 Bifrost」「优化路由」「从我的可用模型设置模型分层」「偏好订阅模型并避免按量回退」「改进或解释当前路由配置」「创建质量优先/预算优先/多智能体路由策略」「配置 Dimout」「更新额度读数」时使用。
+name: configure-router
+description: 按自然语言目标组合并安全应用模型路由器的路由配置：为省钱编码、强推理、审查或多智能体工作流挑选档位（tier）与策略，控制成本上限、设置只订阅模型偏好、从可用模型搭建模型分层；也可权衡质量与成本、解释当前路由配置、配置 Dimout，或更新额度（allowance）读数。当用户要求「为我的工作流配置模型路由」「优化路由」「从我的可用模型设置模型分层」「偏好订阅模型并避免按量回退」「改进或解释当前路由配置」「创建质量优先/预算优先/多智能体路由策略」「配置 Dimout」「更新额度读数」时使用。
 ---
 
-# Configure Bifrost
+# Configure Router
 
 Turn a routing goal in plain language into a **valid** router config at one of
 the two writable layers: user `<agent>/extensions-data/pi-model-router/config.json`

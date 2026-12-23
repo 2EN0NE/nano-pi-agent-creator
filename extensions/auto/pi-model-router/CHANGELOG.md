@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.0 (2026-12-23)
+
+- 随包 skill 目录去上游名：`configure-bifrost` → `configure-router`（`upstream/package.json` 的
+  `files`/`pi.skills`、`upstream/README.md` 链接、skill 正文标题（`# Configure Router`）、
+  `docs/guide/configuration.md` 与 `tests/config-skill.test.ts` 断言同步；UPSTREAM 补丁 #57）。
+  skill 正文其余 `Bifrost` 表述、运行期诊断/提示文案与 `bifrost_config` / `bifrost_diagnostics` 工具名仍按
+  SPEC-0006 C1 保留上游原文（上游套件逐条断言这些字符串，全量中文化需同步 370+ 上游断言，另行评估）。
+
 ## 0.2.1 (2026-12-21)
 
 - 修复 working 行被永久隐藏：`uiDone` 不再调 `ui.setWorkingVisible(false)`（只还原文案），

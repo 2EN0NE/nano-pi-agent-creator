@@ -71,7 +71,8 @@
 ## 已知边界
 
 - 本插件是上游 `iamaamir/pi-bifrost` 的快照内化（见 `UPSTREAM.md`）；对外命令与 provider 已改名 `router`，
-  **工具名 `bifrost_config` / `bifrost_diagnostics` 与 skill 目录 `configure-bifrost` 保留上游名**（上游测试直接断言这两处，改名要连带改上游套件）。
+  **工具名 `bifrost_config` / `bifrost_diagnostics` 保留上游名**（上游测试直接断言这两处，改名要连带改上游套件）；
+  随包 skill 目录已去上游名：`upstream/skills/configure-router`（原 `configure-bifrost`，见 `UPSTREAM.md` 补丁 #57，上游清单/链接/断言已同步）。
   **运行期诊断/提示文案**（`throw new Error("Bifrost: …")`、`ctx.ui.notify`、working message、日志）同样保留上游原文 `Bifrost …`
   ——上游套件断言这些字符串，且它们不是接口面（SPEC-0006 C1 登记的例外）；接口面（命令名、状态栏 key、包名、面板可见文案）已全中文/去上游名。
 - **可靠性只有 v2 一套**（ADR-0167）：v1 存储与写入路径已删除；可靠性/熔断只服务 `router/auto`（Auto）回合，
