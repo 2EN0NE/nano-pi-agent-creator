@@ -7,6 +7,8 @@
 # （默认 classifier 开启），会额外消耗一次 mock 响应，`--expect-no-error` 因
 # 「No more faux responses queued」而假红——那是夹具问题，不是装载失败。
 # 路由行为的断言见后续用例。
+# 注意：tui_expect_test 的就绪门会消费启动输出；启动时就已出现的标记不能再用
+# wait_for（它只等后续新输出，会空等到超时），直接用 sleep/drain + tui_assert_contains。
 # ──────────────────────────────────────────────────────────────────────────────
 
 test_describe "pi-model-router extension"
@@ -15,7 +17,6 @@ test_it "loads in TUI and appears in the startup resource list" <<'TEST'
   # 三次脚本化响应：启动探针 1 次 + 分类 1 次 + 真实 turn 1 次（mock 每次调用消耗一条）
   export MOCK_LLM_TOOL_SCRIPT='[{"text":"ok"},{"text":"ok"},{"text":"hello from mock"}]'
   tui_expect_test "pi-model-router" '
-    wait_for {Extensions}
     sleep 1
     drain_pty 20
   ' 30
@@ -29,7 +30,6 @@ test_it "publishes the router status line in this repo's TUI format" <<'TEST'
   # 脚本化响应（探针 + 分类 + turn 各消耗一次），留给决策视图用例（ticket 17）一起做；
   # 记录写出本身已由 test/vitest/extensions/pi-model-router-decisions.test.ts 断言。
   tui_expect_test "pi-model-router" '
-    wait_for {router:}
     sleep 1
     drain_pty 20
   ' 30
@@ -72,7 +72,6 @@ test_it "opens the router panel without box-drawing residue" <<'TEST'
   # 无参 /model-router 在 TUI 下打开面板（ADR-0084 纯横线）。PTY 抓不到 overlay 的定位绘制，
   # 所以这里断言两件能可靠判定的事：不崩 + 输出里没有竖线/方角残留；视觉细节走 [REVIEW]。
   tui_expect_test "pi-model-router" '
-    wait_for {router:}
     sleep 1
     send "/model-router\r"
     sleep 2
@@ -95,7 +94,6 @@ test_it "cycles all six panel views and closes without crashing" <<'TEST'
   # 六视图逐个切换 + 刷新 + 关闭：断言的是「切视图不崩、不残留竖线」。
   # 内容正确性由 headless 快照与真实扩展接线测试（pi-model-router-panel*.test.ts）负责。
   tui_expect_test "pi-model-router" '
-    wait_for {router:}
     sleep 1
     send "/model-router\r"
     sleep 1
@@ -113,7 +111,6 @@ test_it "cycles all six panel views and closes without crashing" <<'TEST'
     sleep 1
     send "q"
     sleep 2
-    wait_for {router:}
     drain_pty 20
   ' 45
 
@@ -245,7 +242,6 @@ test_it "routes by default with no opt-in marker (ADR-0166 D5: default on)" <<'T
     > "$work/.pi/extensions-data/pi-model-router/config.json"
 
   tui_expect_test "pi-model-router" '
-    wait_for {router:}
     sleep 2
     drain_pty 20
   ' 40 80 "$work"
