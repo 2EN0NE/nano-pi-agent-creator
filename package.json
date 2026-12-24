@@ -96,6 +96,8 @@
 		"test:watch": "vitest",
 		"test:ci": "node scripts/vitest-ci.mjs",
 		"e2e": "bash test/e2e/scripts/run-e2e.sh",
+		"project-sync:pack": "node scripts/project-sync-pack.mjs pack",
+		"project-sync:check": "node scripts/project-sync-pack.mjs check",
 		"check": "npm run format:check && npm run typecheck && npm run semgrep:ci && npm run lint && npm run lint:tui && npm run lint:dialog && npm run lint:adr && npm run lint:specs && npm run lint:version-sources && npm run lint:changelog && npm run lint:readme && npm run lint:config:anchor && npm run lint:config && npm run lint:plugin",
 		"lint:adr": "tsx scripts/check-adr-refs.ts --error && node scripts/gen-adr-index.mjs --check",
 		"lint:specs": "tsx scripts/check-specs.ts --error",

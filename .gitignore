@@ -34,6 +34,9 @@ wt/
 /tmp/
 /temp/
 
+# 项目离线归档清单（归档解压到目标机后不入库）
+.project-sync-manifest.json
+
 # Spurious self-referencing symlinks from npm link in extension packages
 extensions/meta/pi-logger/pi-logger
 extensions/meta/pi-config/pi-config

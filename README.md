@@ -245,6 +245,8 @@ npx tsx scripts/sync-to-local-pi.ts --ext sandbox --target ./.pi/test
 一条命令打包、一条命令安装；决策与取舍见 [ADR-0069](docs/adr/0069-offline-bundle-source-install-and-degradation.md)，
 完整操作手册（升级 / 迁移 / 排障 / 老 glibc 对照）见 [docs/offline-deployment.md](docs/offline-deployment.md)。
 
+只带本仓库源码、自己的插件和开发/验证能力的项目归档（不迁移第三方插件，使用目标机已有 Node/Pi）见 [docs/offline-project-sync.md](docs/offline-project-sync.md)。
+
 ```bash
 # ① 源机（macOS，有网）打包 → 产物在 tmp/offline/
 bash scripts/offline.sh pack --arch x64

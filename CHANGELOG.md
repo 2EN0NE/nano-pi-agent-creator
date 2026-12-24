@@ -14,6 +14,15 @@ All notable changes to nano-pi-agent-creator are documented here.
   （pi 原生全局 + 各级祖先 + 本插件祖先段），`D` = 后代段已加载份数；箭头各自跟随读数，只在真变时设置并持续到下一轮
   `before_agent_start` 回落（不用定时器，`/reload` 后必失效）。取消祖先段变化时的 `ui.notify`，并修 `/subpath off`
   后再 `on` 状态栏空白的既有 bug。
+- **`sandbox` 收紧随项目、放宽随用户（ADR-0163 修订）**：项目/祖先层只接受收紧字段（`deny*`、网络收紧），放宽字段
+  （`enabled`、`network.mode` 放宽、`allowedDomains`、`allowRead`、跨锚点写）只在用户级配置与用户授权表生效，出现在项目层
+  即忽略并告警；`trust.json` 不再作为放宽授权。新增用户级 `cwdOverrides` 与绑定 cwd 的 `grants.json`
+  （`write` / `domain` / `read`），`/sandbox allow` 改为会话 / 用户授权 / 拒绝三选一，面板 `a` 写入授权表、`d` 可按原文删除。
+- **标签状态行与快速打标归 `pi-session-tree`（ADR-0178/0179）**：合并 `session-tree-label`，`/label` 与标签状态行由
+  `pi-session-tree` 接管，`whimsical` 摘除标签展示；`review` 旁支标签改为打在本轮旁支长出的第一个节点，并摘掉旧布局留在
+  分叉点的自身标签。
+- **`pi-model-router` 随包 skill 目录改名（`configure-bifrost` → `configure-router`）**：同步 `pi.skills` 声明、README、
+  `UPSTREAM.md` 补丁与测试断言；skill 正文其余 Bifrost 表述及 `bifrost_config` / `bifrost_diagnostics` 工具名暂按上游边界保留。
 
 ### 新增
 
@@ -30,6 +39,62 @@ All notable changes to nano-pi-agent-creator are documented here.
 - **`ui-decision` 提升为用户级**（ADR-0140 修订）：随 `user-install` 同步、离线整包与 `export:plugins --all` 分发；
   `project` profile 保留排除以维持两个 profile 互斥。按用户裁定属对 SPEC-0003 C5「推广先于验收」偏差的逐条追认，
   不构成其它样板或 21 个 A 类面板的推广授权。
+- **`pi-model-router` 独立路由插件（ADR-0166~0172、0177）**：内化 pi-bifrost 上游快照，接入两段式 Jev 池内选模、
+  离线模型评分档案与加权选模、判定提示词回放与冻结题集、分类器/路由配置 TUI 与 `bifrost_config` / `bifrost_diagnostics` 工具；
+  决策审计拆分为路由决策 / 状态转换 / outcome（带 `decisionId`），新增
+  `/model-router decisions [--days N] [--json] [--export <dir>]`、90 天归档、池健康分区与损坏 reliability sidecar 隔离；
+  `poolSelection.enabled` 开启时 `poolSelection.model` 缺省继承 classifier 判定模型。插件版本随后经历 `0.2.0`、`0.2.1`、`0.3.0`。
+- **OS 级 `sandbox` 重做（ADR-0163）**：sandbox-runtime 单后端（macOS Seatbelt / Linux bubblewrap）+ cwd 锚定分层单调策略，
+  统一控制 `bash` / `write` / `edit` / `read`；git worktree / `--separate-git-dir` 自动窄放行 git 元数据并拒绝 hooks/config
+  写入防提权。新增 `/sandbox` 子命令面（`on` / `off` / `allow` / `?`）、可编辑多级状态面板、拦截计数、读放行、edit 冲突处理。
+- **`todos` 判定模型代写完成（ADR-0162）**：完成判定支持 `off` / `remind` / `judge` 三态；`judge` 由判定模型带证据逐条判定并按
+  阈值直接写完成（走非交互路径，撞锁/无人值守跳过），写入 `resolved_by` / `resolved_at` / `resolved_note` 留痕并把 GC 判删改为
+  判完成时间；接入 `/ui-decision` 总控，故障退回提醒，e2e 用假判定模型覆盖命中/静默/总控停用。
+- **插件自带 skills/prompts 的声明驱动安装（ADR-0164）**：统一发现实现 `scripts/lib/bundled-resources.mjs`，只认
+  `pi.skills` / `pi.prompts` 声明而不回退目录约定；sync 支持内嵌 prompt 落盘与包布局，撞名 fail-fast 并并入受管资产清单，
+  物化器与离线清单使用同一发现；`lint:plugin` 扩至六组并校验命令面撞名，`org` 补显式 `"skills": []`。
+- **`pi-sleep-memory` 记忆整理插件与生命周期闭环（ADR-0182~0185）**：新增显式项目采集授权、手动/夜间整理、
+  候选与正式记忆审阅、判定模型只读审阅建议、中文 TUI 与设置向导、macOS LaunchAgent 与 Linux cron 标记块调度；
+  第二轮补齐 `doctor` 体检、`refuse` / `keep` / `demote` / `supersede` 四个显式动作、`served` 注入记账、
+  整理窗口与选择性归档、跳过留痕与紧急度豁免、隔离区、重复偏好线索与回放评测。
+- **三试点人工确认规则提升与统一面板（ADR-0180/0181）**：`preset` 新增偏好证据沉淀、项目级/用户级提升预览-确认-撤销、
+  策略漂移归因与默认预设/治理页签；`permission-gate` 提升建议拆为待看/已采纳页签并补预览确认、撤销与审计留痕；
+  `custom-compaction-rule` 支持明确人工反馈形成规则级替换候选、陈旧预览拒绝与安全撤销；三类面板统一底部主视图列表/详情/确认。
+- **`session-analytics` 工具/技能用量按版本归属（ADR-0165）**：会话内记录版本快照，工具/技能视图与导出按版本维度归属；
+  同时拒绝不合理的 `usage.cost` 并在面板标注对应会话 id。
+- **`org` 设置、CLI 与成员列表增强**：组织/成员支持 CLI CRUD 与设置命令，设置页标注作用域与运行态，真接管显示流动彩色；
+  成员列表改为「名字 + 擅长标签 + 简介」两段式可滚动布局，并补齐打标签入口提示与标签编辑 Esc 取消修复。
+- **TUI 交互审计 01-15 票改造**：新增帮助命令表 lint 与面板帮助覆盖检查，补齐真实 `/pricing` 参数化命令；统一
+  Enter/Space、Tab/Shift+Tab 与 `matchesKey` 键位语义，修复多处面板交互与帮助接线；退役
+  `demo-input-transform-streaming` 并登记墓碑。
+- **离线包消费物化器 package 布局（ADR-0174）**：`scripts/offline.sh` 改为消费物化器产物，支持旧布局迁移、配置合并、
+  pack gate 与离线探针复验；同步 `docs/offline-deployment.md` 与离线 e2e 断言。
+- **项目离线归档脚本（ADR-0186）**：新增 `scripts/project-sync-pack.mjs`（`pack` / `check`）。`pack` 在 Docker 或 Linux 主机按
+  目标架构、Node 精确版本、Pi 版本与 glibc 上限做前置检查，全部通过后须显式输入 `Y`，在容器内 `npm ci` 后产出
+  tar.gz + `.project-sync-manifest.json`；归档只带源码、受控 `.git` 与 Linux `node_modules`，无条件排除 `.env*`、
+  `auth.json`、`models.json`、`.npmrc`、`.netrc`，并清理 `.git/config` 中的 remote/凭据/代理项。目标机 `check` 实测复验并分层
+  输出 sync/开发验证/e2e 前提（退出码 `0`/`2`/`1`），随后复用现有 sync 与测试命令；操作手册见 `docs/offline-project-sync.md`。
+  新增 `project-sync:pack` / `project-sync:check` 脚本与平台支持登记。
+- **新增按需加载的 Pi 扩展开发指南与 `implement-to-uat` 提示词**：`skills/development/pi-extension-authoring` 随
+  `project` profile 按需加载；`prompts/implement-to-uat.md` 提供实现到 UAT 的目标提示词。
+
+### 修复
+
+- **`pi-model-router` working 行不再被永久隐藏**：`uiDone` 不再调用 `setWorkingVisible(false)`，只还原 working 文案，
+  显隐交给 pi 的 `turn_start` / `agent_settled` 生命周期（此前路由后整个进程的 working 行隐藏直到 `/reload`，
+  `whimsical` 等改写看不到）。
+- **`review` footer 帮助提示错行**：修复 footer 帮助提示错行，并按 ADR-0176 记录 ADR 评审的修复形态分档与已处置对账规则。
+- **`session-analytics` 成本异常提示**：拒绝不合理的 `usage.cost` 并在面板标注对应会话 id。
+- **`bench` 与 e2e 稳定性修复**：`bench/smoke-test.sh` 对夹具缺失的臂改为 warn+skip（真实 `run-matrix` 仍 fail-fast）；
+  `bench/run-cell.sh` 修复 Python 双引号内反引号被 shell 当命令替换；`bench-run` 臂夹具补触发口径与无口径断言；
+  btw/mock-llm 的 dump 目录自动创建并统一走 `appendDump` 错误上报；preset 旧 e2e 断言对齐新面板，e2e 单文件入口改为
+  递归复制传递依赖。
+
+### 工程与用例
+
+- **`docs/extensions-reference.md` 刷新**：同步更新扩展参考文档与插件目录说明。
+- **CI 修复**：补齐 dev 流水线多处失败修复（bench 命令替换、缺失夹具降级、btw dump 目录、preset 面板断言、e2e
+  单文件依赖递归复制、org/edge 断言与 `no-agent` 弹框阻塞断言时序）。
 
 ### 基座与兼容（pi 1.10.0）
 
