@@ -112,6 +112,13 @@ make_review_repo() {
   rm -rf "$repo"
   mkdir -p "$repo"
   git -C "$repo" init -q --initial-branch main
+  # `git init` 半途失败（实测：沙箱拒写 .git 模板 → 只留下 description/hooks/info）时，git 会
+  # 沿路向上找到外层仓库：随后的 `add -A` / `commit` 会落到开发者 worktree 上，把工作区
+  # 一起暂存甚至提交。这里当场判死，绝不让半初始化的仓库冒充独立仓库。
+  if [[ "$(git -C "$repo" rev-parse --show-toplevel 2>/dev/null)" != "$(cd "$repo" && pwd -P)" ]]; then
+    echo "FAIL: $repo 不是独立仓库（git init 未完成）——中止，避免 add -A/commit 落到外层仓库" >&2
+    return 1
+  fi
   printf 'a\n' >"$repo/a.txt"
   git -C "$repo" add -A
   git -C "$repo" -c user.email=e2e@example.com -c user.name=e2e commit -qm "chore: 基线"
@@ -1252,6 +1259,130 @@ if not bare_fix:
     print(f"FAIL: 模型从未收到裸修复提示词（requests={len(requests)}）——修复任务没有真的开始")
     sys.exit(1)
 print(f"PASS: 修复提示词落在主线且已发给模型（第 {bare_fix[-1] + 1}/{len(requests)} 个请求）")
+PY
+    rm -rf "$repo"
+    tui_cleanup
+    exit 1
+  }
+
+  rm -rf "$repo"
+  tui_cleanup
+TEST
+
+# ── /end-review 总结加载中按 Esc 取消后，仍能改选「仅返回」（回归）──
+#
+# 旧实现里 BorderedLoader 的 Esc 只 `done(null)`，`navigateTree(summarize)` 仍在后台跑：
+# 重试 `/end-review` 撞 pi 的「Wait for the current … tree navigation」守卫；等后台摘要
+# 跑完自行切回主线并广播 session_tree，state 条目又在审查旁支上读不到 → 被判定「没有
+# 活跃的审查会话」，返回入口彻底消失。
+#
+# 判据（不看文案，看会话树）：
+#   ① 重试 `/end-review` 选「仅返回」能成功（屏幕出现「已返回原位置」）；
+#   ② 会话树里**没有 branch_summary 条目**——Esc 真的中止了分支总结，而不是放任它落盘；
+#   ③ 审查状态落成 cleared。
+test_it "expect: /end-review 总结中按 Esc 取消后仍能仅返回" <<'TEST'
+  local repo sess
+  repo="$ROOT_DIR/tmp/e2e-review-end-review-escape-$$"
+  make_review_repo "$repo"
+  sess="$repo/seeded.jsonl"
+  seed_review_session "$sess" "$repo" '{"loopFixingMode": "off"}'
+
+  export MOCK_LLM_TOOL_SCRIPT
+  MOCK_LLM_TOOL_SCRIPT=$(python3 - <<'PY'
+import json
+report = "\n".join(
+    [
+        "## 结论",
+        "needs attention",
+        "",
+        "## 发现项",
+        "- [P1] 未校验读取结果",
+        "  - 位置: `a.txt:1`",
+    ]
+)
+print(
+    json.dumps(
+        [
+            {"text": report},                      # ① 审查（off：只有这一轮）
+            {"text": "分支摘要正文", "delayMs": 3500},  # ② /end-review 分支总结（挂住供 Esc 打断）
+        ],
+        ensure_ascii=False,
+    )
+)
+PY
+  )
+
+  tui_expect_test "pi-logger,review,mock-llm" '
+    send "/review uncommitted\r"
+    expect {
+      -re {\[P1\] 未校验读取结果} { }
+      timeout { }
+    }
+    drain_pty 100
+    send "/end-review\r"
+    expect {
+      -re "结束审查" { }
+      timeout { }
+    }
+    sleep 1
+    send "\x1b\[B"
+    sleep 0.3
+    send "\r"
+    # 就绪门：等总结加载框真出现再按 Esc，不靠 `sleep` 卡时间窗——CI 争用下 Esc 迟到会让
+    # 分支总结先跑完，屏幕永远不出「总结已取消」，用例白等 90s 超时才判失败。
+    expect {
+      -re "正在返回并总结" { }
+      timeout { }
+    }
+    send "\033"
+    expect {
+      -re "总结已取消" { }
+      timeout { }
+    }
+    sleep 1
+    send "/end-review\r"
+    expect {
+      -re "结束审查" { }
+      timeout { }
+    }
+    sleep 1
+    send "\r"
+    expect {
+      -re "已返回原位置" { }
+      timeout { }
+    }
+    drain_pty 200
+  ' 90 110 "$repo" "" "--session $sess"
+
+  if [[ "$TUI_EXIT_CODE" -ne 0 ]]; then
+    echo "FAIL: TUI 退出码 $TUI_EXIT_CODE（Esc 取消后 /end-review 仍应可用）"
+    rm -rf "$repo"
+    tui_cleanup
+    exit 1
+  fi
+
+  tui_assert_contains "已返回原位置" "Esc 取消后重试「仅返回」应真的回到主线" || {
+    rm -rf "$repo"
+    tui_cleanup
+    exit 1
+  }
+
+  assert_review_state "$sess" cleared || {
+    rm -rf "$repo"
+    tui_cleanup
+    exit 1
+  }
+
+  # ② Esc 必须中止在途的分支总结：树里不能落下 branch_summary
+  python3 - "$sess" <<'PY' || {
+import json, sys
+
+E = [json.loads(l) for l in open(sys.argv[1], encoding="utf-8") if l.strip()]
+summaries = [e for e in E if e.get("type") == "branch_summary"]
+if summaries:
+    print(f"FAIL: 会话树里落了 {len(summaries)} 条 branch_summary——Esc 没有中止分支总结")
+    sys.exit(1)
+print("PASS: Esc 中止了分支总结，未落 branch_summary")
 PY
     rm -rf "$repo"
     tui_cleanup

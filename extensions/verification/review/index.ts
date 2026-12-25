@@ -4047,7 +4047,15 @@ export default function reviewExtension(pi: ExtensionAPI) {
 						theme,
 						`正在返回并总结 ${profile.label} 分支…`,
 					);
-					loader.onAbort = () => done(null);
+					// Esc 必须真的中止在途的分支总结（与 pi 内置 /tree 同款：`abortBranchSummary()`）。
+					// 只 done(null) 的话 loader 关了、`navigateTree` 仍在后台跑完并切回主线：
+					// 期间重试 /end-review 会撞 pi 的「Wait for the current … tree navigation」
+					// 守卫；跑完后广播的 session_tree 又会因 REVIEW_STATE 写在审查旁支上而把
+					// reviewOriginId 清掉 → `/end-review` 答「当前没有活跃的审查会话」，人回不去了。
+					loader.onAbort = () => {
+						ctx.abort();
+						done(null);
+					};
 
 					// 总结导航同样会触发 pi-rewind 的 session_before_tree/session_tree：
 					// 打开审查分支与返回原分支都不应触发 rewind 的文件回滚（与 ADR-0095

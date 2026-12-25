@@ -51,6 +51,11 @@ export interface ToolScriptStep {
 	 */
 	stopReason?: 'error' | 'length' | 'aborted';
 	errorMessage?: string;
+	/**
+	 * 响应前挂住多少毫秒（默认 0）：制造「请求仍在途」的时间窗（如验证 Esc 取消在途的
+	 * 分支总结）。期间 `signal` 中止会立刻放弃等待（与真实 provider 的流中止同形）。
+	 */
+	delayMs?: number;
 }
 
 /**
@@ -72,14 +77,19 @@ export function parseToolScript(raw: string | undefined): ToolScriptStep[] {
 		if (typeof el !== 'object' || el === null) {
 			throw new Error(`MOCK_LLM_TOOL_SCRIPT[${i}] 必须是对象`);
 		}
-		const { tool, args, text, stopReason, errorMessage, error } = el as {
+		const { tool, args, text, stopReason, errorMessage, error, delayMs } = el as {
 			tool?: unknown;
 			args?: unknown;
 			text?: unknown;
 			stopReason?: unknown;
 			errorMessage?: unknown;
 			error?: unknown;
+			delayMs?: unknown;
 		};
+		if (delayMs !== undefined && (typeof delayMs !== 'number' || !(delayMs >= 0))) {
+			throw new Error(`MOCK_LLM_TOOL_SCRIPT[${i}].delayMs 必须是非负数字`);
+		}
+		const delay = delayMs as number | undefined;
 		const reason = stopReason ?? (typeof error === 'string' ? 'error' : undefined);
 		if (reason !== undefined) {
 			if (reason !== 'error' && reason !== 'length' && reason !== 'aborted') {
@@ -95,13 +105,14 @@ export function parseToolScript(raw: string | undefined): ToolScriptStep[] {
 				text: typeof text === 'string' ? text : '',
 				stopReason: reason,
 				errorMessage: message as string | undefined,
+				delayMs: delay,
 			};
 		}
 		if (text !== undefined) {
 			if (typeof text !== 'string') {
 				throw new Error(`MOCK_LLM_TOOL_SCRIPT[${i}].text 必须是字符串`);
 			}
-			return { text };
+			return { text, delayMs: delay };
 		}
 		if (typeof tool !== 'string') {
 			throw new Error(`MOCK_LLM_TOOL_SCRIPT[${i}] 需要 tool（字符串）或 text`);
@@ -109,7 +120,24 @@ export function parseToolScript(raw: string | undefined): ToolScriptStep[] {
 		if (args !== undefined && (typeof args !== 'object' || args === null)) {
 			throw new Error(`MOCK_LLM_TOOL_SCRIPT[${i}].args 必须是对象`);
 		}
-		return { tool, args: (args ?? {}) as Record<string, unknown> };
+		return { tool, args: (args ?? {}) as Record<string, unknown>, delayMs: delay };
+	});
+}
+
+/** 等待 ms 毫秒；`signal` 中止时立刻放弃等待（模拟真实 provider 的流中止） */
+function waitWithSignal(ms: number, signal?: AbortSignal): Promise<void> {
+	return new Promise((resolve) => {
+		if (signal?.aborted) {
+			resolve();
+			return;
+		}
+		const done = (): void => {
+			clearTimeout(timer);
+			signal?.removeEventListener('abort', done);
+			resolve();
+		};
+		const timer = setTimeout(done, ms);
+		signal?.addEventListener('abort', done, { once: true });
 	});
 }
 
@@ -335,7 +363,7 @@ export default function (pi: ExtensionAPI) {
 	const script = parseToolScript(process.env.MOCK_LLM_TOOL_SCRIPT ?? readCwdScriptFile());
 	if (script.length > 0) {
 		let cursor = 0;
-		const scriptLoop = async (context: unknown) => {
+		const scriptLoop = async (context: unknown, streamOptions?: { signal?: AbortSignal }) => {
 			dumpMessages((context as { messages?: unknown })?.messages);
 			dumpSystem(context);
 			const vars = extractScriptVars((context as { messages?: unknown })?.messages);
@@ -343,6 +371,7 @@ export default function (pi: ExtensionAPI) {
 			cursor += 1;
 			faux.appendResponses([scriptLoop]); // 无限链：后续请求仍有响应
 			if (!step) return fauxAssistantMessage('Mock LLM script finished.');
+			if (step.delayMs) await waitWithSignal(step.delayMs, streamOptions?.signal);
 			if (step.stopReason) {
 				return fauxAssistantMessage(applyVars(step.text ?? '', vars) as string, {
 					stopReason: step.stopReason as never,
