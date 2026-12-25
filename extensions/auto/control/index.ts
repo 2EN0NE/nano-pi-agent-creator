@@ -35,6 +35,7 @@
  *   - { type: "clear", summarize?: boolean }
  *   - { type: "abort" }
  *   - { type: "subscribe", event: "turn_end" }
+ *   - { type: "ping" }（连通性探活）
  *
  *   响应为 { type: "response", command, success, data?, error? }
  *   事件为 { type: "event", event, data?, subscriptionId? }
@@ -160,8 +161,14 @@ interface RpcSubscribeCommand {
 	id?: string;
 }
 
+interface RpcPingCommand {
+	type: 'ping';
+	id?: string;
+}
+
 type RpcCommand =
 	| RpcSendCommand
+	| RpcPingCommand
 	| RpcGetMessageCommand
 	| RpcGetSummaryCommand
 	| RpcGetHistoryCommand
@@ -516,20 +523,18 @@ async function syncAlias(state: SocketState, ctx: ExtensionContext): Promise<voi
 	}
 }
 
+/**
+ * 写失败**不是同步抛错**：对端已断开时 Node 会异步 emit `'error'`(EPIPE)。
+ * 故除了这里判 destroyed/writable，创建连接时的 `socket.on('error')` 才是兜底（否则冒成 uncaughtException）。
+ */
 function writeResponse(socket: net.Socket, response: RpcResponse): void {
-	try {
-		socket.write(`${JSON.stringify(response)}\n`);
-	} catch {
-		// Socket may be closed
-	}
+	if (socket.destroyed || !socket.writable) return;
+	socket.write(`${JSON.stringify(response)}\n`, () => {});
 }
 
 function writeEvent(socket: net.Socket, event: RpcEvent): void {
-	try {
-		socket.write(`${JSON.stringify(event)}\n`);
-	} catch {
-		// Socket may be closed
-	}
+	if (socket.destroyed || !socket.writable) return;
+	socket.write(`${JSON.stringify(event)}\n`, () => {});
 }
 
 function parseCommand(line: string): { command?: RpcCommand; error?: string } {
@@ -702,6 +707,12 @@ async function handleCommand(
 			id,
 		});
 	};
+
+	// 连通性探活（org `isSocketAlive` 发这个）：不依赖会话上下文，socket 通即活着
+	if (command.type === 'ping') {
+		respond(true, 'ping');
+		return;
+	}
 
 	const ctx = state.context;
 	if (!ctx) {
@@ -928,6 +939,9 @@ async function createServer(
 	socketPath: string,
 ): Promise<net.Server> {
 	const server = net.createServer((socket) => {
+		// 必须挂：否则对端断开后的写 EPIPE 以异步 'error' 事件变成 uncaughtException，
+		// 直接带走整个 pi 进程（org 探活超时会 destroy 客户端 socket）。
+		socket.on('error', () => socket.destroy());
 		socket.setEncoding('utf8');
 		let buffer = '';
 		socket.on('data', (chunk) => {
