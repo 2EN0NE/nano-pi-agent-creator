@@ -152,9 +152,13 @@ function todayFile(ts: string): string {
 	return join(auditDir(), `${date}.jsonl`);
 }
 
+/** 已告警过的非日期命名分片（避免每次 session_start 重复刷屏） */
+let warnedOddShard = new Set<string>();
+
 /** 测试专用：注入 homeDir 隔离真实用户目录 */
 export function resetAuditStore(homeDir: string): void {
 	auditHomeDir = homeDir;
+	warnedOddShard = new Set();
 }
 
 /** 生成唯一请求/控制 ID */
@@ -273,6 +277,31 @@ export function listAuditFiles(): string[] {
 	if (names === null) return [];
 	listWarned = false;
 	return names;
+}
+
+/** 是否为规范的日期命名分片（`YYYY-MM-DD.jsonl`） */
+export function isDateAuditShard(file: string): boolean {
+	return /^\d{4}-\d{2}-\d{2}\.jsonl$/.test(file);
+}
+
+/**
+ * 列出覆盖 [floorDay, 今天] 的审计分片文件名（升序）。
+ *
+ * 会话启动只需回放本会话产生的审计行（会话从 `floorDay` 开始），
+ * 不必同步解析全部历史分片（本机实测 112 分片 / 67.8MB ≈ 377ms）。
+ * 非日期命名的 `.jsonl` 分片会被跳过并告警一次（否则出处账本/命令计数会被静默截断）。
+ */
+export function listAuditFilesFrom(floorDay: string): string[] {
+	return listAuditFiles().filter((f) => {
+		if (!isDateAuditShard(f)) {
+			if (!warnedOddShard.has(f)) {
+				warnedOddShard.add(f);
+				log.warn('审计分片命名不合规（非 YYYY-MM-DD.jsonl），已跳过、不计入回放：%s', f);
+			}
+			return false;
+		}
+		return f.slice(0, 10) >= floorDay;
+	});
 }
 
 /** 读取某个分片的全部条目 */

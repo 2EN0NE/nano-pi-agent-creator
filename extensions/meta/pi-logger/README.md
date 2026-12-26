@@ -103,6 +103,10 @@ scannerLog.info('Scanning...'); // source = "review.file-scanner"
 		"sandbox": "warn",
 		"__lifecycle__": "info",
 	},
+	"lifecycle": {
+		// 工具端到端 wall − 纯执行 durationMs 超过该值时打 warn（默认 300；0 = 关闭）
+		"hookOverheadWarnMs": 300,
+	},
 	"appenders": {
 		"file": {
 			"enabled": true,
@@ -272,6 +276,23 @@ log.error('错误');
 
 日志输出由 pi-logger 的配置文件统一管控（`pi-logger.json`），扩展本身无需关心输出目的地和级别过滤。详细说明见 [pi-logger 内嵌技能](skills/pi-logger/SKILL.md)
 
+### 附加等待扣除（hook overhead）
+
+`lifecycle-capture` 会在超阈值时打一条 `__lifecycle__` warn（`hookOverheadMs = wall - durationMs - attendedMs`）。
+若扩展在 `tool_call` 钩子里等待外部（人工确认框、模型背书 LLM 等），可用下列 API 把这段等待从钩子开销里扣除，单列为 `attendedMs`：
+
+```typescript
+import { noteAttendedWait } from '@zenone/pi-logger';
+
+// 在 tool_call 钩子内：入参为当前事件的 toolCallId 与等待毫秒数
+noteAttendedWait(event.toolCallId, Date.now() - startedAt);
+```
+
+- `noteAttendedWait(toolCallId, ms)`：累加一次「非钩子自身开销」的等待（`ms <= 0` 或空 id 忽略），按 `toolCallId` 隔离。
+- `takeAttendedWait(toolCallId)`：取走并清空该 `toolCallId` 的累计值（由 `lifecycle-capture` 在 `tool_execution_end` 消费，业务扩展一般不需要直接调用）。
+- `clearAttendedWaits()`：清空全部累计（`session_shutdown` 时由 `lifecycle-capture` 自动调用）。
+- 生命周期约束：等待应在 `tool_call` 阶段用同一次调用的 `toolCallId` 上报；未等到 `tool_execution_end` 的残留会随 `session_shutdown` 丢弃。
+
 ## 安装
 
 - 依赖（运行时）：`@zenone/pi-config`、`@zenone/pi-tui-helpers`
@@ -287,7 +308,7 @@ log.error('错误');
 ## 配置
 
 - 文件：`~/.pi/agent/extensions-data/pi-logger/config.json`
-- 键：按 logger 名分别设定级别（内置默认见 `pi-logger.json`）
+- 键：按 logger 名分别设定级别（内置默认见 `pi-logger.json`）；`lifecycle.hookOverheadWarnMs` 控制工具钩子链开销告警阈值（默认 300ms，`0` 关闭）
 
 ## 可观测性
 

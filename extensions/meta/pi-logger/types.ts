@@ -83,11 +83,22 @@ export interface ConsoleAppenderConfig {
 // Logger Configuration (from logger.json)
 // ============================================================================
 
+/** Lifecycle capture 配置 */
+export interface LifecycleConfig {
+	/**
+	 * 工具端到端 wall 超过纯执行 durationMs 的阈值（ms）。
+	 * 超过时在 `__lifecycle__` 打一条 warn（定位拖慢工具钩子链的扩展）。0 = 关闭。
+	 */
+	hookOverheadWarnMs?: number;
+}
+
 export interface LoggerConfig {
 	/** Default level for all loggers. Default: "info" */
 	defaultLevel?: LogLevel;
 	/** Per-logger level overrides (hierarchical name matching) */
 	loggers?: Record<string, LogLevel>;
+	/** Lifecycle capture options */
+	lifecycle?: LifecycleConfig;
 	/** Appender configurations */
 	appenders?: {
 		file?: FileAppenderConfig;
@@ -102,6 +113,7 @@ export interface LoggerConfig {
 export interface LoggerRuntimeConfig {
 	defaultLevel: LogLevel;
 	loggers: Record<string, LogLevel>;
+	lifecycle: Required<LifecycleConfig>;
 	appenders: {
 		file: Required<FileAppenderConfig>;
 		console: Required<ConsoleAppenderConfig>;

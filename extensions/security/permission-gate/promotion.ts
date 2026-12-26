@@ -70,6 +70,34 @@ export interface DetectInput {
 	thresholds: { sameCommand: number; sameTool: number; sameFolder: number };
 }
 
+/** 全场历史证据（审计日志播种，全场统计） */
+export interface PromotionHistory {
+	directories: Set<string>;
+	sessions: Set<string>;
+	userDenials: number;
+}
+
+function emptyHistory(): PromotionHistory {
+	return { directories: new Set(), sessions: new Set(), userDenials: 0 };
+}
+
+function accumulateHistory(history: PromotionHistory, entries: Iterable<AuditEntry>): void {
+	for (const e of entries) {
+		if (!isDenyDecision(e.decision)) {
+			if (e.projectPath) history.directories.add(e.projectPath);
+			if (e.sessionId) history.sessions.add(e.sessionId);
+		}
+		if (classifyDeny(e) === 'user') history.userDenials++;
+	}
+}
+
+/** 从审计行汇总全场历史证据（不含会话级计数） */
+export function summarizePromotionHistory(entries: Iterable<AuditEntry>): PromotionHistory {
+	const history = emptyHistory();
+	accumulateHistory(history, entries);
+	return history;
+}
+
 export class PromotionTracker {
 	/** 本会话人工放行计数（按计数键） */
 	private readonly manual = new Map<string, number>();
@@ -84,12 +112,24 @@ export class PromotionTracker {
 	/** 待用户查看的候选（Ticket 06 的提示从这里读） */
 	private readonly pending: PromotionCandidate[] = [];
 
-	/** 历史证据（从审计日志播种，全场统计） */
-	private history = {
-		directories: new Set<string>(),
-		sessions: new Set<string>(),
-		userDenials: 0,
-	};
+	/** 历史证据（从审计日志播种，全场统计；懒加载，首次需要时才计算） */
+	private history: PromotionHistory | null = null;
+	/** 全场历史懒加载器（session_start 注入；不在启动热路径扫全量审计分片） */
+	private historyLoader: (() => PromotionHistory) | null = null;
+
+	/** 注入全场历史懒加载器（首次 detect 需要证据时调用并缓存） */
+	setHistoryLoader(loader: (() => PromotionHistory) | null): void {
+		this.historyLoader = loader;
+	}
+
+	private ensureHistory(): PromotionHistory {
+		if (!this.history) {
+			// 无 loader 时**不缓存**空历史：之后再 setHistoryLoader 仍能生效
+			if (!this.historyLoader) return emptyHistory();
+			this.history = this.historyLoader();
+		}
+		return this.history;
+	}
 
 	/**
 	 * 从审计日志播种：历史证据 + 本会话的**命令级**计数。
@@ -99,14 +139,19 @@ export class PromotionTracker {
 	 * 该局限只在"reload 后立刻期望触发"时可见。
 	 */
 	seed(entries: AuditEntry[], sessionId: string | undefined): void {
-		for (const e of entries) {
-			if (!isDenyDecision(e.decision)) {
-				if (e.projectPath) this.history.directories.add(e.projectPath);
-				if (e.sessionId) this.history.sessions.add(e.sessionId);
-			}
-			if (classifyDeny(e) === 'user') this.history.userDenials++;
+		// 已注入 loader 时历史由 loader 统一供给，不再累加同一批行（避免重复计数）
+		if (!this.historyLoader) {
+			if (!this.history) this.history = emptyHistory();
+			accumulateHistory(this.history, entries);
+		}
+		this.seedSession(entries, sessionId);
+	}
 
-			if (!sessionId || e.sessionId !== sessionId) continue;
+	/** 只回放本会话的命令级计数（不碰全场历史；session_start 的分片窗口读它） */
+	seedSession(entries: Iterable<AuditEntry>, sessionId: string | undefined): void {
+		if (!sessionId) return;
+		for (const e of entries) {
+			if (e.sessionId !== sessionId) continue;
 			const cmd = e.originalCommand;
 			if (!cmd) continue;
 			const key = makeCommandKey(cmd.trim().split('\n').pop() ?? cmd);
@@ -187,6 +232,7 @@ export class PromotionTracker {
 			if ((this.auto.get(key) ?? 0) > 0) continue;
 			if ((this.manual.get(key) ?? 0) < threshold) continue;
 
+			const history = this.ensureHistory();
 			const candidate: PromotionCandidate = {
 				dimension,
 				key,
@@ -197,9 +243,9 @@ export class PromotionTracker {
 				evidence: {
 					sessionManual: this.manual.get(key) ?? 0,
 					sessionAuto: this.auto.get(key) ?? 0,
-					historyDirectories: this.history.directories.size,
-					historySessions: this.history.sessions.size,
-					userDenials: this.history.userDenials,
+					historyDirectories: history.directories.size,
+					historySessions: history.sessions.size,
+					userDenials: history.userDenials,
 				},
 			};
 			this.emitted.add(key);

@@ -19,7 +19,7 @@ import type {
 	ExtensionContext,
 	ToolCallEvent,
 } from '@earendil-works/pi-coding-agent';
-import { createLogger } from '@zenone/pi-logger';
+import { createLogger, noteAttendedWait } from '@zenone/pi-logger';
 import { homedir } from 'node:os';
 import { dirname, resolve, sep } from 'node:path';
 import {
@@ -80,7 +80,9 @@ import {
 import {
 	appendAudit,
 	cleanupAudit,
+	isDateAuditShard,
 	listAuditFiles,
+	listAuditFilesFrom,
 	newRequestId,
 	readAuditFile,
 	type DenyReason,
@@ -91,7 +93,12 @@ import {
 	resetProvenanceLedger,
 	type ProvenanceVerdict,
 } from './provenance.js';
-import { getPromotionTracker, isPromotableTier, resetPromotionTracker } from './promotion.js';
+import {
+	getPromotionTracker,
+	isPromotableTier,
+	resetPromotionTracker,
+	summarizePromotionHistory,
+} from './promotion.js';
 import { handlePromotionCommand, notifyCandidate, promotionSummary } from './promotion-ui.js';
 import {
 	installPermissionGateApi,
@@ -828,6 +835,7 @@ async function handleToolCall(
 			});
 			// 生效中的否决规则（派生自审计 + 用户 override）；按各自宽度匹配
 			const vetoRules = activeVetoRules({ projectKey, cwd: ctx.cwd });
+			const endorsementStartedAt = Date.now();
 			const endorsement = await decideEndorsement({
 				registry: ctx.modelRegistry,
 				cfg: state.config.modelEndorsement,
@@ -841,6 +849,8 @@ async function handleToolCall(
 				signal: ctx.signal,
 				canRequest: modelValid,
 			});
+			// 模型背书是外部 LLM 调用，计入 wall 但不是钩子链开销：报告给 pi-logger 扣除
+			noteAttendedWait(event.toolCallId, Date.now() - endorsementStartedAt);
 			if (!modelValid()) {
 				log.info('model result not applied: ui-decision state changed or unreadable');
 				modelNote = '模型结果已失效；仍需人工应答';
@@ -1145,7 +1155,10 @@ async function handleToolCall(
 			return v === 'allow' || v === 'allow-countdown' ? 'allow' : 'deny';
 		});
 
+		const confirmStartedAt = Date.now();
 		const decision = await Promise.race([tuiDecision, pending.result]);
+		// 人在确认框里思考/等待的时间是交互等待，不是钩子链开销
+		noteAttendedWait(event.toolCallId, Date.now() - confirmStartedAt);
 		// 关闭尚未落败的 TUI 确认框——外部通道先 confirm 时模态框不再滞留截获按键；
 		// TUI 先来时 overlay 已关闭，abort 是 no-op（signal 监听器已随 dispose 移除）。
 		abortController.abort();
@@ -1578,12 +1591,36 @@ export default function permissionGateExtension(pi: ExtensionAPI) {
 
 		// 出处账本（ADR-0085 第四轴）：按 sessionId 从审计日志重建，
 		// 不新增持久化文件，且 /reload 后仍然成立。
+		// 只回放会话起始日以来的分片（本会话只会写这些）；全场历史证据由 promotion
+		// 首次需要时懒加载，避免启动同步解析全部历史分片（112 片 / 67.8MB ≈ 377ms）。
 		resetProvenanceLedger();
 		resetPromotionTracker();
 		if (sessionId) {
-			const auditEntries = listAuditFiles().flatMap((f) => readAuditFile(f));
+			const shardFloor = startedDay ?? PROCESS_START_DAY;
+			const startupFiles = listAuditFilesFrom(shardFloor);
+			const auditEntries = startupFiles.flatMap((f) => readAuditFile(f));
 			getProvenanceLedger().rebuild(auditEntries, sessionId, ctx.cwd);
-			getPromotionTracker().seed(auditEntries, sessionId);
+			const tracker = getPromotionTracker();
+			tracker.seedSession(auditEntries, sessionId);
+			// 全场历史证据：首次 detect 需要时才读盘（复用启动已读分片），不预热——
+			// 避免每个会话都无条件全量解析历史分片（112 片 / 67.8MB ≈ 377ms）。
+			// 非日期命名的分片与 provenance 口径一致地跳过（listAuditFilesFrom 已在启动时告警）。
+			const startupShardSet = new Set(startupFiles);
+			tracker.setHistoryLoader(() => {
+				const startedAt = Date.now();
+				const files = listAuditFiles().filter(isDateAuditShard);
+				const rest = files.filter((f) => !startupShardSet.has(f));
+				const restEntries = rest.flatMap((f) => readAuditFile(f));
+				const history = summarizePromotionHistory(auditEntries.concat(restEntries));
+				log.info(
+					'promotion history loaded: %d shards (%d reused from startup), %d entries in %dms',
+					files.length,
+					files.length - rest.length,
+					auditEntries.length + restEntries.length,
+					Date.now() - startedAt,
+				);
+				return history;
+			});
 		}
 
 		// 滚动清理过期审计分片（默认保留半年，ADR-0027）

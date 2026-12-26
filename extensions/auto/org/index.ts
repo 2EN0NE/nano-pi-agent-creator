@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import type { ClassifierApi, ClassifierModel } from '@earendil-works/pi-ai';
 import { factDetails, makeFact } from '@zenone/pi-journal';
 import { createLogger } from '@zenone/pi-logger';
-import { withPluginHelp, type ModelTakeover } from '@zenone/pi-tui-helpers';
+import type { ModelTakeover } from '@zenone/pi-tui-helpers';
 import type {
 	ExtensionAPI,
 	ExtensionCommandContext,
@@ -114,7 +114,6 @@ import {
 import { isSocketAlive, realDir } from './util.js';
 import { projectTask, reconcileOrg } from './todoproj.js';
 import { collectStartupNotes, pendingHandshakeNote } from './startup.js';
-import { OrgBoard } from './board.js';
 import {
 	CONTROL_ENABLE_REQUEST_EVENT,
 	CONTROL_SOCKET_EVENT,
@@ -2270,6 +2269,24 @@ export default function (pi: ExtensionAPI) {
 					// 所属组织集合（ADR-0070 D1）：成员注册表精确匹配的结果，直接交给看板，
 					// 看板不再自己从名单反推"我的组织"。`resolveSelf` 已在上面算过。
 					const ownOrgs = me.orgs.map((o) => o.org.name);
+					// 看板与帮助壳只在真正打开面板时用到：动态导入把 4109 行的 board +
+					// pi-tui-helpers 移出启动热路径（非值班 / 不打开看板时不加载）。
+					// 导入失败不能落进下面「面板异常」的 catch 被静默吞掉——用户会看不到任何输出。
+					let boardModule: typeof import('./board.js');
+					let tuiHelpers: typeof import('@zenone/pi-tui-helpers');
+					try {
+						[boardModule, tuiHelpers] = await Promise.all([
+							import('./board.js'),
+							import('@zenone/pi-tui-helpers'),
+						]);
+					} catch (e) {
+						const reason = e instanceof Error ? e.message : String(e);
+						log.warn('/org 看板模块加载失败: %s', reason);
+						await respond(`[org] 看板模块加载失败：${reason}\n\n${HELP}`);
+						return;
+					}
+					const { OrgBoard } = boardModule;
+					const { withPluginHelp } = tuiHelpers;
 					try {
 						// dialog-source: human 命令入口：/org 看板，仅人类主动调用（ADR-0161 B 类）
 						const panelResult = await ctx.ui.custom<string | null>(

@@ -66,7 +66,6 @@ profiles:
             - notify # agent 完成时桌面通知
             - no-sleep # macOS 防睡眠（caffeinate）
             - continue # /continue 续写快捷命令
-            - cloud-sessions # 云会话同步（npm 包）
             # ── agent 组织（目录绑定 agent 框架，ADR-0038） ──
             - control # 对等会话通信（org 依赖；仅 --session-control 时建 socket）
             - org # 目录绑定 agent 组织：join/派发/可指认/注意力/健康（多 agent 场景按需加载）
@@ -89,14 +88,11 @@ profiles:
             - whimsical # working 行俏皮话（事件驱动的当下相，ADR-0109）
             - custom-rename # 新 session 首轮自动命名（/auto-rename 开关）
             - message-time # user/assistant 消息顶部时间注记（三段式日期）
-            # /plannotator-tui 在 Herdr 面板里评审（依赖 herdr 的 annotate 插件）
-            - plannotator-tui
             # ── 上下文组装 ──
             - goal # 设立目标与时间、预算等限制
             - custom-compaction # 自定义压缩策略（配置在 ~/.pi/agent/extensions-data/）
             - resources-tree # 资源树面板（自适应当前项目上下文）
             - project-subpath-context # 子路径上下文（双段载体，ADR-0152）
-            - pi-model-router # 模型路由器（ADR-0166 D5：两段证据通过后默认开启）
             # ── 元管理 ──
             - preset # preset 管理（聚合 tools/skills 等 4 子模块）⚠ flag: --preset
             - ui-decision # 判定模型能力总控（/ui-decision，ADR-0140）
@@ -203,7 +199,6 @@ profiles:
                 - custom-compaction
                 - resources-tree
                 - project-subpath-context # 已放 user-install（ADR-0152）：漏排除会重复注册
-                - pi-model-router # 已放 user-install（ADR-0166 D5 默认开启）：漏排除会重复注册
                 - preset
                 - quit
                 - ci-watch
@@ -211,7 +206,7 @@ profiles:
                 - goal
                 - custom-rename # 已放 user-install（会话自动命名）
                 - message-time # 已放 user-install（消息时间注记）
-                - plannotator-tui # 已放 user-install（Herdr 面板评审）
+                - plannotator-tui # 已移出 user-install（30 天零使用，工单 01）；保留排除以防项目级误同步
                 # 以下插件为不常用或待观察
                 - control # 已放 user-install（agent 组织，ADR-0038）
                 - org # 已放 user-install（agent 组织，ADR-0038）
