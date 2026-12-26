@@ -39,7 +39,7 @@ ldd --version | head -1
 node scripts/project-sync-pack.mjs pack \
   --target-arch x64 \
   --target-node 22.19.0 \
-  --target-pi 1.10.0 \
+  --target-pi 1.12.0 \
   --target-glibc 2.17 \
   --builder-image <linux-image>
 ```
@@ -48,7 +48,7 @@ node scripts/project-sync-pack.mjs pack \
 - 任一 `[FAIL]` 会直接退出（退出码 `1`），不会询问 `Y`。
 - 全部通过后**必须输入明确的大写 `Y`** 才开始打包；其他输入或直接回车都不会生成归档。
 - 默认输出 `tmp/offline-project/<仓库名>-offline-project-<arch>-node<版本>.tar.gz`，可用 `--output <dir>` 指定目录。目标归档已存在时不会覆盖。
-- 仓库也提供了等价的 npm 别名：`npm run project-sync:pack -- --target-arch x64 --target-node 22.19.0 --target-pi 1.10.0 --target-glibc 2.17 --builder-image <linux-image>`（`pack` 的参数必填，不带参数必失败）；目标机侧 `npm run project-sync:check` 等价于下面的 `check`。
+- 仓库也提供了等价的 npm 别名：`npm run project-sync:pack -- --target-arch x64 --target-node 22.19.0 --target-pi 1.12.0 --target-glibc 2.17 --builder-image <linux-image>`（`pack` 的参数必填，不带参数必失败）；目标机侧 `npm run project-sync:check` 等价于下面的 `check`。
 - 打包在源机 Linux 构建环境里执行 `npm ci`，不复用当前 macOS 的 `node_modules`。归档附带 `.project-sync-manifest.json`，记录目标条件、构建环境、源码 commit/dirty 和已安装的仓库 Pi 版本。
 - 输出会打印归档字节数与 sha256；跨机器拷贝时请一并记录。
 

@@ -23,6 +23,8 @@
 
 ### 行为事实（pi 1.10.0，升级后须重测）
 
+> 2026-12-26 于 pi 1.12.0 重测通过：e2e `--ext session-analytics` 6/6 通过（`pi.getAllTools()` / `pi.getCommands()` 的 `sourceInfo.path` 语义未变，版本快照照常写出）。
+
 1. `pi.getAllTools()` 返回的每个工具带 `sourceInfo.path`；扩展工具指向其入口文件路径，内置工具以
    `builtin:` 为前缀。从入口路径向上可找到该扩展的 `package.json`（`name` / `version`）。
 2. `pi.getCommands()` 的技能条目（`source === 'skill'`）带 `sourceInfo.path`（`SKILL.md` 路径），

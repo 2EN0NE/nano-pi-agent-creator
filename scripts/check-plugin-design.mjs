@@ -46,7 +46,7 @@ const REPO_ROOT = rootArg
 	: fileURLToPath(new URL('../', import.meta.url));
 const SOURCE_RE = /\.(?:ts|tsx|js|mjs|cjs)$/;
 // 宿主（pi）自己装载的包：扩展 loader 会把它们别名到宿主那一份，扩展包里再带一份副本就是
-// 同一进程里的重复运行时模块。与 pi 的 HOST_PROVIDED_EXTENSION_PACKAGES 同源（1.10.0）。
+// 同一进程里的重复运行时模块。与 pi 的 HOST_PROVIDED_EXTENSION_PACKAGES 同源（1.12.0）。
 const HOST_PROVIDED_PACKAGES = new Set([
 	'@earendil-works/pi-agent-core',
 	'@earendil-works/pi-ai',

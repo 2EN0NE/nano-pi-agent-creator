@@ -4,7 +4,7 @@
  *
  * 用法：
  *   node scripts/project-sync-pack.mjs pack --target-arch x64 --target-node 22.19.0 \
- *     --target-pi 1.10.0 --target-glibc 2.17 --builder-image <linux-image>
+ *     --target-pi 1.12.0 --target-glibc 2.17 --builder-image <linux-image>
  *   node scripts/project-sync-pack.mjs check
  *
  * pack 在源机运行；目标机解压归档后运行 check，再用仓库现有 sync。

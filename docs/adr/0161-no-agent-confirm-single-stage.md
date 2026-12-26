@@ -50,6 +50,8 @@
 
 ### 行为事实（pi 1.10.0，升级后须重测）
 
+> 2026-12-26 于 pi 1.12.0 重测通过：`runner.js` 仍为单 `uiContext` + `wrapUIPromptContext`；e2e `--ext no-agent` 5/5 通过（收口与对抗用例均绿）。
+
 1. **`ctx.ui` 是所有扩展共享的同一个对象**：pi 1.10.0 的扩展上下文以 getter 返回
    `runner.uiContext`（`dist/core/extensions/runner.js` 的 `createContext`）。因此**就地改写该对象的
    方法，对所有扩展（含 npm 第三方）同时生效**，这是本地唯一的收口点。

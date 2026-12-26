@@ -84,6 +84,9 @@ pi 版本字段（`docs/offline-deployment.md` 已记录该字段，安装时可
 
 ## 修订记录
 
+- 2026-12-26 后续抬升（1.10.0 → 1.12.0，见 [ADR-0063](0063-pi-version-base-and-latest-probe.md)）：D2 的「抬基线提交只含版本号与类型修复」
+  对本次同样适用——1.11 路径语义适配（`sandbox` / `spin-guard` / `edit`）与 `ModelRuntime.dispose()` 收尾属功能改动，
+  须与 `package.json` / `package-lock.json` 的版本抬升分提交，不得混进同一个提交。
 - 2026-12-14 整合（首次提交前）：本日多轮追加的修正已并入正文——**事实更正**：CI 运行基座取自 lock
   （1.8.0），因此本条同时抬高类型基座与运行基座，e2e 需重验（原文「e2e 一直跑在 1.10 上」只对作者本机成立）；
   选项 B 的否决理由收窄为「版本散开的混搭」；`minPiVersion` 由「写字段」改为 D3「不写无读取者的字段」，

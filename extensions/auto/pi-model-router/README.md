@@ -91,7 +91,7 @@
 
 ## 依赖与版本
 
-- pi 基线：跟随本仓根 `package.json`（当前 `@earendil-works/*` 1.10.0）。本包不声明 `minPiVersion`（无读取者，见 ADR-0173 D3）。
+- pi 基线：跟随本仓根 `package.json`（当前 `@earendil-works/*` 1.12.0）。本包不声明 `minPiVersion`（无读取者，见 ADR-0173 D3）。
 - 运行时依赖：`ajv`、`typebox`；无原生依赖。
 - 上游测试套件：`node --test`（独立于本仓 vitest，见 ADR-0170 D5）。
 
