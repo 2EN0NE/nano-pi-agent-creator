@@ -13,21 +13,33 @@ import { join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { notify, setStatus, showSelectMock, attendedMock, backend, logWarn } = vi.hoisted(() => ({
-	notify: vi.fn(),
-	setStatus: vi.fn(),
-	showSelectMock: vi.fn(),
-	attendedMock: vi.fn(() => true),
-	backend: { init: vi.fn(async () => {}), reset: vi.fn(async () => {}) },
-	logWarn: vi.fn(),
-}));
+const { notify, setStatus, showSelectMock, attendedMock, backend, logWarn, logError } = vi.hoisted(
+	() => ({
+		notify: vi.fn(),
+		setStatus: vi.fn(),
+		showSelectMock: vi.fn(),
+		attendedMock: vi.fn(() => true),
+		backend: {
+			init: vi.fn(async () => {}),
+			reset: vi.fn(async () => {}),
+			probe: vi.fn(() => ({
+				name: 'test-backend',
+				supported: true,
+				dependenciesOk: true,
+				initialized: true,
+			})),
+		},
+		logWarn: vi.fn(),
+		logError: vi.fn(),
+	}),
+);
 
 vi.mock('@zenone/pi-logger', () => ({
 	createLogger: () => ({
 		info: vi.fn(),
 		debug: vi.fn(),
 		warn: logWarn,
-		error: vi.fn(),
+		error: logError,
 	}),
 }));
 
@@ -58,12 +70,7 @@ vi.mock('@zenone/pi-selector', () => ({
 
 vi.mock('../../../extensions/security/sandbox/backend/runtime.js', () => ({
 	backendName: () => 'test-backend',
-	probeBackend: () => ({
-		name: 'test-backend',
-		supported: true,
-		dependenciesOk: true,
-		initialized: true,
-	}),
+	probeBackend: backend.probe,
 	initializeBackend: backend.init,
 	resetBackend: backend.reset,
 	wrapCommand: async (command: string) => command,
@@ -155,9 +162,11 @@ beforeEach(() => {
 	notify.mockClear();
 	setStatus.mockClear();
 	logWarn.mockClear();
+	logError.mockClear();
 	showSelectMock.mockReset();
 	backend.init.mockClear();
 	backend.reset.mockClear();
+	backend.probe.mockClear();
 });
 
 afterEach(() => {
@@ -235,6 +244,32 @@ describe('/sandbox 命令面', () => {
 		expect(setStatus).toHaveBeenLastCalledWith('sandbox', undefined);
 		await pi.commands.get('sandbox')!('on', createCtx(true));
 		expect(backend.init).toHaveBeenCalled();
+	});
+
+	it('初始化失败时：session_start 与 /sandbox on 均把失败原因落进 error 日志（不靠 details 丢失）', async () => {
+		backend.init.mockRejectedValueOnce(new Error('Required: ripgrep (rg).'));
+		const pi = createPi();
+		await startSession(pi);
+		expect(
+			logError.mock.calls.some(
+				(call) =>
+					String(call[0]).includes('初始化失败（%s）') &&
+					String(call[1]) === 'session_start' &&
+					String(call[2]).includes('Required: ripgrep (rg).'),
+			),
+		).toBe(true);
+
+		logError.mockClear();
+		backend.init.mockRejectedValueOnce(new Error('listen EADDRINUSE'));
+		await pi.commands.get('sandbox')!('on', createCtx(true));
+		expect(
+			logError.mock.calls.some(
+				(call) =>
+					String(call[0]).includes('初始化失败（%s）') &&
+					String(call[1]) === '手动启用' &&
+					String(call[2]).includes('listen EADDRINUSE'),
+			),
+		).toBe(true);
 	});
 
 	it('无人值守（showSelect 返回 null）时不放行', async () => {
@@ -1130,5 +1165,14 @@ describe('面板里开关沙箱（状态页 Space）', () => {
 		opened.handleInput(' ');
 		await vi.waitFor(() => expect(backend.init).toHaveBeenCalled());
 		await vi.waitFor(() => expect(opened.render(100).join('\n')).toContain('已启用'));
+
+		// 切回关闭后再次开启并模拟 init 失败：handleInitFailure 只探测一次依赖，toggle 不重复调用 probeBackend
+		opened.handleInput(' ');
+		await vi.waitFor(() => expect(opened.render(100).join('\n')).toContain('已停用'));
+		backend.probe.mockClear();
+		backend.init.mockRejectedValueOnce(new Error('Required: ripgrep (rg).'));
+		opened.handleInput(' ');
+		await vi.waitFor(() => expect(opened.render(100).join('\n')).toContain('未启用沙箱'));
+		expect(backend.probe).toHaveBeenCalledTimes(1);
 	});
 });

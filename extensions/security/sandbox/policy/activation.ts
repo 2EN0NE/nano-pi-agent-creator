@@ -66,15 +66,15 @@ export function decideActivation(input: ActivationInput): SandboxActivation {
  * 状态栏文案：必须以半角 `|` 开头（仓内约定）。
  *
  * 第 3 参是本会话的拦截次数（`DenialCounter.count`）：为 0 时**不占位**
- *（没拦截就不该有噪声），有拦截才追加 `拦:N`，一眼看出沙箱真的在起作用。
+ *（没拦截就不该有噪声）；`active` 态追加 `拦:N`（策略拦截），`failed` 态追加 `拒:N`
+ *（fail-closed 连带拒绝，避免把「沙箱未就绪拒了 N 次」误读为「沙箱拦住 N 次违规」）。
  */
 export function statusText(activation: SandboxActivation, backend: string, blocked = 0): string {
-	const suffix = blocked > 0 ? ` 拦:${blocked}` : '';
 	switch (activation.state) {
 		case 'active':
-			return `|沙箱:${backend}${suffix}`;
+			return `|沙箱:${backend}${blocked > 0 ? ` 拦:${blocked}` : ''}`;
 		case 'failed':
-			return `|沙箱:失败${suffix}`;
+			return `|沙箱:失败${blocked > 0 ? ` 拒:${blocked}` : ''}`;
 		case 'unsupported':
 			return '|沙箱:不支持';
 		default:

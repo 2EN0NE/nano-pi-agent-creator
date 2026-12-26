@@ -35,6 +35,7 @@ import {
 	probeBackend,
 	resetBackend,
 	wrapCommand,
+	type BackendStatus,
 } from './backend/runtime.js';
 import {
 	decideActivation,
@@ -349,10 +350,26 @@ export default function sandboxExtension(pi: ExtensionAPI) {
 		);
 	}
 
-	/** 记一次拦截（并立刻刷新状态栏，让 `拦:N` 当场可见）。 */
-	function recordDenial(kind: 'read' | 'write' | 'exec', detail: string): void {
-		denials.record(kind, detail);
-		log.warn('拦截计数', { kind, total: denials.count, detail });
+	/** 记一次拦截（并立刻刷新状态栏，让 `拦:N` / `拒:N` 当场可见）。 */
+	function recordDenial(
+		kind: 'read' | 'write' | 'exec',
+		detail: string,
+		failClosed = false,
+	): void {
+		denials.record(kind, detail, { failClosed });
+		log.warn(
+			'拦截计数：kind=%s total=%d failClosed=%s detail=%s',
+			kind,
+			denials.count,
+			failClosed,
+			detail,
+			{
+				kind,
+				total: denials.count,
+				failClosed,
+				detail,
+			},
+		);
 		applyStatus();
 	}
 
@@ -506,7 +523,7 @@ export default function sandboxExtension(pi: ExtensionAPI) {
 		async execute(id, params, signal, onUpdate) {
 			// fail-closed：平台支持但后端不可用时不允许退回无沙箱执行（ADR-0163 D5）。
 			if (mustBlockTools(activation)) {
-				recordDenial('exec', blockedMessage());
+				recordDenial('exec', blockedMessage(), true);
 				throw new Error(blockedMessage());
 			}
 			if (activation.state !== 'active') {
@@ -531,7 +548,7 @@ export default function sandboxExtension(pi: ExtensionAPI) {
 		label: 'write（沙箱）',
 		async execute(id, params, signal, onUpdate) {
 			if (mustBlockTools(activation)) {
-				recordDenial('write', blockedMessage());
+				recordDenial('write', blockedMessage(), true);
 				throw new Error(blockedMessage());
 			}
 			if (activation.state !== 'active' || !policy) {
@@ -577,7 +594,7 @@ export default function sandboxExtension(pi: ExtensionAPI) {
 			label: 'edit（沙箱）',
 			async execute(id, params, signal, onUpdate) {
 				if (mustBlockTools(activation)) {
-					recordDenial('write', blockedMessage());
+					recordDenial('write', blockedMessage(), true);
 					throw new Error(blockedMessage());
 				}
 				if (activation.state !== 'active' || !policy) {
@@ -645,7 +662,7 @@ export default function sandboxExtension(pi: ExtensionAPI) {
 			// 不能靠抛错告知：pi 的 TUI 在 `emitUserBash` 外包了 `catch{return}`（命令与提示一起消失）。
 			// 边界处把拒绝转成带原因的失败结果，才让「为什么没跑」进 pane（ADR-0163 D5）。
 			const reason = blockedMessage();
-			recordDenial('exec', reason);
+			recordDenial('exec', reason, true);
 			return {
 				result: { output: reason, exitCode: 1, cancelled: false, truncated: false },
 			};
@@ -653,6 +670,54 @@ export default function sandboxExtension(pi: ExtensionAPI) {
 		if (activation.state !== 'active') return;
 		return { operations: createSandboxedBashOps() };
 	});
+
+	/**
+	 * 初始化失败的统一收口（`session_start` 与 `/sandbox on` 共用）：
+	 * - 失败态走同一个 `decideActivation`（`initError` 分支），状态只有一处来源；
+	 * - 探测依赖一次并把失败原因 + 依赖快照直接拼进 error message 落盘；
+	 * - 返回本次探测结果，供调用方（如面板 toggle）复用，避免紧接着再探测一次。
+	 */
+	function handleInitFailure(
+		phase: 'session_start' | '手动启用',
+		error: unknown,
+		ctx: Pick<ExtensionContext, 'ui'>,
+		opts: { configEnabled: boolean; flagDisabled: boolean; cwd: string; home: string },
+	): BackendStatus {
+		const message = error instanceof Error ? error.message : String(error);
+		const backend = backendName(process.platform);
+		const failed = decideActivation({
+			platform: process.platform,
+			configEnabled: opts.configEnabled,
+			flagDisabled: opts.flagDisabled,
+			cwd: opts.cwd,
+			home: opts.home,
+			initError: message,
+		});
+		activation = failed;
+		const probe = probeBackend();
+		const reason = failed.state === 'active' ? '' : failed.reason;
+		log.error(
+			'初始化失败（%s）：%s（backend=%s cwd=%s dependenciesOk=%s rg=%s）',
+			phase,
+			message,
+			backend,
+			opts.cwd,
+			probe.dependenciesOk,
+			probe.ripgrepPath ?? 'none',
+			{
+				state: activation.state,
+				reason,
+				initError: message,
+				backend,
+				cwd: opts.cwd,
+				dependencies: probe.dependenciesOk,
+				ripgrepPath: probe.ripgrepPath,
+			},
+		);
+		if (failed.state !== 'active') ctx.ui.notify(failed.reason, 'error');
+		applyStatus(ctx);
+		return probe;
+	}
 
 	pi.on('session_start', async (_event, ctx) => {
 		const home = process.env.HOME ?? homedir();
@@ -687,12 +752,18 @@ export default function sandboxExtension(pi: ExtensionAPI) {
 				projectTrusted: projectTrust.projectTrusted,
 			}),
 		);
-		log.info('信任状态', {
-			trusted: projectTrust.info.trusted,
-			explicit: projectTrust.info.explicit,
-			source: projectTrust.info.source,
-			decidedAt: projectTrust.info.decidedAt,
-		});
+		log.info(
+			'信任状态：trusted=%s explicit=%s source=%s',
+			projectTrust.info.trusted,
+			projectTrust.info.explicit,
+			projectTrust.info.source,
+			{
+				trusted: projectTrust.info.trusted,
+				explicit: projectTrust.info.explicit,
+				source: projectTrust.info.source,
+				decidedAt: projectTrust.info.decidedAt,
+			},
+		);
 		const backend = backendName(process.platform);
 
 		const early = decideActivation({
@@ -707,12 +778,19 @@ export default function sandboxExtension(pi: ExtensionAPI) {
 			activation = early;
 			ctx.ui.notify(`沙箱未启用：${early.reason}`, 'warning');
 			applyStatus(ctx);
-			log.warn('启用判定', {
-				state: early.state,
-				reason: early.reason,
+			log.warn(
+				'启用判定：state=%s backend=%s cwd=%s reason=%s',
+				early.state,
 				backend,
-				cwd: policy.anchor,
-			});
+				policy.anchor,
+				early.reason,
+				{
+					state: early.state,
+					reason: early.reason,
+					backend,
+					cwd: policy.anchor,
+				},
+			);
 			return;
 		}
 		if (early.state === 'disabled' || early.state === 'failed') {
@@ -722,12 +800,19 @@ export default function sandboxExtension(pi: ExtensionAPI) {
 				early.state === 'failed' ? 'error' : 'info',
 			);
 			applyStatus(ctx);
-			log.warn('启用判定', {
-				state: early.state,
-				reason: early.reason,
+			log.warn(
+				'启用判定：state=%s backend=%s cwd=%s reason=%s',
+				early.state,
 				backend,
-				cwd: policy.anchor,
-			});
+				policy.anchor,
+				early.reason,
+				{
+					state: early.state,
+					reason: early.reason,
+					backend,
+					cwd: policy.anchor,
+				},
+			);
 			return;
 		}
 
@@ -736,28 +821,30 @@ export default function sandboxExtension(pi: ExtensionAPI) {
 			activation = { state: 'active' };
 			ctx.ui.notify('沙箱已启用', 'info');
 			applyStatus(ctx);
+			const probe = probeBackend();
+			log.info(
+				'启用判定：state=%s backend=%s cwd=%s dependenciesOk=%s rg=%s',
+				activation.state,
+				backend,
+				policy.anchor,
+				probe.dependenciesOk,
+				probe.ripgrepPath ?? 'none',
+				{
+					state: activation.state,
+					backend,
+					cwd: policy.anchor,
+					dependencies: probe.dependenciesOk,
+					ripgrepPath: probe.ripgrepPath,
+				},
+			);
 		} catch (error) {
-			const message = error instanceof Error ? error.message : String(error);
-			// 失败态走同一个 `decideActivation`（`initError` 分支）：状态只有一处来源，
-			// 不在这里另拼一份 `{state:'failed'}`（否则那分支就成了单测绿、生产断线的死代码）。
-			const failed = decideActivation({
-				platform: process.platform,
+			handleInitFailure('session_start', error, ctx, {
 				configEnabled: policy.enabled,
 				flagDisabled,
 				cwd: policy.anchor,
 				home,
-				initError: message,
 			});
-			activation = failed;
-			if (failed.state !== 'active') ctx.ui.notify(failed.reason, 'error');
-			applyStatus(ctx);
 		}
-		log.info('启用判定', {
-			state: activation.state,
-			backend,
-			cwd: policy.anchor,
-			dependencies: probeBackend().dependenciesOk,
-		});
 	});
 
 	// 分支切换（`/tree`、rewind）只发 `session_tree`，不发 `session_start`：不在这里重算，
@@ -788,10 +875,10 @@ export default function sandboxExtension(pi: ExtensionAPI) {
 	// ── 命令面：只有一个 `/sandbox` + 子命令（对齐 `/org`：功能增，命令数不增） ──
 	// 子命令表在 commands.ts（面板内 `?` 与 `/sandbox ?` 同源，ADR-0139 D6）。
 
-	async function enableSandbox(ctx: SandboxCtx): Promise<void> {
+	async function enableSandbox(ctx: SandboxCtx): Promise<BackendStatus | undefined> {
 		if (activation.state === 'active') {
 			ctx.ui.notify('沙箱已是启用状态', 'info');
-			return;
+			return undefined;
 		}
 		const home = process.env.HOME ?? homedir();
 		const projectTrust = resolveSessionTrust(ctx.cwd, ctx.isProjectTrusted(), home);
@@ -804,15 +891,16 @@ export default function sandboxExtension(pi: ExtensionAPI) {
 				projectTrusted: projectTrust.projectTrusted,
 			}),
 		);
+		const flagDisabled = pi.getFlag('no-sandbox') as boolean;
 		// 手动启用同样要过 D5 的前置门禁：不过的话「平台不支持 / 目录过宽」会变成 `failed`，
 		// 而 `failed` 会把受控工具全部拒掉——比「不启用」更糟，且只有 /sandbox off 能退出。
 		// `configEnabled` 传 true：配置里的 enabled=false 是「不自动启用」，不否决人的显式开启。
 		const early = decideActivation({
 			platform: process.platform,
 			configEnabled: true,
-			flagDisabled: pi.getFlag('no-sandbox') as boolean,
+			flagDisabled,
 			cwd: policy.anchor,
-			home: process.env.HOME ?? homedir(),
+			home,
 		});
 		if (early.state !== 'active') {
 			activation = early;
@@ -821,28 +909,30 @@ export default function sandboxExtension(pi: ExtensionAPI) {
 				`沙箱未启用：${early.reason}`,
 				early.state === 'failed' ? 'error' : 'warning',
 			);
-			log.warn('手动启用被拒', { state: early.state, reason: early.reason });
-			return;
+			log.warn('手动启用被拒：state=%s reason=%s', early.state, early.reason, {
+				state: early.state,
+				reason: early.reason,
+			});
+			return undefined;
 		}
 		try {
 			await initializeBackend(policy);
 			activation = { state: 'active' };
 			applyStatus(ctx);
 			ctx.ui.notify('沙箱已启用（对之后启动的操作生效）', 'info');
-		} catch (error) {
-			const failed = decideActivation({
-				platform: process.platform,
-				configEnabled: true,
-				flagDisabled: pi.getFlag('no-sandbox') as boolean,
+			log.info('手动启用：state=%s cwd=%s', activation.state, policy.anchor, {
+				state: activation.state,
 				cwd: policy.anchor,
-				home: process.env.HOME ?? homedir(),
-				initError: error instanceof Error ? error.message : String(error),
 			});
-			activation = failed;
-			if (failed.state !== 'active') ctx.ui.notify(failed.reason, 'error');
-			applyStatus(ctx);
+			return undefined;
+		} catch (error) {
+			return handleInitFailure('手动启用', error, ctx, {
+				configEnabled: true,
+				flagDisabled,
+				cwd: policy.anchor,
+				home,
+			});
 		}
-		log.info('手动启用', { state: activation.state });
 	}
 
 	async function disableSandbox(ctx: SandboxCtx): Promise<void> {
@@ -980,11 +1070,12 @@ export default function sandboxExtension(pi: ExtensionAPI) {
 		ctx.ui.notify(`已放行 ${kind}：${value}（${choice.label}）`, 'info');
 	}
 
-	function currentModel() {
+	function currentModel(probe: BackendStatus = probeBackend()) {
 		return buildSandboxViewModel({
 			activation,
 			policy,
 			backend: backendName(process.platform),
+			dependencies: { ok: probe.dependenciesOk, ripgrepPath: probe.ripgrepPath },
 			trust,
 			denials,
 		});
@@ -1176,18 +1267,18 @@ export default function sandboxExtension(pi: ExtensionAPI) {
 				return { model: currentModel(), notice: `已从 ${edit.file} 删除 ${edit.value}` };
 			},
 			async toggle() {
+				let probe: BackendStatus | undefined;
 				if (activation.state === 'active') await disableSandbox(ctx);
-				else await enableSandbox(ctx);
+				else probe = await enableSandbox(ctx);
+				const notice =
+					activation.state === 'active'
+						? '已开启沙箱（本次会话）'
+						: activation.state === 'disabled'
+							? `已关闭沙箱（本次会话）：${activation.reason}`
+							: `未启用沙箱：${activation.reason}`;
 				return {
-					model: currentModel(),
-					notice:
-						activation.state === 'active'
-							? '已开启沙箱（本次会话）'
-							: `已关闭沙箱（本次会话）：${
-									activation.state === 'disabled'
-										? activation.reason
-										: activation.state
-								}`,
+					model: currentModel(probe),
+					notice,
 				};
 			},
 		};

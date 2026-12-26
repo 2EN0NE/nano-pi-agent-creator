@@ -219,14 +219,14 @@ export const SANDBOX_WRITE_BRIDGE = '__sandboxWrite';
 
 export function createSandboxWriteBridge(
 	getState: () => WriteBridgeState,
-	onDenied?: (kind: 'read' | 'write' | 'exec', detail: string) => void,
+	onDenied?: (kind: 'read' | 'write' | 'exec', detail: string, failClosed?: boolean) => void,
 ): SandboxWriteBridge {
 	/** 当前可用的策略；不可用时给可读原因并抛出（不返回回退值）。 */
 	const requirePolicy = (): ResolvedPolicy => {
 		const current = getState();
 		if (current.state === 'active') return current.policy;
 		const reason = current.state === 'blocked' ? current.reason : '沙箱未启用';
-		onDenied?.('write', reason);
+		onDenied?.('write', reason, current.state === 'blocked');
 		throw new Error(reason);
 	};
 	return {

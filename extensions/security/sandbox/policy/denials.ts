@@ -16,6 +16,8 @@ export interface DenialRecord {
 	detail: string;
 	/** 毫秒时间戳。 */
 	at: number;
+	/** 是否属于 `failed` 态下的 fail-closed 连带拒绝（非策略违规）。 */
+	failClosed?: boolean;
 }
 
 const KIND_LABEL: Record<DenialKind, string> = {
@@ -29,13 +31,20 @@ export { KIND_LABEL };
 /** 历史最多留这么多条（够 `/sandbox` 展示最近几次，不无界增长）。 */
 const MAX_HISTORY = 20;
 
+export interface RecordDenialOptions {
+	at?: number;
+	failClosed?: boolean;
+}
+
 export class DenialCounter {
 	private total = 0;
 	private history: DenialRecord[] = [];
 
-	record(kind: DenialKind, detail: string, at = Date.now()): void {
+	record(kind: DenialKind, detail: string, options?: number | RecordDenialOptions): void {
+		const at = typeof options === 'number' ? options : (options?.at ?? Date.now());
+		const failClosed = typeof options === 'object' ? options?.failClosed : undefined;
 		this.total += 1;
-		this.history.push({ kind, detail, at });
+		this.history.push(failClosed ? { kind, detail, at, failClosed } : { kind, detail, at });
 		if (this.history.length > MAX_HISTORY) this.history.shift();
 	}
 

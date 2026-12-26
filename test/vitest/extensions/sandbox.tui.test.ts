@@ -257,10 +257,58 @@ describe('showSandboxPanel 入口与文本回退', () => {
 		const model = buildSandboxViewModel({
 			activation: { state: 'failed', reason: '沙箱初始化失败：boom' },
 			backend: 'seatbelt',
+			dependencies: { ok: false },
 		});
 		const text = renderPanelLines({ model }, 90).map(stripAnsi).join('\n');
 		expect(text).toContain('失败');
+		// failed 态下失败原因与依赖探测直接可见，不藏进折叠 detail
+		expect(text).toContain('失败原因：沙箱初始化失败：boom');
+		expect(text).toContain('依赖探测：缺失（未找到 rg）');
 		expect(viewModelToLines(model).join('\n')).toContain('原因：沙箱初始化失败：boom');
+	});
+
+	it('失败态状态页：配置启用消歧、重试提示、拦截记录带本地时间与连带拒绝标注，且不超宽', () => {
+		const denials = new DenialCounter();
+		const at = new Date(2026, 11, 25, 23, 41, 0).getTime();
+		// 用显式 failClosed 标记（不依赖消息文本前缀），验证即使文案改动仍识别为连带拒绝
+		denials.record('exec', '后端未初始化，命令已拒绝执行（任意文案）', {
+			at,
+			failClosed: true,
+		});
+		const model = makeModel({
+			activation: {
+				state: 'failed',
+				reason: '沙箱初始化失败：Sandbox dependencies are not available on this system. Required: ripgrep (rg).',
+			},
+			dependencies: { ok: false },
+			denials,
+		});
+		for (const width of [80, 120, 160]) {
+			assertWithinWidth(renderPanelLines({ model }, width), width);
+		}
+		// 宽屏（160 列）下不应在视图模型层被 .length 预截断掉完整原因
+		const wide = renderPanelLines({ model }, 160).map(stripAnsi).join('\n');
+		expect(wide).toContain('Required: ripgrep (rg).');
+
+		const rows = buildTabRows(model, 'status');
+		expect(rows[0]?.detail).toContain('重试初始化');
+		expect(rows.some((r) => r.label.includes('失败原因：沙箱初始化失败：'))).toBe(true);
+		expect(
+			rows.some((r) => r.label.includes('配置启用：是（配置位为开启，但实际初始化失败）')),
+		).toBe(true);
+		expect(rows.some((r) => r.label.includes('拒绝次数：1 次（含 fail-closed 连带拒绝'))).toBe(
+			true,
+		);
+		const denialRow = rows.find((r) => r.label.startsWith('拦截记录：'));
+		expect(denialRow?.label).toContain('23:41');
+		expect(denialRow?.label).toContain('连带拒绝');
+		expect(denialRow?.detail).toContain('fail-closed 连带拒绝');
+
+		// 非 TUI 纯文本回退与面板同源：同样区分拒绝次数与连带拒绝
+		const plain = viewModelToLines(model).join('\n');
+		expect(plain).toContain('拒绝：1 次（最近：连带拒绝');
+		expect(plain).toContain('[23:41] 连带拒绝');
+		expect(plain).toContain('fail-closed 连带拒绝');
 	});
 });
 

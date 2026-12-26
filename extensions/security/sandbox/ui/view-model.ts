@@ -70,11 +70,17 @@ export interface SandboxRow {
 	edit?: SandboxRowEdit;
 }
 
+export interface SandboxViewDependencies {
+	ok: boolean;
+	ripgrepPath?: string;
+}
+
 export interface SandboxViewModel {
 	state: SandboxActivation['state'];
 	/** 非启用态的原因（启用态为空）。 */
 	reason?: string;
 	backend: string;
+	dependencies?: SandboxViewDependencies;
 	anchor: string;
 	enabled: boolean;
 	/** 启用判定来源（默认 / 用户级 enabled / 用户级 cwdOverrides）。 */
@@ -98,16 +104,18 @@ export interface SandboxViewModelInput {
 	activation: SandboxActivation;
 	policy?: ResolvedPolicy;
 	backend: string;
+	dependencies?: SandboxViewDependencies;
 	trust?: SandboxViewTrust;
 	denials?: DenialCounter;
 }
 
 export function buildSandboxViewModel(input: SandboxViewModelInput): SandboxViewModel {
-	const { activation, policy, backend, trust, denials } = input;
+	const { activation, policy, backend, dependencies, trust, denials } = input;
 	return {
 		state: activation.state,
 		reason: activation.state === 'active' ? undefined : activation.reason,
 		backend,
+		dependencies,
 		anchor: policy?.anchor ?? '（未解析）',
 		enabled: policy?.enabled ?? false,
 		enabledSource: policy?.enabledSource,
@@ -169,9 +177,16 @@ function buildOrigins(policy?: ResolvedPolicy): SandboxViewModel['origins'] {
 /** 非 TUI 回退：与面板同源的一份纯文本。 */
 export function viewModelToLines(model: SandboxViewModel): string[] {
 	const lines = [`沙箱状态：${model.state}`, `后端：${model.backend}`];
-	lines.push(`拦截：${describeDenialTotal(model)}`);
+	if (model.dependencies) lines.push(`依赖探测：${describeDependencies(model.dependencies)}`);
+	const denialHeader =
+		model.state === 'failed'
+			? `拒绝：${describeDenialTotal(model)}（含 fail-closed 连带拒绝）`
+			: `拦截：${describeDenialTotal(model)}`;
+	lines.push(denialHeader);
 	for (const record of model.denials.recent) {
-		lines.push(`  ${KIND_LABEL[record.kind]} ${record.detail}`);
+		const tag = denialTag(record);
+		const note = record.failClosed ? '（非策略违规，属 fail-closed 连带拒绝）' : '';
+		lines.push(`  [${formatLocalTime(record.at)}] ${tag} ${singleLine(record.detail)}${note}`);
 	}
 	if (model.reason) lines.push(`原因：${model.reason}`);
 	if (model.trust) lines.push(`信任：${model.trust.source}`);
@@ -208,8 +223,12 @@ export function describeDenialTotal(model: SandboxViewModel): string {
 	if (model.denials.total === 0) return '0 次';
 	const last = model.denials.recent[0];
 	return last
-		? `${model.denials.total} 次（最近：${KIND_LABEL[last.kind]} ${last.detail}）`
+		? `${model.denials.total} 次（最近：${denialTag(last)} ${singleLine(last.detail)}）`
 		: `${model.denials.total} 次`;
+}
+
+function denialTag(record: DenialRecord): string {
+	return record.failClosed ? '连带拒绝' : KIND_LABEL[record.kind];
 }
 
 /** 面板分类 tab：每类都是「若干行 + 详情」，行内容由模型算，面板只管排版。 */
@@ -262,32 +281,92 @@ export function addKeyFor(tab: SandboxTabId, row?: SandboxRow): EditableKey | un
 }
 
 function statusRows(model: SandboxViewModel): SandboxRow[] {
+	const toggleDetail =
+		model.state === 'active'
+			? 'Space 关闭（本次会话）'
+			: model.state === 'failed'
+				? 'Space 重试初始化（若依赖/目录仍不满足会再次失败）；/sandbox off 可临时关闭'
+				: 'Space 开启（本次会话）';
 	const rows: SandboxRow[] = [
 		{
 			label: `启用状态：${model.state === 'active' ? '[x]' : '[ ]'} ${stateLabel(model.state)}`,
-			detail: model.state === 'active' ? 'Space 关闭（本次会话）' : 'Space 开启（本次会话）',
+			detail: toggleDetail,
 			action: 'toggle',
 		},
-		{ label: `后端：${model.backend}` },
-		{ label: `拦截次数：${model.denials.total} 次（本次会话）` },
 	];
-	if (model.reason) rows.push({ label: '未启用原因', detail: model.reason });
+	// failed 态把失败原因直接放在首屏可见 label 里，不藏进折叠 detail；
+	// 不在这里按 .length 预截断——宽度裁剪统一由 SandboxPanel.render(width) 按 visibleWidth 动态完成。
+	if (model.reason) {
+		const inlineReason = singleLine(model.reason);
+		if (model.state === 'failed') {
+			rows.push({
+				label: `失败原因：${inlineReason}`,
+				detail: `${model.reason}；处理：检查依赖（rg / bwrap）或用 /sandbox off 临时停用`,
+			});
+		} else {
+			rows.push({
+				label: `未启用原因：${inlineReason}`,
+				detail: model.reason,
+			});
+		}
+	}
+	rows.push({ label: `后端：${model.backend}` });
+	if (model.dependencies) {
+		rows.push({
+			label: `依赖探测：${describeDependencies(model.dependencies)}`,
+			detail: model.dependencies.ripgrepPath
+				? `rg 路径：${model.dependencies.ripgrepPath}`
+				: '未检测到 rg（请安装 ripgrep 或确认 ~/.pi/agent/bin/rg 可执行）',
+		});
+	}
+	rows.push({
+		label:
+			model.state === 'failed'
+				? `拒绝次数：${model.denials.total} 次（含 fail-closed 连带拒绝，本次会话）`
+				: `拦截次数：${model.denials.total} 次（本次会话）`,
+	});
 	if (model.trust) rows.push({ label: `信任：${model.trust.source}` });
 	rows.push({ label: '锚点（cwd）', detail: model.anchor });
+	const configNote =
+		model.state === 'failed' && model.enabled ? '（配置位为开启，但实际初始化失败）' : '';
 	rows.push({
-		label: `配置启用：${model.enabled ? '是' : '否'}`,
-		detail: model.enabledSource ? `来源：${model.enabledSource}` : undefined,
+		label: `配置启用：${model.enabled ? '是' : '否'}${configNote}`,
+		detail: model.enabledSource
+			? `来源：${model.enabledSource}（仅表示配置期望，最终以启用状态为准）`
+			: '仅表示配置期望，最终以启用状态为准',
 	});
 	for (const record of model.denials.recent) {
+		const tag = denialTag(record);
+		const time = formatLocalTime(record.at);
 		rows.push({
-			label: `拦截记录：${KIND_LABEL[record.kind]}`,
-			detail: record.detail,
+			label: `拦截记录：${time} ${tag} · ${singleLine(record.detail)}`,
+			detail: record.failClosed
+				? `${record.detail}（非策略违规，属 fail-closed 连带拒绝）`
+				: record.detail,
 		});
 	}
 	for (const warning of model.warnings) {
 		rows.push({ label: '告警', detail: warning });
 	}
 	return rows;
+}
+
+function describeDependencies(dep: SandboxViewDependencies): string {
+	if (dep.ok) return dep.ripgrepPath ? '就绪（rg 已检出）' : '就绪';
+	return dep.ripgrepPath ? '缺失（Linux 另需 bwrap / socat）' : '缺失（未找到 rg）';
+}
+
+/** 本地时间 HH:MM（遵守本机时区约定，禁止打印带 Z 的 UTC 串）。 */
+function formatLocalTime(at: number): string {
+	const d = new Date(at);
+	const h = String(d.getHours()).padStart(2, '0');
+	const m = String(d.getMinutes()).padStart(2, '0');
+	return `${h}:${m}`;
+}
+
+/** 单行化：消除换行与多余空白，避免 `\n` 透传到单行字段撑爆渲染树（宽度截断交由 render(width)）。 */
+function singleLine(text: string): string {
+	return text.replace(/\s+/g, ' ').trim();
 }
 
 function networkRows(model: SandboxViewModel): SandboxRow[] {

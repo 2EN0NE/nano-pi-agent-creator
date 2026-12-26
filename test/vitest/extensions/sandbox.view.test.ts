@@ -79,6 +79,18 @@ describe('/sandbox 视图', () => {
 		expect(lines.join('\n')).toContain('启动目录过宽');
 	});
 
+	it('状态栏文案：active 用 拦:N，failed 用 拒:N 区分 fail-closed 连带拒绝', () => {
+		expect(statusText({ state: 'active' }, 'macos-seatbelt', 2)).toBe(
+			'|沙箱:macos-seatbelt 拦:2',
+		);
+		expect(statusText({ state: 'failed', reason: 'boom' }, 'macos-seatbelt', 2)).toBe(
+			'|沙箱:失败 拒:2',
+		);
+		expect(statusText({ state: 'failed', reason: 'boom' }, 'macos-seatbelt', 0)).toBe(
+			'|沙箱:失败',
+		);
+	});
+
 	it('状态栏文案以半角 | 开头（三态各一条）', () => {
 		for (const activation of [
 			{ state: 'active' } as const,
