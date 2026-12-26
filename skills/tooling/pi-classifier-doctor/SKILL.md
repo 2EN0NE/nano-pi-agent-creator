@@ -54,11 +54,12 @@ node scripts/probe.mjs --json   # 机读
 
 ## 3. 配置三层 + 双源 key 陷阱
 
-| 层                             | 位置                                             | 作用                                                                                                 |
-| ------------------------------ | ------------------------------------------------ | ---------------------------------------------------------------------------------------------------- |
-| ① catalog（内置）              | pi-ai 的 `dist/providers/data/typesafe.json`     | 定义条目 `jev-latest`、api `typesafe-system-one`（请求打到 `${baseUrl}/systemone`）、`contextWindow` |
-| ② 传输覆盖（**全局唯一入口**） | `~/.pi/agent/models.json` → `providers.typesafe` | 只覆盖 `baseUrl` 与 `apiKey`（`"$ENV_NAME"` 由 pi 展开）；不写 `models` 就保留内置 catalog           |
-| ③ 消费方                       | `extensions-data/<plugin>/config.json`           | 各自声明用哪个 classifier 及阈值（见 §4）                                                            |
+| 层                             | 位置                                             | 作用                                                                                                                                                                         |
+| ------------------------------ | ------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| ① catalog（内置）              | pi-ai 的 `dist/providers/data/typesafe.json`     | 定义条目 `jev-latest`、api `typesafe-system-one`（请求打到 `${baseUrl}/systemone`）、`contextWindow`                                                                         |
+| ② 传输覆盖（**全局唯一入口**） | `~/.pi/agent/models.json` → `providers.typesafe` | 只覆盖 `baseUrl` 与 `apiKey`（`"$ENV_NAME"` 由 pi 展开）；不写 `models` 就保留内置 catalog                                                                                   |
+| ②' 原生声明 / 覆盖（pi 1.11+） | `~/.pi/agent/models.json` → `providers.<p>`      | 任意 provider 下可直接声明 `"type": "classifier"` 的模型条目（配自己的 `api`），内置判定条目用 `classifierModelOverrides` 调整；详见 `references/classifier-models.md` §15.4 |
+| ③ 消费方                       | `extensions-data/<plugin>/config.json`           | 各自声明用哪个 classifier 及阈值（见 §4）                                                                                                                                    |
 
 **双源 key 陷阱（真实事故）**：同一台机器上可能有**两处**持有同一家网关的 key —— 比如
 `~/.zshrc` 的 `$LEIHUO_API_KEY` 与某个本地代理（`~/.cli-proxy-api/config.yaml`）里硬编码的 key。

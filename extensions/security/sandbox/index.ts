@@ -61,7 +61,7 @@ import {
 	type GrantEntry,
 	type GrantKind,
 } from './policy/grants.js';
-import { canonicalize, toAbsolute } from './policy/paths.js';
+import { canonicalize, readPathSpellings, toAbsolute } from './policy/paths.js';
 import { resolveProjectTrustLevel } from './policy/trust.js';
 import { renderSandboxHelpText } from './commands.js';
 import { showSandboxPanel, type SandboxPanelActions } from './ui/panel.js';
@@ -635,24 +635,37 @@ export default function sandboxExtension(pi: ExtensionAPI) {
 		// `failed`（后端不可用 / 启动目录过宽）同样要判：D5 的 fail-closed 不能只覆盖
 		// bash/write/edit——读守卫若在这一态静默失效，`read ~/.ssh/id_rsa` 反而比启用态更容易成功。
 		if (!policy) return undefined;
+		const activePolicy = policy;
 		if (activation.state !== 'active' && !mustBlockTools(activation)) return undefined;
 		const paths = pathsInputOf(event);
 		if (paths.length === 0) return undefined;
 		const home = process.env.HOME ?? homedir();
 		const cwd = ctx?.cwd ?? sessionCwd;
 		// 逐个判：patch / multi 可能一次碰多个文件，只检查第一个等于没检查。
+		// 同一路径还要判 pi 读工具可能回退的拼写变体（Unicode 空格 / macOS 变体），
+		// 否则变体拼写会绕过 denyRead 后被 pi 规范化打开真实文件。
 		for (const path of paths) {
-			const target = toAbsolute(path, cwd, home);
-			const decision = evaluateRead(target, policy);
-			if (decision.allowed) continue;
-			log.warn('读取被拒绝', {
-				tool: event.toolName,
-				path: target,
-				kind: decision.kind,
-				rule: decision.rule,
-			});
-			recordDenial('read', decision.reason);
-			return { block: true, reason: decision.reason };
+			const spellings = readPathSpellings(path);
+			// 空列表 = 路径解不出拼写（畸形 `file://` URL）：兜不住的调用不放行，按 fail-closed 拒绝。
+			if (spellings.length === 0) {
+				const reason = `无法解析 file:// URL 路径，读守卫按拒绝处理：${path}`;
+				log.warn('读取被拒绝', { tool: event.toolName, path, kind: 'undecodable-url' });
+				recordDenial('read', reason);
+				return { block: true, reason };
+			}
+			for (const spelling of spellings) {
+				const target = toAbsolute(spelling, cwd, home);
+				const decision = evaluateRead(target, activePolicy);
+				if (decision.allowed) continue;
+				log.warn('读取被拒绝', {
+					tool: event.toolName,
+					path: target,
+					kind: decision.kind,
+					rule: decision.rule,
+				});
+				recordDenial('read', decision.reason);
+				return { block: true, reason: decision.reason };
+			}
 		}
 		return undefined;
 	});

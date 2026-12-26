@@ -96,7 +96,19 @@ All notable changes to nano-pi-agent-creator are documented here.
 - **CI 修复**：补齐 dev 流水线多处失败修复（bench 命令替换、缺失夹具降级、btw dump 目录、preset 面板断言、e2e
   单文件依赖递归复制、org/edge 断言与 `no-agent` 弹框阻塞断言时序）。
 
-### 基座与兼容（pi 1.10.0）
+### 基座与兼容（pi 1.12.0）
+
+- **基座提升 1.10.0 → 1.12.0**（ADR-0063）：家族四包 devDependency 与 `package-lock.json` 同批抬升；`tsc`（含测试
+  tsconfig）零错，全量单测 6766 通过，模型路由器上游套件 2103 通过；key e2e（`no-agent`/`session-analytics`/`preset`/
+  `sandbox`/`custom-compaction`/`org`）与离线演练（133 PASS / 0 FAIL）通过；1.11/1.12 无 Breaking Changes。
+- **适配 pi 1.11 文件工具路径语义**（保留前导 `@`、按 Unicode 空格与 macOS 变体回退）：`sandbox` 读守卫逐拼写判定变体
+  （含 `file://` URL 解码，堵住变体或 URL 绕过 `denyRead`；解不出路径的 URL 按 fail-closed 拒绝）；
+  `spin-guard` 文件身份按变体与 `file://` URL 解码识别（`write` 仍按原样路径）与 `edit` 行脚本按原样路径识别。
+- **适配 pi 1.11 `ModelRuntime.dispose()`**：`replay-endorsement` 标定回放在退出路径显式释放运行时。
+- **新增 `gemini` 家族指导包**：`smart-context` 对 `gemini-helium` 不再回落 `default`（`claude-opus-5-6` /
+  `gpt-6.3-astra` 走既有前缀家族）。
+- **判定模型技能文档更新**：`pi-classifier-doctor` 补充 pi 1.11 `models.json` 原生 `type: "classifier"` /
+  `classifierModelOverrides` 口径。
 
 - **基座提升 1.8.0 → 1.10.0**（ADR-0063）：家族四包 devDependency 与 `package-lock.json` 同批抬升；`tsc`
   （含测试 tsconfig）零错，全量单测 384 文件 / 5781 例通过。

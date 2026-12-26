@@ -8,9 +8,10 @@
  *   - 交接一次性消费，不拿上一请求兜底；pin 绕过决策器；
  *   - 送达双支：非 force 写 section（不整段重放），force 插组件（editable=false）。
  */
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
+import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
@@ -149,6 +150,36 @@ describe('rule 决策器', () => {
 		expect(familyOf('claude-opus-4-8-v4-pro')).toBe('claude');
 		expect(familyOf('deepseek-v4.1-flash')).toBe('deepseek');
 		expect(familyOf('gpt-6-luna')).toBe('gpt');
+		expect(familyOf('claude-opus-5-6')).toBe('claude');
+		expect(familyOf('claude-sonnet-5-6')).toBe('claude');
+		expect(familyOf('gemini-helium')).toBe('gemini');
+		expect(familyOf('gpt-6.3-astra')).toBe('gpt');
+	});
+
+	it('仓库真实 guidance 覆盖 gemini 家族且能装配（gemini-helium / 新 Claude / GPT-6.3）', () => {
+		const realRoot = fileURLToPath(new URL('../../..', import.meta.url));
+		const raw = JSON.parse(
+			readFileSync(join(realRoot, 'docs/model-guidance/mapping.json'), 'utf8'),
+		);
+		const parsed = parseMapping(raw);
+		expect(parsed.findings).toEqual([]);
+		expect(validateMapping(parsed.mapping!, realRoot)).toEqual([]);
+		expect(parsed.mapping!.models.gemini).toBeTruthy();
+
+		for (const [modelId, family] of [
+			['gemini-helium', 'gemini'],
+			['claude-opus-5-6', 'claude'],
+			['claude-sonnet-5-6', 'claude'],
+			['gpt-6.3-astra', 'gpt'],
+		] as const) {
+			const res = assemblePack({
+				repoRoot: realRoot,
+				mapping: parsed.mapping!,
+				decision: { packId: modelPackId(familyOf(modelId)), reason: 't' },
+			});
+			expect(res.ok, modelId).toBe(true);
+			expect(res.ok && res.pack.packId, modelId).toBe(`model/${family}`);
+		}
 	});
 });
 

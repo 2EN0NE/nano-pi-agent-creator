@@ -10,6 +10,7 @@
 import { mkdtempSync, mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -545,6 +546,79 @@ describe('会话放行的红线', () => {
 });
 
 describe('读拒绝覆盖带路径参数的只读工具（D6）', () => {
+	it('Unicode 空格变体拼写不能绕过 denyRead（pi 1.11 读工具会回退到规范空格拼写）', async () => {
+		files.set(
+			paths.userFile,
+			JSON.stringify({ filesystem: { denyRead: [join(home, 'Secret Dir')] } }),
+		);
+		const pi = createPi();
+		await startSession(pi);
+		const handler = pi.handlers.get('tool_call')!;
+		// 真实路径是普通空格；模型给的是不间断空格拼写，pi 的 readCandidates 会把它规范化成普通空格后再打开
+		const varied = join(home, 'Secret\u00a0Dir', 'id_rsa');
+		for (const toolName of ['read', 'grep', 'ls', 'find', 'edit']) {
+			expect(handler({ toolName, input: { path: varied } }, createCtx(true))).toMatchObject({
+				block: true,
+			});
+		}
+		// 原样拼写照旧被拦
+		expect(
+			handler(
+				{ toolName: 'read', input: { path: join(home, 'Secret Dir', 'id_rsa') } },
+				createCtx(true),
+			),
+		).toMatchObject({ block: true });
+	});
+
+	it('macOS 窄不间断空格变体拼写不能绕过 denyRead（AM/PM 文件名）', async () => {
+		files.set(
+			paths.userFile,
+			JSON.stringify({ filesystem: { denyRead: [join(home, 'Shot 1\u202fAM.png')] } }),
+		);
+		const pi = createPi();
+		await startSession(pi);
+		const handler = pi.handlers.get('tool_call')!;
+		// 真实名含 U+202F；模型打的是普通空格，pi 的 variants 会把它变成 U+202F 再打开
+		expect(
+			handler(
+				{ toolName: 'read', input: { path: join(home, 'Shot 1 AM.png') } },
+				createCtx(true),
+			),
+		).toMatchObject({ block: true });
+	});
+
+	it('file:// URL 拼写不能绕过 denyRead（pi 经 fileURLToPath 解码后打开）', async () => {
+		files.set(
+			paths.userFile,
+			JSON.stringify({ filesystem: { denyRead: [join(home, '.ssh')] } }),
+		);
+		const pi = createPi();
+		await startSession(pi);
+		const handler = pi.handlers.get('tool_call')!;
+		const url = pathToFileURL(join(home, '.ssh', 'id_rsa')).href;
+		for (const toolName of ['read', 'grep', 'ls', 'find', 'edit']) {
+			expect(handler({ toolName, input: { path: url } }, createCtx(true))).toMatchObject({
+				block: true,
+			});
+		}
+	});
+
+	it('畸形/非本地主机的 file:// URL 不能当「未命中 denyRead」放行（fail-closed）', async () => {
+		files.set(
+			paths.userFile,
+			JSON.stringify({ filesystem: { denyRead: [join(home, '.ssh')] } }),
+		);
+		const pi = createPi();
+		await startSession(pi);
+		const handler = pi.handlers.get('tool_call')!;
+		// 非本地主机 → fileURLToPath 抛错，读守卫拿不到拼写：按拒绝处理，不默默放行
+		for (const url of ['file://remote-host/.ssh/id_rsa', 'file:///tmp/%ZZ']) {
+			expect(
+				handler({ toolName: 'read', input: { path: url } }, createCtx(true)),
+			).toMatchObject({ block: true });
+		}
+	});
+
 	it('grep / ls / find / edit / ffgrep / fffind 读凭据路径同样被拦（不只 read）', async () => {
 		const pi = createPi();
 		await startSession(pi);

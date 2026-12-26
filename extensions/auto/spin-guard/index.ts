@@ -1,6 +1,7 @@
-import { statSync } from 'node:fs';
+import { statSync, type BigIntStats } from 'node:fs';
 import { homedir } from 'node:os';
 import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import {
 	DEFAULT_MAX_LINES,
 	type ExtensionAPI,
@@ -43,20 +44,79 @@ function mutates(toolName: string): boolean {
 	return toolName === 'write' || toolName === 'edit';
 }
 
-/** Follow relative/absolute paths, symlinks, and hard links without storing path text. */
-function fileIdentity(path: string, cwd: string) {
-	const normalized = path
-		.replace(/^@/, '')
-		.replace(/[\u00a0\u2000-\u200a\u202f\u205f\u3000]/g, ' ');
-	const expanded =
-		normalized === '~' || normalized.startsWith('~/')
-			? resolve(homedir(), normalized.slice(2))
-			: resolve(cwd, normalized);
-	// Do not infer identity for Pi-specific URL or Windows shell-path conversions.
-	if (expanded.includes('\0') || normalized.startsWith('file://') || process.platform === 'win32')
-		return;
+const UNICODE_SPACES = /[\u00A0\u2000-\u200A\u202F\u205F\u3000]/g;
+
+/** 按原样路径解析：展开 `~` 并按 cwd 归一化，不做变体回退（`write` 创建的就是这个路径）。 */
+function resolveAsWritten(path: string, cwd: string): string {
+	return path === '~' || path.startsWith('~/')
+		? resolve(homedir(), path.slice(2))
+		: resolve(cwd, path);
+}
+
+/**
+ * 读工具可能尝试的路径拼写（对齐 pi 1.11 `readCandidates`）：
+ * 原样（不再剥前导 `@`）、macOS 变体（AM/PM 前的窄不间断空格、NFD、弯撇号），
+ * 以及把 Unicode 空格还原成普通空格后的同样变体。
+ *
+ * 与 sandbox `policy/paths.ts` 的 `readPathSpellings` 是同一算法的两份副本，必须产出同一组
+ * 绝对路径（等价性由 `test/vitest/extensions/read-path-spellings-parity.test.ts` 固定），
+ * 因此单独导出供该对照测试使用。
+ */
+export function readPathCandidates(path: string, cwd: string): string[] {
+	const forms = (input: string): string[] => {
+		const decomposed = input.normalize('NFD');
+		return [
+			input,
+			input.replace(/ (AM|PM)\./gi, '\u202F$1.'),
+			decomposed,
+			input.replace(/'/g, '\u2019'),
+			decomposed.replace(/'/g, '\u2019'),
+		];
+	};
+	const candidates: string[] = [];
+	for (const spelling of [...forms(path), ...forms(path.replace(UNICODE_SPACES, ' '))]) {
+		const absolute = resolveAsWritten(spelling, cwd);
+		if (!candidates.includes(absolute)) candidates.push(absolute);
+	}
+	return candidates;
+}
+
+/**
+ * `file://` URL 解成路径（pi 的 read/write 都经 `normalizePath → fileURLToPath` 打开它）；
+ * 解不出时返回 undefined——pi 侧同样会抛错，这里不猜身份（证据是可选件，见下方 catch）。
+ */
+function decodeFileUrl(path: string): string | undefined {
+	if (!path.startsWith('file://')) return path;
 	try {
-		const stats = statSync(expanded, { bigint: true, throwIfNoEntry: false });
+		return fileURLToPath(path);
+	} catch (err) {
+		log.debug('无法解析 file:// URL，跳过该次文件证据：%s', (err as Error).message);
+		return undefined;
+	}
+}
+
+/**
+ * Follow relative/absolute paths, symlinks, and hard links without storing path text.
+ * `followSpellings`：只有读类工具（read/edit）按 `readCandidates` 回退拼写；`write` 按原样路径创建，
+ * 按变体探测会把写入身份挂到已存在的另一个变体文件上。
+ */
+function fileIdentity(rawPath: string, cwd: string, followSpellings: boolean) {
+	// Do not infer identity for Windows shell-path conversions.
+	if (rawPath.includes('\0') || process.platform === 'win32') return;
+	const path = decodeFileUrl(rawPath);
+	if (path === undefined) return;
+	const candidates = followSpellings
+		? readPathCandidates(path, cwd)
+		: [resolveAsWritten(path, cwd)];
+	try {
+		let stats: BigIntStats | undefined;
+		for (const candidate of candidates) {
+			const found = statSync(candidate, { bigint: true, throwIfNoEntry: false });
+			if (found?.isFile()) {
+				stats = found;
+				break;
+			}
+		}
 		if (stats?.isFile()) {
 			return {
 				fileKey: `${stats.dev}:${stats.ino}`,
@@ -81,7 +141,7 @@ function describeCall(
 	const isRead = toolName === 'read';
 	const identity =
 		(isRead || mutates(toolName)) && typeof path === 'string'
-			? fileIdentity(path, cwd)
+			? fileIdentity(path, cwd, toolName !== 'write')
 			: undefined;
 	if (isRead) {
 		const start = args.offset ?? 1;

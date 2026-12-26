@@ -37,7 +37,7 @@ Pi 除 chat 之外还有两类**非对话模型**：`classifier`（判定模型�
 | 扩展 API 面已具备：`getModelsOfType` / `getAvailableOfType` / `findOfType` / `classify` / `generateImages` / `registerVirtualModel` | `dist/core/model-registry.d.ts`、`dist/core/extensions/types.d.ts`                              |
 | `classify()` 源码注释明确 **never rejects**，失败只落在 `stopReason: "error"` + `errorMessage`                                      | `dist/core/model-runtime.js:558-571`、`pi-ai/dist/utils/model-operations.js:42`                 |
 
-结论：**Pi 有判定模型这套机制**，且本仓库当前依赖的 `@earendil-works/pi-coding-agent` 1.3.0 类型面已齐备，**不需要升级依赖**。
+结论：**Pi 有判定模型这套机制**，且本仓库当前依赖的 `@earendil-works/pi-coding-agent` 1.12.0 类型面已齐备（见 15.8），**不需要升级依赖**。
 
 但「机制存在」≠「你这个环境能用」：内置 catalog 里 `classifier` 条目不少（含 Cloudflare 的 `clef`、TypeSafe 的 `jev` 等），
 **绝大多数没有凭证**（见 15.3 的实测：某环境 51 条 catalog 只有 1 条 available）。所以落地前必须验证。
@@ -159,7 +159,49 @@ System One 兼容网关（`apiKey` 用 `$ENV` 插值）：
 - 环境变量必须在 **pi 进程**里可见：终端启动会继承 shell；GUI/Dock 启动不继承（→ 401 的常见原因），此时用 `/login` 或 Keychain 化。
 - 判定质量取决于 `criteria` 的语义措辞，配置与 criteria 都应**版本化、冻结**，不要每次现场改。
 
-**方式 2：接自建判定服务（`registerProvider` 完整形式）**
+**方式 1'：`models.json` 原生声明判定模型 / 覆盖内置判定条目（pi 1.11+）**
+
+pi 1.11 起 `models.json` 的模型条目按 `"type"` 区分 `chat`（缺省）/ `classifier` / `image`，
+所以任意 provider 都能直接声明判定模型，不必再写 `registerProvider` 扩展：
+
+```jsonc
+{
+	"providers": {
+		"my-gateway": {
+			"baseUrl": "https://<your-gateway>/v1",
+			"apiKey": "$YOUR_KEY_ENV",
+			"models": [
+				{
+					"id": "judge-v1",
+					"name": "Judge V1",
+					"type": "classifier",
+					// 复用某个内置判定 API（如 typesafe-system-one）
+					"api": "typesafe-system-one",
+					"input": ["text"],
+					"contextWindow": 64000,
+					"cost": { "input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0 },
+				},
+			],
+		},
+		"typesafe": {
+			// 内置判定条目按 provider 覆盖字段：classifierModelOverrides / imageModelOverrides
+			"classifierModelOverrides": {
+				"jev-latest": { "baseUrl": "https://<your-gateway>/v1", "apiKey": "$YOUR_KEY_ENV" },
+			},
+		},
+	},
+}
+```
+
+要点：
+
+- 声明 `"type": "classifier"` 的条目必须落到该 provider 实现了的判定 API（内置判定 API 由 pi-ai 提供实现，
+  provider 自己的实现优先）；否则报 `has no classifier implementation`（1.11 起按 `Provider.classifierApis` 路由）。
+- 只有 `models` 里声明了 `type: "classifier"` 才进判定模型目录；缺省 `type` 仍是 chat。
+- 1.11 内置判定模型还包括 Cloudflare Clef 2（`@cf/cloudflare/clef-2`，单请求最多 32 张图）等。
+- 旧版 pi 忽略 `type`，会把这类条目当 chat 模型加进目录——跨版本共用 `models.json` 时留意。
+
+**方式 2：接自建判定服务（`registerProvider` 完整形式，需自定义 `classify` 实现时）**
 
 ```typescript
 pi.registerProvider('my-judge', {
@@ -337,13 +379,15 @@ codemode 路径下 classifier 用量计入工具结果与会话用量（每脚�
 
 ---
 
-#### 15.8 版本差异（仓库 1.3.0 vs 全局 1.4.0）
+#### 15.8 版本面（仓库 1.12.0 与运行时 1.11+）
 
-- **API 面同构**：仓库内 `@earendil-works/pi-coding-agent`（1.3.0）的 `model-registry.d.ts` 已含
+- **API 面已齐备**：仓库内 `@earendil-works/pi-coding-agent`（1.12.0）的 `model-registry.d.ts` 已含
   `findOfType` / `getModelsOfType` / `getAvailableOfType` / `classify` / `generateImages` / `registerVirtualModel`，
-  仓库内扩展可正常 typecheck，**无需升级依赖**。
-- **catalog 数据不同**：同一 `jev-latest` 条目，1.3.0 是 `input: ["text"]` 且无 `compat`；1.4.0 是 `input: ["text","image"]` + `compat`。
-  即图像判定的**客户端**可用性取决于运行时 pi-ai 版本；**服务端**是否接受仍需实测（示例环境不支持）。
+  仓库内扩展可正常 typecheck，**无需升级依赖**。1.11 起判定模型另有 `models.json` 原生声明（见 15.4）与
+  `Provider.classifierApis` 路由。
+- **catalog 数据需按运行时核对**：仓库内 pi-ai 1.12.0 的 `typesafe-system-one` 条目 `jev-latest` 已是
+  `input: ["text","image"]` + `compat`（1.3.0 时是 `input: ["text"]` 且无 `compat`）。
+  图像判定的**客户端**可用性仍取决于真正运行时的 pi-ai 版本；**服务端**是否接受仍需实测（示例环境不支持）。
 - 运行时才是真的：e2e / 实际使用以 `$PI_BIN`（本仓库默认锚到 `node_modules/.bin/pi`）行为为准。
 
 ---

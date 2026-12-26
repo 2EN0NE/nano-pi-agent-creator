@@ -1,6 +1,7 @@
 import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { ExtensionAPI } from '@earendil-works/pi-coding-agent';
 import spinGuard from '../../../extensions/auto/spin-guard/index.js';
@@ -158,6 +159,95 @@ it('detects short-file coverage even when another tool breaks repeat', () => {
 		end(output(cwd));
 	}
 	expect(call('read', { path: 'short.txt' })).toMatchObject({ block: true, terminate: true });
+	expect(appendEntry.mock.calls[0]?.[1]).toMatchObject({
+		detail: { counter: 'coverage:repeat' },
+	});
+});
+
+it('detects short-file coverage for a path with a leading @ (pi 1.11 keeps @ in paths)', () => {
+	mkdirSync(join(cwd, '@types'), { recursive: true });
+	writeFileSync(join(cwd, '@types', 'global.d.ts'), 'a\nb');
+	const { call, end, appendEntry } = boot();
+	for (let i = 0; i < 3; i++) {
+		expect(call('read', { path: '@types/global.d.ts' })).toBeUndefined();
+		end(output('a\nb'));
+		call('bash', { command: 'pwd' });
+		end(output(cwd));
+	}
+	expect(call('read', { path: '@types/global.d.ts' })).toMatchObject({
+		block: true,
+		terminate: true,
+	});
+	expect(appendEntry.mock.calls[0]?.[1]).toMatchObject({
+		detail: { counter: 'coverage:repeat' },
+	});
+});
+
+it('detects short-file coverage for a filename containing a Unicode space', () => {
+	const name = '会議\u3000メモ.txt';
+	writeFileSync(join(cwd, name), 'a\nb');
+	const { call, end, appendEntry } = boot();
+	for (let i = 0; i < 3; i++) {
+		expect(call('read', { path: name })).toBeUndefined();
+		end(output('a\nb'));
+		call('bash', { command: 'pwd' });
+		end(output(cwd));
+	}
+	expect(call('read', { path: name })).toMatchObject({ block: true, terminate: true });
+	expect(appendEntry.mock.calls[0]?.[1]).toMatchObject({
+		detail: { counter: 'coverage:repeat' },
+	});
+});
+
+it('detects short-file coverage when the model spells a U+202F name with a plain space', () => {
+	const real = 'Shot 1\u202fAM.txt';
+	writeFileSync(join(cwd, real), 'a\nb');
+	const { call, end, appendEntry } = boot();
+	const typed = 'Shot 1 AM.txt';
+	for (let i = 0; i < 3; i++) {
+		expect(call('read', { path: typed })).toBeUndefined();
+		end(output('a\nb'));
+		call('bash', { command: 'pwd' });
+		end(output(cwd));
+	}
+	expect(call('read', { path: typed })).toMatchObject({ block: true, terminate: true });
+	expect(appendEntry.mock.calls[0]?.[1]).toMatchObject({
+		detail: { counter: 'coverage:repeat' },
+	});
+});
+
+it('write 按原样路径取身份：写普通空格兄弟文件不会清掉变体文件的读覆盖', () => {
+	const real = 'Shot 1\u202fAM.txt';
+	writeFileSync(join(cwd, real), 'a\nb');
+	const { call, end, appendEntry } = boot();
+	const typed = 'Shot 1 AM.txt';
+	for (let i = 0; i < 3; i++) {
+		expect(call('read', { path: real })).toBeUndefined();
+		end(output('a\nb'));
+		call('bash', { command: 'pwd' });
+		end(output(cwd));
+	}
+	// pi 的 write 按原样拼写创建文件，不动那个 U+202F 兄弟文件，也不该清掉它的读覆盖
+	expect(call('write', { path: typed, content: 'x' })).toBeUndefined();
+	writeFileSync(join(cwd, typed), 'x');
+	end(output('x'));
+	expect(call('read', { path: real })).toMatchObject({ block: true, terminate: true });
+	expect(appendEntry.mock.calls.at(-1)?.[1]).toMatchObject({
+		detail: { counter: 'coverage:repeat' },
+	});
+});
+
+it('read 通过 file:// URL 读同一短文件同样计入覆盖重复（与 pi 的 normalizePath 对齐）', () => {
+	writeFileSync(join(cwd, 'note.txt'), 'a\nb');
+	const url = pathToFileURL(join(cwd, 'note.txt')).href;
+	const { call, end, appendEntry } = boot();
+	for (let i = 0; i < 3; i++) {
+		expect(call('read', { path: url })).toBeUndefined();
+		end(output('a\nb'));
+		call('bash', { command: 'pwd' });
+		end(output(cwd));
+	}
+	expect(call('read', { path: url })).toMatchObject({ block: true, terminate: true });
 	expect(appendEntry.mock.calls[0]?.[1]).toMatchObject({
 		detail: { counter: 'coverage:repeat' },
 	});
