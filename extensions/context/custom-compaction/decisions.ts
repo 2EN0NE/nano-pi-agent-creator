@@ -15,6 +15,9 @@ const log = createLogger('custom-compaction:decisions');
 /** 发起方（ADR-0110 D7） */
 export type DecisionInitiator = 'policy' | 'pi-threshold' | 'pi-overflow' | 'manual';
 
+/** 发起边界：`turn_end` 无中断边界压缩 / `agent_end` 中断式回退压缩 */
+export type DecisionBoundary = 'turn_end' | 'agent_end';
+
 export type GateVerdict = 'ok' | 'disabled' | 'interval' | 'cooldown' | 'reentrant' | 'no-model';
 
 export interface DecisionRecord {
@@ -22,6 +25,8 @@ export interface DecisionRecord {
 	ts: string;
 	sessionId?: string;
 	initiator: DecisionInitiator;
+	/** 发起边界（可选；手动/宿主发起不写） */
+	boundary?: DecisionBoundary;
 	/**
 	 * 只有两种取值：被门抑制的决策写成 `wait` + `gate` 字段（不是第三种取值），
 	 * 这样 `audit.py` 按 decision 统计时不会漏掉"被门挡住"这一类——
@@ -162,6 +167,8 @@ export function buildDecisionRecord(input: {
 	sessionId?: string;
 	/** 策略候选集（`enabled` 字段；省略时写空数组，不要用计划顶替） */
 	candidates?: string[];
+	/** 发起边界（可选） */
+	boundary?: DecisionBoundary;
 }): DecisionRecord {
 	const { decision } = input;
 	const isCompact = decision.kind === 'compact';
@@ -170,6 +177,7 @@ export function buildDecisionRecord(input: {
 		ts: new Date().toISOString(),
 		sessionId: input.sessionId,
 		initiator: input.initiator,
+		...(input.boundary ? { boundary: input.boundary } : {}),
 		decision: isCompact ? 'compact' : 'wait',
 		gate: input.gate ?? 'ok',
 		usage: input.usage,

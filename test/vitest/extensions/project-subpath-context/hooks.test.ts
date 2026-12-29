@@ -170,6 +170,70 @@ describe('read 触发面', () => {
 		expect(again?.content[1].text).toContain('sub rules');
 	});
 
+	it('turn_end 无中断边界压缩（不派发 session_compact）也重置并重发', async () => {
+		const { pi, handlers } = buildPi();
+		projectSubpathContext(pi as never);
+		let branch: Array<{ type: string; id: string }> = [];
+		const ctx = buildCtx(root, {
+			sessionManager: { getBranch: () => branch },
+		});
+
+		expect(await access(handlers, ctx, 'sub/a.ts')).toBeDefined();
+		expect(await access(handlers, ctx, 'sub/a.ts')).toBeUndefined();
+
+		// 模拟 turn_end 边界压缩提交：分支追加 compaction 条目，但不派发 session_compact
+		branch = [{ type: 'compaction', id: 'comp-1' }];
+		await handlers.get('before_agent_start')!(
+			{ systemPromptOptions: { contextFiles: [] } },
+			ctx,
+		);
+		const again = await access(handlers, ctx, 'sub/a.ts');
+		expect(again?.content[1].text).toContain('sub rules');
+	});
+
+	it('同 run 内 turn_end 压缩（不经 before_agent_start）在后续工具调用时重置并重发', async () => {
+		const { pi, handlers } = buildPi();
+		projectSubpathContext(pi as never);
+		let branch: Array<{ type: string; id: string }> = [];
+		const ctx = buildCtx(root, {
+			sessionManager: { getBranch: () => branch },
+		});
+
+		expect(await access(handlers, ctx, 'sub/a.ts')).toBeDefined();
+		expect(await access(handlers, ctx, 'sub/a.ts')).toBeUndefined();
+
+		// 模拟 run 中途 turn_end 边界压缩：分支追加 compaction，但不派发 session_compact、
+		// 也不触发 before_agent_start（pi 只在每次 _startRun 开头发一次）。
+		branch = [{ type: 'compaction', id: 'comp-mid' }];
+		const again = await access(handlers, ctx, 'sub/a.ts');
+		expect(again?.content[1].text).toContain('sub rules');
+	});
+
+	it('tool_call 与 tool_result 之间检测到新压缩条目时，不误清当前工具的 discovery', async () => {
+		const { pi, handlers } = buildPi();
+		projectSubpathContext(pi as never);
+		let branch: Array<{ type: string; id: string }> = [];
+		let leaf = 'leaf-1';
+		const ctx = buildCtx(root, {
+			sessionManager: {
+				getBranch: () => branch,
+				getLeafId: () => leaf,
+			},
+		});
+
+		// tool_call 阶段尚未发生压缩，发现 sub/AGENTS.md 并存入 pending
+		await handlers.get('tool_call')!({ ...readEvent('sub/a.ts', 'call-mid') }, ctx);
+
+		// tool_call 与 tool_result 之间分支新增了 compaction 条目
+		branch = [{ type: 'compaction', id: 'comp-between' }];
+		leaf = 'leaf-2';
+
+		// tool_result 先消费本次 discovery，再同步压缩状态：规范必须成功入表并注入
+		const res = handlers.get('tool_result')!({ ...resultEvent('call-mid') }, ctx) as
+			{ content: { type: string; text: string }[] } | undefined;
+		expect(res?.content[1]?.text).toContain('sub rules');
+	});
+
 	it('会话树导航后重发（session_tree 只发自己，不发 session_start）', async () => {
 		const { pi, handlers } = buildPi();
 		projectSubpathContext(pi as never);

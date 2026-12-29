@@ -66,6 +66,10 @@ export default function projectSubpathContext(pi: ExtensionAPI): void {
 	let descendantMisses: MissedRule[] = [];
 	/** 落空告警每会话只打一次，避免每条工具结果刷屏。 */
 	let warnedMisses = false;
+	/** 当前分支上最新压缩条目的 id（用于感知无中断 turn_end 压缩） */
+	let lastCompactionId: string | undefined;
+	/** 上一次扫描分支时的 leaf id：leaf 未变则压缩条目也不可能变，跳过 O(branch) 扫描。 */
+	let lastScannedLeaf: string | null | undefined;
 	/**
 	 * 状态栏上一次渲染的两个读数（ADR-0152「修订」）：`parent` = 上一轮 system prompt 里父级上下文的
 	 * 份数，`child` = 上一轮的后代段已加载份数。箭头就是「本次 vs 这两个值」，渲染后立刻被覆盖。
@@ -94,6 +98,8 @@ export default function projectSubpathContext(pi: ExtensionAPI): void {
 		ancestorMisses = [];
 		descendantMisses = [];
 		warnedMisses = false;
+		lastCompactionId = undefined;
+		lastScannedLeaf = undefined;
 		statusParent = undefined;
 		statusChild = undefined;
 		statusText = undefined;
@@ -111,6 +117,62 @@ export default function projectSubpathContext(pi: ExtensionAPI): void {
 	};
 
 	/**
+	 * 当前分支上最后一个 compaction 条目的 id。
+	 * 读取失败返回 `{ ok: false }`：与「确实没有压缩」区分开，调用方不得据此变更缓存。
+	 */
+	const latestCompactionId = (
+		ctx: ExtensionContext,
+	): { ok: true; id: string | undefined } | { ok: false } => {
+		try {
+			const branch = ctx.sessionManager.getBranch() as Array<{ type?: string; id?: string }>;
+			for (let i = branch.length - 1; i >= 0; i -= 1) {
+				if (branch[i]?.type === 'compaction') return { ok: true, id: branch[i].id };
+			}
+			return { ok: true, id: undefined };
+		} catch (error) {
+			log.warn(
+				'读取分支失败，跳过本次压缩检测（compaction-detect-failed）:',
+				error instanceof Error ? error.message : String(error),
+			);
+			return { ok: false };
+		}
+	};
+
+	/**
+	 * 感知压缩条目变化（包括 `turn_end` 无中断边界压缩——它不派发 `session_compact`）。
+	 * 检测到新压缩条目时清空已发集合与待决映射，让下一条工具结果重发目录规范。
+	 *
+	 * 每次工具调用/结果都会被调用：用 leaf id 做输缓存，leaf 未变时直接返回，
+	 * 避开每次 O(branch) 的 getBranch() 构造（长会话可感知）。
+	 */
+	const syncBoundaryCompaction = (
+		ctx: ExtensionContext,
+		opts: { clearPending?: boolean } = {},
+	): void => {
+		const clearPending = opts.clearPending ?? true;
+		const leaf =
+			typeof ctx.sessionManager?.getLeafId === 'function'
+				? ctx.sessionManager.getLeafId()
+				: undefined;
+		// 未知 leaf（上下文未提供 getLeafId）时不走缓存，保留旧行为。
+		if (leaf !== undefined && leaf === lastScannedLeaf) return;
+		const scanned = latestCompactionId(ctx);
+		// 读取失败：不缓存、不改 lastCompactionId（否则旧压缩会被下次成功读取误判为新压缩），
+		// 下一次事件重试。
+		if (!scanned.ok) return;
+		lastScannedLeaf = leaf;
+		const id = scanned.id;
+		if (id === lastCompactionId) return;
+		lastCompactionId = id;
+		if (id === undefined) return;
+		sent = new Set();
+		if (clearPending) pending.clear();
+		log.debug(
+			`检测到压缩条目变化（compaction=${id}），重置已发集合${clearPending ? '与 pending' : ''}`,
+		);
+	};
+
+	/**
 	 * 祖先段（ADR-0152 D1）：写进 system prompt 的 `project_context`，与后代段的工具结果载体分开。
 	 *
 	 * 每轮重扫（D7），先摘掉上一轮自己加进去的条目再重建——否则会一轮轮追加重复内容。
@@ -118,6 +180,7 @@ export default function projectSubpathContext(pi: ExtensionAPI): void {
 	 */
 	pi.on('before_agent_start', async (event, ctx) => {
 		const config = store.get();
+		syncBoundaryCompaction(ctx);
 		// 新的一轮：上一轮的箭头到此为止（ADR-0152「修订」）。先清再算，本轮若真变了会立刻重新设上。
 		arrowParent = undefined;
 		arrowChild = undefined;
@@ -354,9 +417,11 @@ export default function projectSubpathContext(pi: ExtensionAPI): void {
 
 	// 压缩会把早先的 reminder 摘要掉；下一条工具结果重发全部在用指令。
 	// 顺带清掉 pending：被 block 的工具不会有 tool_result，条目会永久滞留。
-	pi.on('session_compact', () => {
+	pi.on('session_compact', (event) => {
 		sent = new Set();
 		pending.clear();
+		lastCompactionId = event.compactionEntry?.id ?? lastCompactionId;
+		lastScannedLeaf = undefined;
 	});
 
 	// 会话树导航（rewind / 分支切换）只发 session_tree，不发 session_start——历史被改写后
@@ -365,9 +430,14 @@ export default function projectSubpathContext(pi: ExtensionAPI): void {
 	pi.on('session_tree', () => {
 		sent = new Set();
 		pending.clear();
+		lastCompactionId = undefined;
+		lastScannedLeaf = undefined;
 	});
 
 	pi.on('tool_call', async (event, ctx) => {
+		// 无中断 turn_end 边界压缩不派发 session_compact，也不重发 before_agent_start；
+		// 在每次工具调用前感知压缩条目变化，保证同 run 内后续工具结果能重发目录规范。
+		syncBoundaryCompaction(ctx);
 		const config = store.get();
 		if (!config.enabled || !config.tools.includes(event.toolName)) return;
 
@@ -395,8 +465,10 @@ export default function projectSubpathContext(pi: ExtensionAPI): void {
 	});
 
 	pi.on('tool_result', (event, ctx) => {
+		// 先消费本次工具调用的 discovery，再同步压缩状态（且不误清并发在途的其它 pending）。
 		const discovery = pending.get(event.toolCallId);
 		pending.delete(event.toolCallId);
+		syncBoundaryCompaction(ctx, { clearPending: false });
 		// 一律「成功才并入」（ADR-0115 D3）：失败的操作不该让模型以为规范已看过。
 		if (discovery && !event.isError) {
 			registry.apply(discovery);

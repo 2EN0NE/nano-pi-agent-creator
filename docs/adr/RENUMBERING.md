@@ -403,3 +403,21 @@ whimsical 与 project-subpath-context 的 vitest / e2e 共 12 个测试文件。
 `[preset](../../adr/0177-preset-human-confirmed-preference-and-drift-governance.md)`。
 
 > 注：`rule-promotion.ts` 头部注释按归口 ADR 现为 `ADR-0180 / SPEC-0008`；`preset` 侧引用统一为 `ADR-0181`。
+
+## 第十批（2026-12-29，`wt/bugfix` → `dev` 合并前）
+
+`wt/bugfix` 取号 `0187`（turn_end 无中断边界压缩与续跑边界收口），与 `dev` 上并行的 `0187`
+（`0187-pi-schedule-control-and-primitives.md`，定时任务收拢到 meta 基础组件与用户级总控）撞号。
+按「进入 dev 的先后」`dev` 那份保留原号，`wt/bugfix` 侧让号顺延到 `dev` 当时最大号 `0187` 之后：
+`0187` → `0188`，同步替换分支侧 compaction 相关文件的 `ADR-0187` 文本引用与文件名。本批只改
+compaction 侧文件，**不碰** pi-schedule 的 `0187`。
+
+| 旧编号 | 新编号 | 主题                                  | 文件                                   |
+| ------ | ------ | ------------------------------------- | -------------------------------------- |
+| 0187   | 0188   | turn_end 无中断边界压缩与续跑边界收口 | `0188-turn-end-compaction-boundary.md` |
+
+已改位置：ADR 自身 H1、`GLOSSARY.md`（轮末边界压缩 / 中断式压缩 2 行）、
+`docs/adr/0110-compaction-host-layer-coordination.md`（2 处修订注记）、
+`test/e2e/extensions/custom-compaction/tui-expect.smoke.test.sh`（3 处注释），然后 `npm run adr:index`。
+
+合并完成后 `0187`（dev 侧）由 pi-schedule ADR 占用，编号无空洞，故 `RETIRED.md` 不登记墓碑。

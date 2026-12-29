@@ -117,6 +117,10 @@ vi.mock(
 		return { ...mod, getAdapter: vi.fn() };
 	},
 );
+vi.mock('@earendil-works/pi-coding-agent', async (importOriginal) => {
+	const mod = await importOriginal<typeof import('@earendil-works/pi-coding-agent')>();
+	return { ...mod, compact: vi.fn() };
+});
 import { vi } from 'vitest';
 import { complete } from '@earendil-works/pi-ai/compat';
 import { getAdapter } from '../../../extensions/context/custom-compaction/mechanisms/index.js';
@@ -251,5 +255,109 @@ describe('buildCompactionHandler — summary maxTokens', () => {
 
 	it('falls back to the conservative value when the model reports no usable limit', async () => {
 		expect(await runAndGetMaxTokens(ctxWith(0), eventWith())).toBe(8192);
+	});
+});
+
+// ── summarize.ts: resolveSummaryModel 严格抛错 vs resolveSummaryModelOrNull 回退 ──
+
+import {
+	resolveSummaryModel,
+	resolveSummaryModelOrNull,
+	summarizeWithProfile,
+} from '../../../extensions/context/custom-compaction/summarize.js';
+import { compact as nativeCompact } from '@earendil-works/pi-coding-agent';
+
+describe('resolveSummaryModel (strict) vs resolveSummaryModelOrNull (fallback)', () => {
+	const currentModel = { provider: 'mock', id: 'current-model' } as any;
+	const foundModel = { provider: 'other', id: 'fast' } as any;
+
+	function makeModelCtx(found?: any): any {
+		return {
+			model: currentModel,
+			modelRegistry: {
+				find: vi.fn(() => found),
+			},
+		};
+	}
+
+	it('returns ctx.model when profile.model is "current"', () => {
+		const profile: CompactionProfile = { ...createDefaultProfile(), model: 'current' };
+		expect(resolveSummaryModel(profile, makeModelCtx())).toBe(currentModel);
+	});
+
+	it('returns the registry model when found', () => {
+		const profile: CompactionProfile = { ...createDefaultProfile(), model: 'other/fast' };
+		expect(resolveSummaryModel(profile, makeModelCtx(foundModel))).toBe(foundModel);
+	});
+
+	it('throws (does NOT fall back to ctx.model) when specified model is missing from registry', () => {
+		const profile: CompactionProfile = { ...createDefaultProfile(), model: 'other/missing' };
+		expect(() => resolveSummaryModel(profile, makeModelCtx(undefined))).toThrow(
+			/Summary model other\/missing is unavailable/,
+		);
+		// 非严格版本仍保持向后兼容的回退
+		expect(resolveSummaryModelOrNull(profile, makeModelCtx(undefined))).toBe(currentModel);
+	});
+
+	it('throws (does NOT fall back to ctx.model) when model spec format is invalid', () => {
+		const profile = {
+			...createDefaultProfile(),
+			model: 'bad-spec-no-slash',
+		} as unknown as CompactionProfile;
+		expect(() => resolveSummaryModel(profile, makeModelCtx(undefined))).toThrow(
+			/invalid model spec/,
+		);
+		expect(resolveSummaryModelOrNull(profile, makeModelCtx(undefined))).toBe(currentModel);
+	});
+});
+
+describe('summarizeWithProfile — nativeCompact 取消/空摘要判定', () => {
+	function makeNativeCtx(): any {
+		return {
+			model: { provider: 'mock', id: 'm1' },
+			modelRegistry: {
+				getApiKeyAndHeaders: vi.fn().mockResolvedValue({ ok: true, apiKey: 'key' }),
+			},
+		};
+	}
+
+	beforeEach(() => {
+		vi.mocked(nativeCompact).mockReset();
+	});
+
+	it('signal 已中止但 nativeCompact 仍返回 → 抛 Compaction cancelled 而非落盘残缺摘要', async () => {
+		const abort = new AbortController();
+		abort.abort();
+		vi.mocked(nativeCompact).mockResolvedValue({ summary: '<read-files></read-files>' } as any);
+		const profile = { ...createDefaultProfile(), nativePrompt: true } as CompactionProfile;
+		await expect(
+			summarizeWithProfile({
+				ctx: makeNativeCtx(),
+				profile,
+				preparation: {
+					firstKeptEntryId: 'e1',
+					messagesToSummarize: [],
+					turnPrefixMessages: [],
+				} as any,
+				signal: abort.signal,
+			}),
+		).rejects.toThrow(/Compaction cancelled/);
+	});
+
+	it('nativeCompact 返回空白摘要 → 抛 Summary returned no content', async () => {
+		vi.mocked(nativeCompact).mockResolvedValue({ summary: '   \n ' } as any);
+		const profile = { ...createDefaultProfile(), nativePrompt: true } as CompactionProfile;
+		await expect(
+			summarizeWithProfile({
+				ctx: makeNativeCtx(),
+				profile,
+				preparation: {
+					firstKeptEntryId: 'e1',
+					messagesToSummarize: [],
+					turnPrefixMessages: [],
+				} as any,
+				signal: new AbortController().signal,
+			}),
+		).rejects.toThrow(/Summary returned no content/);
 	});
 });

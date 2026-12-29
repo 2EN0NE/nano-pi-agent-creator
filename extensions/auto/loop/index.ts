@@ -8,7 +8,11 @@
 
 import { Type } from 'typebox';
 import { complete, type Api, type Model, type UserMessage } from '@earendil-works/pi-ai/compat';
-import { compact, type ExtensionAPI, type ExtensionContext } from '@earendil-works/pi-coding-agent';
+import type {
+	CustomMessageEntryDraft,
+	ExtensionAPI,
+	ExtensionContext,
+} from '@earendil-works/pi-coding-agent';
 import { type SelectItem } from '@earendil-works/pi-tui';
 import { factDetails, hasSpinGuardStop, makeFact } from '@zenone/pi-journal';
 import type { FactChannel } from '@zenone/pi-journal/types';
@@ -170,9 +174,13 @@ async function summarizeBreakoutCondition(
 	return summary.length > 60 ? `${summary.slice(0, 57)}...` : summary;
 }
 
-function getCompactionInstructions(mode: LoopMode, condition?: string): string {
-	const conditionText = getConditionText(mode, condition);
-	return `循环处于激活状态。跳出条件：${conditionText}。请在摘要中保留此循环状态和跳出条件。`;
+function activeLoopSystemPrompt(state: LoopStateData): string {
+	const mode = state.mode ?? 'custom';
+	const conditionText = getConditionText(mode, state.condition);
+	// 注意：本段只在 `before_agent_start`（新 prompt 启动 run）渲染一次；`agent_before_settle`
+	// 的 `continue` 走 `agent.continue()` 不再触发该事件，所以这里**不能**写会逐轮递增的
+	// 轮次（会整条续跑链停在 run 起始值）。轮次随每条续跑消息（`nextLoopMessage`）下发。
+	return `当前有一个激活的 /loop 循环。\n跳出条件：${conditionText}。\n当跳出条件满足时，调用 signal_loop_success 工具停止循环；否则继续推进。`;
 }
 
 function updateStatus(ctx: ExtensionContext, state: LoopStateData): void {
@@ -202,6 +210,8 @@ async function loadState(ctx: ExtensionContext): Promise<LoopStateData> {
 export default function loopExtension(pi: ExtensionAPI): void {
 	let loopState: LoopStateData = { active: false };
 	let runStartLeaf: string | null = null;
+	/** 用户中止后选「不中断」：记标记，等 agent_settled 触发一次恢复续跑 */
+	let resumeAfterSettle = false;
 
 	function persistState(state: LoopStateData): void {
 		pi.appendEntry(LOOP_STATE_ENTRY, state);
@@ -216,6 +226,7 @@ export default function loopExtension(pi: ExtensionAPI): void {
 	function clearLoopState(ctx: ExtensionContext): void {
 		const cleared: LoopStateData = { active: false };
 		loopState = cleared;
+		resumeAfterSettle = false;
 		persistState(cleared);
 		updateStatus(ctx, cleared);
 	}
@@ -237,10 +248,16 @@ export default function loopExtension(pi: ExtensionAPI): void {
 		return false;
 	}
 
-	function triggerLoopPrompt(ctx: ExtensionContext, channel: FactChannel): void {
-		if (!loopState.active || !loopState.mode || !loopState.prompt) return;
-		if (ctx.hasPendingMessages()) return;
-
+	function nextLoopMessage(
+		ctx: ExtensionContext,
+		channel: FactChannel,
+	): {
+		customType: string;
+		content: string;
+		display: boolean;
+		details: Record<string, unknown>;
+	} | null {
+		if (!loopState.active || !loopState.mode || !loopState.prompt) return null;
 		const loopCount = (loopState.loopCount ?? 0) + 1;
 		loopState = { ...loopState, loopCount };
 		persistState(loopState);
@@ -253,18 +270,25 @@ export default function loopExtension(pi: ExtensionAPI): void {
 			mode: ctx.mode,
 			detail: { loopCount, mode: loopState.mode },
 		});
-		pi.sendMessage(
-			{
-				customType: 'loop',
-				content: loopState.prompt!,
-				display: true,
-				details: factDetails(fact),
-			},
-			{
-				deliverAs: 'followUp',
-				triggerTurn: true,
-			},
-		);
+		return {
+			customType: 'loop',
+			// 轮次写进消息体（每条续跑消息都是新提交的条目）；system prompt 的 loop_state 段
+			// 只在 run 起始渲染一次、不随续跑更新，放那会陈旧。
+			content: `${loopState.prompt!}\n\n（/loop 第 ${loopCount} 轮）`,
+			display: true,
+			details: factDetails(fact),
+		};
+	}
+
+	function triggerLoopPrompt(ctx: ExtensionContext, channel: FactChannel): void {
+		if (!loopState.active || !loopState.mode || !loopState.prompt) return;
+		if (ctx.hasPendingMessages()) return;
+		const message = nextLoopMessage(ctx, channel);
+		if (!message) return;
+		pi.sendMessage(message, {
+			deliverAs: 'followUp',
+			triggerTurn: true,
+		});
 	}
 
 	async function showLoopSelector(ctx: ExtensionContext): Promise<LoopStateData | null> {
@@ -419,6 +443,68 @@ export default function loopExtension(pi: ExtensionAPI): void {
 
 	pi.on('agent_start', (_event, ctx) => {
 		runStartLeaf = ctx.sessionManager.getLeafId();
+		resumeAfterSettle = false;
+	});
+
+	/**
+	 * 循环状态注入：不再在 `session_before_compact` 里自建压缩（会与 custom-compaction 双重摘要互盖）。
+	 * 改为每轮通过 system prompt 透传当前循环状态与跳出条件——任意压缩方式后都不丢。
+	 */
+	pi.on('before_agent_start', async (event) => {
+		log.debug('event: before_agent_start');
+		if (!loopState.active || !loopState.mode) return;
+		const loopPrompt = activeLoopSystemPrompt(loopState);
+		// 就地写 section（不返回整段 systemPrompt → 不触发 forceSystemPrompt），
+		// 保留 section diff：只有 loop_state 段随轮次变化，其余段命中缓存。
+		event.systemPromptOptions.sections.loop_state = loopPrompt;
+		// 兜底（ADR-0066）：若上游扩展（如 goal / preset prompt-editor）已设 forceSystemPrompt，
+		// sections 会被整段覆盖而丢弃；同步追加到 forceSystemPrompt，避免循环状态与跳出条件静默丢失。
+		if (event.systemPromptOptions.forceSystemPrompt !== undefined) {
+			event.systemPromptOptions.forceSystemPrompt = `${event.systemPromptOptions.forceSystemPrompt}\n\n<loop_state>\n${loopPrompt}\n</loop_state>`;
+		}
+	});
+
+	/**
+	 * 正常完成后的自动续跑边界：固定运行在所有自动重试、压缩与待处理队列消费之后。
+	 */
+	pi.on('agent_before_settle', async (event, ctx) => {
+		log.debug('event: agent_before_settle');
+		if (event.outcome !== 'completed') return;
+		if (!loopState.active || !loopState.mode || !loopState.prompt) return;
+		if (event.continue) {
+			log.info('agent_before_settle 礼让：已有扩展请求续跑');
+			return;
+		}
+		if (event.context?.pendingMessages?.length) {
+			log.info('agent_before_settle 礼让：存在未消费的待处理消息');
+			return;
+		}
+		const message = nextLoopMessage(ctx, 'event:agent_before_settle');
+		if (!message) return;
+		const draft: CustomMessageEntryDraft = {
+			type: 'custom_message',
+			customType: message.customType,
+			content: message.content,
+			display: message.display,
+			details: message.details,
+		};
+		return { entries: [...event.entries, draft], continue: true };
+	});
+
+	/**
+	 * 用户中止后选「不中断」：aborted 的 run 会跳过 agent_before_settle，这里在 settle 后恢复一次。
+	 */
+	pi.on('agent_settled', async (event, ctx) => {
+		log.debug('event: agent_settled');
+		if (!resumeAfterSettle) return;
+		resumeAfterSettle = false;
+		if (!loopState.active || !loopState.mode || !loopState.prompt) return;
+		log.info(
+			'agent_settled 恢复循环续跑',
+			`loopCount=${loopState.loopCount ?? 0}`,
+			`aborted=${event.aborted}`,
+		);
+		triggerLoopPrompt(ctx, 'event:agent_settled');
 	});
 
 	pi.on('agent_end', async (event, ctx) => {
@@ -431,7 +517,14 @@ export default function loopExtension(pi: ExtensionAPI): void {
 			return;
 		}
 
-		if (isAttended(ctx) && wasLastAssistantAborted(event.messages)) {
+		if (wasLastAssistantAborted(event.messages)) {
+			if (!isAttended(ctx)) {
+				// 非交互中止：与 /goal 一致，停止循环而不在 agent_settled 静默拉起下一轮
+				// （否则外部 abort()/超时/SIGINT 都无法停止循环，形成自旋）。
+				clearLoopState(ctx);
+				log.info('非交互中止：已停止循环续跑');
+				return;
+			}
 			const confirm = await ctx.ui.confirm(
 				'中断当前循环？',
 				'上一次操作被中止了。要跳出循环吗？',
@@ -440,42 +533,13 @@ export default function loopExtension(pi: ExtensionAPI): void {
 				breakLoop(ctx);
 				return;
 			}
-		}
-
-		triggerLoopPrompt(ctx, 'event:agent_end');
-	});
-
-	pi.on('session_before_compact', async (event, ctx) => {
-		log.debug('event: session_before_compact');
-		log.debug('event: session_before_compact');
-		if (!loopState.active || !loopState.mode || !ctx.model) return;
-		const auth = await ctx.modelRegistry.getApiKeyAndHeaders(ctx.model);
-		if (!auth.ok) return;
-
-		const instructionParts = [
-			event.customInstructions,
-			getCompactionInstructions(loopState.mode, loopState.condition),
-		]
-			.filter(Boolean)
-			.join('\n\n');
-
-		try {
-			const compaction = await compact(
-				event.preparation,
-				ctx.model,
-				auth.apiKey ?? '',
-				filterHeaders(auth.headers),
-				instructionParts,
-				event.signal,
-			);
-			return { compaction };
-		} catch (error) {
-			if (ctx.hasUI) {
-				const message = error instanceof Error ? error.message : String(error);
-				ctx.ui.notify(`循环压缩失败：${message}`, 'warning');
-			}
+			// 用户选「不中断」：记待恢复标记，在 agent_settled 触发一次恢复续跑
+			resumeAfterSettle = true;
+			log.info('中止后用户选择继续：待 agent_settled 恢复续跑');
 			return;
 		}
+
+		// 正常完成不在此处续跑：统一由 agent_before_settle 边界推进。
 	});
 
 	async function restoreLoopState(ctx: ExtensionContext): Promise<void> {

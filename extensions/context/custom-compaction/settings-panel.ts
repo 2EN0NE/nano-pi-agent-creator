@@ -1023,8 +1023,9 @@ export function buildPolicyPanelData(
 			{ key: 'enabled', label: '自动压缩', value: gates.enabled ? '开' : '关' },
 			// 活跃层：编辑写回的就是这一层（读到哪层写回哪层）
 			{ key: 'layer', label: '策略层', value: activePolicyScope() },
-			// 评估点不可配（ADR-0110 D4：策略决策固定发生在 agent_end），说明行只陈述事实
-			{ key: 'trigger', label: '评估点', value: '固定 agent_end' },
+			// 评估点不可配：常规主动压缩固定在轮末 turn_end（无中断）；
+			// 外部适配器 / 切点不可用时回退 agent_end 中断式路径。
+			{ key: 'trigger', label: '评估点', value: '轮末 turn_end（外部适配器回退 agent_end）' },
 			{
 				key: 'interval',
 				label: '结构性间隔',

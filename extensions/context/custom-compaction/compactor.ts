@@ -12,17 +12,23 @@
  *   in the options. Without this, the model call will fail with an auth error.
  */
 
-import { type Api, type Model, complete } from '@earendil-works/pi-ai/compat';
+import { complete } from '@earendil-works/pi-ai/compat';
 import {
-	convertToLlm,
 	compact as nativeCompact,
-	serializeConversation,
 	type ExtensionContext,
 	type SessionBeforeCompactEvent,
 } from '@earendil-works/pi-coding-agent';
 import { createLogger } from '@zenone/pi-logger';
 import type { CompactionProfile } from './types.js';
-import { DEFAULT_COMPACTION_PROMPT } from './types.js';
+import {
+	buildSummaryPromptText,
+	buildSummaryUserMessage,
+	extractSummaryText,
+	modelWithAuthOverrides,
+	resolveSummaryMaxTokens,
+	resolveSummaryModelOrNull,
+	stringHeaders,
+} from './summarize.js';
 import { getAdapter, isMethodAvailable } from './mechanisms/index.js';
 import { loadConfig } from './config.js';
 import { decide, deriveLegacyView, loadPolicy, type Decision } from './policy.js';
@@ -30,11 +36,6 @@ import { buildSnapshot, complexityOf, isEventAccelerated } from './snapshot.js';
 import { appendDecision, buildDecisionRecord, type DecisionInitiator } from './decisions.js';
 
 const log = createLogger('custom-compaction:compactor');
-
-/** 溢出恢复时的摘要预算：上下文已近满，用小预算尽快拿到可用摘要。 */
-const OVERFLOW_SUMMARY_MAX_TOKENS = 2048;
-/** 模型未暴露可用输出上限时的保守回退值。 */
-const FALLBACK_SUMMARY_MAX_TOKENS = 8192;
 
 // ── Pending supplement ──────────────────────────────────────────
 // Stored before compact() is called, consumed in session_before_compact.
@@ -143,34 +144,11 @@ export function getAndClearCompactResult(): CompactResult | null {
  * 2. profile.model is "provider/modelId" → look up in registry
  * 3. Fallback: ctx.model (whatever Pi is currently using)
  *
- * Returns the full Model object (needed by complete() for api resolution).
+ * 实现与 turn_end 边界路径共用（`summarize.ts`），仅降级形式不同：这里返回 null
+ * 让调用方走「通知 + 交回 Pi 默认」，不抛错。
  */
-function resolveModel(profile: CompactionProfile, ctx: ExtensionContext): Model<Api> | null {
-	if (profile.model === 'current') {
-		if (ctx.model) {
-			return ctx.model;
-		}
-		log.warn("profile.model is 'current' but ctx.model is undefined");
-		return null;
-	}
-
-	// profile.model is "provider/modelId"
-	const slashIdx = profile.model.indexOf('/');
-	if (slashIdx <= 0 || slashIdx >= profile.model.length - 1) {
-		log.warn('invalid model spec in profile:', profile.model);
-		return ctx.model ?? null;
-	}
-
-	const provider = profile.model.slice(0, slashIdx);
-	const modelId = profile.model.slice(slashIdx + 1);
-
-	const found = ctx.modelRegistry.find(provider, modelId);
-	if (found) {
-		return found;
-	}
-
-	log.warn('configured model not found in registry:', profile.model);
-	return ctx.model ?? null;
+function resolveModel(profile: CompactionProfile, ctx: ExtensionContext) {
+	return resolveSummaryModelOrNull(profile, ctx);
 }
 
 // ── 宿主发起：就地决策（ADR-0110 D2）────────────────────────────
@@ -514,34 +492,14 @@ function buildCompactionAttempt() {
 			'info',
 		);
 
-		// Build the summarization prompt
-		const conversationText = serializeConversation(convertToLlm(allMessages));
-		const previousContext = previousSummary
-			? `\n\nPrevious session summary for context:\n${previousSummary}`
-			: '';
-
-		// Use the profile's custom prompt, or the default
-		const basePrompt = profile.prompt.trim() || DEFAULT_COMPACTION_PROMPT;
-
-		// Prepend any supplement from the manual trigger's Tab input
+		// Build the summarization prompt（拼装与 turn_end 边界路径共用 `summarize.ts`）
 		const supplement = getAndClearPendingSupplement();
-		const promptText = supplement ? `${supplement}\n\n---\n\n${basePrompt}` : basePrompt;
-
 		const summaryMessages = [
-			{
-				role: 'user' as const,
-				content: [
-					{
-						type: 'text' as const,
-						text: `${promptText}${previousContext}
-
-<conversation>
-${conversationText}
-</conversation>`,
-					},
-				],
-				timestamp: Date.now(),
-			},
+			buildSummaryUserMessage(
+				buildSummaryPromptText(profile, supplement),
+				previousSummary,
+				allMessages,
+			),
 		];
 
 		try {
@@ -555,21 +513,8 @@ ${conversationText}
 			// the model context is already near capacity, so a shorter summary
 			// gets the retry going sooner with less risk of a second overflow.
 			const overflowRecovery = event.reason === 'overflow' || event.willRetry;
-			// 非溢出恢复：取当前模型的上限（与 1.4.0 内置摘要口径一致——内置不再传固定值，
-			// 由模型输出上限决定；这里显式传同一个值，便于日志留痕）。
-			// 溢出恢复仍用 2048：上下文已近满，用小预算尽快拿到可用摘要，与上限无关。
-			const modelCeiling = modelInfo.maxTokens;
-			const ceilingUsable = Number.isFinite(modelCeiling) && modelCeiling > 0;
-			const summaryMaxTokens = overflowRecovery
-				? OVERFLOW_SUMMARY_MAX_TOKENS
-				: ceilingUsable
-					? modelCeiling
-					: FALLBACK_SUMMARY_MAX_TOKENS;
-			if (!ceilingUsable && !overflowRecovery) {
-				log.warn(
-					`Model reports no usable output limit (${String(modelCeiling)}); falling back to ${summaryMaxTokens} for summary`,
-				);
-			}
+			// 非溢出恢复：取当前模型的上限；溢出恢复用 2048（细节与告警见 `resolveSummaryMaxTokens`）。
+			const summaryMaxTokens = resolveSummaryMaxTokens(modelInfo, overflowRecovery);
 			log.info(
 				`Summary request | model=%s/%s maxTokens=%s overflowRecovery=%s`,
 				modelInfo.provider,
@@ -577,22 +522,28 @@ ${conversationText}
 				summaryMaxTokens,
 				overflowRecovery,
 			);
-			const completeOptions: Record<string, unknown> = {
-				maxTokens: summaryMaxTokens,
-				signal,
-			};
-			if (auth.ok) {
-				if (auth.apiKey) completeOptions.apiKey = auth.apiKey;
-				if (auth.headers) completeOptions.headers = auth.headers;
-			} else {
+			if (!auth.ok) {
 				if (strictMethod) throw new Error(auth.error);
 				log.error('Auth resolution failed:', auth.error);
 				ctx.ui.notify(`Compaction auth failed: ${auth.error}`, 'error');
 				return; // fall back to default compaction
 			}
+			// 请求参数必须与宿主一致：认证解析可能给出 baseUrl（请求级端点覆盖）与 env
+			// （自定义 provider）——与 turn_end 路径共用同一份覆盖（见 summarize.ts）。
+			const headers = stringHeaders(
+				auth.headers as Record<string, string | null> | undefined,
+			);
+			const requestModel = modelWithAuthOverrides(modelInfo, auth);
+			const completeOptions: Record<string, unknown> = {
+				maxTokens: summaryMaxTokens,
+				signal,
+			};
+			if (auth.apiKey) completeOptions.apiKey = auth.apiKey;
+			if (headers) completeOptions.headers = headers;
+			if (auth.env) completeOptions.env = auth.env;
 
 			const response = await complete(
-				modelInfo,
+				requestModel,
 				{ messages: summaryMessages },
 				completeOptions as any,
 			);
@@ -605,36 +556,7 @@ ${conversationText}
 
 			// Extract summary: prefer text content, fall back to thinking blocks,
 			// then fall back to raw serialization of all content.
-			let summary = response.content
-				.filter((c): c is { type: 'text'; text: string } => c.type === 'text')
-				.map((c) => c.text)
-				.join('\n');
-
-			if (!summary.trim()) {
-				// Try thinking blocks (some reasoning models return thinking-only)
-				summary = response.content
-					.filter(
-						(c): c is { type: 'thinking'; thinking: string } => c.type === 'thinking',
-					)
-					.map((c) => c.thinking)
-					.join('\n');
-			}
-
-			if (!summary.trim()) {
-				// Last resort: serialize all content blocks as JSON
-				summary = response.content
-					.map((c) => {
-						if ('text' in c && typeof c.text === 'string') return c.text;
-						if ('thinking' in c && typeof c.thinking === 'string') return c.thinking;
-						try {
-							return JSON.stringify(c);
-						} catch {
-							return '';
-						}
-					})
-					.filter(Boolean)
-					.join('\n');
-			}
+			const summary = extractSummaryText(response.content as ReadonlyArray<unknown>);
 
 			if (!summary.trim()) {
 				if (strictMethod) throw new Error('Summary returned no content');

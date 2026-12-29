@@ -469,3 +469,60 @@ describe('页签方向（票 10）', () => {
 		expect(comp.getView().tab).toBe('settings');
 	});
 });
+
+describe('设置页「评估点」turn_end 长文案 headless 渲染', () => {
+	it('buildPolicyPanelData 产出轮末 turn_end 文案，在 80 / 60 / 40 宽度下稳定截断不超宽', async () => {
+		const { buildPolicyPanelData } =
+			await import('../../../extensions/context/custom-compaction/settings-panel.js');
+		const {
+			__setPolicyPathsForTest,
+			createDefaultPolicyConfig,
+			normalizePolicy,
+			reloadPolicy,
+		} = await import('../../../extensions/context/custom-compaction/policy.js');
+		const { mkdtempSync, mkdirSync, rmSync, writeFileSync } = await import('node:fs');
+		const { tmpdir } = await import('node:os');
+		const { join } = await import('node:path');
+
+		const dir = mkdtempSync(join(tmpdir(), 'cc-panel-trigger-'));
+		try {
+			const userFile = join(dir, 'home', 'config.json');
+			const projectFile = join(dir, 'cwd', 'config.json');
+			mkdirSync(join(dir, 'home'), { recursive: true });
+			writeFileSync(
+				userFile,
+				JSON.stringify(normalizePolicy(createDefaultPolicyConfig())),
+				'utf-8',
+			);
+			__setPolicyPathsForTest({
+				userFile,
+				projectFile,
+				decisionsDir: join(dir, 'decisions'),
+			});
+			reloadPolicy();
+
+			const data = buildPolicyPanelData();
+			const triggerItem = data.settings.find((s) => s.key === 'trigger');
+			expect(triggerItem?.label).toBe('评估点');
+			expect(triggerItem?.value).toBe('轮末 turn_end（外部适配器回退 agent_end）');
+
+			const view: PolicyPanelView = {
+				tab: 'settings',
+				selected: { table: 0, methods: 0, settings: 2 },
+			};
+			for (const width of [80, 60, 40]) {
+				const { comp } = mount(data, view);
+				const lines = comp.render(width);
+				expect(lines).toHaveLength(PANEL_ROWS);
+				assertWithinWidth(lines, width);
+				const plain = lines.map(stripAnsi).join('\n');
+				expect(plain).toContain('评估点');
+				expect(plain).toContain('turn_end');
+			}
+		} finally {
+			__setPolicyPathsForTest(null);
+			reloadPolicy();
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+});

@@ -25,7 +25,11 @@
 
 import { randomUUID } from 'node:crypto';
 
-import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent';
+import type {
+	CustomMessageEntryDraft,
+	ExtensionAPI,
+	ExtensionContext,
+} from '@earendil-works/pi-coding-agent';
 import { Type } from 'typebox';
 import { factDetails, hasSpinGuardStop, makeFact } from '@zenone/pi-journal';
 import { createLogger } from '@zenone/pi-logger';
@@ -415,6 +419,8 @@ export default function goalExtension(pi: ExtensionAPI) {
 	let activeSinceMs: number | null = null;
 	let activeGoalIdAtAgentStart: string | null = null;
 	let continuationQueued = false;
+	/** 用户中止后选“继续”：记标记，等 agent_settled 触发一次恢复续跑 */
+	let resumeAfterSettle = false;
 
 	function currentGoalSnapshot(): Goal | null {
 		if (!goal) return null;
@@ -572,12 +578,16 @@ export default function goalExtension(pi: ExtensionAPI) {
 		return true;
 	}
 
-	function queueContinuation(ctx: ExtensionContext, channel: FactChannel): void {
-		const snapshot = currentGoalSnapshot();
-		if (!snapshot || snapshot.status !== 'active') return;
-		if (continuationQueued || ctx.hasPendingMessages()) return;
-
-		continuationQueued = true;
+	function continuationMessage(
+		snapshot: Goal,
+		ctx: ExtensionContext,
+		channel: FactChannel,
+	): {
+		customType: string;
+		content: string;
+		display: boolean;
+		details: Record<string, unknown>;
+	} {
 		// 触发型事实随本条消息一起入账（零额外节点，ADR-0107 载体规则）。
 		const fact = makeFact({
 			kind: 'inject',
@@ -586,12 +596,21 @@ export default function goalExtension(pi: ExtensionAPI) {
 			mode: ctx.mode,
 			detail: { goalId: snapshot.id },
 		});
-		const message = {
+		return {
 			customType: CONTINUATION_MESSAGE_TYPE,
 			content: continuationPrompt(snapshot),
 			display: false,
 			details: { goalId: snapshot.id, ...factDetails(fact) },
 		};
+	}
+
+	function queueContinuation(ctx: ExtensionContext, channel: FactChannel): void {
+		const snapshot = currentGoalSnapshot();
+		if (!snapshot || snapshot.status !== 'active') return;
+		if (continuationQueued || ctx.hasPendingMessages()) return;
+
+		continuationQueued = true;
+		const message = continuationMessage(snapshot, ctx, channel);
 		try {
 			if (ctx.isIdle()) {
 				pi.sendMessage(message, { triggerTurn: true });
@@ -612,6 +631,7 @@ export default function goalExtension(pi: ExtensionAPI) {
 		activeSinceMs = null;
 		activeGoalIdAtAgentStart = null;
 		continuationQueued = false;
+		resumeAfterSettle = false;
 
 		for (const entry of ctx.sessionManager.getBranch()) {
 			if (entry.type !== 'custom' || entry.customType !== STATE_TYPE) continue;
@@ -643,7 +663,50 @@ export default function goalExtension(pi: ExtensionAPI) {
 		log.debug('event: agent_start');
 		runStartLeaf = ctx.sessionManager.getLeafId();
 		continuationQueued = false;
+		resumeAfterSettle = false;
 		activeGoalIdAtAgentStart = goal?.status === 'active' ? goal.id : null;
+	});
+
+	/**
+	 * 正常完成后的自动续跑边界：固定运行在所有自动重试、压缩与待处理队列消费之后。
+	 * 通过返回 custom_message draft + `continue: true` 推进下一轮（不再于 agent_end 排 followUp）。
+	 */
+	pi.on('agent_before_settle', async (event, ctx) => {
+		log.debug('event: agent_before_settle');
+		if (event.outcome !== 'completed') return;
+		const snapshot = currentGoalSnapshot();
+		if (!snapshot || snapshot.status !== 'active') return;
+		if (event.continue) {
+			log.info('agent_before_settle 礼让：已有扩展请求续跑');
+			return;
+		}
+		if (event.context?.pendingMessages?.length) {
+			log.info('agent_before_settle 礼让：存在未消费的待处理消息');
+			return;
+		}
+		const message = continuationMessage(snapshot, ctx, 'event:agent_before_settle');
+		const draft: CustomMessageEntryDraft = {
+			type: 'custom_message',
+			customType: message.customType,
+			content: message.content,
+			display: message.display,
+			details: message.details,
+		};
+		log.info('agent_before_settle 排入目标续跑', `goalId=${snapshot.id}`);
+		return { entries: [...event.entries, draft], continue: true };
+	});
+
+	/**
+	 * 用户中止后选“继续”：aborted 的 run 会跳过 agent_before_settle，这里在 settle 后恢复一次。
+	 */
+	pi.on('agent_settled', async (event, ctx) => {
+		log.debug('event: agent_settled');
+		if (!resumeAfterSettle) return;
+		resumeAfterSettle = false;
+		const snapshot = currentGoalSnapshot();
+		if (!snapshot || snapshot.status !== 'active') return;
+		log.info('agent_settled 恢复续跑', `goalId=${snapshot.id}`, `aborted=${event.aborted}`);
+		queueContinuation(ctx, 'event:agent_settled');
 	});
 
 	pi.on('agent_end', async (event, ctx) => {
@@ -709,10 +772,14 @@ export default function goalExtension(pi: ExtensionAPI) {
 				updateStatus(ctx);
 				return;
 			}
+			// 用户选“继续”：aborted 的 run 会跳过 agent_before_settle，
+			// 记待恢复标记，在 agent_settled 触发一次恢复续跑。
+			resumeAfterSettle = true;
+			log.info('中止后用户选择继续：待 agent_settled 恢复续跑');
+			return;
 		}
 
-		// 状态在上面 670 行处已判过（中间只有必然 return 的分支），此处不再重复。
-		queueContinuation(ctx, 'event:agent_end');
+		// 正常完成不在此处续跑：统一由 agent_before_settle 边界推进（返回 draft + continue:true）。
 	});
 
 	pi.on('context', async (event) => {
