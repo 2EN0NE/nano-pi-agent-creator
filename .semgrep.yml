@@ -290,6 +290,28 @@ rules:
           include:
               - '**/extensions/**/*.ts'
 
+    # --- pi 1.x：禁止直接覆写 agent.state.messages（绕过 SessionManager 投影权威） ---
+    - id: pi.no-direct-agent-state-messages-assignment
+      pattern-either:
+          - pattern: $S.agent.state.messages = ...
+          - pattern: $A.state.messages = ...
+      message: >-
+          禁止直接赋值 agent.state.messages。SessionManager 是 pi 会话上下文的唯一权威（ADR-0067），
+          直接写 state.messages 会在请求前被 buildSessionProjection() 覆盖而丢失上下文，
+          且污染 declareToolChanges() 的工具增量 diff（可能导致发给模型的 tools 为空）。
+          请通过 SessionManager（如 SessionManager.inMemory + appendMessage/appendCompaction）写入消息。
+      languages: [javascript, typescript]
+      severity: ERROR
+      metadata:
+          category: correctness
+          subcategory: pi-session-authority
+          confidence: high
+      paths:
+          include:
+              - '**/extensions/**/*.ts'
+          exclude:
+              - '**/upstream/**'
+
     # ══════════════════════════════════════════════════════
     # 4. Shell 脚本（测试）/ bash 规则
     # ══════════════════════════════════════════════════════

@@ -1,5 +1,6 @@
 import {
 	buildSessionContext,
+	convertToLlm,
 	createAgentSession,
 	createExtensionRuntime,
 	getMarkdownTheme,
@@ -12,8 +13,8 @@ import {
 	type ResourceLoader,
 } from '@earendil-works/pi-coding-agent';
 import {
+	getCurrentSystemMessage,
 	type AssistantMessage,
-	type Message,
 	type ThinkingLevel as AiThinkingLevel,
 } from '@earendil-works/pi-ai/compat';
 import {
@@ -29,11 +30,15 @@ import {
 } from '@earendil-works/pi-tui';
 import { appendFact, makeFact } from '@zenone/pi-journal';
 import type { JournalFact } from '@zenone/pi-journal/types';
+import { createLogger } from '@zenone/pi-logger';
 import { bottomBorder, topBorder } from '@zenone/pi-tui-helpers';
 import { selectPanel, withPluginHelp } from '@zenone/pi-tui-helpers';
 
+const log = createLogger('btw');
+
 const BTW_ENTRY_TYPE = 'btw-thread-entry';
 const BTW_RESET_TYPE = 'btw-thread-reset';
+export const BTW_TOOLS = ['read', 'bash', 'edit', 'write'] as const;
 
 export const BTW_SYSTEM_PROMPT = [
 	'你是 BTW，主编码会话旁的一条独立对话。',
@@ -250,47 +255,163 @@ export function buildTargetPrompt(info: TargetInfo): string {
 	return lines.join('\n');
 }
 
-function buildSeedMessages(ctx: ExtensionContext, thread: BtwDetails[]): Message[] {
-	const seed: Message[] = [];
+type SeedContextMessage = ReturnType<typeof buildSessionContext>['messages'][number];
+
+export type SeedStats = {
+	mainMessages: number;
+	strippedSystemMessages: number;
+	threadTurns: number;
+	seededMessages: number;
+	hasCompactionSummary: boolean;
+};
+
+/**
+ * 将主会话上下文与既有 btw 线程写入侧会话的 in-memory SessionManager（而非直接覆写
+ * `session.agent.state.messages`）。
+ *
+ * 原因：pi 1.x 中 `SessionManager` 是请求投影的唯一权威，直接赋值 `agent.state.messages`
+ * 会导致两个联动故障：
+ * 1) `declareToolChanges` 先拿 `agent.state.messages` 里的主会话 `system` 消息做 diff，
+ *    发现同名内置工具（read/bash/edit/write）已存在便省略 `toolsAdded`；
+ * 2) `prepareRequest` 随后用 `sessionManager.buildSessionProjection()` 覆盖上下文，
+ *    把主会话历史连同旧 `system` 消息一起抹掉，最终发给模型的 `messages` 丢失上下文且 `tools` 为空。
+ */
+export function createSeededSideSessionManager(
+	ctx: ExtensionContext,
+	target: TargetInfo,
+	thread: BtwDetails[],
+): { sessionManager: SessionManager; stats: SeedStats } {
+	const sessionManager = SessionManager.inMemory(target.cwd, {
+		parentSession: target.sessionFile,
+	});
+	const stats = seedSideSessionManager(sessionManager, ctx, thread);
+	return { sessionManager, stats };
+}
+
+function seedSideSessionManager(
+	sessionManager: SessionManager,
+	ctx: ExtensionContext,
+	thread: BtwDetails[],
+): SeedStats {
+	let mainMessages = 0;
+	let strippedSystemMessages = 0;
+	let seededMessages = 0;
+	let hasCompactionSummary = false;
 
 	try {
 		const contextMessages = buildSessionContext(
 			ctx.sessionManager.getEntries(),
 			ctx.sessionManager.getLeafId(),
 		).messages;
-		seed.push(...(contextMessages.filter((message) => 'role' in message) as Message[]));
-	} catch {
-		// Ignore context seed failures and continue with an empty side thread.
-	}
 
-	for (const item of thread) {
-		seed.push(
-			{
-				role: 'user',
-				content: [{ type: 'text', text: item.question }],
-				timestamp: item.timestamp,
-			},
-			{
-				role: 'assistant',
-				content: [{ type: 'text', text: item.answer }],
-				provider: item.provider,
-				model: item.model,
-				api: ctx.model?.api ?? 'openai-responses',
-				usage: item.usage ?? {
-					input: 0,
-					output: 0,
-					cacheRead: 0,
-					cacheWrite: 0,
-					totalTokens: 0,
-					cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-				},
-				stopReason: 'stop',
-				timestamp: item.timestamp,
-			},
+		const nonSystemMessages: SeedContextMessage[] = [];
+		for (const message of contextMessages) {
+			if (!('role' in message)) {
+				continue;
+			}
+			// 主会话的 system 消息携带主会话的 prompt sections 与工具声明，
+			// 必须剥离，让 btw 会话在自己的 SessionManager 中干净地声明 BTW_TOOLS。
+			if (message.role === 'system') {
+				strippedSystemMessages++;
+				continue;
+			}
+			nonSystemMessages.push(message);
+		}
+		mainMessages = nonSystemMessages.length;
+
+		let startIndex = 0;
+		const first = nonSystemMessages[0];
+		if (first?.role === 'compactionSummary') {
+			sessionManager.appendCompaction(first.summary, null, first.tokensBefore);
+			hasCompactionSummary = true;
+			seededMessages++;
+			startIndex = 1;
+		}
+
+		if (startIndex < nonSystemMessages.length) {
+			const llmMessages = convertToLlm(nonSystemMessages.slice(startIndex));
+			for (const message of llmMessages) {
+				if (message.role === 'system') {
+					strippedSystemMessages++;
+					continue;
+				}
+				sessionManager.appendMessage(message);
+				seededMessages++;
+			}
+		}
+	} catch (error) {
+		log.warn(
+			'读取主会话上下文失败，降级为空上下文：%s',
+			error instanceof Error ? error.message : String(error),
 		);
 	}
 
-	return seed;
+	for (const item of thread) {
+		sessionManager.appendMessage({
+			role: 'user',
+			content: [{ type: 'text', text: item.question }],
+			timestamp: item.timestamp,
+		});
+		sessionManager.appendMessage({
+			role: 'assistant',
+			content: [{ type: 'text', text: item.answer }],
+			provider: item.provider,
+			model: item.model,
+			api: ctx.model?.api ?? 'openai-responses',
+			usage: item.usage ?? {
+				input: 0,
+				output: 0,
+				cacheRead: 0,
+				cacheWrite: 0,
+				totalTokens: 0,
+				cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+			},
+			stopReason: 'stop',
+			timestamp: item.timestamp,
+		});
+		seededMessages += 2;
+	}
+
+	return {
+		mainMessages,
+		strippedSystemMessages,
+		threadTurns: thread.length,
+		seededMessages,
+		hasCompactionSummary,
+	};
+}
+
+/**
+ * 种子消息已写入 SessionManager 后，首轮 prompt 生成的 btw system 消息位于种子消息之后。
+ * 对 `supportsMidConvoSystemMessages=true` 的模型（如 Claude 5 / Kimi K3 / DeepSeek Flash），
+ * provider 直接从 `messages[0]` 读取初始 system prompt 与初始工具集；
+ * 请求前把当前 system 状态提升到 index 0，保证全部 provider API 行为一致。
+ */
+export function hoistLeadingSystemMessage(
+	messages: AgentSession['messages'],
+): AgentSession['messages'] {
+	if (messages.length === 0 || messages[0].role === 'system') {
+		return messages;
+	}
+	const head = getCurrentSystemMessage(messages);
+	if (!head) {
+		return messages;
+	}
+	return [head, ...messages.filter((message) => message.role !== 'system')];
+}
+
+export function installLeadingSystemMessageProjection(session: AgentSession): void {
+	const agent = session.agent;
+	if (!agent || typeof agent !== 'object') {
+		return;
+	}
+	const previousTransformContext = agent.transformContext;
+	agent.transformContext = async (messages, signal) => {
+		const transformed = previousTransformContext
+			? await previousTransformContext(messages, signal)
+			: messages;
+		return hoistLeadingSystemMessage(transformed);
+	};
 }
 
 function formatThread(thread: BtwDetails[]): string {
@@ -792,26 +913,36 @@ export default function (pi: ExtensionAPI) {
 		// 身份块新一格 → 此后判定「没变」、身份块永久对着旧值陈述（ADR-0159 D2）。
 		const target = readTargetInfo(ctx);
 		const modelKey = getModelKey(ctx);
+		const { sessionManager, stats } = createSeededSideSessionManager(ctx, target, thread);
 		const { session } = await createAgentSession({
 			// cwd 跟**会话头**而不是进程 cwd：主 agent 的 bash/read 用的是
 			// sessionManager.getCwd()，resume 到别的目录或 worktree fork 后两者会分叉。
-			sessionManager: SessionManager.inMemory(target.cwd, {
-				parentSession: target.sessionFile,
-			}),
+			sessionManager,
 			cwd: target.cwd,
 			model: ctx.model,
 			thinkingLevel: pi.getThinkingLevel() as SessionThinkingLevel,
-			tools: ['read', 'bash', 'edit', 'write'],
+			tools: [...BTW_TOOLS],
 			resourceLoader: createBtwResourceLoader(ctx, [
 				BTW_SYSTEM_PROMPT,
 				buildTargetPrompt(target),
 			]),
 		});
-
-		const seedMessages = buildSeedMessages(ctx, thread);
-		if (seedMessages.length > 0) {
-			session.agent.state.messages = seedMessages as typeof session.agent.state.messages;
-		}
+		installLeadingSystemMessageProjection(session);
+		log.info(
+			'创建 btw 会话：model=%s sessionId=%s cwd=%s seeded=%d (main=%d strippedSystem=%d threadTurns=%d compaction=%s) tools=%s',
+			modelKey,
+			target.sessionId,
+			target.cwd,
+			stats.seededMessages,
+			stats.mainMessages,
+			stats.strippedSystemMessages,
+			stats.threadTurns,
+			String(stats.hasCompactionSummary),
+			(typeof session.getActiveToolNames === 'function'
+				? session.getActiveToolNames()
+				: [...BTW_TOOLS]
+			).join(','),
+		);
 
 		const unsubscribe = session.subscribe((event: AgentSessionEvent) => {
 			if (!sideBusy || !pendingQuestion) {
@@ -896,6 +1027,8 @@ export default function (pi: ExtensionAPI) {
 		if (activeSideSession && previousTargetKey !== undefined) {
 			// btw 会话是 in-memory 的，重建会丢掉 seed 之外的内部状态。留一条事实，
 			// 否则「上下文莫名变浅」在 journal 里查不到原因。
+			const changed = changedTargetFields(previousTargetKey, activeSideSession.targetKey);
+			log.info('重建 btw 会话：changed=%s', changed.join(','));
 			appendFact(pi, buildRebuildFact(ctx, previousTargetKey, activeSideSession.targetKey));
 		}
 		return activeSideSession;
@@ -1132,6 +1265,12 @@ export default function (pi: ExtensionAPI) {
 		syncOverlay();
 
 		try {
+			log.debug(
+				'发起 btw 请求：model=%s/%s questionLen=%d',
+				model.provider,
+				model.id,
+				question.length,
+			);
 			await side.session.prompt(question, { source: 'extension' });
 			const response = getLastAssistantMessage(side.session);
 			if (!response) {
@@ -1145,6 +1284,16 @@ export default function (pi: ExtensionAPI) {
 			}
 
 			const answer = extractText(response.content) || '(No text response)';
+			log.info(
+				'btw 请求完成：model=%s/%s stopReason=%s toolCalls=%d inputTokens=%d cacheRead=%d outputTokens=%d',
+				model.provider,
+				model.id,
+				response.stopReason,
+				pendingToolCalls.length,
+				response.usage?.input ?? 0,
+				response.usage?.cacheRead ?? 0,
+				response.usage?.output ?? 0,
+			);
 			pendingAnswer = answer;
 			const details: BtwDetails = {
 				question,
@@ -1164,6 +1313,7 @@ export default function (pi: ExtensionAPI) {
 			setOverlayStatus('准备接收下一条问题。');
 		} catch (error) {
 			const message = error instanceof Error ? error.message : String(error);
+			log.error('btw 请求失败：model=%s/%s error=%s', model.provider, model.id, message);
 			pendingError = message;
 			setOverlayStatus('BTW request failed.');
 			notify(ctx, message, 'error');

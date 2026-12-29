@@ -14,7 +14,14 @@ const mocks = vi.hoisted(() => ({ createAgentSession: vi.fn() }));
 
 vi.mock('@earendil-works/pi-coding-agent', () => ({
 	createAgentSession: mocks.createAgentSession,
-	SessionManager: { inMemory: () => ({ getCwd: () => '/repo' }) },
+	convertToLlm: (messages: unknown[]) => messages,
+	SessionManager: {
+		inMemory: () => ({
+			getCwd: () => '/repo',
+			appendMessage: () => 'm1',
+			appendCompaction: () => 'c1',
+		}),
+	},
 	buildSessionContext: () => ({ messages: [] }),
 	createExtensionRuntime: () => ({}),
 	getMarkdownTheme: () => ({}),
