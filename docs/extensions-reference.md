@@ -370,6 +370,14 @@ CLI 桥接（用于 shell 脚本/后台任务）：
 
 - `log-level` — 设置默认日志级别（trace、debug、info、warn、error、off）
 
+### pi-schedule
+
+路径: `extensions/meta/pi-schedule/index.ts`
+
+**命令**
+
+- `/schedule` — 定时任务总控：查看/暂停/注册/注销各插件接入的系统定时任务
+
 ### pi-session-tree
 
 路径: `extensions/meta/pi-session-tree/index.ts`
