@@ -195,6 +195,23 @@ export interface RouteDecisionSummary {
   readonly affinity?: AffinityRouteObservation;
   readonly selection?: WeightedSelectionRecord;
   readonly dimout?: { readonly status: "neutral" | "would_prefer" | "preferred"; readonly reason: string; readonly alternativeCount?: number };
+  /** 任务信号（匹配的 promptSignal id 或 general），用于效果实验分桶 tier:signal */
+  readonly taskSignal?: string;
+  /** 在线实验策略臂归因（ADR-0194）：仅在 pi-lab 实验已激活时出现 */
+  readonly experiment?: {
+    readonly arm: "weighted" | "in-pool-explore" | "pool-judgment";
+    readonly blocked?: boolean;
+  };
+  /** 运行期预算护栏归因（ADR-0193）：仅在 warn/degraded 时出现 */
+  readonly budget?: {
+    readonly status: "warn" | "degraded";
+    readonly dailyUsd: number;
+    readonly sessionUsd: number;
+    readonly reason?: string;
+    readonly downgradedTo?: string;
+    /** 配置无 general 且无 cost 评分时无法判定最省档位：保留请求档，显式标注未解析 */
+    readonly downgradeUnresolved?: boolean;
+  };
 }
 
 export interface RegistryClassifierRef<M extends { readonly id: string } = { readonly id: string }> {

@@ -142,7 +142,38 @@
       "properties": {
         "enabled": { "type": "boolean", "default": false },
         "version": { "enum": ["v1", "v2", "v3"], "default": "v1" },
-        "model": { "type": "string", "pattern": "^[^/\\s]+/[^\\s]+$" }
+        "model": { "type": "string", "pattern": "^[^/\\s]+/[^\\s]+$" },
+        "minConfidence": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 1,
+          "description": "Minimum pool-judgment confidence in (0, 1] required to accept a model recommendation. Omit to use the built-in default."
+        }
+      }
+    },
+    "budget": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Runtime daily and per-session USD soft budget guardrail. When the budget field is absent, routing behavior is unchanged and no budget ledger is read or written. When present with enabled=false, routing behavior is unchanged (no warn or downgrade) while turn cost accounting is still recorded in the local ledger. Ledger accounting uses known usage cost; unknown cost is counted separately. Warn at warnRatio of a limit and degrade to cheaper tiers at 100%; pin/preset authority still wins.",
+      "properties": {
+        "enabled": { "type": "boolean", "default": false },
+        "dailyUsdLimit": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Local-day USD limit (local timezone). Omitted or 0 disables the daily limit."
+        },
+        "sessionUsdLimit": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Per-session USD limit. Omitted or 0 disables the session limit."
+        },
+        "warnRatio": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 1,
+          "default": 0.8,
+          "description": "Fraction of a limit at which a warning is emitted."
+        }
       }
     },
     "cache": {

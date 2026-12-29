@@ -49,10 +49,10 @@ it("expires idle widgets without repeating or losing the same episode", (t) => {
   update();
   assert.equal(calls.length, 1);
   assert.deepEqual(calls[0], [
-    "! Bifrost · Allowance pressure",
+    "! 模型路由 · 额度压力",
     "  ━━──────────  20% left · day",
-    "Alternatives (5): q/a · q/b · q/c · q/d (1 not listed; ask agent)",
-    "Dimout did not change selection. Ask your agent to preview alternative models.",
+    "备选（5）：q/a · q/b · q/c · q/d（另有 1 个未列出；请询问代理）",
+    "Dimout 降档偏好未改变选择。请让代理预览备选模型。",
   ]);
   assert.equal(colors.filter((color) => color === "warning").length, 2);
   assert.equal(colors.includes("accent"), false);
@@ -145,11 +145,11 @@ it("uses truthful percentages, arbitrary windows and unambiguous identities", (t
     const lines = calls.at(-1)!;
     assert.ok(lines[1]?.endsWith(`${label} · ${windowId}`));
     assert.equal(lines.filter((line) => line.includes("% left")).length, 1);
-    assert.ok(lines.includes("Alternatives (4): q/safe (3 not listed; ask agent)"));
+    assert.ok(lines.includes("备选（4）：q/safe（另有 3 个未列出；请询问代理）"));
     assert.equal(lines.length, 4);
     const narrow = lines.flatMap((line) => new Text(line, 1, 0).render(32));
     assert.ok(narrow.every((line) => visibleWidth(line) <= 32));
-    assert.match(narrow.join("\n"), /preview alternative models\./);
+    assert.match(narrow.join("\n").replace(/\s+/g, ""), /让代理预览备选模型。?/);
     assert.deepEqual(state.inspect(context(manager, "session"), 1).observations[0]?.alternativeIds,
       [keys[0], keys[1], keys[2], "q/\\u{1b}unsafe"]);
   }
@@ -273,7 +273,7 @@ it("D451 current per-rule inactivity, manual fallback, expiry and notification f
     (scopeRef) => scopeRef === "unsupported" ? "allowance.scope_unsupported" : undefined);
   for (let i = 0; i < 100; i++) assess();
   assert.equal(notices.length, 1, "only unsupported configuration requires action");
-  assert.match(notices.find((notice) => notice.includes("for custom:")) ?? "", /Automatic acquisition is unsupported/);
+  assert.match(notices.find((notice) => notice.includes("for custom:")) ?? "", /该范围不支持自动获取额度/);
   assert.equal(state.inspect(ctx, 1).rules?.find((rule) => rule.tier === "any")?.reason, "missing_fact");
   assert.equal(state.inspect(ctx, 1).rules?.find((rule) => rule.tier === "custom")?.reason, "allowance.scope_unsupported");
   const source = policy.sources.find((entry) => entry.id !== "manual")!;
@@ -345,8 +345,8 @@ it("D498 reports material cause changes without repeating transient attempts", (
     state.assess(ctx, 1, policy, emptyEconomicSnapshot(), parsed.policy, () => reason);
   }
   assert.equal(notices.length, 2);
-  assert.match(notices[0]!, /for routine, quick:.*unsupported on this host.*manual allowance facts/);
-  assert.match(notices[1]!, /for routine, quick:.*unsupported for this binding/);
+  assert.match(notices[0]!, /for routine, quick:.*该主机不支持自动获取额度.*手动额度事实/);
+  assert.match(notices[1]!, /for routine, quick:.*该绑定不支持自动获取额度/);
   assert.equal(state.inspect(ctx, 1).rules?.[0]?.reason, "allowance.unsupported_binding");
 });
 

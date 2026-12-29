@@ -62,7 +62,7 @@ function serializedLeafAt(doc: unknown, path: readonly string[]): string | undef
  * classifier on` 写了项目级后，面板按 `o` 写用户级 `false`，面板说「已关闭」而项目级仍压着
  * `true`）。返回被压过的路径名（仓库相对/逐字键路径）。
  */
-function projectShadowedPaths(cwd: string, before: RawConfig, after: RawConfig): string[] {
+export function projectShadowedPaths(cwd: string, before: RawConfig, after: RawConfig): string[] {
   const projectFile = routerConfigFiles(cwd).projectFile;
   if (!existsSync(projectFile)) return [];
   let declared: unknown;
@@ -273,6 +273,24 @@ function applyMutation(
       ensureGeneratedCriteria(next, true);
       break;
     }
+    case "set-budget": {
+      const budget: RawConfig = { ...(isPlainRecord(next.budget) ? next.budget : {}) };
+      budget.enabled = mutation.enabled;
+      if (mutation.dailyUsdLimit !== undefined) {
+        if (mutation.dailyUsdLimit === null) delete budget.dailyUsdLimit;
+        else if (!Number.isFinite(mutation.dailyUsdLimit) || mutation.dailyUsdLimit < 0) {
+          return { error: "自然日预算上限必须是非负数字" };
+        } else budget.dailyUsdLimit = mutation.dailyUsdLimit;
+      }
+      if (mutation.sessionUsdLimit !== undefined) {
+        if (mutation.sessionUsdLimit === null) delete budget.sessionUsdLimit;
+        else if (!Number.isFinite(mutation.sessionUsdLimit) || mutation.sessionUsdLimit < 0) {
+          return { error: "单会话预算上限必须是非负数字" };
+        } else budget.sessionUsdLimit = mutation.sessionUsdLimit;
+      }
+      next.budget = budget;
+      break;
+    }
     case "repair-legacy-classifier-state":
     case "save-model-profile":
     case "save-tier-weights":
@@ -307,7 +325,7 @@ function writeAtomic(path: string, value: RawConfig): void {
   renameSync(tmp, path);
 }
 
-function restoreFile(
+export function restoreFile(
   path: string,
   previousText: string | null,
 ): { ok: true } | { ok: false; message: string } {

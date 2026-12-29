@@ -174,6 +174,45 @@ describe('读回（面板 / bench 只读复算）', () => {
 			else process.env.PI_CODING_AGENT_DIR = before;
 		}
 	});
+
+	it('tailBytes 尾读只读末尾字节且丢弃被截断的首行', () => {
+		const freshAgent = join(sandbox, 'tail-agent');
+		const before = process.env.PI_CODING_AGENT_DIR;
+		process.env.PI_CODING_AGENT_DIR = freshAgent;
+		try {
+			const dir = decisions.decisionsDir(cwd);
+			mkdirSync(dir, { recursive: true });
+			const day = new Date().toISOString().slice(0, 10);
+			const record = (ts: string, model: string) =>
+				JSON.stringify({ ...decisions.projectDecision(summary), ts, model });
+			const lines = [
+				record('2026-01-01T00:00:01.000Z', 'p/old'),
+				record('2026-01-01T00:00:02.000Z', 'p/first-full'),
+				record('2026-01-01T00:00:03.000Z', 'p/tail'),
+			];
+			appendFileSync(join(dir, `${day}.jsonl`), `${lines.join('\n')}\n`);
+			const tail = `${lines[2]}\n`.length;
+			const recent = decisions.readRecentDecisions(
+				cwd,
+				10,
+				new Date(),
+				undefined,
+				undefined,
+				{
+					tailBytes: tail,
+				},
+			);
+			expect(recent.map((r) => r.model)).toEqual(['p/tail']);
+			// 尾读上限覆盖全部分片时等价于整文件读取
+			const all = decisions.readRecentDecisions(cwd, 10, new Date(), undefined, undefined, {
+				tailBytes: 1024 * 1024,
+			});
+			expect(all.map((r) => r.model)).toEqual(['p/tail', 'p/first-full', 'p/old']);
+		} finally {
+			if (before === undefined) delete process.env.PI_CODING_AGENT_DIR;
+			else process.env.PI_CODING_AGENT_DIR = before;
+		}
+	});
 });
 
 describe('状态转换去重（ADR-0177 D2）', () => {

@@ -110,8 +110,8 @@ function scriptedPreviewCall(response) {
 }
 
 function scriptedDimoutInspect(response, messages, text) {
-  if (text.includes("--- bifrost configuration ---")) {
-    lastDimoutInspectReport = reportFromMessages(messages, "--- bifrost configuration ---");
+  if (text.includes("--- 模型路由配置 ---")) {
+    lastDimoutInspectReport = reportFromMessages(messages, "--- 模型路由配置 ---");
     return textSse(response, "observed");
   }
   return toolCallSse(response, "bifrost_config", { operation: "inspect" });
@@ -120,7 +120,7 @@ function scriptedDimoutInspect(response, messages, text) {
 function scriptedDimoutSetup(response, messages) {
   const setup = dimoutSetup;
   const latest = (messages ?? []).map((message) => message.content).reverse()
-    .find((content) => typeof content === "string" && content.includes("--- bifrost")) ?? "";
+    .find((content) => typeof content === "string" && (content.includes("--- 模型路由") || content.includes("--- 候选"))) ?? "";
   const proposal = { source: "project", patch: setup.patch };
   switch (setup.phase++) {
     case 0: return toolCallSse(response, "bifrost_config", { operation: "inspect" });
@@ -155,12 +155,12 @@ function routeScriptedResponse(response, messages) {
 }
 
 function scriptedRuleCheck(response, messages, text) {
-  if (text.includes("bifrost candidate preview (offline)")) {
-    lastPreviewReport = reportFromMessages(messages, "--- bifrost candidate preview (offline) ---");
+  if (text.includes("候选配置离线预览")) {
+    lastPreviewReport = reportFromMessages(messages, "--- 候选配置离线预览 ---");
     return textSse(response, "rule check complete");
   }
-  if (text.includes("bifrost candidate check")) {
-    lastCheckReport = reportFromMessages(messages, "--- bifrost candidate check ---");
+  if (text.includes("候选配置核对")) {
+    lastCheckReport = reportFromMessages(messages, "--- 候选配置核对 ---");
     return toolCallSse(response, "bifrost_config", { operation: "preview", source: "project", patch: PATCH, prompts: ["aaaa"] });
   }
   return toolCallSse(response, "bifrost_config", { operation: "check", source: "project", patch: PATCH, probe: true });
@@ -168,7 +168,7 @@ function scriptedRuleCheck(response, messages, text) {
 
 function scriptedRecoveryResponse(response, messages) {
   const latest = (messages ?? []).map((message) => message.content).reverse()
-    .find((content) => typeof content === "string" && content.includes("--- bifrost")) ?? "";
+    .find((content) => typeof content === "string" && (content.includes("--- 模型路由") || content.includes("--- 候选"))) ?? "";
   if (recoveryPhase === 0) {
     recoveryPhase = 1;
     return toolCallSse(response, "bifrost_config", { operation: "check", source: "project", patch: PATCH });
@@ -198,24 +198,24 @@ function scriptedConfigResponse(response, messages, text) {
     probeRequests += 1;
     return textSse(response, "2");
   }
-  if (text.includes("bifrost configuration apply")) {
+  if (text.includes("模型路由配置应用")) {
     scripted.push("final");
-    lastApplyReport = text.match(/--- bifrost configuration apply ---[\s\S]{0,1200}/)?.[0] ?? text.slice(-1500);
+    lastApplyReport = text.match(/--- 模型路由配置应用 ---[\s\S]{0,1200}/)?.[0] ?? text.slice(-1500);
     return textSse(response, "configuration applied");
   }
-  if (text.includes("bifrost candidate preview (offline)") && !scripted.includes("preview_seen")) {
+  if (text.includes("候选配置离线预览") && !scripted.includes("preview_seen")) {
     scripted.push("preview_seen");
-    lastPreviewReport = reportFromMessages(messages, "--- bifrost candidate preview (offline) ---");
+    lastPreviewReport = reportFromMessages(messages, "--- 候选配置离线预览 ---");
     scripted.push("apply");
     return toolCallSse(response, "bifrost_config", { operation: "apply", source: "project", patch: PATCH, ...digestsFromTranscript(text) });
   }
-  if (text.includes("bifrost candidate check")) {
+  if (text.includes("候选配置核对")) {
     if (!scripted.includes("preview_requested")) {
-      lastCheckReport = reportFromMessages(messages, "--- bifrost candidate check ---");
+      lastCheckReport = reportFromMessages(messages, "--- 候选配置核对 ---");
       return scriptedPreviewCall(response);
     }
     if (scripted.filter((entry) => entry === "apply").length >= 3) return textSse(response, "giving up");
-    lastCheckReport ||= reportFromMessages(messages, "--- bifrost candidate check ---");
+    lastCheckReport ||= reportFromMessages(messages, "--- 候选配置核对 ---");
     scripted.push("apply");
     return toolCallSse(response, "bifrost_config", { operation: "apply", source: "project", patch: PATCH, ...digestsFromTranscript(text) });
   }
@@ -530,11 +530,11 @@ async function assertDimoutInspect(port, model, parentMode = "observe") {
   try {
     lastDimoutInspectReport = undefined;
     await rpc.userTurn("dimout-live-inspect-marker");
-    assert.match(lastDimoutInspectReport ?? "", /Dimout live observations \(evaluated, not dispatched; current eligibility unknown\): 1\/1 tiers/);
-    assert.match(lastDimoutInspectReport ?? "", /general: would_prefer\/pressure_reached/);
-    if (parentMode === "policy") assert.match(lastDimoutInspectReport ?? "", /Loaded: Economics: policy; reserves: not configured; billing: not configured; Dimout: observe \(explicit\)/);
-    assert.match(lastDimoutInspectReport ?? "", /source manual \(declared, revision 1\)/);
-    assert.match(lastDimoutInspectReport ?? "", /1 evaluated alternatives \(showing 1\): \["fake\/relief"\]/);
+    assert.match(lastDimoutInspectReport ?? "", /Dimout 实时观测（已评估但未派发；当前可用性未知）：1\/1 个能力档/);
+    assert.match(lastDimoutInspectReport ?? "", /general：would_prefer\/pressure_reached/);
+    if (parentMode === "policy") assert.match(lastDimoutInspectReport ?? "", /已加载：经济策略：policy；预留：未配置；计费：未配置；Dimout：observe（explicit）/);
+    assert.match(lastDimoutInspectReport ?? "", /来源 manual（declared，修订 1）/);
+    assert.match(lastDimoutInspectReport ?? "", /1 个已评估替代项（显示 1 个）：\["fake\/relief"\]/);
     assert.deepEqual(requests.slice(start).map(({ model }) => model), ["agentconfig", "agentconfig"]);
     assert.equal(rpc.records.some((row) => row.type === "extension_ui_request" && row.method === "setWidget" && row.key === "bifrost-dimout"), false);
     const closed = await rpc.close();
@@ -579,16 +579,16 @@ function prepareDimoutSetup(env) {
 
 function verifyDimoutSetup(setup, before) {
   assert.equal(setup.phase, 6, "inspect → check → preview → apply → inspect → final");
-  assert.match(setup.initialInspect, /--- bifrost configuration ---/);
-  assert.match(setup.check, /--- bifrost candidate check ---/);
-  assert.match(setup.check, /status: ok/);
-  assert.match(setup.preview, /--- bifrost candidate preview \(offline\) ---/);
-  assert.match(setup.preview, /status: ok/);
+  assert.match(setup.initialInspect, /--- 模型路由配置 ---/);
+  assert.match(setup.check, /--- 候选配置核对 ---/);
+  assert.match(setup.check, /状态：ok/);
+  assert.match(setup.preview, /--- 候选配置离线预览 ---/);
+  assert.match(setup.preview, /状态：ok/);
   assert.doesNotMatch(setup.preview, /Invalid router snapshot data/i);
   assert.equal(setup.beforeApply, before, "check and preview must not write configuration");
-  assert.match(setup.apply, /status: ok[\s\S]*applied: true; reloaded: true; verified: true/);
+  assert.match(setup.apply, /状态：ok[\s\S]*已应用：true；已重载：true；已验证：true/);
   const mode = setup.patch.economics.mode;
-  assert.ok(setup.inspect.includes(`Loaded: Economics: ${mode}; reserves: not configured; billing: not configured; Dimout: ${mode} (inherited)`));
+  assert.ok(setup.inspect.includes(`已加载：经济策略：${mode}；预留：未配置；计费：未配置；Dimout：${mode}（inherited）`));
   const saved = JSON.parse(setup.afterApply);
   assert.deepEqual(saved, { ...JSON.parse(before), ...setup.patch }, "preserve existing config and omit manual facts or transport overrides");
   assert.equal(readFileSync(setup.path, "utf8"), setup.afterApply, "inspection must not write configuration");
@@ -947,9 +947,9 @@ describe("config agent tool Pi acceptance", { concurrency: 1, timeout: 180_000 }
       assert.equal(inspected.classifier.configuredEnabled, diagnosticReports[2].evidence[0].facts.configured);
       assert.equal(inspected.affinity.mode, diagnosticReports[3].evidence[0].facts.mode);
       assert.equal(inspected.affinity.source, diagnosticReports[3].evidence[0].facts.modeSource);
-      assert.match(configReportText ?? "", /Dimout: observe \(inherited\)/, "config consumer must report the loaded Dimout mode");
-      assert.match(configReportText ?? "", new RegExp(`classifier runtime \\(loaded generation ${diagnosticReports[6].generation}\\)`));
-      assert.match(configReportText ?? "", new RegExp(`affinity: ${diagnosticReports[3].evidence[0].facts.mode}`));
+      assert.match(configReportText ?? "", /Dimout：observe（inherited）/, "config consumer must report the loaded Dimout mode");
+      assert.match(configReportText ?? "", new RegExp(`分类链运行态（已加载，代次 ${diagnosticReports[6].generation}）`));
+      assert.match(configReportText ?? "", new RegExp(`亲和：${diagnosticReports[3].evidence[0].facts.mode}`));
       assert.equal(requests.length - start, 9);
       assert.equal(readFileSync(configPath, "utf8"), before);
       assert.equal((await rpc.close()).violations, "");
@@ -1084,11 +1084,11 @@ describe("config agent tool Pi acceptance", { concurrency: 1, timeout: 180_000 }
       const before = readFileSync(recoverySourcePath, "utf8");
       await rpc.userTurn("please update routing e2e-config-recover-marker");
       assert.equal(recoveryPhase, 5);
-      assert.match(recoveryReports[0] ?? "", /status: stale/);
-      assert.match(recoveryReports[0] ?? "", /applied: false; reloaded: false; verified: false/);
+      assert.match(recoveryReports[0] ?? "", /状态：stale/);
+      assert.match(recoveryReports[0] ?? "", /已应用：false；已重载：false；已验证：false/);
       assert.equal(sourceAtStale, before);
-      assert.match(recoveryReports[1] ?? "", /status: ok/);
-      assert.match(recoveryReports[1] ?? "", /applied: true; reloaded: true; verified: true/);
+      assert.match(recoveryReports[1] ?? "", /状态：ok/);
+      assert.match(recoveryReports[1] ?? "", /已应用：true；已重载：true；已验证：true/);
       assert.equal(JSON.parse(readFileSync(recoverySourcePath, "utf8")).default, "agentrole");
       writeEvidence("stale-and-recovery.json", { reports: recoveryReports, sourceAtStale, saved: JSON.parse(readFileSync(recoverySourcePath, "utf8")) });
       assert.equal(rpc.records.some((row) => row.type === "extension_ui_request" && ["confirm", "select", "custom"].includes(row.method)), false);
@@ -1127,7 +1127,7 @@ describe("config agent tool Pi acceptance", { concurrency: 1, timeout: 180_000 }
       assert.equal(modelsCalled.includes("rejected"), false, "AX527 rejected target must receive zero real probes");
       assert.equal(modelsCalled.filter(model => model === "safe").length, 1, "AX527 later safe direct target must receive one real probe");
       assert.equal(probeRequests - beforeProbes, 2, "AX527 only the tier and safe direct model may be probed");
-      assert.match(lastCheckReport ?? "", /live probe \(one primary probe per model\): 2\/2 answered/);
+      assert.match(lastCheckReport ?? "", /实测（每个模型一次主探测）：2\/2 已应答/);
       assert.match(lastPreviewReport ?? "", /"aaaa" -> .*=> fake\/safe/, "AX527 candidate preview must select the verified later rule");
       assert.equal(modelsCalled.length, 5, "three scripted generations and two probes; preview must stay offline");
       for (const report of [lastCheckReport, lastPreviewReport]) {
@@ -1170,19 +1170,19 @@ describe("config agent tool Pi acceptance", { concurrency: 1, timeout: 180_000 }
 
       const dialogs = rpc.records.filter((record) => record.type === "extension_ui_request" && ["confirm", "select", "editor", "custom"].includes(record.method));
       assert.deepEqual(dialogs, [], "RPC apply must not request a weaker approval");
-      assert.match(lastCheckReport ?? "", /--- bifrost candidate check ---/);
+      assert.match(lastCheckReport ?? "", /--- 候选配置核对 ---/);
 
       // RPC has no approval dialog, so the probe must run under delegated consent
       // and say so rather than implying a user approved it. The consent text a TUI
       // would show is covered by the unit suite against Pi's real dialog component.
       assert.deepEqual(rpc.probeConsents, [], "RPC must not fabricate a consent dialog");
       assert.match(lastCheckReport ?? "", /delegated consent: this host has no approval dialog/);
-      assert.match(lastCheckReport ?? "", /classifier runtime now: disabled \(legacy-conflict\).*configured=off; backend=prompt/i);
+      assert.match(lastCheckReport ?? "", /分类链当前运行态：停用（legacy-conflict）；配置=关；后端=prompt/i);
       assert.match(lastCheckReport ?? "", /configured false overrides legacy classifierEnabled=true/);
       // The opt-in probe ran on real Pi against the local fixture: one request
       // for the one routed model, reported as answered, and kept out of the
       // init cache that `/model-router init` reuses for an hour.
-      assert.match(lastCheckReport ?? "", /live probe \(one primary probe per model\): 1\/1 answered/);
+      assert.match(lastCheckReport ?? "", /实测（每个模型一次主探测）：1\/1 已应答/);
       assert.equal(probeRequests, 1, "the check must send exactly one probe request");
       assert.equal(existsSync(join(env.work, ".pi", "bifrost-probe.json")), false,
         "a candidate probe must not replace the init cache");
@@ -1190,12 +1190,12 @@ describe("config agent tool Pi acceptance", { concurrency: 1, timeout: 180_000 }
       // The model-issued preview tool result is visible to the calling agent as a
       // text report. It must diagnose omission/truncation without echoing coverage
       // prompt text or making any provider request beyond the scripted check probe.
-      assert.match(lastPreviewReport ?? "", /--- bifrost candidate preview \(offline\) ---/);
-      assert.match(lastPreviewReport ?? "", /note: preview considered the first 8 of 10 supplied prompts; 2 were blank or not text \(1 was blank in the first 2,000 characters inspected\), so 6 were evaluated\./);
-      assert.match(lastPreviewReport ?? "", /note: prompts 4, 5, 6, 7, 8 exceeded 2,000 characters; each route was computed from the first 2,000 characters\./);
+      assert.match(lastPreviewReport ?? "", /--- 候选配置离线预览 ---/);
+      assert.match(lastPreviewReport ?? "", /备注：preview considered the first 8 of 10 supplied prompts; 2 were blank or not text \(1 was blank in the first 2,000 characters inspected\), so 6 were evaluated\./);
+      assert.match(lastPreviewReport ?? "", /备注：prompts 4, 5, 6, 7, 8 exceeded 2,000 characters; each route was computed from the first 2,000 characters\./);
       assert.doesNotMatch(lastPreviewReport ?? "", /SENSITIVE-TAIL/);
 
-      assert.match(lastApplyReport ?? "", /status: ok[\s\S]*applied: true; reloaded: true; verified: true/);
+      assert.match(lastApplyReport ?? "", /状态：ok[\s\S]*已应用：true；已重载：true；已验证：true/);
       assert.notEqual(readFileSync(savedPath, "utf8"), before);
       assert.equal(JSON.parse(readFileSync(savedPath, "utf8")).default, "agentrole");
       writeEvidence("success.json", { report: lastApplyReport, saved: JSON.parse(readFileSync(savedPath, "utf8")) });

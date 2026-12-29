@@ -6,9 +6,9 @@ describe("init probe progress presentation", () => {
   it("renders neutral preparation without a percentage or counts", () => {
     const theme = { fg: (_color: string, text: string) => text, bold: (text: string) => text };
     const output = probeProgressComponent(theme, { phase: "preparing" }).render(80).join("\n");
-    assert.match(output, /Refreshing model catalog/);
+    assert.match(output, /正在刷新模型目录/);
     assert.match(output, /━─{23}/);
-    assert.doesNotMatch(output, /%|working|failed|\d+\/\d+/);
+    assert.doesNotMatch(output, /%|可用|失败|\d+\/\d+/);
     const colors: string[] = [];
     probeProgressComponent({ ...theme, fg: (color, text) => { colors.push(`${color}:${text}`); return text; } }, { phase: "preparing" }, false, 2).render(80);
     assert.ok(colors.includes("accent:━"));
@@ -21,15 +21,15 @@ describe("init probe progress presentation", () => {
     const theme = { fg: (color: string, text: string) => { colors.push(`${color}:${text}`); return text; }, bold: (text: string) => text };
     probeProgressComponent(theme, { phase: "preparing" }).render(80);
     probeProgressComponent(theme, { done: 2, total: 4, okCount: 1, errCount: 1 }).render(80);
-    assert.ok(colors.includes("warning:  Refreshing model catalog"));
-    assert.ok(colors.includes("warning:  Probing models · 2/4"));
+    assert.ok(colors.includes("warning:  正在刷新模型目录"));
+    assert.ok(colors.includes("warning:  正在探测模型 · 2/4"));
   });
 
   it("renders preparation without advertising unavailable cancellation", () => {
     const theme = { fg: (_color: string, text: string) => text, bold: (text: string) => text };
     const output = probeProgressComponent(theme, { phase: "preparing" }).render(80).join("\n");
-    assert.match(output, /Refreshing model catalog/);
-    assert.doesNotMatch(output, /Esc to cancel/);
+    assert.match(output, /正在刷新模型目录/);
+    assert.doesNotMatch(output, /Esc 取消/);
   });
 
   it("renders counts without provider details", () => {
@@ -37,8 +37,8 @@ describe("init probe progress presentation", () => {
     const output = probeProgressComponent(theme, { done: 2, total: 4, okCount: 1, errCount: 1 }).render(80).join("\n");
     assert.match(output, /2\/4/);
     assert.match(output, /50%/);
-    assert.match(output, /1 working/);
-    assert.match(output, /1 failed/);
+    assert.match(output, /1 个可用/);
+    assert.match(output, /1 个失败/);
   });
 
   it("shows cancellation only when enabled and animates until cleared", async () => {
@@ -50,7 +50,7 @@ describe("init probe progress presentation", () => {
     } } };
     setProbeProgress(ctx as never, { phase: "preparing" }, true);
     const first = widget.render(80).join("\n");
-    assert.match(first, /Esc to cancel/);
+    assert.match(first, /Esc 取消/);
     await new Promise((resolve) => setTimeout(resolve, 160));
     assert.ok(renders > 0);
     assert.notEqual(widget.render(80).join("\n"), first);
@@ -59,14 +59,14 @@ describe("init probe progress presentation", () => {
     await new Promise((resolve) => setTimeout(resolve, 160));
     assert.equal(renders, stopped);
     assert.deepEqual(widget, []);
-    assert.match(probeProgressComponent(theme, { done: 0, total: 1, okCount: 0, errCount: 0 }, true).render(80).join("\n"), /Esc to cancel/);
+    assert.match(probeProgressComponent(theme, { done: 0, total: 1, okCount: 0, errCount: 0 }, true).render(80).join("\n"), /Esc 取消/);
   });
 
   it("renders plain progress for non-TUI UI hosts", () => {
     let lines: unknown;
     const ctx = { hasUI: true, mode: "rpc", ui: { setWidget: (_id: string, value: unknown) => { lines = value; } } };
     setProbeProgress(ctx as never, { done: 1, total: 2, okCount: 1, errCount: 0 });
-    assert.deepEqual(lines, ["Probing models: 1/2", "  ok: 1  errors: 0"]);
+    assert.deepEqual(lines, ["正在探测模型：1/2", "  可用：1  失败：0"]);
   });
 
   it("does not create a widget on older or headless hosts", () => {

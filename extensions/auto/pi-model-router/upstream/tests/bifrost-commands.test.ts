@@ -51,9 +51,9 @@ describe("render trace preview", () => {
       classifierDisclosure: { enabled: true, configuredClassifierMayReceivePrompt: true },
     }).join("\n");
 
-    assert.match(lines, /classifier attempt: typesafe \(low_confidence, fallback=prompt\)/u);
-    assert.match(lines, /classifier attempt model: jev-1\.13\.0/u);
-    assert.match(lines, /classifier attempt confidence: 0\.73/u);
+    assert.match(lines, /档位判定尝试：typesafe（outcome=low_confidence, fallback=prompt）/u);
+    assert.match(lines, /档位判定尝试模型：jev-1\.13\.0/u);
+    assert.match(lines, /档位判定尝试置信度：0\.73/u);
   });
 
   it("renders classifier attempt details with zero confidence", () => {
@@ -72,9 +72,9 @@ describe("render trace preview", () => {
       classifierDisclosure: { enabled: true, configuredClassifierMayReceivePrompt: true },
     }).join("\n");
 
-    assert.match(lines, /classifier attempt: pi-native \(low_confidence, fallback=default\)/u);
-    assert.match(lines, /classifier attempt model: typesafe\/jev-latest/u);
-    assert.match(lines, /^classifier attempt confidence: 0$/mu);
+    assert.match(lines, /档位判定尝试：pi-native（outcome=low_confidence, fallback=default）/u);
+    assert.match(lines, /档位判定尝试模型：typesafe\/jev-latest/u);
+    assert.match(lines, /^档位判定尝试置信度：0$/mu);
   });
 
   it("omits absent optional classifier attempt fields", () => {
@@ -91,9 +91,9 @@ describe("render trace preview", () => {
       classifierDisclosure: { enabled: true, configuredClassifierMayReceivePrompt: true },
     }).join("\n");
 
-    assert.match(lines, /classifier attempt: typesafe \(timeout, fallback=regex\)/u);
-    assert.doesNotMatch(lines, /classifier attempt model:/u);
-    assert.doesNotMatch(lines, /classifier attempt confidence:/u);
+    assert.match(lines, /档位判定尝试：typesafe（outcome=timeout, fallback=regex）/u);
+    assert.doesNotMatch(lines, /档位判定尝试模型：/u);
+    assert.doesNotMatch(lines, /档位判定尝试置信度：/u);
   });
 
   it("reports Dimout as an applied or observed selection effect", () => {
@@ -110,14 +110,14 @@ describe("render trace preview", () => {
       dimout,
     }).join("\n");
 
-    assert.match(render({ status: "neutral", reason: "stale_fact" }), /^Dimout: not applied \(stale fact\)$/mu);
+    assert.match(render({ status: "neutral", reason: "stale_fact" }), /^Dimout 降档偏好：未应用（stale fact）$/mu);
     assert.match(
       render({ status: "would_prefer", reason: "pressure_reached", alternativeCount: 1 }),
-      /^Dimout: pressure reached; 1 eligible alternative; observe leaves selection unchanged$/mu,
+      /^Dimout 降档偏好：已达压力阈值；1 个合格备选；仅观察不改变选择$/mu,
     );
     assert.match(
       render({ status: "preferred", reason: "pressure_reached", alternativeCount: 2 }),
-      /^Dimout: pressure reached; selection pool limited to 2 eligible alternatives$/mu,
+      /^Dimout 降档偏好：已达压力阈值；选择范围限定为 2 个合格备选$/mu,
     );
   });
 });
@@ -158,11 +158,11 @@ describe("standard preview rejected direct confidence", () => {
     assert.equal(report.classifierAttempt?.outcome, "low_confidence");
 
     const lines = renderPreviewReport(report).join("\n");
-    assert.match(lines, /classifier attempt: typesafe \(low_confidence, fallback=default\)/u);
-    assert.match(lines, /classifier attempt model: jev-1\.13\.0/u);
-    assert.match(lines, /classifier attempt confidence: 0\.73/u);
-    assert.doesNotMatch(lines, /^backend:   /mu);
-    assert.doesNotMatch(lines, /^confidence:/mu);
+    assert.match(lines, /档位判定尝试：typesafe（outcome=low_confidence, fallback=default）/u);
+    assert.match(lines, /档位判定尝试模型：jev-1\.13\.0/u);
+    assert.match(lines, /档位判定尝试置信度：0\.73/u);
+    assert.doesNotMatch(lines, /^判定后端：/mu);
+    assert.doesNotMatch(lines, /^置信度：/mu);
   });
 
   it("preserves zero rejected attempt confidence in preview JSON and text", () => {
@@ -184,7 +184,7 @@ describe("standard preview rejected direct confidence", () => {
 
     assert.equal(report.classifierAttempt?.confidence, 0);
     const lines = renderPreviewReport(report).join("\n");
-    assert.match(lines, /^classifier attempt confidence: 0$/mu);
+    assert.match(lines, /^档位判定尝试置信度：0$/mu);
   });
 
   it("omits rejected attempt confidence when absent but keeps the attempt observable", () => {
@@ -205,8 +205,8 @@ describe("standard preview rejected direct confidence", () => {
     assert.equal(report.classifierAttempt?.backend, "typesafe");
     assert.equal("confidence" in (report.classifierAttempt ?? {}), false);
     const lines = renderPreviewReport(report).join("\n");
-    assert.match(lines, /classifier attempt: typesafe \(timeout, fallback=regex\)/u);
-    assert.doesNotMatch(lines, /classifier attempt confidence:/u);
+    assert.match(lines, /档位判定尝试：typesafe（outcome=timeout, fallback=regex）/u);
+    assert.doesNotMatch(lines, /档位判定尝试置信度：/u);
   });
 
   it("keeps accepted judgment and rejected attempt distinct after prompt fallback", () => {
@@ -236,11 +236,11 @@ describe("standard preview rejected direct confidence", () => {
     assert.equal(report.classifierAttempt?.confidence, 0.73);
 
     const lines = renderPreviewReport(report).join("\n");
-    assert.match(lines, /^backend:   prompt$/mu);
-    assert.match(lines, /^model:     fixture\/classifier$/mu);
-    assert.match(lines, /^confidence: 0\.91$/mu);
-    assert.match(lines, /classifier attempt: typesafe \(low_confidence, fallback=prompt\)/u);
-    assert.match(lines, /classifier attempt confidence: 0\.73/u);
+    assert.match(lines, /^判定后端：prompt$/mu);
+    assert.match(lines, /^判定模型：fixture\/classifier$/mu);
+    assert.match(lines, /^置信度：0\.91$/mu);
+    assert.match(lines, /档位判定尝试：typesafe（outcome=low_confidence, fallback=prompt）/u);
+    assert.match(lines, /档位判定尝试置信度：0\.73/u);
   });
 });
 
@@ -281,9 +281,9 @@ describe("preview command rejected direct confidence", () => {
     });
     const text = lines.join("\n");
 
-    assert.match(text, /classifier attempt: typesafe \(low_confidence, fallback=default\)/u);
-    assert.match(text, /classifier attempt confidence: 0\.73/u);
-    assert.doesNotMatch(text, /^confidence:/mu);
+    assert.match(text, /档位判定尝试：typesafe（outcome=low_confidence, fallback=default）/u);
+    assert.match(text, /档位判定尝试置信度：0\.73/u);
+    assert.doesNotMatch(text, /^置信度：/mu);
   });
 
   it("surfaces rejected direct confidence in /model-router preview --json", async () => {
@@ -330,8 +330,8 @@ describe("preview command rejected direct confidence", () => {
       const text = (await captureCommandText(async () => {
         await dispatch("preview hello", printModeCtx(ctx));
       })).join("\n");
-      if ("confidence" in attempt) assert.match(text, /^classifier attempt confidence: 0$/mu);
-      else assert.doesNotMatch(text, /classifier attempt confidence:/u);
+      if ("confidence" in attempt) assert.match(text, /^档位判定尝试置信度：0$/mu);
+      else assert.doesNotMatch(text, /档位判定尝试置信度：/u);
     }
   });
 
@@ -366,10 +366,10 @@ describe("preview command rejected direct confidence", () => {
     const text = (await captureCommandText(async () => {
       await dispatch("preview hello", printModeCtx(ctx));
     })).join("\n");
-    assert.match(text, /^backend:   prompt$/mu);
-    assert.match(text, /^confidence: 0\.91$/mu);
-    assert.match(text, /classifier attempt: typesafe \(low_confidence, fallback=prompt\)/u);
-    assert.match(text, /classifier attempt confidence: 0\.73/u);
+    assert.match(text, /^判定后端：prompt$/mu);
+    assert.match(text, /^置信度：0\.91$/mu);
+    assert.match(text, /档位判定尝试：typesafe（outcome=low_confidence, fallback=prompt）/u);
+    assert.match(text, /档位判定尝试置信度：0\.73/u);
   });
 
   it("surfaces rejected direct confidence in /model-router preview --trace text and JSON", async () => {
@@ -398,8 +398,8 @@ describe("preview command rejected direct confidence", () => {
     const traceText = (await captureCommandText(async () => {
       await dispatch("preview --trace hello", printModeCtx(ctx));
     })).join("\n");
-    assert.match(traceText, /classifier attempt: typesafe \(low_confidence, fallback=default\)/u);
-    assert.match(traceText, /classifier attempt confidence: 0\.73/u);
+    assert.match(traceText, /档位判定尝试：typesafe（outcome=low_confidence, fallback=default）/u);
+    assert.match(traceText, /档位判定尝试置信度：0\.73/u);
   });
 
   it("surfaces zero and missing rejected confidence in trace command outputs", async () => {
@@ -421,8 +421,8 @@ describe("preview command rejected direct confidence", () => {
       const traceText = (await captureCommandText(async () => {
         await dispatch("preview --trace hello", printModeCtx(ctx));
       })).join("\n");
-      if ("confidence" in attempt) assert.match(traceText, /^classifier attempt confidence: 0$/mu);
-      else assert.doesNotMatch(traceText, /classifier attempt confidence:/u);
+      if ("confidence" in attempt) assert.match(traceText, /^档位判定尝试置信度：0$/mu);
+      else assert.doesNotMatch(traceText, /档位判定尝试置信度：/u);
     }
   });
 
@@ -457,10 +457,10 @@ describe("preview command rejected direct confidence", () => {
     const traceText = (await captureCommandText(async () => {
       await dispatch("preview --trace hello", printModeCtx(ctx));
     })).join("\n");
-    assert.match(traceText, /classifier: prompt/u);
-    assert.match(traceText, /classifier confidence: 0\.91/u);
-    assert.match(traceText, /classifier attempt: typesafe \(low_confidence, fallback=prompt\)/u);
-    assert.match(traceText, /classifier attempt confidence: 0\.73/u);
+    assert.match(traceText, /判定后端：prompt/u);
+    assert.match(traceText, /判定置信度：0\.91/u);
+    assert.match(traceText, /档位判定尝试：typesafe（outcome=low_confidence, fallback=prompt）/u);
+    assert.match(traceText, /档位判定尝试置信度：0\.73/u);
   });
 });
 
@@ -509,14 +509,14 @@ describe("classifier test command rejected direct confidence", () => {
       await createCommandRouter(state as never)("classifier test", printModeCtx(ctx));
     })).join("\n");
 
-    assert.match(lines, /backend: typesafe/u);
-    assert.match(lines, /proposed: quick/u);
-    assert.match(lines, /Rejected: quick at 0\.73 \(threshold 0\.8\) — used frontier \(prompt classifier\)/u);
-    assert.match(lines, /^confidence: 0\.73$/mu);
-    assert.match(lines, /accepted: no/u);
-    assert.match(lines, /final result: frontier/u);
-    assert.match(lines, /final backend: prompt/u);
-    assert.match(lines, /final model: fixture\/classifier/u);
+    assert.match(lines, /判定后端：typesafe/u);
+    assert.match(lines, /建议能力档：quick/u);
+    assert.match(lines, /已拒绝：quick 置信度 0\.73（阈值 0\.8）— 使用 frontier（提示词判定模型）/u);
+    assert.match(lines, /^置信度：0\.73$/mu);
+    assert.match(lines, /已接受：否/u);
+    assert.match(lines, /最终结果：frontier/u);
+    assert.match(lines, /最终后端：prompt/u);
+    assert.match(lines, /最终模型：fixture\/classifier/u);
   });
 
   it("reports zero and missing rejected direct confidence in classifier test output", async () => {
@@ -526,8 +526,8 @@ describe("classifier test command rejected direct confidence", () => {
     state.effectiveClassifierBackend = () => ({ backend: "typesafe", reason: "configured", auto: false });
 
     for (const [attempt, expectedConfidence] of [
-      [{ backend: "typesafe" as const, outcome: "low_confidence" as const, fallbackKind: "default" as const, model: "jev-1.13.0", confidence: 0 }, /^confidence: 0$/mu],
-      [{ backend: "typesafe" as const, outcome: "low_confidence" as const, fallbackKind: "default" as const, model: "jev-1.13.0" }, /^confidence: unknown$/mu],
+      [{ backend: "typesafe" as const, outcome: "low_confidence" as const, fallbackKind: "default" as const, model: "jev-1.13.0", confidence: 0 }, /^置信度：0$/mu],
+      [{ backend: "typesafe" as const, outcome: "low_confidence" as const, fallbackKind: "default" as const, model: "jev-1.13.0" }, /^置信度：未知$/mu],
     ] as const) {
       const before = {
         version: 1, model: "jev-1.13.0", total: 0, outcomes: {}, tiers: {}, confidenceBands: {}, latencyBuckets: {}, totalLatencyMs: 0, totalAttempts: 0,
@@ -553,7 +553,7 @@ describe("classifier test command rejected direct confidence", () => {
         await createCommandRouter(state as never)("classifier test", printModeCtx(ctx));
       })).join("\n");
       assert.match(lines, expectedConfidence);
-      assert.match(lines, /accepted: no/u);
+      assert.match(lines, /已接受：否/u);
     }
   });
 });
@@ -599,7 +599,7 @@ describe("classifier test modes", () => {
     assert.equal(seen?.cacheEligible, false);
     const directContext = seen?.directContext as { capture: () => { user: string; assistant: string } };
     assert.equal(typeof directContext.capture, "function");
-    assert.equal(directContext.capture().user, "Synthetic prior request for classifier transport verification.");
+    assert.equal(directContext.capture().user, "用于判定传输校验的合成上一轮请求。");
   });
 
   it("denies context mode without calling the classifier when diagnostic authority is not admitted", async () => {
@@ -613,14 +613,14 @@ describe("classifier test modes", () => {
       await createCommandRouter(state as never)("classifier test context", printModeCtx(ctx));
     })).join("\n");
     assert.equal(calls, 0);
-    assert.match(denied, /reason: context_denied/u);
-    assert.match(denied, /cache: bypassed \(diagnostic\)/u);
+    assert.match(denied, /原因：context_denied/u);
+    assert.match(denied, /分类缓存：已跳过（诊断）/u);
 
     const prompted = (await captureCommandText(async () => {
       await createCommandRouter(state as never)("classifier test", printModeCtx(ctx));
     })).join("\n");
     assert.equal(calls, 1);
-    assert.match(prompted, /mode: synthetic prompt only/u);
+    assert.match(prompted, /模式：仅合成提示词/u);
   });
 
   it("fails closed when the diagnostic authority port is absent", async () => {
@@ -633,8 +633,8 @@ describe("classifier test modes", () => {
       await createCommandRouter(state as never)("classifier test context", printModeCtx(ctx));
     })).join("\n");
     assert.equal(calls, 0);
-    assert.match(lines, /reason: context_denied/u);
-    assert.match(lines, /delegated sends: 0/u);
+    assert.match(lines, /原因：context_denied/u);
+    assert.match(lines, /已发送次数：0/u);
   });
 
   it("surfaces the rejected vector even when no metric was recorded", async () => {
@@ -656,9 +656,9 @@ describe("classifier test modes", () => {
     const lines = (await captureCommandText(async () => {
       await createCommandRouter(state as never)("classifier test", printModeCtx(ctx));
     })).join("\n");
-    assert.match(lines, /probabilities: quick=0\.34 general=0\.33 frontier=0\.33/u);
+    assert.match(lines, /概率分布：quick=0\.34 general=0\.33 frontier=0\.33/u);
     assert.equal(lines.includes("metric delta"), false);
-    assert.match(lines, /delegated sends: 1/u);
+    assert.match(lines, /已发送次数：1/u);
   });
 
   it("reports the exact rejected vector, threshold and diagnostic detail from request-bound facts", () => {
@@ -684,13 +684,13 @@ describe("classifier test modes", () => {
       },
       before: metrics, after: metrics,
     });
-    assert(lines.includes("threshold: 0.8"));
-    assert(lines.includes("probabilities: quick=0.34 general=0.33 frontier=0.33"));
-    assert(lines.includes("reason: low_confidence"));
-    assert(lines.includes("history: included"));
-    assert(lines.includes("delegated sends: 1"));
-    assert(lines.includes("cache: bypassed (diagnostic)"));
-    assert(lines.includes("credential: supplied"));
+    assert(lines.includes("阈值：0.8"));
+    assert(lines.includes("概率分布：quick=0.34 general=0.33 frontier=0.33"));
+    assert(lines.includes("原因：low_confidence"));
+    assert(lines.includes("历史：included"));
+    assert(lines.includes("已发送次数：1"));
+    assert(lines.includes("分类缓存：已跳过（诊断）"));
+    assert(lines.includes("凭据来源：supplied"));
 
     const foreign = buildClassifierTestReport({
       classifier: { backend: "typesafe", minConfidence: 0.8 },
@@ -709,7 +709,7 @@ describe("classifier test modes", () => {
       },
       before: metrics, after: metrics,
     });
-    assert(foreign.includes("probabilities: unknown"));
+    assert(foreign.includes("概率分布：未知"));
   });
 });
 
@@ -963,9 +963,9 @@ describe("bifrost command ui", () => {
     setupDebug({ enabled: true, path }, directory);
     try {
       const lines = await captureCommandText(() => createCommandRouter(makeState() as never)("debug", printModeCtx(ctx)));
-      assert.ok(lines.includes("debug: on"));
-      assert.ok(lines.includes(`debugLog: ${path}`));
-      assert.ok(lines.includes(`debugRotation: 10 MiB per file → ${join(directory, "trace.old.jsonl")} (replaced at each rotation)`));
+      assert.ok(lines.includes("调试: 开"));
+      assert.ok(lines.includes(`调试日志: ${path}`));
+      assert.ok(lines.includes(`调试轮转: 10 MiB/文件 → ${join(directory, "trace.old.jsonl")}（每次轮转替换）`));
       await flushDebug(1_000);
     } finally {
       setupDebug({ enabled: false }, directory);
@@ -981,8 +981,8 @@ describe("bifrost command ui", () => {
     setupDebug({ enabled: true, path: rawPath }, directory);
     try {
       const lines = await captureCommandText(() => createCommandRouter(makeState() as never)("debug", printModeCtx(ctx)));
-      assert.ok(lines.includes(`debugLog: ${escapedPath}`), `expected escaped debugLog line, got:\n${lines.join("\n")}`);
-      assert.ok(lines.includes(`debugRotation: 10 MiB per file → ${join(directory, "trace\\u000a\\u001b[31mred.old.jsonl")} (replaced at each rotation)`));
+      assert.ok(lines.includes(`调试日志: ${escapedPath}`), `expected escaped 调试日志 line, got:\n${lines.join("\n")}`);
+      assert.ok(lines.includes(`调试轮转: 10 MiB/文件 → ${join(directory, "trace\\u000a\\u001b[31mred.old.jsonl")}（每次轮转替换）`));
       assert.ok(lines.every((line) => !line.includes("\u001b")), "raw terminal control characters must not reach command output");
       await flushDebug(1_000);
     } finally {
@@ -1112,9 +1112,9 @@ describe("bifrost command ui", () => {
     await dispatch("classifier status", ctx as never);
 
     const output = calls.find((call) => call.kind === "widget")?.lines?.join("\n") ?? "";
-    assert.match(output, /Model\s+jev-1\.13\.0/);
-    assert.match(output, /Fallback\s+prompt/);
-    assert.match(output, /Fallback model\s+fixture\/classifier/);
+    assert.match(output, /模型\s+jev-1\.13\.0/);
+    assert.match(output, /回退\s+prompt/);
+    assert.match(output, /回退模型\s+fixture\/classifier/);
   });
 
   it("reports legacy classifier conflict without disabled-backend criteria errors", async () => {
@@ -1126,11 +1126,11 @@ describe("bifrost command ui", () => {
 
     await dispatch("classifier status", ctx as never);
     let output = calls.filter((call) => call.kind === "widget").at(-1)?.lines?.join("\n") ?? "";
-    assert.match(output, /Status\s+Off · inactive \(legacy-conflict\)/);
-    assert.match(output, /Configured\s+Off/);
-    assert.match(output, /Legacy saved classifierEnabled=true conflicts with configured=false/);
-    assert.match(output, /configured off takes precedence/);
-    assert.doesNotMatch(output, /classification paused/u);
+    assert.match(output, /状态\s+关闭 · inactive（legacy-conflict）/);
+    assert.match(output, /配置\s+关闭/);
+    assert.match(output, /旧版保存的 classifierEnabled=true 与配置值 false 冲突/);
+    assert.match(output, /配置的关闭项优先/);
+    assert.doesNotMatch(output, /档位判定已暂停/u);
     // A disabled backend must not also report the criteria of the backend it
     // never resolves to.
     assert.doesNotMatch(output, /criteria missing/u);
@@ -1138,9 +1138,9 @@ describe("bifrost command ui", () => {
     await dispatch("classifier on", ctx as never);
     await dispatch("classifier status", ctx as never);
     output = calls.filter((call) => call.kind === "widget").at(-1)?.lines?.join("\n") ?? "";
-    assert.match(output, /Status\s+On · ready \(session\)/);
-    assert.match(output, /Configured\s+Off/);
-    assert.match(output, /explicit session-only override is active/);
+    assert.match(output, /状态\s+开启 · ready（session）/);
+    assert.match(output, /配置\s+关闭/);
+    assert.match(output, /显式会话级覆盖已生效/);
   });
 
   it("shows auto-detected pi-native backend and reason in status", async () => {
@@ -1149,9 +1149,9 @@ describe("bifrost command ui", () => {
     state.effectiveClassifierBackend = () => ({ backend: "pi-native", reason: "Pi-managed TypeSafe credential", auto: true });
     await createCommandRouter(state)("classifier status", ctx as never);
     const output = calls.find((call) => call.kind === "widget")?.lines?.join("\n") ?? "";
-    assert.match(output, /Backend\s+auto: pi-native \(Pi-managed TypeSafe credential\)/);
-    assert.match(output, /Model\s+auto-pick/);
-    assert.match(output, /Activity\s+0 observations/);
+    assert.match(output, /后端\s+auto: pi-native \(Pi-managed TypeSafe credential\)/);
+    assert.match(output, /模型\s+auto-pick/);
+    assert.match(output, /活动\s+0 次观测/);
   });
 
   it("shows default TypeSafe fallback, minimum confidence, endpoint and credential in status", async () => {
@@ -1174,11 +1174,11 @@ describe("bifrost command ui", () => {
       else process.env.TYPESAFE_API_KEY = previousKey;
     }
     const output = calls.find((call) => call.kind === "widget")?.lines?.join("\n") ?? "";
-    assert.match(output, /Endpoint\s+https:\/\/api\.typesafe\.ai\/v1\/systemone/);
-    assert.match(output, /Minimum confidence\s+0\.8/);
-    assert.match(output, /Credential\s+environment/);
-    assert.match(output, /Fallback\s+prompt/);
-    assert.match(output, /Fallback model\s+fixture\/classifier/);
+    assert.match(output, /端点\s+https:\/\/api\.typesafe\.ai\/v1\/systemone/);
+    assert.match(output, /最低置信度\s+0\.8/);
+    assert.match(output, /凭据\s+environment/);
+    assert.match(output, /回退\s+prompt/);
+    assert.match(output, /回退模型\s+fixture\/classifier/);
   });
 
   it("defaults pi-native without a prompt model to regex fallback and omits the fallback model", async () => {
@@ -1191,10 +1191,10 @@ describe("bifrost command ui", () => {
     state.effectiveClassifierBackend = () => ({ backend: "pi-native", reason: "explicit config", auto: false });
     await createCommandRouter(state)("classifier status", ctx as never);
     const output = calls.find((call) => call.kind === "widget")?.lines?.join("\n") ?? "";
-    assert.match(output, /Model\s+auto-pick/);
-    assert.match(output, /Minimum confidence\s+0\.65/);
-    assert.match(output, /Fallback\s+regex/);
-    assert.doesNotMatch(output, /Fallback model/);
+    assert.match(output, /模型\s+auto-pick/);
+    assert.match(output, /最低置信度\s+0\.65/);
+    assert.match(output, /回退\s+regex/);
+    assert.doesNotMatch(output, /回退模型/);
   });
 
   it("aggregates nonzero classifier attempts into a rounded average latency in status", async () => {
@@ -1213,9 +1213,9 @@ describe("bifrost command ui", () => {
     };
     await createCommandRouter(state)("classifier status", ctx as never);
     const output = calls.find((call) => call.kind === "widget")?.lines?.join("\n") ?? "";
-    assert.match(output, /Activity\s+3 observations/);
-    assert.match(output, /Outcomes\s+low_confidence 1 \u00b7 success 2/);
-    assert.match(output, /Average latency\s+334 ms \(3 attempts\)/);
+    assert.match(output, /活动\s+3 次观测/);
+    assert.match(output, /结果分布\s+low_confidence 1 · success 2/);
+    assert.match(output, /平均延迟\s+334 ms（3 次尝试）/);
   });
 
   it("shows prompt backend model list, endpoint and method without activity in status", async () => {
@@ -1232,10 +1232,10 @@ describe("bifrost command ui", () => {
     };
     await createCommandRouter(state)("classifier status", ctx as never);
     const output = calls.find((call) => call.kind === "widget")?.lines?.join("\n") ?? "";
-    assert.match(output, /Model\s+fixture\/a, fixture\/b/);
-    assert.match(output, /Endpoint\s+https:\/\/example\.invalid\/classify/);
-    assert.match(output, /Method\s+POST/);
-    assert.doesNotMatch(output, /Activity/);
+    assert.match(output, /模型\s+fixture\/a, fixture\/b/);
+    assert.match(output, /端点\s+https:\/\/example\.invalid\/classify/);
+    assert.match(output, /方法\s+POST/);
+    assert.doesNotMatch(output, /活动/);
   });
 
   it("treats authored null fallback as the pi-native regex default in status", async () => {
@@ -1248,8 +1248,8 @@ describe("bifrost command ui", () => {
     state.effectiveClassifierBackend = () => ({ backend: "pi-native", reason: "explicit config", auto: false });
     await createCommandRouter(state)("classifier status", ctx as never);
     const output = calls.find((call) => call.kind === "widget")?.lines?.join("\n") ?? "";
-    assert.match(output, /Fallback\s+regex/);
-    assert.doesNotMatch(output, /Fallback model/);
+    assert.match(output, /回退\s+regex/);
+    assert.doesNotMatch(output, /回退模型/);
     assert.match(output, /fallback.*must be|invalid/iu);
   });
 
@@ -1267,8 +1267,8 @@ describe("bifrost command ui", () => {
     };
     await createCommandRouter(state)("classifier status", ctx as never);
     const output = calls.find((call) => call.kind === "widget")?.lines?.join("\n") ?? "";
-    assert.match(output, /Fallback\s+prompt/);
-    assert.match(output, /Fallback model\s+fixture\/classifier/);
+    assert.match(output, /回退\s+prompt/);
+    assert.match(output, /回退模型\s+fixture\/classifier/);
     assert.match(output, /fallback.*must be|invalid/iu);
   });
 
@@ -1286,10 +1286,10 @@ describe("bifrost command ui", () => {
       } },
       before: { ...metrics, total: 0, outcomes: {} }, after: metrics,
     });
-    assert(lines.includes("backend: auto: pi-native (Pi-managed TypeSafe credential)"));
-    assert(lines.includes("model: typesafe/jev-latest"));
-    assert(lines.includes("accepted: yes"));
-    assert(lines.includes("Accepted: quick"));
+    assert(lines.includes("判定后端：auto: pi-native (Pi-managed TypeSafe credential)"));
+    assert(lines.includes("模型：typesafe/jev-latest"));
+    assert(lines.includes("已接受：是"));
+    assert(lines.includes("已接受：quick"));
   });
 
   it("separates a rejected TypeSafe judgment from the final fallback route", () => {
@@ -1326,17 +1326,17 @@ describe("bifrost command ui", () => {
       after,
     });
 
-    assert(lines.includes("backend: typesafe"));
-    assert(lines.includes("model: jev-1.13.0"));
-    assert(lines.includes("proposed: quick"));
-    assert(lines.includes("confidence: 0.73"));
-    assert(lines.includes("accepted: no"));
-    assert(lines.includes("final result: frontier"));
-    assert(lines.includes("final source: classifier"));
-    assert(lines.includes("final backend: prompt"));
-    assert(lines.includes("final model: fixture/classifier"));
-    assert(lines.includes("classifier fallback: prompt"));
-    assert(lines.includes("reason: low_confidence"));
+    assert(lines.includes("判定后端：typesafe"));
+    assert(lines.includes("模型：jev-1.13.0"));
+    assert(lines.includes("建议能力档：quick"));
+    assert(lines.includes("置信度：0.73"));
+    assert(lines.includes("已接受：否"));
+    assert(lines.includes("最终结果：frontier"));
+    assert(lines.includes("最终来源：classifier"));
+    assert(lines.includes("最终后端：prompt"));
+    assert(lines.includes("最终模型：fixture/classifier"));
+    assert(lines.includes("判定回退：prompt"));
+    assert(lines.includes("原因：low_confidence"));
   });
 
   it("attributes a rejected auto-resolved pi-native attempt to the observed model", () => {
@@ -1369,8 +1369,8 @@ describe("bifrost command ui", () => {
       after,
     });
 
-    assert(lines.includes("model: typesafe/jev-latest"), JSON.stringify(lines));
-    assert(lines.includes("confidence: 0.73"));
+    assert(lines.includes("模型：typesafe/jev-latest"), JSON.stringify(lines));
+    assert(lines.includes("置信度：0.73"));
     assert.equal(lines.some((line) => line.includes("auto-pick")), false, JSON.stringify(lines));
   });
 
@@ -1404,8 +1404,8 @@ describe("bifrost command ui", () => {
       after,
     });
 
-    assert(lines.includes("model: typesafe/observed"), JSON.stringify(lines));
-    assert(lines.includes("confidence: 0.4"));
+    assert(lines.includes("模型：typesafe/observed"), JSON.stringify(lines));
+    assert(lines.includes("置信度：0.4"));
   });
 
   it("distinguishes the configured model from an unobserved attempted model", () => {
@@ -1436,9 +1436,9 @@ describe("bifrost command ui", () => {
       after,
     });
 
-    assert(lines.includes("model: unknown"), JSON.stringify(lines));
-    assert(lines.includes("configured model: typesafe/configured"), JSON.stringify(lines));
-    assert(lines.includes("confidence: unknown"), JSON.stringify(lines));
+    assert(lines.includes("模型：未知"), JSON.stringify(lines));
+    assert(lines.includes("配置模型：typesafe/configured"), JSON.stringify(lines));
+    assert(lines.includes("置信度：未知"), JSON.stringify(lines));
   });
 
   it("reports unknown confidence when a rejected attempt has no exact confidence", () => {
@@ -1473,7 +1473,7 @@ describe("bifrost command ui", () => {
       after,
     });
 
-    assert(lines.includes("confidence: unknown"));
+    assert(lines.includes("置信度：未知"));
   });
 
   it("reports the tier a rejected attempt proposed when metrics are disabled", () => {
@@ -1501,13 +1501,13 @@ describe("bifrost command ui", () => {
     // No metric delta exists, so without the attempt's own tier the exact
     // confidence would be attributable to nothing.
     const rejected = report({ tier: "quick", confidence: 0.73 });
-    assert(rejected.includes("proposed: quick"), JSON.stringify(rejected));
-    assert(rejected.includes("confidence: 0.73"));
-    assert.equal(rejected.includes("proposed: unknown"), false);
+    assert(rejected.includes("建议能力档：quick"), JSON.stringify(rejected));
+    assert(rejected.includes("置信度：0.73"));
+    assert.equal(rejected.includes("建议能力档：未知"), false);
 
     // A timeout proposes nothing, so the honest answer is still absent.
     const timedOut = report({ outcome: "timeout" });
-    assert(timedOut.includes("proposed: unknown"), JSON.stringify(timedOut));
+    assert(timedOut.includes("建议能力档：未知"), JSON.stringify(timedOut));
   });
 
   it("shows zero confidence for a rejected direct classifier attempt", () => {
@@ -1541,11 +1541,11 @@ describe("bifrost command ui", () => {
       after,
     });
 
-    assert(lines.includes("proposed: quick"));
-    assert(lines.includes("confidence: 0"));
-    assert(lines.includes("accepted: no"));
-    assert(lines.includes("final result: frontier"));
-    assert(lines.includes("final source: fallback"));
+    assert(lines.includes("建议能力档：quick"));
+    assert(lines.includes("置信度：0"));
+    assert(lines.includes("已接受：否"));
+    assert(lines.includes("最终结果：frontier"));
+    assert(lines.includes("最终来源：fallback"));
   });
 
   it("uses detected classifier defaults after init without opening the picker", async () => {
@@ -1564,7 +1564,7 @@ describe("bifrost command ui", () => {
       const state = makeState();
       await createCommandRouter(state as never)("init --write", ctx as never);
       assert.equal(existsSync(join(tempDir, ".pi", "bifrost.json")), true);
-      assert(calls.some((call) => call.kind === "notify" && String(call.value).includes("Classifier: prompt (detected default)")));
+      assert(calls.some((call) => call.kind === "notify" && String(call.value).includes("判定后端：prompt (检测到的默认值)")));
       assert.equal(calls.some((call) => call.kind === "select"), false);
       const saved = JSON.parse(readFileSync(join(tempDir, ".pi", "bifrost.json"), "utf8"));
       assert.equal(saved.classifier.backend, undefined);
@@ -1677,7 +1677,7 @@ describe("bifrost command ui", () => {
     process.chdir(tempDir);
     try {
       const { ctx } = makeCtx([{ provider: "fixture", id: "chat" }], (title, options) =>
-        title === "Classifier backend" ? options.find((option) => option.startsWith("typesafe")) : undefined,
+        title === "判定后端" ? options.find((option) => option.startsWith("typesafe")) : undefined,
       );
       const state = makeState() as any;
       state.extensionDir = tempDir;
@@ -1718,7 +1718,7 @@ describe("bifrost command ui", () => {
       const globalConfig = join(agentDir, "bifrost.json");
       writeFileSync(globalConfig, "{}\n");
       const { ctx } = makeCtx([{ provider: "fixture", id: "chat" }], (title, options) =>
-        title === "Classifier backend" ? options.find((option) => option.startsWith("typesafe")) : undefined,
+        title === "判定后端" ? options.find((option) => option.startsWith("typesafe")) : undefined,
       );
       const state = makeState() as any;
       state.extensionDir = tempDir;
@@ -1765,7 +1765,7 @@ describe("bifrost command ui", () => {
       assert.equal(calls.filter((call) => call.kind === "save").length, 0);
       assert.equal(existsSync(join(tempDir, ".pi", "bifrost-state.json")), false);
       assert.equal(existsSync(join(tempDir, ".pi", "bifrost.json")), false);
-      assert.ok(calls.some((call) => call.kind === "notify" && String(call.value).includes("Classifier is disabled")));
+      assert.ok(calls.some((call) => call.kind === "notify" && String(call.value).includes("本次 Pi 会话已关闭档位判定")));
     } finally {
       process.chdir(previousCwd);
       if (previousAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
@@ -1790,7 +1790,7 @@ describe("bifrost command ui", () => {
         strictSetting: { keep: true },
       };
       const { ctx } = makeCtx([{ provider: "fixture", id: "chat" }], (title, options) => {
-        if (title === "Classifier backend") {
+        if (title === "判定后端") {
           mkdirSync(join(tempDir, ".pi"), { recursive: true });
           writeFileSync(configPath, JSON.stringify(manualConfig));
           return options.find((option) => option.startsWith("typesafe"));
@@ -1837,7 +1837,7 @@ describe("bifrost command ui", () => {
       await createCommandRouter(state as never)("init", ctx as never);
       assert.equal(confirmCalls, 1);
       assert.equal(calls.some((call) => call.kind === "select"), false);
-      assert(calls.some((call) => call.kind === "notify" && String(call.value).includes("Classifier: prompt (detected default)")));
+      assert(calls.some((call) => call.kind === "notify" && String(call.value).includes("判定后端：prompt (检测到的默认值)")));
       const saved = JSON.parse(readFileSync(join(tempDir, ".pi", "bifrost.json"), "utf8"));
       assert.equal(saved.classifier.backend, undefined);
     } finally {
@@ -1872,9 +1872,9 @@ describe("bifrost command ui", () => {
       await createCommandRouter(makeState() as never)("init", ctx as never);
       const outputLines = calls.flatMap((call) => Array.isArray(call.lines) ? call.lines : []);
       assert.ok(outputLines.some((line: string) => line.includes("workspace (") && line.includes("/bifrost.json)")), JSON.stringify(calls));
-      assert.ok(outputLines.some((line: string) => line.trim().startsWith("Save to") && line.includes("project")));
+      assert.ok(outputLines.some((line: string) => line.trim().startsWith("保存到") && line.includes("project")));
       assert.ok(outputLines.some((line: string) => /\+1/.test(line)));
-      assert.ok(outputLines.some((line: string) => line.includes("1 working model found") && line.includes("cached 1m ago")));
+      assert.ok(outputLines.some((line: string) => line.includes("1 个可用模型") && line.includes("缓存于 1m 前")));
       assert.ok(outputLines.every((line: string) => !/-0\b/.test(line)));
       assert.equal(outputLines.filter((line: string) => line.startsWith("inherited field:")).length, 0);
     } finally {
@@ -1917,8 +1917,8 @@ describe("bifrost command ui", () => {
       assert.equal(saved.classifier.criteria, undefined);
       assert.equal(saved.classifier.typesafe, undefined);
       assert.equal(calls.some((call) => call.kind === "select"), false);
-      assert.equal(calls.some((call) => call.kind === "notify" && String(call.value).includes("No working models found for classifier")), false);
-      assert(calls.some((call) => call.kind === "widget" && Array.isArray(call.lines) && call.lines.some((line) => line.includes("Classifier  off"))));
+      assert.equal(calls.some((call) => call.kind === "notify" && String(call.value).includes("没有找到可用于判定模型的模型")), false);
+      assert(calls.some((call) => call.kind === "widget" && Array.isArray(call.lines) && call.lines.some((line) => line.includes("判定后端  已关闭"))));
     } finally {
       process.chdir(previousCwd);
       if (previousAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
@@ -1949,10 +1949,10 @@ describe("bifrost command ui", () => {
         target: "project (.pi/bifrost.json)",
         recoveryCommand: "/model-router config reconcile --recover",
       });
-      assert.match(message, /already holds the planned configuration/);
-      assert.match(message, /a reconciliation journal is pending/);
+      assert.match(message, /已保存计划配置/);
+      assert.match(message, /有核对日志待处理/);
       assert.match(message, /\/model-router config reconcile --recover/);
-      assert.doesNotMatch(message, /existing files were preserved/);
+      assert.doesNotMatch(message, /既有文件保持不变/);
       assert.doesNotMatch(message, /nothing to recover/);
     } finally {
       rmSync(tempDir, { recursive: true, force: true });
@@ -1980,11 +1980,11 @@ describe("bifrost command ui", () => {
         target: "project (.pi/bifrost.json)",
         recoveryCommand: "/model-router config reconcile --recover",
       });
-      assert.doesNotMatch(message, /a reconciliation journal is pending/);
-      assert.match(message, /no reconciliation journal is currently present/);
-      assert.match(message, /ownership record does not hold the planned update/);
-      assert.match(message, /Inspect .*ownership record before you retry/);
-      assert.doesNotMatch(message, /existing files were preserved/);
+      assert.doesNotMatch(message, /有核对日志待处理/);
+      assert.match(message, /当前没有待处理的核对日志/);
+      assert.match(message, /归属记录未保存计划更新/);
+      assert.match(message, /重试前请检查 .*及其归属记录/);
+      assert.doesNotMatch(message, /既有文件保持不变/);
       assert.doesNotMatch(message, /Retry Init to finish updating the ownership record/);
     } finally {
       rmSync(tempDir, { recursive: true, force: true });
@@ -2014,13 +2014,13 @@ describe("bifrost command ui", () => {
         target: "project (.pi/bifrost.json)",
         recoveryCommand: "/model-router config reconcile --recover",
       });
-      assert.match(message, /could not confirm the reviewed membership update completed/);
-      assert.match(message, /no reconciliation journal is currently present/);
-      assert.match(message, /ownership record matches the planned update/);
-      assert.match(message, /Inspect Init's status before retrying/);
-      assert.match(message, /rerunning Init may report that no files were changed/);
+      assert.match(message, /无法确认已审核的成员更新已完成/);
+      assert.match(message, /当前没有待处理的核对日志/);
+      assert.match(message, /归属记录与计划更新一致/);
+      assert.match(message, /重试前请检查 Init 状态/);
+      assert.match(message, /重新运行 Init 可能报告没有文件被改动/);
       assert.doesNotMatch(message, /Retry Init to finish updating the ownership record/);
-      assert.doesNotMatch(message, /a reconciliation journal is pending/);
+      assert.doesNotMatch(message, /有核对日志待处理/);
     } finally {
       rmSync(tempDir, { recursive: true, force: true });
     }
@@ -2046,7 +2046,7 @@ describe("bifrost command ui", () => {
         target: "project (.pi/bifrost.json)",
         recoveryCommand: "/model-router config reconcile --recover",
       });
-      assert.equal(message, "Init could not safely commit the reviewed membership update; existing files were preserved.");
+      assert.equal(message, "Init 无法安全提交已审核的成员更新；既有文件保持不变。");
     } finally {
       rmSync(tempDir, { recursive: true, force: true });
     }
@@ -2072,11 +2072,11 @@ describe("bifrost command ui", () => {
         target: "project (.pi/bifrost.json)",
         recoveryCommand: "/model-router config reconcile --recover",
       });
-      assert.match(message, /does not hold the planned configuration/);
-      assert.match(message, /ownership record matches the planned update/);
-      assert.match(message, /no reconciliation journal is currently present/);
-      assert.doesNotMatch(message, /existing files were preserved/);
-      assert.match(message, /rerunning Init may report that no files were changed/);
+      assert.match(message, /未保存计划配置/);
+      assert.match(message, /归属记录与计划更新一致/);
+      assert.match(message, /当前没有待处理的核对日志/);
+      assert.doesNotMatch(message, /既有文件保持不变/);
+      assert.match(message, /重新运行 Init 可能报告没有文件被改动/);
     } finally {
       rmSync(tempDir, { recursive: true, force: true });
     }
@@ -2102,8 +2102,8 @@ describe("bifrost command ui", () => {
       });
       assert.doesNotMatch(message, /no reconciliation journal was written/);
       assert.doesNotMatch(message, /has nothing to recover/);
-      assert.match(message, /could not check whether a reconciliation journal is pending/);
-      assert.match(message, /reports nothing to recover when no journal exists/);
+      assert.match(message, /但 Init 无法检查是否有待处理的核对日志/);
+      assert.match(message, /若无日志存在，它会报告无需恢复/);
       assert.match(message, /\/model-router config reconcile --recover/);
     } finally {
       rmSync(tempDir, { recursive: true, force: true });
@@ -2133,10 +2133,10 @@ describe("bifrost command ui", () => {
       // The journal can reach `config_installed` and then conflict, so differing
       // bytes do not prove the config rename never happened. Retrying Init would
       // also hit the existing journal, so recovery must come first.
-      assert.doesNotMatch(message, /existing files were preserved/);
-      assert.match(message, /does not hold the planned configuration/);
-      assert.match(message, /may already be partly installed/);
-      assert.match(message, /a reconciliation journal is pending/);
+      assert.doesNotMatch(message, /既有文件保持不变/);
+      assert.match(message, /未保存计划配置/);
+      assert.match(message, /可能已部分安装/);
+      assert.match(message, /有待处理的核对日志/);
       assert.match(message, /\/model-router config reconcile --recover/);
     } finally {
       rmSync(tempDir, { recursive: true, force: true });
@@ -2165,11 +2165,11 @@ describe("bifrost command ui", () => {
         target: "project (.pi/bifrost.json)",
         recoveryCommand: "/model-router config reconcile --recover",
       });
-      assert.doesNotMatch(message, /existing files were preserved/);
-      assert.doesNotMatch(message, /already holds the planned configuration/);
-      assert.match(message, /could not read project \(\.pi\/bifrost\.json\) to check what it now holds/);
-      assert.match(message, /ownership record matches the planned update/);
-      assert.match(message, /No reconciliation journal is currently present/);
+      assert.doesNotMatch(message, /既有文件保持不变/);
+      assert.doesNotMatch(message, /已保存计划配置/);
+      assert.match(message, /无法读取 project \(\.pi\/bifrost\.json\) 以确认其当前内容/);
+      assert.match(message, /归属记录与计划更新一致/);
+      assert.match(message, /当前没有待处理的核对日志/);
     } finally {
       rmSync(tempDir, { recursive: true, force: true });
     }
@@ -2197,8 +2197,8 @@ describe("bifrost command ui", () => {
         recoveryCommand: "/model-router config reconcile --recover",
       });
       // The error path must not follow a link a concurrent writer swapped in.
-      assert.doesNotMatch(message, /already holds the planned configuration/);
-      assert.match(message, /could not read project \(\.pi\/bifrost\.json\) to check what it now holds/);
+      assert.doesNotMatch(message, /已保存计划配置/);
+      assert.match(message, /无法读取 project \(\.pi\/bifrost\.json\) 以确认其当前内容/);
     } finally {
       rmSync(tempDir, { recursive: true, force: true });
     }
@@ -2218,7 +2218,7 @@ describe("bifrost command ui", () => {
         target: "project (.pi/bifrost.json)",
         recoveryCommand: "/model-router config reconcile --recover",
       });
-      assert.equal(message, "Init could not safely commit the reviewed membership update; existing files were preserved.");
+      assert.equal(message, "Init 无法安全提交已审核的成员更新；既有文件保持不变。");
     } finally {
       rmSync(tempDir, { recursive: true, force: true });
     }
@@ -2241,11 +2241,11 @@ describe("bifrost command ui", () => {
         target: "project (.pi/bifrost.json)",
         recoveryCommand: "/model-router config reconcile --recover",
       });
-      assert.match(message, /could not finish recording the ownership receipt/);
-      assert.match(message, /already holds the planned configuration/);
-      assert.match(message, /no reconciliation journal is currently present/);
-      assert.match(message, /ownership record does not hold the planned update/);
-      assert.doesNotMatch(message, /a reconciliation journal is pending/);
+      assert.match(message, /未能完成归属凭据记录/);
+      assert.match(message, /已保存计划配置/);
+      assert.match(message, /当前没有待处理的核对日志/);
+      assert.match(message, /归属记录未保存计划更新/);
+      assert.doesNotMatch(message, /有核对日志待处理/);
     } finally {
       rmSync(tempDir, { recursive: true, force: true });
     }
@@ -2271,9 +2271,9 @@ describe("bifrost command ui", () => {
         target: "project (.pi/bifrost.json)",
         recoveryCommand: "/model-router config reconcile --recover",
       });
-      assert.match(message, /could not confirm the ownership receipt was recorded/);
-      assert.match(message, /ownership record matches the planned update/);
-      assert.doesNotMatch(message, /existing files were preserved/);
+      assert.match(message, /无法确认归属凭据已记录/);
+      assert.match(message, /归属记录与计划更新一致/);
+      assert.doesNotMatch(message, /既有文件保持不变/);
     } finally {
       rmSync(tempDir, { recursive: true, force: true });
     }
@@ -2297,10 +2297,10 @@ describe("bifrost command ui", () => {
         target: "project (.pi/bifrost.json)",
         recoveryCommand: "/model-router config reconcile --recover",
       });
-      assert.match(message, /a reconciliation journal is pending/);
+      assert.match(message, /有待处理的核对日志/);
       assert.match(message, /\/model-router config reconcile --recover/);
-      assert.match(message, /may already be partly installed/);
-      assert.doesNotMatch(message, /existing files were preserved/);
+      assert.match(message, /可能已部分安装/);
+      assert.doesNotMatch(message, /既有文件保持不变/);
     } finally {
       rmSync(tempDir, { recursive: true, force: true });
     }
@@ -2325,10 +2325,10 @@ describe("bifrost command ui", () => {
         target: "project (.pi/bifrost.json)",
         recoveryCommand: "/model-router config reconcile --recover",
       });
-      assert.match(message, /could not read project \(\.pi\/bifrost\.json\) to check what it now holds/);
-      assert.match(message, /ownership record matches the planned update/);
-      assert.doesNotMatch(message, /already holds the planned configuration/);
-      assert.doesNotMatch(message, /existing files were preserved/);
+      assert.match(message, /无法读取 project \(\.pi\/bifrost\.json\) 以确认其当前内容/);
+      assert.match(message, /归属记录与计划更新一致/);
+      assert.doesNotMatch(message, /已保存计划配置/);
+      assert.doesNotMatch(message, /既有文件保持不变/);
     } finally {
       rmSync(tempDir, { recursive: true, force: true });
     }
@@ -2351,11 +2351,11 @@ describe("bifrost command ui", () => {
         target: "project (.pi/bifrost.json)",
         recoveryCommand: "/model-router config reconcile --recover",
       });
-      assert.match(message, /could not check whether a reconciliation journal is pending/);
-      assert.match(message, /reports nothing to recover when no journal exists/);
+      assert.match(message, /但 Init 无法检查是否有待处理的核对日志/);
+      assert.match(message, /若无日志存在，它会报告无需恢复/);
       assert.match(message, /\/model-router config reconcile --recover/);
-      assert.doesNotMatch(message, /no reconciliation journal is currently present/);
-      assert.doesNotMatch(message, /existing files were preserved/);
+      assert.doesNotMatch(message, /当前没有待处理的核对日志/);
+      assert.doesNotMatch(message, /既有文件保持不变/);
     } finally {
       rmSync(tempDir, { recursive: true, force: true });
     }
@@ -2379,11 +2379,11 @@ describe("bifrost command ui", () => {
         target: "project (.pi/bifrost.json)",
         recoveryCommand: "/model-router config reconcile --recover",
       });
-      assert.match(message, /could not read project \(\.pi\/bifrost\.json\) to check what it now holds/);
-      assert.match(message, /No reconciliation journal is currently present/);
-      assert.match(message, /ownership record could not be checked/);
-      assert.doesNotMatch(message, /could not check whether a reconciliation journal is pending/);
-      assert.doesNotMatch(message, /existing files were preserved/);
+      assert.match(message, /无法读取 project \(\.pi\/bifrost\.json\) 以确认其当前内容/);
+      assert.match(message, /当前没有待处理的核对日志/);
+      assert.match(message, /无法检查归属记录/);
+      assert.doesNotMatch(message, /could not check whether 有核对日志待处理/);
+      assert.doesNotMatch(message, /既有文件保持不变/);
     } finally {
       rmSync(tempDir, { recursive: true, force: true });
     }
@@ -2406,7 +2406,7 @@ describe("bifrost command ui", () => {
         target: "project (.pi/bifrost.json)",
         recoveryCommand: "/model-router config reconcile --recover",
       });
-      assert.match(message, /could not acquire reconciliation locks/);
+      assert.match(message, /一致性锁/);
       assert.doesNotMatch(message, /already holds the new memberships/);
     } finally {
       rmSync(tempDir, { recursive: true, force: true });
@@ -2419,7 +2419,7 @@ describe("bifrost command ui", () => {
     const usage = calls
       .filter((call) => call.kind === "notify")
       .map((call) => String(call.value))
-      .find((message) => message.includes("usage: /model-router config reconcile"));
+      .find((message) => message.includes("用法：/model-router config reconcile"));
     assert.ok(usage !== undefined, JSON.stringify(calls));
     // ReconciliationConfigSource is "project" | "workspace" | "user"; the usage
     // string once omitted workspace, so the conflict footer's advice looked invalid.
@@ -2482,12 +2482,12 @@ describe("bifrost command ui", () => {
         if (receiptOnly) assert.equal(configAtCommit, configBeforeCommit);
         else assert.notEqual(configAtCommit, configBeforeCommit);
         const notices = calls.filter((call) => call.kind === "notify").map((call) => String(call.value));
-        const failures = notices.filter((notice) => notice.includes("could not be activated"));
+        const failures = notices.filter((notice) => notice.includes("未能激活"));
         assert.equal(failures.length, 1, JSON.stringify(notices));
         assert.equal(notices.filter((notice) => notice.startsWith("error:")).length, 1, JSON.stringify(notices));
-        assert.match(failures[0], /reload rejected/);
-        assert.match(failures[0], receiptOnly ? /Setup information was saved/ : /Configuration was saved/);
-        assert.equal(notices.some((notice) => notice.includes("reloaded config")), false);
+        assert.match(failures[0], /重载被拒绝/);
+        assert.match(failures[0], receiptOnly ? /初始化信息已保存/ : /配置已保存/);
+        assert.equal(notices.some((notice) => notice.includes("重载配置")), false);
       } finally {
         process.chdir(previousCwd);
         rmSync(tempDir, { recursive: true, force: true });
@@ -2532,12 +2532,12 @@ describe("bifrost command ui", () => {
       assert.deepEqual(saved.models.quick, ["manual/keep", "fixture/chat"]);
       assert.deepEqual(saved.customSetting, { preserve: true });
       assert.deepEqual(saved.classifier, { backend: "prompt", enabled: false, model: "fixture/manual-classifier" });
-      assert.ok(calls.some((call) => call.kind === "notify" && String(call.value).includes("Classifier: off.")));
-      assert.equal(calls.some((call) => call.kind === "notify" && String(call.value).includes("Probing models")), false);
+      assert.ok(calls.some((call) => call.kind === "notify" && String(call.value).includes("判定后端：已关闭")));
+      assert.equal(calls.some((call) => call.kind === "notify" && String(call.value).includes("正在探测模型")), false);
       assert.equal(calls.some((call) => call.kind === "select"), false);
-      const reusedNotice = calls.find((call) => call.kind === "notify" && String(call.value).includes("Using model check from"));
+      const reusedNotice = calls.find((call) => call.kind === "notify" && String(call.value).includes("沿用 "));
       assert.ok(reusedNotice, "expected saved probe provenance in init output");
-      assert.match(String(reusedNotice?.value), /Using model check from \d+[smhd.]+ ago: 1 worked\. Run \/model-router init -f to check again\./);
+      assert.match(String(reusedNotice?.value), /沿用 \d+[smhd.]+ 前的模型检查结果：1 个可用。运行 \/model-router init -f 可重新检查。/);
       assert.doesNotMatch(String(reusedNotice?.value), /file mtime|provider-data freshness|registry refresh and other commands may still use network/i);
     } finally {
       process.chdir(previousCwd);
@@ -2563,9 +2563,9 @@ describe("bifrost command ui", () => {
       await createCommandRouter(makeState() as never)("init", ctx as never);
       assert.equal(probes, 0, "cached all-failed report must not trigger new probes");
       const notices = calls.filter((call) => call.kind === "notify").map((call) => String(call.value));
-      const error = notices.find((value) => value.includes("No usable models found in saved probe results"));
+      const error = notices.find((value) => value.includes("已保存的探测结果"));
       assert.ok(error, `expected cached provenance on no-usable-models exit, got: ${JSON.stringify(notices)}`);
-      assert.match(error ?? "", /No usable models found in saved probe results \(\d+[smhd.]+ old\)\. Run \/model-router init -f after checking access\. Configuration unchanged\./);
+      assert.match(error ?? "", /在已保存的探测结果（\d+[smhd.]+ 前）中没有可用模型。检查访问权限后运行 \/model-router init -f。配置未改变。/);
       assert.doesNotMatch(error ?? "", /file mtime|provider-data freshness|registry refresh and other commands may still use network/i);
     } finally {
       process.chdir(previousCwd);
@@ -2704,7 +2704,7 @@ describe("bifrost command ui", () => {
 
       assert.equal(confirmCalls, 0);
       assert.equal(readFileSync(join(piDir, "bifrost.json"), "utf8"), JSON.stringify({ models: { quick: ["fixture/old"] } }));
-      assert.ok(calls.some((call) => call.kind === "notify" && String(call.value).includes("inventory is incomplete or stale")));
+      assert.ok(calls.some((call) => call.kind === "notify" && String(call.value).includes("Pi 的模型清单不完整或已过期")));
     } finally {
       process.chdir(previousCwd);
       rmSync(tempDir, { recursive: true, force: true });
@@ -2720,7 +2720,7 @@ describe("bifrost command ui", () => {
       const { ctx, calls } = makeCtx([], (_title, options) => options.find((item) => item.startsWith("pi-native")));
       const state = makeState();
       await createCommandRouter(state as never)("classifier", ctx as never);
-      const picker = calls.find((call) => call.kind === "select" && call.title === "Classifier backend");
+      const picker = calls.find((call) => call.kind === "select" && call.title === "判定后端");
       assert.ok(picker?.options?.length);
       assert.ok(picker?.options?.every((item) => !item.startsWith("pi-native")));
       assert.equal(existsSync(join(tempDir, ".pi", "bifrost.json")), false);
@@ -2743,7 +2743,7 @@ describe("bifrost command ui", () => {
       const registry = makeRegistry([], {
         classifierModels: [available, other, longModel, unavailable], availableClassifierModels: [available, other, longModel],
       });
-      const { ctx, calls } = makeCtx([], (title, options) => title === "Classifier backend"
+      const { ctx, calls } = makeCtx([], (title, options) => title === "判定后端"
         ? options.find((item) => item.startsWith("pi-native"))
         : undefined, async (factory) => {
           let result: unknown;
@@ -2761,8 +2761,8 @@ describe("bifrost command ui", () => {
             (value: unknown) => { result = value; },
           ) as { render(width: number): string[]; handleInput?(data: string): void };
           const initial = component.render(100).join("\n");
-          assert.match(initial, /Select classifier model/);
-          assert.match(initial.replace(/\s+/g, " "), /Auto-pick · Uses first model in Pi's catalog/);
+          assert.match(initial, /选择判定模型/);
+          assert.match(initial.replace(/\s+/g, " "), /自动选择 · 使用 Pi 目录中的第一个模型/);
           assert.match(initial, /jev-latest \[typesafe\]/);
           assert.match(initial, /typesafe\/jev-1\.14 \[openrouter\]/);
           assert.match(initial, /organization-with-a-long-name/);
@@ -2771,7 +2771,7 @@ describe("bifrost command ui", () => {
           component.handleInput?.("\u001b[B");
           component.handleInput?.("\u001b[B");
           const narrow = component.render(40).join("\n");
-          assert.match(narrow, /Model name:/);
+          assert.match(narrow.replace(/\s+/g, ""), /模型名称：/);
           assert.ok(narrow.replace(/\s/g, "").includes(longId), narrow);
           component.handleInput?.("\r");
           return result;
@@ -2792,14 +2792,14 @@ describe("bifrost command ui", () => {
     const cases = [
       {
         name: "empty",
-        expected: "catalog loaded but has no available models",
-        absent: "catalog could not be loaded",
+        expected: "Pi 判定模型目录已加载，但没有可用模型",
+        absent: "无法加载 Pi 判定模型目录",
         registry: makeRegistry([], { classifierModels: [] }),
       },
       {
         name: "failed",
-        expected: "catalog could not be loaded",
-        absent: "catalog loaded but has no available models",
+        expected: "无法加载 Pi 判定模型目录",
+        absent: "Pi 判定模型目录已加载，但没有可用模型",
         registry: {
           ...makeRegistry([], { classifierModels: [] }),
           getAvailableOfType: async () => { throw new Error("catalog read failed"); },
@@ -2811,7 +2811,7 @@ describe("bifrost command ui", () => {
       const previousCwd = process.cwd();
       process.chdir(tempDir);
       try {
-        const { ctx, calls } = makeCtx([], (title, options) => title === "Classifier backend"
+        const { ctx, calls } = makeCtx([], (title, options) => title === "判定后端"
           ? options.find((item) => item.startsWith("pi-native")) : undefined, async () => "", testCase.registry);
         await createCommandRouter(makeState() as never)("classifier", ctx as never);
         const notices = calls.filter((call) => call.kind === "notify").map((call) => String(call.value));
@@ -2835,7 +2835,7 @@ describe("bifrost command ui", () => {
       }));
       const available = makePiClassifierModel("openrouter", "typesafe/jev-1.14");
       const registry = makeRegistry([], { classifierModels: [available] });
-      const { ctx, calls } = makeCtx([], (title, options) => title === "Classifier backend"
+      const { ctx, calls } = makeCtx([], (title, options) => title === "判定后端"
         ? options.find((item) => item.startsWith("pi-native")) : undefined, async () => "", registry);
       await createCommandRouter(makeState() as never)("classifier", ctx as never);
       const saved = JSON.parse(readFileSync(join(tempDir, ".pi", "bifrost.json"), "utf8"));
@@ -2905,7 +2905,7 @@ describe("bifrost command ui", () => {
     await dispatch("debug", ctx as never);
 
     const widget = calls.find((call) => call.kind === "widget" && String(call.value).startsWith("bifrost-output:"));
-    assert(widget?.lines?.some((line) => line.includes("openCircuits: 1")));
+    assert(widget?.lines?.some((line) => line.includes("熔断开路数: 1")));
   });
 
   it("shows no open circuits when reliability is disabled", async () => {
@@ -2917,7 +2917,7 @@ describe("bifrost command ui", () => {
     await dispatch("debug", ctx as never);
 
     const widget = calls.find((call) => call.kind === "widget" && String(call.value).startsWith("bifrost-output:"));
-    assert(widget?.lines?.some((line) => line.includes("openCircuits: 0")));
+    assert(widget?.lines?.some((line) => line.includes("熔断开路数: 0")));
   });
 });
 
@@ -3025,10 +3025,10 @@ describe("preview report", () => {
     });
     const lines = renderPreviewReport(report);
 
-    assert(lines.includes("prompt:    direct hit"));
-    assert(lines.includes("source:    regex"));
-    assert(lines.includes("tier:      general"));
-    assert(lines.includes("selected:  fake/chat"));
+    assert(lines.includes("提示词：  direct hit"));
+    assert(lines.includes("来源：    regex"));
+    assert(lines.includes("能力档：  general"));
+    assert(lines.includes("选中模型：fake/chat"));
   });
 
   it("keeps none and n/a placeholders in the text view while JSON omits the keys", () => {
@@ -3044,8 +3044,8 @@ describe("preview report", () => {
     });
     const lines = renderPreviewReport(report);
 
-    assert(lines.includes("model:     none"));
-    assert(lines.includes("confidence: n/a"));
+    assert(lines.includes("判定模型：无"));
+    assert(lines.includes("置信度：无"));
     assert.equal("model" in report, false);
     assert.equal("confidence" in report, false);
   });
@@ -3062,12 +3062,12 @@ describe("preview report", () => {
       display,
     });
 
-    assert(renderPreviewReport(report).includes("confidence: 0"));
+    assert(renderPreviewReport(report).includes("置信度：0"));
   });
 
   it("renders five distinct confidences each as its own exact value in preview, trace, and failure views", async () => {
     const confidences = [0, 0.42, 0.73, 0.999, 1];
-    const attemptLines = (lines: string[]) => lines.filter((line) => line.startsWith("classifier attempt confidence:"));
+    const attemptLines = (lines: string[]) => lines.filter((line) => line.startsWith("档位判定尝试置信度："));
 
     for (const confidence of confidences) {
       const attempt = {
@@ -3077,7 +3077,7 @@ describe("preview report", () => {
         model: "jev-1.13.0",
         confidence,
       };
-      const expected = [`classifier attempt confidence: ${confidence}`];
+      const expected = [`档位判定尝试置信度：${confidence}`];
 
       const report = buildPreviewReport({
         prompt: `prompt ${confidence}`,
@@ -3120,12 +3120,12 @@ describe("preview report", () => {
     // attempt, so a JSON consumer can still see what was recorded.
     assert.equal(report.classifierAttempt?.confidence, 0.93);
     const preview = renderPreviewReport(report);
-    assert(preview.includes("confidence: 0.93"));
-    assert.equal(preview.some((line) => line.startsWith("classifier attempt")), false);
+    assert(preview.includes("置信度：0.93"));
+    assert.equal(preview.some((line) => line.startsWith("档位判定尝试")), false);
 
     const trace = renderTracePreview(buildTracePreview(buildRouteDecisionSummary(classification), true));
-    assert(trace.includes("classifier confidence: 0.93"));
-    assert.equal(trace.some((line) => line.startsWith("classifier attempt")), false);
+    assert(trace.includes("判定置信度：0.93"));
+    assert.equal(trace.some((line) => line.startsWith("档位判定尝试")), false);
   });
 
   it("names the tier a rejected attempt proposed in preview text, trace text and JSON", () => {
@@ -3144,8 +3144,8 @@ describe("preview report", () => {
 
     const report = buildPreviewReport({ prompt: "p", classification, display });
     assert.equal(report.classifierAttempt?.tier, "quick");
-    assert(renderPreviewReport(report).includes("classifier attempt tier: quick"));
-    assert(renderTracePreview(buildTracePreview(buildRouteDecisionSummary(classification), true)).includes("classifier attempt tier: quick"));
+    assert(renderPreviewReport(report).includes("档位判定尝试能力档：quick"));
+    assert(renderTracePreview(buildTracePreview(buildRouteDecisionSummary(classification), true)).includes("档位判定尝试能力档：quick"));
   });
 
   it("keeps a successful attempt when its confidence differs from the classification", () => {
@@ -3166,10 +3166,10 @@ describe("preview report", () => {
     };
 
     const preview = renderPreviewReport(buildPreviewReport({ prompt: "p", classification, display }));
-    assert(preview.includes("classifier attempt confidence: 0.42"));
+    assert(preview.includes("档位判定尝试置信度：0.42"));
 
     const trace = renderTracePreview(buildTracePreview(buildRouteDecisionSummary(classification), true));
-    assert(trace.includes("classifier attempt confidence: 0.42"));
+    assert(trace.includes("档位判定尝试置信度：0.42"));
   });
 
   it("keeps a successful attempt whose model the classification did not report", () => {
@@ -3192,10 +3192,10 @@ describe("preview report", () => {
     };
 
     const preview = renderPreviewReport(buildPreviewReport({ prompt: "p", classification, display }));
-    assert(preview.includes("classifier attempt model: catalog/resolved-model"));
+    assert(preview.includes("档位判定尝试模型：catalog/resolved-model"));
 
     const trace = renderTracePreview(buildTracePreview(buildRouteDecisionSummary(classification), true));
-    assert(trace.includes("classifier attempt model: catalog/resolved-model"));
+    assert(trace.includes("档位判定尝试模型：catalog/resolved-model"));
   });
 
   it("serializes to one parseable line with no prose envelope", () => {
@@ -3259,8 +3259,8 @@ describe("preview report", () => {
     });
     const lines = renderPreviewReport(report);
 
-    assert(lines.includes("selected tier: none"));
-    assert(lines.includes("selected:  none"));
+    assert(lines.includes("选中能力档：无"));
+    assert(lines.includes("选中模型：无"));
   });
 
   it("renders a selection that really is the string none the same way", () => {
@@ -3273,9 +3273,9 @@ describe("preview report", () => {
     });
     const lines = renderPreviewReport(report);
 
-    assert(lines.includes("tier:      none"));
-    assert(lines.includes("selected tier: none"));
-    assert(lines.includes("selected:  none"));
+    assert(lines.includes("能力档：  none"));
+    assert(lines.includes("选中能力档：none"));
+    assert(lines.includes("选中模型：none"));
   });
 
   it("allows a success report to carry no selection keys at all", () => {
@@ -3291,8 +3291,8 @@ describe("preview report", () => {
       fallbackCandidates: [],
     });
 
-    assert(lines.includes("selected tier: none"));
-    assert(lines.includes("selected:  none"));
+    assert(lines.includes("选中能力档：无"));
+    assert(lines.includes("选中模型：无"));
   });
 
   it("still reports a resolved model whose tier is configured", () => {
@@ -3394,7 +3394,7 @@ describe("preview json marker", () => {
     });
 
     assert.deepEqual(report, { ok: false, prompt: "", error: "usage" });
-    assert(calls.some((call) => call.kind === "notify" && String(call.value).includes("usage: /model-router preview --json")));
+    assert(calls.some((call) => call.kind === "notify" && String(call.value).includes("用法：/model-router preview --json")));
   });
 
   it("reports an unclassified failure when no tier matches", async () => {
@@ -3406,7 +3406,7 @@ describe("preview json marker", () => {
     });
 
     assert.deepEqual(report, { ok: false, prompt: "hello", error: "unclassified" });
-    assert(calls.some((call) => call.kind === "notify" && String(call.value).includes("no tier matched")));
+    assert(calls.some((call) => call.kind === "notify" && String(call.value).includes("未匹配到任何能力档")));
   });
 
   it("surfaces rejected direct-classifier confidence in unclassified /model-router preview --json, text, and trace", async () => {
@@ -3435,20 +3435,20 @@ describe("preview json marker", () => {
     assert.equal("backend" in (jsonReport as Record<string, unknown>), false);
     assert.equal("confidence" in (jsonReport as Record<string, unknown>), false);
     assert.equal("tier" in (jsonReport as Record<string, unknown>), false);
-    assert(calls.some((call) => call.kind === "notify" && String(call.value).includes("no tier matched")));
+    assert(calls.some((call) => call.kind === "notify" && String(call.value).includes("未匹配到任何能力档")));
 
     const { ctx: textCtx } = makeCtx();
     const text = (await captureCommandText(async () => {
       await createCommandRouter(state as never)("preview hello", printModeCtx({ ...(textCtx as any), hasUI: false }) as never);
     })).join("\n");
-    assert.match(text, /--- preview ---/u);
-    assert.match(text, /source:    unclassified/u);
-    assert.match(text, /classifier attempt: pi-native \(low_confidence, fallback=none\)/u);
-    assert.match(text, /classifier attempt confidence: 0\.73/u);
-    assert.match(text, /result:    unclassified/u);
-    assert.doesNotMatch(text, /^backend:/mu);
-    assert.doesNotMatch(text, /^confidence:/mu);
-    assert.match(text, /no tier matched/u);
+    assert.match(text, /--- 预览 ---/u);
+    assert.match(text, /来源：    未分类/u);
+    assert.match(text, /档位判定尝试：pi-native（outcome=low_confidence, fallback=none）/u);
+    assert.match(text, /档位判定尝试置信度：0\.73/u);
+    assert.match(text, /结果：    unclassified/u);
+    assert.doesNotMatch(text, /^判定后端：/mu);
+    assert.doesNotMatch(text, /^置信度：/mu);
+    assert.match(text, /未匹配到任何能力档/u);
 
     const [traceJson] = await captureJsonReports(async () => {
       await createCommandRouter(state as never)("preview --trace --json hello", ctx as never);
@@ -3460,8 +3460,8 @@ describe("preview json marker", () => {
     const traceText = (await captureCommandText(async () => {
       await createCommandRouter(state as never)("preview --trace hello", printModeCtx({ ...(ctx as any), hasUI: false }) as never);
     })).join("\n");
-    assert.match(traceText, /outcome: unclassified/u);
-    assert.match(traceText, /^classifier attempt confidence: 0\.73$/mu);
+    assert.match(traceText, /结果：unclassified/u);
+    assert.match(traceText, /^档位判定尝试置信度：0\.73$/mu);
   });
 
   it("preserves zero and missing rejected confidence on unclassified preview JSON and trace", async () => {
@@ -3541,9 +3541,9 @@ describe("preview json marker", () => {
     assert.equal(report.strategy, "largest_context");
     assert.doesNotMatch(JSON.stringify(report), /default-model/);
     const lines = renderPreviewReport(report as unknown as BifrostPreviewSuccess);
-    assert(lines.includes("fallback boundary: explicit"));
-    assert(lines.some((line) => line.includes("attempt 2 (backup,")));
-    assert(lines.some((line) => line.includes("attempt 3 (allowed, largest_context):")));
+    assert(lines.includes("回退边界：显式"));
+    assert(lines.some((line) => line.includes("尝试 2（backup,")));
+    assert(lines.some((line) => line.includes("尝试 3（allowed, largest_context）：")));
     assert.doesNotMatch(lines.join("\n"), /default-model/);
   });
 
@@ -3689,7 +3689,7 @@ describe("preview json marker", () => {
 
     assert.equal(lines.filter((line) => line.startsWith(BIFROST_JSON_PREFIX)).length, 1);
     assert(
-      lines.includes("[bifrost] Classifying preview prompt..."),
+      lines.includes("[bifrost] 正在判定预览提示词的能力档…"),
       `expected the non-TUI progress line, got:\n${lines.join("\n")}`,
     );
   });
@@ -3912,7 +3912,7 @@ describe("preview route trace", () => {
       assert.deepEqual(trace.classification, { source: "unclassified" });
       assert.deepEqual(trace.classifierDisclosure, { enabled: false, configuredClassifierMayReceivePrompt: false });
       assert.equal(JSON.stringify(trace).includes("PRIVATE_PROMPT_CANARY"), false);
-      assert(calls.some((call) => String(call.value).includes("configuration source is invalid")));
+      assert(calls.some((call) => String(call.value).includes("配置来源无效")));
     }
   });
 
@@ -4017,7 +4017,7 @@ describe("command aliases", () => {
       };
       await createCommandRouter(makeState() as never)("init", ctx);
       assert.equal(existsSync(join(tempDir, ".pi", "bifrost.json")), false);
-      assert.ok(calls.some((call) => String(call.value).includes("Inherited config changed")));
+      assert.ok(calls.some((call) => String(call.value).includes("继承配置发生变化")));
     } finally {
       process.chdir(previousCwd);
       if (previousAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
@@ -4051,7 +4051,7 @@ describe("command aliases", () => {
       };
       await createCommandRouter(makeState() as never)("init", ctx);
       assert.equal(existsSync(join(tempDir, ".pi", "bifrost.json")), false);
-      assert.ok(calls.some((call) => String(call.value).includes("Inherited config changed")));
+      assert.ok(calls.some((call) => String(call.value).includes("继承配置发生变化")));
     } finally {
       process.chdir(previousCwd);
       if (previousAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
@@ -4093,7 +4093,7 @@ describe("command aliases", () => {
       assert.equal(last.lines?.length, 0, "probe widget was not cleared after probing");
       assert.ok(workingMessages.some((message) => message !== undefined), "working indicator was never set");
       assert.equal(workingMessages.at(-1), undefined, "working indicator was not reset");
-      assert.ok(calls.some((call) => String(call.value).includes("Inherited config changed")));
+      assert.ok(calls.some((call) => String(call.value).includes("继承配置发生变化")));
     } finally {
       process.chdir(previousCwd);
       if (previousAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
@@ -4119,11 +4119,11 @@ describe("command aliases", () => {
       for (const args of ["init", "init -g"]) {
         await createCommandRouter(makeState() as never)(args, ctx);
       }
-      const summaries = calls.filter((call) => call.lines?.some((line) => line.includes("Bifrost · ready to save")));
-      assert.match(summaries[0]!.lines!.join("\n"), /Fields added\s+.*models/);
+      const summaries = calls.filter((call) => call.lines?.some((line) => line.includes("模型路由 · 准备保存")));
+      assert.match(summaries[0]!.lines!.join("\n"), /新增字段\s+.*models/);
       assert.match(summaries[0]!.lines!.join("\n"), /project \(\.pi\/bifrost\.json\)/);
       assert.match(summaries[1]!.lines!.join("\n"), /user \(.+bifrost\.json\)/);
-      assert.deepEqual(confirmations, ["Apply this configuration?", "Apply this configuration?"]);
+      assert.deepEqual(confirmations, ["应用此配置？", "应用此配置？"]);
       assert.equal(existsSync(join(tempDir, ".pi", "bifrost.json")), false);
       assert.equal(existsSync(join(tempDir, "bifrost.json")), false);
     } finally {
@@ -4155,7 +4155,7 @@ describe("command aliases", () => {
       await createCommandRouter(state as never)("init -f", ctx as never);
       assert.equal(calls.some((call) => call.kind === "select" && call.title === "模型路由器命令"), false);
       assert(calls.some((call) => call.kind === "widget" && String(call.value).startsWith("bifrost-probe:") && call.value !== "bifrost-probe:0"));
-      assert.equal(calls.some((call) => call.kind === "notify" && String(call.value).includes("Using model check from")), false);
+      assert.equal(calls.some((call) => call.kind === "notify" && String(call.value).includes("沿用 ")), false);
     } finally {
       process.chdir(previousCwd);
       rmSync(tempDir, { recursive: true, force: true });
@@ -4275,7 +4275,7 @@ describe("command aliases", () => {
         return false;
       };
       await createCommandRouter(makeState() as never)("init", ctx);
-      assert.ok(calls.some((call) => typeof call.lines === "function" && /Refreshing model catalog/.test((call.lines as any)(null, { fg: (_: string, text: string) => text, bold: (text: string) => text }).render(80).join("\n"))));
+      assert.ok(calls.some((call) => typeof call.lines === "function" && /正在刷新模型目录/.test((call.lines as any)(null, { fg: (_: string, text: string) => text, bold: (text: string) => text }).render(80).join("\n"))));
       assert.equal(confirmations, 1);
       assert.equal(widgetAtConfirmation, "bifrost-probe:0");
       assert.equal(probes, 0);
@@ -4306,12 +4306,12 @@ describe("command aliases", () => {
         const widget = calls.filter((call) => call.kind === "widget" && typeof call.lines === "function").at(-1)?.lines as any;
         assert.ok(widget);
         const theme = { fg: (_color: string, text: string) => text, bold: (text: string) => text };
-        assert.match(widget(null, theme).render(80).join("\n"), /Probing models · 0\/1/);
+        assert.match(widget(null, theme).render(80).join("\n"), /正在探测模型 · 0\/1/);
         return { result: async () => ({ role: "assistant", content: [], usage: { totalTokens: 1 }, stopReason: "error" }) };
       };
       const state = makeState() as any;
       const pending = createCommandRouter(state)("init -f", ctx);
-      assert.ok(calls.some((call) => typeof call.lines === "function" && /Refreshing model catalog/.test((call.lines as any)(null, { fg: (_: string, text: string) => text, bold: (text: string) => text }).render(80).join("\n"))));
+      assert.ok(calls.some((call) => typeof call.lines === "function" && /正在刷新模型目录/.test((call.lines as any)(null, { fg: (_: string, text: string) => text, bold: (text: string) => text }).render(80).join("\n"))));
       assert.equal(sawProbe, false);
       releaseRefresh();
       await pending;
@@ -4346,7 +4346,7 @@ describe("command aliases", () => {
       await createCommandRouter(state)("init -f", ctx);
 
       const widgets = calls.filter((call) => call.kind === "widget" && String(call.value).startsWith("bifrost-probe:"));
-      assert(widgets.some((call) => call.lines?.some((line) => line.includes("Refreshing model catalog"))));
+      assert(widgets.some((call) => call.lines?.some((line) => line.includes("正在刷新模型目录"))));
       assert.equal(widgets.at(-1)?.value, "bifrost-probe:0");
       assert.equal(probes, 0);
       assert.equal(state.registryInventoryEvidence.fixture.status, "stale");
@@ -4432,11 +4432,11 @@ describe("route dispatch", () => {
       await createCommandRouter(state as never)("classifier inherit", ctx as never);
       const output = calls.filter((call) => call.kind === "notify").map((call) => String(call.value)).join("\n");
       if (configured) {
-        assert.match(output, /classification paused/);
-        assert.match(output, /remove only classifierEnabled/);
+        assert.match(output, /档位判定已暂停/);
+        assert.match(output, /仅删除 classifierEnabled/);
       } else {
-        assert.match(output, /configured off takes precedence/);
-        assert.doesNotMatch(output, /resume configured behavior/);
+        assert.match(output, /配置的关闭项优先/);
+        assert.doesNotMatch(output, /恢复配置行为/);
       }
     }
   });
@@ -4452,9 +4452,9 @@ describe("route dispatch", () => {
     });
     await dispatch("classifier status", ctx as never);
     const output = calls.filter((call) => call.kind === "widget").at(-1)?.lines?.join("\n") ?? "";
-    assert.match(output, /Status\s+Off · blocked \(runtime-state-invalid\)/);
-    assert.match(output, /classification is paused/i);
-    assert.ok(calls.some((call) => String(call.value).includes("runtime state is invalid")));
+    assert.match(output, /状态\s+关闭 · blocked（runtime-state-invalid）/);
+    assert.match(output, /档位判定已暂停/);
+    assert.ok(calls.some((call) => String(call.value).includes("档位判定")));
   });
 
   it("rejects classifier on without a session override when its configuration is invalid", async () => {
@@ -4466,7 +4466,7 @@ describe("route dispatch", () => {
     };
     await createCommandRouter(state)("classifier on", ctx as never);
     const output = calls.filter((call) => call.kind === "notify").map((call) => String(call.value)).join("\n");
-    assert.match(output, /error:Classifier remains disabled because its configuration is invalid: TypeSafe classifier model must be exactly "jev-1\.13\.0"\./);
+    assert.match(output, /error:档位判定保持关闭：配置无效：TypeSafe classifier model must be exactly "jev-1\.13\.0"\./);
     assert.deepEqual(state.getClassifierEnablementForSession(sessionManager), { enabled: true, source: "configuration" });
   });
 
@@ -4499,7 +4499,7 @@ describe("route dispatch", () => {
     await inTempDir(async () => {
       await createCommandRouter(state as never)("cache stats", ctx as never);
     });
-    assert.ok(calls.some((c) => c.kind === "notify" && String(c.value).includes("cache:")));
+    assert.ok(calls.some((c) => c.kind === "notify" && String(c.value).includes("分类缓存")));
   });
 
   it("routes cache clear to its own handler and invalidates session cache state", async () => {
@@ -4517,7 +4517,7 @@ describe("route dispatch", () => {
       await createCommandRouter(state as never)("cache clear", ctx as never);
       assert.equal(loadCache(path).length, 0);
     });
-    assert.ok(calls.some((c) => c.kind === "notify" && String(c.value).includes("cache cleared")));
+    assert.ok(calls.some((c) => c.kind === "notify" && String(c.value).includes("分类缓存已清空")));
     assert.deepEqual(state.cacheEntries, []);
     assert.equal(invalidations, 1);
   });
@@ -4528,7 +4528,7 @@ describe("route dispatch", () => {
     const { ctx, calls } = makeCtx();
     const state = makeState();
     await createCommandRouter(state as never)("debug", ctx as never);
-    assert.ok(calls.some((c) => c.kind === "widget" && (c.lines ?? []).includes("--- config ---")));
+    assert.ok(calls.some((c) => c.kind === "widget" && (c.lines ?? []).includes("--- 配置 ---")));
   });
 
   // Each assertion below distinguishes the routed command from fallthrough:
@@ -4544,7 +4544,7 @@ describe("route dispatch", () => {
     await inTempDir(async () => {
       await createCommandRouter(state as never)("reload", ctx as never);
     });
-    assert.ok(calls.some((c) => c.kind === "notify" && String(c.value).includes("Bifrost config reloaded")));
+    assert.ok(calls.some((c) => c.kind === "notify" && String(c.value).includes("模型路由配置已重载")));
     assert.equal(state.pinned, true, "reload must preserve the session-local pin");
   });
 
@@ -4561,7 +4561,7 @@ describe("route dispatch", () => {
 
       await createCommandRouter(state as never)("reliability migrate --fresh", ctx as never);
       assert.equal(existsSync(reliabilityV2Path(process.cwd())), false);
-      assert.ok(calls.some((call) => String(call.value).includes("--fresh is allowed only when no v1 reliability file exists")));
+      assert.ok(calls.some((call) => String(call.value).includes("仅当不存在 v1 健康熔断文件时才允许 --fresh")));
 
       await createCommandRouter(state as never)("reliability migrate", ctx as never);
       const sidecarPath = reliabilityV2Path(process.cwd());
@@ -4572,7 +4572,7 @@ describe("route dispatch", () => {
       rmSync(sourcePath);
       await createCommandRouter(state as never)("reliability migrate", ctx as never);
       assert.deepEqual(readFileSync(sidecarPath), seeded);
-      assert.ok(calls.some((call) => String(call.value).includes("sidecar already exists and was left unchanged")));
+      assert.ok(calls.some((call) => String(call.value).includes("已存在，保持原样")));
     });
   });
 
@@ -4585,15 +4585,15 @@ describe("route dispatch", () => {
       Object.assign(state, { providerCooldownStore });
       await providerCooldownStore.pauseUsage("fixture");
       await createCommandRouter(state as never)("reliability", ctx as never);
-      assert.ok(calls.some((call) => String(call.value).includes("fixture: paused until")));
+      assert.ok(calls.some((call) => String(call.value).includes("fixture: 暂停至")));
       await createCommandRouter(state as never)("reliability reset --provider other", ctx as never);
-      assert.ok(calls.some((call) => String(call.value).includes("not configured or present in cooldown state")));
+      assert.ok(calls.some((call) => String(call.value).includes("未配置或不在冷却状态中")));
       assert.ok(providerCooldownStore.read("fixture").openUntil);
       await createCommandRouter(state as never)("reliability reset --provider fixture", ctx as never);
-      assert.ok(calls.some((call) => String(call.value).includes("Provider fixture cooldown was reset")));
+      assert.ok(calls.some((call) => String(call.value).includes("已清除供应商 fixture 的冷却")));
       assert.equal(providerCooldownStore.read("fixture").openUntil, undefined);
       await createCommandRouter(state as never)("reliability reset --provider *", ctx as never);
-      assert.ok(calls.some((call) => String(call.value).includes("usage: /model-router reliability reset")));
+      assert.ok(calls.some((call) => String(call.value).includes("用法：/model-router reliability reset")));
     });
   });
 
@@ -4615,7 +4615,7 @@ describe("route dispatch", () => {
       await createCommandRouter(state as never)("reliability migrate", ctx as never);
       assert.ok(state["reliabilityV2Store" as keyof typeof state], "existing sidecar is attached");
       assert.deepEqual(readFileSync(reliabilityV2Path(process.cwd())), seededBytes, "existing sidecar left unchanged");
-      assert.ok(calls.some((call) => String(call.value).includes("already exists and was left unchanged")));
+      assert.ok(calls.some((call) => String(call.value).includes("已存在，保持原样")));
     });
   });
 
@@ -4645,7 +4645,7 @@ describe("route dispatch", () => {
       await createCommandRouter(state as never)("reliability migrate", ctx as never);
       assert.equal(state["reliabilityV2Store" as keyof typeof state], undefined, "rejected admission must not attach a store");
       assert.equal(existsSync(reliabilityV2Path(process.cwd())), false, "rejected admission must not write files");
-      assert.ok(calls.some((call) => String(call.value).includes("Repair the reliability settings")));
+      assert.ok(calls.some((call) => String(call.value).includes("请先修复可靠性设置")));
     });
   });
 
@@ -4668,7 +4668,7 @@ describe("route dispatch", () => {
     assert.equal(state.config, lastGoodConfig);
     assert.equal(state.tierPolicyValid, true);
     assert.equal(invalidations, 0);
-    assert.ok(calls.some((call) => String(call.value).includes("reload rejected") && String(call.value).includes("missing")));
+    assert.ok(calls.some((call) => String(call.value).includes("重载被拒绝") && String(call.value).includes("missing")));
   });
 
   it("rejects invalid economic policy on reload without replacing the last-good snapshot", async () => {
@@ -4704,7 +4704,7 @@ describe("route dispatch", () => {
     assert.equal(state.economicSnapshot, lastGoodSnapshot);
     assert.equal(state.economicPolicyValid, true);
     assert.equal(invalidations, 0);
-    const rejection = calls.find((call) => String(call.value).includes("reload rejected"));
+    const rejection = calls.find((call) => String(call.value).includes("重载被拒绝"));
     assert.ok(rejection);
     assert.doesNotMatch(String(rejection.value), /PRIVATE_INVALID_CLASS|PRIVATE_VALUE/);
   });
@@ -4730,7 +4730,7 @@ describe("route dispatch", () => {
       await createCommandRouter(state as never)("reload", ctx as never);
     });
     assert.equal(state.config, lastGoodConfig);
-    const rejection = calls.find((call) => String(call.value).includes("reload rejected"));
+    const rejection = calls.find((call) => String(call.value).includes("重载被拒绝"));
     assert.ok(rejection);
     const message = String(rejection.value);
     assert.equal(message.split("workspace config economics contains an invalid source-local policy.").length - 1, 1, message);
@@ -4753,7 +4753,7 @@ describe("route dispatch", () => {
     });
     assert.equal(state.config, lastGoodConfig);
     assert.equal(invalidations, 0);
-    const rejection = calls.find((call) => String(call.value).includes("reload rejected"));
+    const rejection = calls.find((call) => String(call.value).includes("重载被拒绝"));
     assert.ok(rejection);
     assert.doesNotMatch(String(rejection.value), /PRIVATE_TIMEOUT_VALUE/);
   });
@@ -4776,7 +4776,7 @@ describe("route dispatch", () => {
         await dispatch("reload", ctx as never);
         assert.equal(state.config, lastGoodConfig);
         assert.equal(state.tierPolicyValid, true);
-        assert.ok(calls.some((call) => String(call.value).includes("reload rejected") && String(call.value).includes(expected)));
+        assert.ok(calls.some((call) => String(call.value).includes("重载被拒绝") && String(call.value).includes(expected)));
       }
     });
   });
@@ -4789,8 +4789,8 @@ describe("route dispatch", () => {
     const state = makeState();
     await createCommandRouter(state as never)("providers", ctx as never);
     const lines = calls.filter((c) => c.kind === "widget").flatMap((c) => c.lines ?? []);
-    assert.ok(lines.includes("available providers:"));
-    assert.ok(lines.includes("  fixture: 2 model(s)"));
+    assert.ok(lines.includes("可用供应商："));
+    assert.ok(lines.includes("  fixture：2 个模型"));
   });
 
   it("routes probe", async () => {
@@ -4803,14 +4803,14 @@ describe("route dispatch", () => {
     await inTempDir(async () => {
       await createCommandRouter(state as never)("probe", ctx as never);
     });
-    assert.ok(calls.some((c) => c.kind === "notify" && String(c.value).startsWith("info:Probing 1 model(s)")));
+    assert.ok(calls.some((c) => c.kind === "notify" && String(c.value).startsWith("info:正在用") || String(c.value).startsWith("info:正在探测")));
     const lines = calls.filter((c) => c.kind === "widget").flatMap((c) => c.lines ?? []);
-    assert.ok(lines.includes("--- probe results (1 models) ---"));
-    assert.ok(lines.includes("  ok:      0"), "aligned ok row");
-    assert.ok(lines.includes("  error:   0"), "aligned error row");
-    assert.ok(lines.includes("  timeout: 0"), "aligned timeout row");
-    assert.ok(lines.includes("  skipped: 1"), "aligned skipped row");
-    assert.ok(lines.includes("Current probe results could not be saved."));
+    assert.ok(lines.includes("--- 探测结果（1 个模型） ---"));
+    assert.ok(lines.includes("  可用: 0"), "aligned ok row");
+    assert.ok(lines.includes("  错误: 0"), "aligned error row");
+    assert.ok(lines.includes("  超时: 0"), "aligned timeout row");
+    assert.ok(lines.includes("  跳过: 1"), "aligned skipped row");
+    assert.ok(lines.includes("当前探测结果无法保存。"));
   });
 
   it("does not advertise a stale report when probe persistence fails", async () => {
@@ -4823,8 +4823,8 @@ describe("route dispatch", () => {
       assert.equal(readFileSync(".pi/bifrost-probe.json/old", "utf8"), "stale");
     });
     const output = JSON.stringify(calls);
-    assert.match(output, /Current probe results could not be saved/);
-    assert.doesNotMatch(output, /full results →|Check .*bifrost-probe.json/);
+    assert.match(output, /当前探测结果无法保存/);
+    assert.doesNotMatch(output, /完整结果 →|Check .*bifrost-probe.json/);
   });
 
   for (const saved of [true, false]) {
@@ -4839,21 +4839,21 @@ describe("route dispatch", () => {
       });
       const notices = calls
         .filter((c) => c.kind === "notify")
-        .map((c) => String(c.value).replace(/^(\w+):Probe:\s*/u, "$1:"))
+        .map((c) => String(c.value).replace(/^(\w+):(?:Probe|探测):\s*/u, "$1:"))
         .join("\n");
-      assert.match(notices, /All 1 models responded successfully/);
+      assert.match(notices, /全部 1 个模型均响应成功/);
       if (saved) {
-        assert.doesNotMatch(notices, /could not be saved/);
+        assert.doesNotMatch(notices, /无法保存/);
         // With no notice renderer registered, log() falls back to notify, where
         // success is surfaced as info.
-        assert.match(notices, /^info:All 1 models responded successfully\.$/mu);
+        assert.match(notices, /^info:全部 1 个模型均响应成功。$/mu);
       } else {
-        assert.match(notices, /could not be saved/);
-        assert.match(notices, /^warning:All 1 models responded successfully\. Current probe results could not be saved\.$/mu);
+        assert.match(notices, /无法保存/);
+        assert.match(notices, /^warning:全部 1 个模型均响应成功。当前探测结果无法保存。$/mu);
       }
       const output = JSON.stringify(calls);
-      if (saved) assert.match(output, /full results →/);
-      else assert.doesNotMatch(output, /full results →/);
+      if (saved) assert.match(output, /完整结果 →/);
+      else assert.doesNotMatch(output, /完整结果 →/);
     });
   }
 
@@ -4867,7 +4867,7 @@ describe("route dispatch", () => {
     };
     await createCommandRouter(makeState() as never)("probe", ctx);
     assert.doesNotMatch(JSON.stringify(calls), /SECRET_PROBE_CANARY/);
-    assert.equal(calls.filter((c) => c.kind === "notify" && String(c.value).includes("Probe failed unexpectedly")).length, 1);
+    assert.equal(calls.filter((c) => c.kind === "notify" && String(c.value).includes("探测意外失败")).length, 1);
     assert.ok(calls.some((c) => c.value === "bifrost-probe:0"));
   });
 
@@ -4880,7 +4880,7 @@ describe("route dispatch", () => {
       assert.match(readFileSync(join(process.cwd(), ".pi", "bifrost-probe.json"), "utf8"), /SECRET_PROVIDER_CANARY/);
     });
     assert.doesNotMatch(JSON.stringify(calls), /SECRET_PROVIDER_CANARY/);
-    assert.ok(calls.some((c) => Array.isArray(c.lines) && c.lines.some((line) => line.includes("fixture/chat — error"))));
+    assert.ok(calls.some((c) => Array.isArray(c.lines) && c.lines.some((line) => line.includes("fixture/chat — 错误"))));
   });
 
   it("clears the init proposal after declining", async () => {
@@ -4899,7 +4899,7 @@ describe("route dispatch", () => {
       ]);
       await createCommandRouter(state as never)("init", ctx);
     });
-    const proposal = calls.findIndex((c) => Array.isArray(c.lines) && c.lines.some((line: string) => line.trim() === "Bifrost · ready to save"));
+    const proposal = calls.findIndex((c) => Array.isArray(c.lines) && c.lines.some((line: string) => line.trim() === "模型路由 · 准备保存"));
     assert.ok(proposal >= 0);
     assert.ok(calls.slice(proposal + 1).some((c) => c.value === "bifrost-output:0"));
   });
@@ -4910,7 +4910,7 @@ describe("route dispatch", () => {
     // makeState configures no tiers, so handleBenchmark reports that and
     // returns before reaching the classification pipeline.
     await createCommandRouter(state as never)("benchmark fix the build", ctx as never);
-    assert.ok(calls.some((c) => c.kind === "notify" && String(c.value).includes("no categories configured")));
+    assert.ok(calls.some((c) => c.kind === "notify" && String(c.value).includes("尚未配置任何能力档")));
   });
 
   it("renders a configured benchmark with tier, source and ordered candidates", async () => {
@@ -4946,15 +4946,15 @@ describe("route dispatch", () => {
       "Write a short Python function to reverse a string and explain it briefly.",
       "fix the build",
     ]);
-    assert.ok(lines.some((line) => line.includes("prompt: Write a short Python function to reverse a string and explain it briefly.")), "output echoes the default prompt");
-    assert.ok(lines.some((line) => line.includes("prompt: fix the build")), "output echoes the explicit prompt");
-    assert.ok(lines.some((line) => line.includes("tier: general")));
-    assert.ok(lines.some((line) => line.includes("source: regex")));
+    assert.ok(lines.some((line) => line.includes("提示词: Write a short Python function to reverse a string and explain it briefly.")), "output echoes the default prompt");
+    assert.ok(lines.some((line) => line.includes("提示词: fix the build")), "output echoes the explicit prompt");
+    assert.ok(lines.some((line) => line.includes("能力档: general")));
+    assert.ok(lines.some((line) => line.includes("来源: regex")));
 
     // Only the print-mode run reaches stderr; the TUI run renders an overlay.
     // Headless lines carry a "[bifrost] " prefix; normalize it away for matching.
     const run = lines
-      .slice(0, lines.findIndex((line) => line.includes("prompt: fix the build")))
+      .slice(0, lines.findIndex((line) => line.includes("提示词: fix the build")))
       .map((line) => line.replace(/^\[bifrost\] /u, ""));
     const heading = (tier: string) => run.findIndex((line) => line.trimStart().startsWith(`${tier} (`));
     const general = heading("general");
@@ -4968,9 +4968,9 @@ describe("route dispatch", () => {
     const quickBlock = run.slice(quick);
 
     assert.match(generalBlock[0]!, /^  general \(first → review\):$/u);
-    assert.ok(generalBlock.includes("    fallback: requested_tier_unavailable"));
+    assert.ok(generalBlock.includes("    回退原因：requested_tier_unavailable"));
     assert.equal(generalBlock.some((line) => line.includes("fixture/missing")), false, "an unregistered requested model yields no candidate line");
-    assert.ok(generalBlock.includes("    fallback candidates (review):"));
+    assert.ok(generalBlock.includes("    回退候选（review）："));
     assert.ok(generalBlock.includes("    => fixture/alt ($0.00/1M tokens, ctx 128000)"), "fallback selection is general's");
 
     assert.match(reviewBlock[0]!, /^  review \(first → review\):$/u);
@@ -4982,7 +4982,7 @@ describe("route dispatch", () => {
     assert.equal(quickBlock.some((line) => line.includes("fallback candidates")), false, "quick resolves without a fallback");
     assert.ok(quickBlock.includes("-----------------"), "benchmark footer keeps its width");
 
-    assert.ok(calls.some((c) => c.kind === "status" && String(c.value).includes("benchmarking prompt")));
+    assert.ok(calls.some((c) => c.kind === "status" && String(c.value).includes("正在基准测试提示词")));
   });
 
   it("restores benchmark progress and mode status after rejection", async () => {
@@ -4997,7 +4997,7 @@ describe("route dispatch", () => {
       /classifier down/,
     );
     const messages = calls.filter((c) => c.kind === "working-message").map((c) => String(c.value));
-    assert.ok(messages.includes("Classifying benchmark prompt..."), "busy message was set");
+    assert.ok(messages.includes("正在判定基准提示词的能力档…"), "busy message was set");
     assert.equal(messages.at(-1), "", "busy message was cleared");
     const visible = calls.filter((c) => c.kind === "working-visible").map((c) => c.value);
     assert.equal(visible[0], true);
@@ -5036,7 +5036,7 @@ describe("route dispatch", () => {
     // Bare "preview" with no prompt: only reachable if the prefix route
     // matches the word alone.
     await createCommandRouter(state as never)("preview", ctx as never);
-    assert.ok(calls.some((c) => c.kind === "notify" && String(c.value).includes("usage: /model-router preview <prompt>")));
+    assert.ok(calls.some((c) => c.kind === "notify" && String(c.value).includes("用法：/model-router preview <prompt>")));
   });
 
   it("dispatches previewXYZ to preview, which a space-bounded matcher would not", async () => {
@@ -5047,8 +5047,8 @@ describe("route dispatch", () => {
     await createCommandRouter(state as never)("previewXYZ", ctx as never);
     // The slice leaves "XYZ", so handlePreview classifies it rather than
     // printing usage text. The fake pipeline returns "unclassified".
-    assert.ok(calls.some((c) => c.kind === "notify" && String(c.value).includes("no tier matched")));
-    assert.ok(calls.some((c) => c.kind === "status" && String(c.value).includes("previewing prompt")));
+    assert.ok(calls.some((c) => c.kind === "notify" && String(c.value).includes("未匹配到任何能力档")));
+    assert.ok(calls.some((c) => c.kind === "status" && String(c.value).includes("正在预览提示词")));
     assert.equal(calls.some((c) => c.kind === "select"), false);
   });
 
@@ -5314,11 +5314,11 @@ describe("diagnostics commands", () => {
     await withStubs(() => createCommandRouter(h.state as never)("inspect", h.context as never));
     assert.ok(viewer);
     const first = viewer.render(100).join("\n");
-    assert.match(first, /Loaded configuration/);
+    assert.match(first, /已加载配置/);
     assert.doesNotMatch(first, /Tier: general/);
-    assert.match(first, /Classification/);
-    assert.match(first, /Full configuration/);
-    assert.match(first, /Diagnostics/);
+    assert.match(first, /分类链/);
+    assert.match(first, /完整配置/);
+    assert.match(first, /诊断/);
     viewer.handleInput("j"); viewer.handleInput("\r");
     assert.match(viewer.render(100).join("\n"), /"models":/);
     assert.match(viewer.render(100).join("\n"), /"strategy":/);
@@ -5484,11 +5484,11 @@ describe("diagnostics commands", () => {
     assert.doesNotMatch(JSON.stringify(report), /"remaining"\s*:/);
     (h.context as unknown as { mode: string }).mode = "cli";
     const text = (await withStubs(() => createCommandRouter(h.state as never)("inspect", h.context as never))).join("\n");
-    assert.match(text, /reserve policy: observe/);
-    assert.match(text, /Dimout: enabled \(1 configured tier\)/);
-    assert.match(text, /source=manual-estimate scope=local authority=estimated freshness=current/);
+    assert.match(text, /预留策略：observe/);
+    assert.match(text, /Dimout 降档偏好：已启用（1 个已配置能力档）/);
+    assert.match(text, /来源=manual-estimate 范围=local 权威=estimated 新鲜度=current/);
     assert.match(text, /weekly:week-7\(reset\), monthly:month-2\(current\)/);
-    assert.match(text, /Threshold: 25%\. Windows: monthly=80%\./);
+    assert.match(text, /阈值：25%。 窗口：monthly=80%。/);
     assert.doesNotMatch(text, /\b(?:0\.1|0\.8)\b/);
   });
 
@@ -5517,11 +5517,11 @@ describe("diagnostics commands", () => {
       await dispatch("validate", h.context as never);
       await dispatch("inspect", h.context as never);
     })).join("\n");
-    assert.match(output, /loaded effective config \(run \/model-router reload after editing files\)/);
-    assert.match(output, /Bifrost last registry refresh age:/);
-    assert.match(output, /Registry refresh threshold: 30s/);
-    assert.doesNotMatch(output, /Model catalog: refresh needed/);
-    assert.match(output, /usage\/billing cooldown=on \(provider scope\)/);
+    assert.match(output, /已加载生效配置（编辑配置文件后请运行 \/model-router reload）/);
+    assert.match(output, /模型路由上次刷新模型目录距今：/);
+    assert.match(output, /模型目录刷新阈值：30s/);
+    assert.doesNotMatch(output, /模型目录：需要刷新/);
+    assert.match(output, /用量\/账单冷却=开启 （范围：provider）/);
     assert.doesNotMatch(output, /provider data freshness/i);
     assert.doesNotMatch(output, /PRIVATE_(?:AUTH|LABEL)_SENTINEL/);
   });
@@ -5537,7 +5537,7 @@ describe("diagnostics commands", () => {
     assert.deepEqual(h.counters(), { registryReads: 2, networkCalls: 0, writes: 0 });
 
     const text = (await withStubs(() => createCommandRouter(h.state as never)("inspect", h.context as never))).join("\n");
-    assert.match(text, /Model catalog: refresh needed/);
+    assert.match(text, /模型目录：需要刷新/);
     assert.deepEqual(h.counters(), { registryReads: 4, networkCalls: 0, writes: 0 });
   });
 
@@ -5545,7 +5545,7 @@ describe("diagnostics commands", () => {
     const h = diagnosticHarness();
     (h.context as unknown as { mode: string }).mode = "cli";
     const output = (await withStubs(() => createCommandRouter(h.state as never)("debug", h.context as never))).join("\n");
-    assert.match(output, /Registry refresh threshold: 30s/);
+    assert.match(output, /模型目录刷新阈值：30s/);
   });
 
   it("shows a sanitized strict-config field path in text validation output", async () => {
@@ -5573,7 +5573,7 @@ describe("diagnostics commands", () => {
   it("rejects extra flags without inspecting", async () => {
     const h = diagnosticHarness();
     const lines = await withStubs(() => createCommandRouter(h.state as never)("inspect --json extra", h.context as never));
-    assert.ok(h.calls.some((call) => call.kind === "notify" && String(call.value).includes("usage: /model-router inspect [--json]")));
+    assert.ok(h.calls.some((call) => call.kind === "notify" && String(call.value).includes("用法：/model-router inspect [--json]")));
     assert.equal(lines.some((line) => line.startsWith(BIFROST_JSON_PREFIX)), false);
     assert.deepEqual(h.counters(), { registryReads: 0, networkCalls: 0, writes: 0 });
   });
@@ -5624,7 +5624,7 @@ describe("preview parity with Auto sign-in exclusions", () => {
       display,
     });
     assert.match(report.signInNote ?? "", /not been resolved/);
-    assert(renderPreviewReport(report).some((line) => line.startsWith("sign-in:")));
+    assert(renderPreviewReport(report).some((line) => line.startsWith("登录态：")));
   });
 });
 
@@ -5682,7 +5682,7 @@ describe("init probe cleanup", () => {
         };
         await createCommandRouter(makeState() as never)("init -f", ctx);
         assert(calls.some((call) => call.kind === "widget" && call.value === "bifrost-probe:0"));
-        assert(calls.some((call) => call.kind === "notify" && String(call.value).includes(cancelled ? "cancelled" : "failed")));
+        assert(calls.some((call) => call.kind === "notify" && String(call.value).includes(cancelled ? "已取消" : "失败")));
         assert.equal(existsSync(join(dir, ".pi", "bifrost.json")), false);
       } finally { process.chdir(cwd); }
     });
@@ -5695,7 +5695,7 @@ it("reports unexpected init errors once without exposing exception text", async 
   await createCommandRouter(makeState() as never)("init", ctx);
   const notices = calls.filter((call) => call.kind === "notify");
   assert.equal(notices.length, 1);
-  assert.match(String(notices[0].value), /failed unexpectedly/);
+  assert.match(String(notices[0].value), /意外失败/);
   assert.doesNotMatch(String(notices[0].value), /secret-token/);
 });
 
@@ -5748,7 +5748,7 @@ describe("progress terminal cancellation", () => {
         await pending;
         assert.equal(listener, undefined);
         assert.equal(removals, phase === "init probe" ? 2 : 1);
-        assert.ok(calls.some((call) => call.kind === "notify" && String(call.value).includes("cancelled")));
+        assert.ok(calls.some((call) => call.kind === "notify" && String(call.value).includes("已取消")));
         paths.forEach((path, index) => assert.deepEqual(readFileSync(path), original[index], `${path} must remain byte-for-byte unchanged`));
       } finally {
         process.chdir(previousCwd);

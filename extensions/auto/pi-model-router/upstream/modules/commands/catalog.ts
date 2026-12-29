@@ -107,6 +107,7 @@ export const BIFROST_COMMAND_OPTIONS: readonly CommandSpec[] = [
   // Everything else, in declaration order.
   { value: "cache stats", description: "查看分类缓存统计" },
   { value: "cost", description: "查看本会话用量与成本估算" },
+  { value: "ab", description: "查看 A/B 效果摘要与调优建议", argumentHint: "[apply|dismiss|undo <id>]" },
   {
     value: "decisions",
     description: "查看路由决策汇总（窗口/派发/结果）",

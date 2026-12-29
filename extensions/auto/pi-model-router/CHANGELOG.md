@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.4.0 (2026-12-27)
+
+- 新增日常运行态预算护栏（ADR-0193）：用户级账本按本机时区自然日 + 单会话累计全回合已知费用、未知费用单独计数、80% 预警 / 100% 软降级为最低成本档位与策略，pin/preset 权威优先；账本损坏隔离为 `.corrupt-<日期>` 并显式降级；面板成本页展示预算区并支持 `t`/`d`/`s` 键。
+- 新增双正交在线实验与人工确认调优闭环（ADR-0194）：`router-strategy`（70/15/15 会话级稳定分流，input 阶段调用 `select()` 归因）与 `router-model-effectiveness`；`/model-router ab` 摘要、候选建议及预览/apply/dismiss/undo（apply/undo 复用项目级遮蔽检查 → 原子写 → 校验 → reload 合同，失败回滚，状态落盘失败如实告知）。
+- 运行期 TUI 可见文案全量中文化并去 `Bifrost`（ADR-0195）：集中词典层 + ctx 中文代理、用户可见时间按本机时区、新增配校错误消息同步中文。
+- 接入 pi-lab 公共实验 API：`getContextKeys`/`queryByCtxKey`/`since` 时间窗；策略臂常量单一来源（`upstream/experiment-arms.ts`）；`poolSelection.minConfidence` 可配置；`weighted` 策略支持按有效权重概率抽样的 `in-pool-explore` 臂并如实写 evidence。
+- 档位默认权重模板调整（ADR-0168 D4 部分修订）：`general` 由七维均 3 改为偏成本/速度（推理2/编码3/长上下文3/上下文窗口3/工具4/成本5/速度4），修复未配置 `tiers` 时 `general` 与 `frontier` 生成的分类器 criteria 逐字相同的问题。
+- 修复审查发现：补齐运行期中文词典（超时/回退/失败/准入/严格路由/classifier 暂停与遗留冲突通知）并统一用户可见时间为本机时区；预算降档提示并入状态栏模式标签避免被后续刷新覆盖；预算账本写入加跨进程锁并在锁内重读合并（锁等待异步化不阻塞事件循环）；A/B 候选建议排除 n=0 臂；pi-lab 归档重写前二次校验活跃文件大小防并发 append 丢失；`ab` 命令 apply/undo 失败回滚时不再先输出「已应用/已撤销」；虚拟路由（router/auto）派发记录补齐 `taskSignal`/`experiment.arm` 归因（与物理路径共用 `dispatchAttributionFields`）。
+- 修复审查发现（补丁 #64/#65）：zh 兜底未命中规则保留原文并新增 `zhMessageKnown` 供结构化 widget/通知明细使用；`diagnostics`/`result-viewer` 提示中文化；`localizeError` 保留原始栈与自定义字段；预算账本锁等待上限 80ms→1000ms（异步 sleep）；预算降档未解析（无 `general`/无 cost 评分）时状态栏与通知如实标注「保留档位 + 最省策略」，不再把请求档冒充降档目标；`TuningState.loadWarning` 保存时剔除（不持久化）；`taskSignalFor`/`labelSignalsOf` 异常改为去重 warn 留痕；面板设置预算上限不再用失效的 `?? true` 默认值，护栏关闭时于成功提示中说明。
+- `UPSTREAM.md` 登记本地补丁 #58–#65。
+
 ## 0.3.0 (2026-12-23)
 
 - 随包 skill 目录去上游名：`configure-bifrost` → `configure-router`（`upstream/package.json` 的

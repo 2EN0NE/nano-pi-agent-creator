@@ -315,3 +315,62 @@ test_it "migrates a legacy cwd v1 reliability file exactly once" <<'TEST'
   rm -rf "$work"
   tui_cleanup
 TEST
+
+test_it "downgrades frontier dispatch to general when the daily budget is exhausted" <<'TEST'
+  # 票 06 的真实 Pi e2e：预置当日账本超限 → router 自动把默认 frontier 降档到 general 最便宜可用模型，
+  # 决策记录留下 budget 降档归因。账本路径为用户级 runtime（按 HOME 隔离）。
+  local sandbox="${TMPDIR:-/tmp}/mitsupi-e2e-router-budget-$$"
+  rm -rf "$sandbox"
+  mkdir -p "$sandbox/home/.pi/agent/extensions" "$sandbox/.pi/extensions" \
+    "$sandbox/home/.pi/agent/extensions-data/pi-model-router/runtime"
+
+  for unit in pi-logger pi-config pi-state; do
+    cp -r "$ROOT_DIR/extensions/meta/$unit" "$sandbox/.pi/extensions/$unit"
+  done
+  cp -r "$ROOT_DIR/extensions/auto/pi-model-router" "$sandbox/.pi/extensions/pi-model-router"
+  mkdir -p "$sandbox/.pi/extensions/mock-llm"
+  cp "$ROOT_DIR/test/e2e/helpers/mock-llm.ts" "$sandbox/.pi/extensions/mock-llm/index.ts"
+  cp "$ROOT_DIR/extensions/meta/pi-logger/pi-logger.json" "$sandbox/.pi/pi-logger.json"
+  zenone_link_packages "$sandbox"
+  mkdir -p "$sandbox/node_modules"
+  for dep in ajv fast-deep-equal fast-uri json-schema-traverse require-from-string; do
+    [[ -d "$ROOT_DIR/node_modules/$dep" ]] && ln -sfn "$ROOT_DIR/node_modules/$dep" "$sandbox/node_modules/$dep"
+  done
+  git -C "$sandbox" init --initial-branch main >/dev/null 2>&1 || true
+
+  cat > "$sandbox/home/.pi/agent/extensions-data/pi-model-router/config.json" <<'JSON'
+{
+  "enabled": true,
+  "cache": { "enabled": false },
+  "classifier": { "enabled": false },
+  "models": { "frontier": ["mock-llm/mock-model-1"], "general": ["mock-llm/mock-model-1"] },
+  "default": "frontier",
+  "strategy": "weighted",
+  "budget": { "enabled": true, "dailyUsdLimit": 1, "sessionUsdLimit": 100, "warnRatio": 0.8 }
+}
+JSON
+  local today
+  today=$(date +%Y-%m-%d)
+  printf '{"version":1,"days":{"%s":{"spentUsd":2,"unknownCount":0,"turns":1}},"sessions":{}}\n' "$today" \
+    > "$sandbox/home/.pi/agent/extensions-data/pi-model-router/runtime/budget-ledger.json"
+
+  ( cd "$sandbox" && HOME="$sandbox/home" PI_PRESET_CHAIN=off CI=true pi -a -p "hi" --no-session \
+      >"$sandbox/run.log" 2>&1 ) || true
+
+  local records
+  records=$(find "$sandbox/home/.pi/agent/extensions-data/pi-model-router/runtime/decisions" -name '*.jsonl' 2>/dev/null | head -1)
+  if [[ -z "$records" ]]; then
+    echo "FAIL: 没有决策记录（预算降档应产生 dispatch 记录）"; tail -30 "$sandbox/run.log"; rm -rf "$sandbox"; exit 1
+  fi
+  grep -q '"kind":"dispatch"' "$records" || {
+    echo "FAIL: 没有 dispatch 记录"; cat "$records"; rm -rf "$sandbox"; exit 1; }
+  grep -q '"budget":{[^}]*"status":"degraded"' "$records" || {
+    echo "FAIL: 决策记录缺少预算降档归因"; cat "$records"; rm -rf "$sandbox"; exit 1; }
+  grep -q '"downgradedTo":"general"' "$records" || {
+    echo "FAIL: 未标记降档到 general"; cat "$records"; rm -rf "$sandbox"; exit 1; }
+  grep -q '"tier":"general"' "$records" || {
+    echo "FAIL: 实际派发档位不是 general"; cat "$records"; rm -rf "$sandbox"; exit 1; }
+  echo "PASS: 预算超限后自动降档到 general 并留下决策归因"
+
+  rm -rf "$sandbox"
+TEST

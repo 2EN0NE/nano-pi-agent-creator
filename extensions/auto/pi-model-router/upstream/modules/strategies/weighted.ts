@@ -29,6 +29,8 @@ export interface WeightedSelectionOptions<M extends WeightedCandidate> {
   readonly prompt?: string;
   readonly profiles: ModelProfiles;
   readonly keyOf?: (model: M) => string;
+  /** `in-pool-explore` 实验臂：给定时按有效权重概率抽样而不是确定性取最高分。 */
+  readonly sample?: () => number;
 }
 
 export interface WeightedSelectionRecord {
@@ -39,6 +41,8 @@ export interface WeightedSelectionRecord {
   readonly scores: Record<string, DimensionScores>;
   readonly contextWindowFallback?: boolean;
   readonly estimatedPromptTokens?: number;
+  /** 本次选择来自概率抽样（`in-pool-explore` 臂）时为 true。 */
+  readonly sampled?: boolean;
 }
 
 export interface WeightedSkippedCandidate {
@@ -126,28 +130,11 @@ export function selectWeightedModel<M extends WeightedCandidate>(
     totals.set(key, weightedTotal(scores[key]!, weights));
   }
 
-  let selected: M | undefined;
-  let bestKey: string | undefined;
-  let bestTotal: number | undefined;
-  for (const candidate of eligible) {
-    const key = keyOf(candidate);
-    const total = totals.get(key);
-    if (selected === undefined) {
-      selected = candidate;
-      bestKey = key;
-      bestTotal = total;
-      continue;
-    }
-    if (total !== undefined && bestTotal !== undefined && total > bestTotal) {
-      selected = candidate;
-      bestKey = key;
-      bestTotal = total;
-    } else if (total !== undefined && bestTotal === undefined) {
-      selected = candidate;
-      bestKey = key;
-      bestTotal = total;
-    }
-  }
+  const picked = pickCandidate(eligible, totals, keyOf, options.sample);
+  const selected = picked.selected;
+  const bestKey = picked.key;
+  const bestTotal = picked.total;
+  const sampled = picked.sampled;
 
   const skipped: WeightedSkippedCandidate[] = [];
   // 回退时（全部超窗）没有候选被窗口剔除：它们全部进了加权打分，只能记 `weighted_score`。
@@ -170,8 +157,10 @@ export function selectWeightedModel<M extends WeightedCandidate>(
       model: key,
       reason: "weighted_score",
       // 同分按池序保留前者：写成 `3.5 < 3.5` 会得到自相矛盾的审计字段。
-      evidence:
-        total === bestTotal
+      // 抽样臂不保证被选者分数最高，证据必须如实记录「未被抽中」，不能写成 `<`。
+      evidence: sampled
+        ? `${total.toFixed(1)} not sampled (selected ${bestKey} ${bestTotal.toFixed(1)})`
+        : total === bestTotal
           ? `${total.toFixed(1)} tied with ${bestKey} (pool order)`
           : `${total.toFixed(1)} < ${bestTotal.toFixed(1)}`,
     });
@@ -185,8 +174,63 @@ export function selectWeightedModel<M extends WeightedCandidate>(
     scores,
     ...(contextWindowFallback ? { contextWindowFallback: true } : {}),
     ...(estimatedPromptTokens !== undefined ? { estimatedPromptTokens } : {}),
+    ...(sampled ? { sampled: true } : {}),
   };
   return { selected, skipped, selection };
+}
+
+
+function pickCandidate<M extends WeightedCandidate>(
+  eligible: readonly M[],
+  totals: ReadonlyMap<string, number | undefined>,
+  keyOf: (model: M) => string,
+  sample?: () => number,
+): { selected: M | undefined; key: string | undefined; total: number | undefined; sampled: boolean } {
+  if (sample && eligible.length > 1) {
+    const positiveWeights = eligible.map((candidate) => {
+      const total = totals.get(keyOf(candidate));
+      return total === undefined || !Number.isFinite(total) || total <= 0 ? 0 : total;
+    });
+    const sum = positiveWeights.reduce((acc, value) => acc + value, 0);
+    if (sum > 0) {
+      const u = Math.min(Math.max(sample(), 0), 0.999999999);
+      let acc = 0;
+      let chosenIndex = eligible.length - 1;
+      for (let i = 0; i < eligible.length; i++) {
+        acc += positiveWeights[i]! / sum;
+        if (u < acc) {
+          chosenIndex = i;
+          break;
+        }
+      }
+      const selected = eligible[chosenIndex];
+      const key = selected ? keyOf(selected) : undefined;
+      return { selected, key, total: key ? totals.get(key) : undefined, sampled: true };
+    }
+  }
+  let selected: M | undefined;
+  let bestKey: string | undefined;
+  let bestTotal: number | undefined;
+  for (const candidate of eligible) {
+    const key = keyOf(candidate);
+    const total = totals.get(key);
+    if (selected === undefined) {
+      selected = candidate;
+      bestKey = key;
+      bestTotal = total;
+      continue;
+    }
+    if (total !== undefined && bestTotal !== undefined && total > bestTotal) {
+      selected = candidate;
+      bestKey = key;
+      bestTotal = total;
+    } else if (total !== undefined && bestTotal === undefined) {
+      selected = candidate;
+      bestKey = key;
+      bestTotal = total;
+    }
+  }
+  return { selected, key: bestKey, total: bestTotal, sampled: false };
 }
 
 export function emptyWeightSelectionRecord(tier: string): WeightedSelectionRecord {

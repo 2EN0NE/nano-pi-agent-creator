@@ -16,22 +16,22 @@ it("summarizes unique membership changes while counting duplicate saved entries"
 it("renders conditional preview lines exactly", () => {
   const summary = initSaveSummary(null, bytes({ models: { fast: "a" } }), new Set());
   assert.deepEqual(initSavePreviewLines({ sourceLabel: "project", workingCount: 1, ranProbe: false, probeAge: "2h",
-    summary, receiptOnly: true, classifier: "off", inheritedLines: ["Also uses    global (~/.pi)"], uncategorizedCount: 2 }), [
-    "Bifrost · ready to save", "Save to      project", "Models       1 working model found · cached 2h ago",
-    "Model tiers  fast 1 (+1)", "Setup        model-management information will be saved", "Fields added   models",
-    "Classifier  off", "Also uses    global (~/.pi)", "Uncategorized  2",
-    "Uncategorized models stay out of generated pools.",
-    "1 saved model tier entries were not verified by this check; handwritten entries are preserved.",
+    summary, receiptOnly: true, classifier: "已关闭", inheritedLines: ["Also uses    global (~/.pi)"], uncategorizedCount: 2 }), [
+    "模型路由 · 准备保存", "保存到      project", "模型       1 个可用模型 · 缓存于 2h 前",
+    "Model tiers  fast 1 (+1)", "初始化     将保存模型管理信息", "新增字段   models",
+    "判定后端  已关闭", "Also uses    global (~/.pi)", "未归类  2",
+    "未归类模型不会进入生成的模型池。",
+    "1 条已保存的模型分档条目未被本次检查验证；手写条目已保留。",
   ]);
   assert.deepEqual(initSavePreviewLines({ sourceLabel: "global", workingCount: 0, ranProbe: true, probeAge: "",
-    summary: initSaveSummary(null, bytes({}), new Set()), receiptOnly: false, classifier: "off", inheritedLines: [], uncategorizedCount: 0 }), [
-    "Bifrost · ready to save", "Save to      global", "Models       0 working models found", "Classifier  off",
+    summary: initSaveSummary(null, bytes({}), new Set()), receiptOnly: false, classifier: "已关闭", inheritedLines: [], uncategorizedCount: 0 }), [
+    "模型路由 · 准备保存", "保存到      global", "模型       0 个可用模型", "判定后端  已关闭",
   ]);
 });
 
 it("preserves classifier fallback and configured display", () => {
-  assert.equal(initClassifierSummary(true, { backend: "prompt", auto: true }, undefined, undefined), "prompt (no eligible model; regex fallback)");
-  assert.equal(initClassifierSummary(true, { backend: "prompt", auto: false }, ["a", "b"], undefined), "prompt (a,b, configured)");
+  assert.equal(initClassifierSummary(true, { backend: "prompt", auto: true }, undefined, undefined), "prompt (没有可用模型；使用正则回退)");
+  assert.equal(initClassifierSummary(true, { backend: "prompt", auto: false }, ["a", "b"], undefined), "prompt (a,b, 配置指定)");
 });
 
 it("ignores v3 model description metadata while retaining legacy description tiers", () => {

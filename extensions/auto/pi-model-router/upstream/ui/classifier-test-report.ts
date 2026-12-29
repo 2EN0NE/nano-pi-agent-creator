@@ -50,9 +50,9 @@ function probabilitiesOf(input: ClassifierTestReportInput, backend: string): str
   const attempt = input.result.classifierAttempt;
   const rejected = attempt?.backend === backend ? attempt.rejectedProbabilities : undefined;
   const vector = accepted ?? rejected;
-  if (!vector) return "unknown";
+  if (!vector) return "未知";
   const tiers = input.tiers ?? Object.keys(vector);
-  if (tiers.some((tier) => typeof vector[tier] !== "number")) return "unknown";
+  if (tiers.some((tier) => typeof vector[tier] !== "number")) return "未知";
   const parts = tiers.map((tier) => `${tier}=${formatProbability(vector[tier])}`);
   return parts.length ? parts.join(" ") : "unknown";
 }
@@ -90,7 +90,7 @@ function observedConfidenceOf(input: ClassifierTestReportInput, backend: string)
   const attempt = input.result.classifierAttempt;
   const attempted = attempt?.backend === backend ? attempt.confidence : undefined;
   if (attempted !== undefined) return String(attempted);
-  return "unknown";
+  return "未知";
 }
 
 // A rejected attempt's model belongs to the model that produced it, which may be
@@ -116,72 +116,72 @@ function configuredModelOf(input: ClassifierTestReportInput, backend: string): s
 }
 
 function thresholdLabel(input: ClassifierTestReportInput, backend: string): string {
-  if (backend === CLASSIFIER_BACKEND_IDS.prompt) return "not applicable";
+  if (backend === CLASSIFIER_BACKEND_IDS.prompt) return "不适用";
   return String(input.classifier?.minConfidence ?? 0.8);
 }
 
 function conditionalLines(backend: string, input: ClassifierTestReportInput): string[] {
   const lines: string[] = [];
   if (backend === CLASSIFIER_BACKEND_IDS.typesafe) {
-    lines.push(`credential: ${input.result.classifierAttempt?.credentialSource ?? "unknown"}`);
+    lines.push(`凭据来源：${input.result.classifierAttempt?.credentialSource ?? "未知"}`);
   }
   if (backend === CLASSIFIER_BACKEND_IDS.piNative) {
-    lines.push("credential: unknown (Pi-owned)");
+    lines.push("凭据来源：未知（由 Pi 托管）");
   }
   return lines;
 }
 
 function reasonOf(input: ClassifierTestReportInput, backend: string, accepted: boolean): string {
   const { result } = input;
-  if (accepted) return "accepted";
+  if (accepted) return "已接受";
   if (result.diagnosticTermination) return result.diagnosticTermination.reason;
   const attempt = result.classifierAttempt;
   if (attempt?.backend === backend) return attempt.outcome;
-  return result.classificationOutcome ?? "unknown";
+  return result.classificationOutcome ?? "未知";
 }
 
 function modeLabel(mode: "prompt" | "context"): string {
-  return mode === "context" ? "synthetic context" : "synthetic prompt only";
+  return mode === "context" ? "合成上下文" : "仅合成提示词";
 }
 
 const OUTCOME_LABELS: Readonly<Record<string, string>> = {
-  low_confidence: "did not meet its confidence threshold",
-  timeout: "timed out",
-  auth: "authentication was rejected",
-  network: "could not connect",
-  rate_limited: "was rate limited",
-  http: "returned an HTTP error",
-  invalid_response: "returned an invalid response",
-  missing_key: "has no configured credential",
-  missing_catalog: "has no available classifier model",
-  unsupported: "is unsupported in this environment",
-  circuit_open: "its circuit is open",
-  aborted: "was cancelled",
-  context_denied: "was denied before sending",
-  success: "returned no usable tier",
+  low_confidence: "未达到置信度阈值",
+  timeout: "超时",
+  auth: "鉴权被拒绝",
+  network: "无法连接",
+  rate_limited: "被限流",
+  http: "返回 HTTP 错误",
+  invalid_response: "返回无效响应",
+  missing_key: "未配置凭据",
+  missing_catalog: "没有可用的判定模型",
+  unsupported: "当前环境不支持",
+  circuit_open: "健康熔断已打开",
+  aborted: "已取消",
+  context_denied: "发送前被拒绝",
+  success: "未返回可用的能力档",
 };
 
 const FALLBACK_LABELS: Readonly<Record<string, string>> = {
-  prompt: "prompt classifier",
-  regex: "regex",
-  default: "default tier",
-  none: "no fallback",
+  prompt: "提示词判定模型",
+  regex: "正则",
+  default: "默认能力档",
+  none: "无回退",
 };
 
 function sendCountLabel(sends: number | undefined): string {
   if (sends === undefined) return "";
-  return sends === 1 ? " (1 send)" : ` (${sends} sends)`;
+  return sends === 1 ? "（发送 1 次）" : `（发送 ${sends} 次）`;
 }
 
 function revokedVerdict(sends: number | undefined): string {
-  const count = sends === undefined ? " (send count unknown)" : sendCountLabel(sends);
-  return `Discarded: authority changed${count}; judgment not used`;
+  const count = sends === undefined ? "（发送次数未知）" : sendCountLabel(sends);
+  return `已丢弃：路由权威已变化${count}；判定结果未被采用`;
 }
 
 function deniedVerdict(sends: number | undefined): string {
-  const prefix = sends === 0 ? "Not sent: context denied" : "Context denied";
-  const count = sends === undefined ? " (send count unknown)" : sendCountLabel(sends);
-  return `${prefix}${count} — check classifier status, or run /model-router classifier test for a prompt-only check`;
+  const prefix = sends === 0 ? "未发送：上下文被拒绝" : "上下文被拒绝";
+  const count = sends === undefined ? "（发送次数未知）" : sendCountLabel(sends);
+  return `${prefix}${count} — 请检查分类器状态，或运行 /model-router classifier test 只做提示词判定检查`;
 }
 
 function terminationVerdict(
@@ -191,10 +191,10 @@ function terminationVerdict(
   const sends = attempt?.delegatedSends ?? termination.sends;
   if (termination.reason === "authority_revoked") return revokedVerdict(sends);
   if (termination.reason === "context_denied") return deniedVerdict(sends);
-  if (termination.reason === "direct_stage_absent") return "Not sent: no direct classifier stage is configured";
-  if (termination.reason === "direct_error") return "Direct classifier failed — no route was taken";
-  if (termination.reason === "no_attempt_regex") return "Not sent: a direct model rule matched before the classifier";
-  return "Not sent: no tiers are configured";
+  if (termination.reason === "direct_stage_absent") return "未发送：未配置直接判定阶段";
+  if (termination.reason === "direct_error") return "直接判定失败 — 未执行路由";
+  if (termination.reason === "no_attempt_regex") return "未发送：判定前已有直接模型规则命中";
+  return "未发送：未配置任何能力档";
 }
 
 function fallbackKindOf(result: ClassificationResult): string {
@@ -203,8 +203,8 @@ function fallbackKindOf(result: ClassificationResult): string {
 
 function usedLabel(input: ClassifierTestReportInput): string {
   const { result } = input;
-  if (result.kind === "unclassified") return "no route was taken";
-  return `used ${result.tier} (${FALLBACK_LABELS[fallbackKindOf(result)] ?? "fallback"})`;
+  if (result.kind === "unclassified") return "未执行路由";
+  return `使用 ${result.tier}（${FALLBACK_LABELS[fallbackKindOf(result)] ?? "回退"}）`;
 }
 
 function rejectedVerdict(input: ClassifierTestReportInput, backend: string): string {
@@ -212,10 +212,10 @@ function rejectedVerdict(input: ClassifierTestReportInput, backend: string): str
   const proposed = observedTierOf(input, backend) ?? "unknown";
   const used = usedLabel(input);
   if (attempt?.backend === backend && attempt.outcome === "low_confidence") {
-    return `Rejected: ${proposed} at ${attempt.confidence ?? "unknown"} (threshold ${thresholdLabel(input, backend)}) — ${used}`;
+    return `已拒绝：${proposed} 置信度 ${attempt.confidence ?? "未知"}（阈值 ${thresholdLabel(input, backend)}）— ${used}`;
   }
   const why = attempt?.backend === backend ? (OUTCOME_LABELS[attempt.outcome] ?? attempt.outcome) : "no judgment was accepted";
-  return `Rejected: ${proposed} — ${why} — ${used}`;
+  return `已拒绝：${proposed} — ${why} — ${used}`;
 }
 
 function verdictOf(
@@ -226,9 +226,9 @@ function verdictOf(
 ): string {
   const { result } = input;
   if (result.diagnosticTermination) return terminationVerdict(result.diagnosticTermination, result.classifierAttempt);
-  if (accepted) return `Accepted: ${judgment?.tier ?? "unknown"}`;
-  if (!result.classifierAttempt && result.classificationOutcome === "deadline") return `Classifier deadline exceeded — ${usedLabel(input)}`;
-  if (!result.classifierAttempt) return `No confirmed classifier judgment — ${usedLabel(input)}`;
+  if (accepted) return `已接受：${judgment?.tier ?? "未知"}`;
+  if (!result.classifierAttempt && result.classificationOutcome === "deadline") return `判定总时限已超 — ${usedLabel(input)}`;
+  if (!result.classifierAttempt) return `无已确认的判定结果 — ${usedLabel(input)}`;
   return rejectedVerdict(input, backend);
 }
 
@@ -240,34 +240,34 @@ function finalLines(
 ): string[] {
   const { result } = input;
   const lines = [
-    `final result: ${result.kind === "unclassified" ? "unclassified" : result.tier}`,
-    `final source: ${result.kind === "classified" ? result.source : result.kind}`,
+    `最终结果：${result.kind === "unclassified" ? "未分类" : result.tier}`,
+    `最终来源：${result.kind === "classified" ? result.source : result.kind}`,
   ];
-  if (judgment && judgment.backend !== backend) lines.push(`final backend: ${judgment.backend}`);
-  if (judgment?.model && judgment.model !== testedModel) lines.push(`final model: ${judgment.model}`);
+  if (judgment && judgment.backend !== backend) lines.push(`最终后端：${judgment.backend}`);
+  if (judgment?.model && judgment.model !== testedModel) lines.push(`最终模型：${judgment.model}`);
   return lines;
 }
 
 function elapsedLabel(elapsedMs: number | undefined): string {
-  return elapsedMs === undefined ? "unknown" : `${Math.round(elapsedMs)} ms`;
+  return elapsedMs === undefined ? "未知" : `${Math.round(elapsedMs)} ms`;
 }
 
 function observedLabel(value: string | number | undefined): string {
-  return String(value ?? "unknown (not observed)");
+  return String(value ?? "未知（未观测到）");
 }
 
 function contextReasonLabel(input: ClassifierTestReportInput): string {
   if (input.contextReason) return input.contextReason;
-  if (input.mode === "prompt") return "not applicable";
-  return input.result.diagnosticTermination?.reason ?? "unknown (not observed)";
+  if (input.mode === "prompt") return "不适用";
+  return input.result.diagnosticTermination?.reason ?? "未知（未观测到）";
 }
 
 function budgetsLabel(input: ClassifierTestReportInput): string {
   const budgets = input.budgets;
-  if (!budgets) return "budgets: unknown (not observed)";
-  const total = budgets.totalTimeoutMs === undefined ? "none configured" : `${budgets.totalTimeoutMs} ms`;
-  const transport = budgets.timeoutMs === undefined ? "transport-specific" : `${budgets.timeoutMs} ms`;
-  return `budgets (configured): total deadline ${total}, backend timeout ${transport}, attempts ${budgets.maxAttempts ?? "unknown"}, fallback ${budgets.fallback ?? "unknown"}`;
+  if (!budgets) return "预算：未知（未观测到）";
+  const total = budgets.totalTimeoutMs === undefined ? "未配置" : `${budgets.totalTimeoutMs} ms`;
+  const transport = budgets.timeoutMs === undefined ? "由传输层决定" : `${budgets.timeoutMs} ms`;
+  return `预算（已配置）：总时限 ${total}，后端超时 ${transport}，尝试次数 ${budgets.maxAttempts ?? "未知"}，回退 ${budgets.fallback ?? "未知"}`;
 }
 
 function diagnosticLines(input: ClassifierTestReportInput): string[] {
@@ -278,24 +278,24 @@ function diagnosticLines(input: ClassifierTestReportInput): string[] {
   const elapsed = elapsedLabel(input.elapsedMs);
   return [
     "",
-    `history: ${observedLabel(attempt?.historyObservation)}`,
-    `delegated sends: ${sends ?? "unknown"}`,
-    `elapsed: ${elapsed}`,
-    `correlation: ${correlation ?? "unknown"}`,
-    "cache: bypassed (diagnostic)",
-    `context reason: ${contextReasonLabel(input)}`,
-    `transport: ${observedLabel(attempt?.backend)}`,
-    `transport trace: ${observedLabel(attempt?.traceId)}`,
-    `attempts: ${observedLabel(attempt?.attempts)}`,
+    `历史：${observedLabel(attempt?.historyObservation)}`,
+    `已发送次数：${sends ?? "未知"}`,
+    `耗时：${elapsed}`,
+    `关联键：${correlation ?? "未知"}`,
+    "分类缓存：已跳过（诊断）",
+    `上下文原因：${contextReasonLabel(input)}`,
+    `传输层：${observedLabel(attempt?.backend)}`,
+    `传输追踪：${observedLabel(attempt?.traceId)}`,
+    `尝试次数：${observedLabel(attempt?.attempts)}`,
     budgetsLabel(input),
-    "usage: unknown (not observed)",
+    "用量：未知（未观测到）",
   ];
 }
 
 function configuredModelLine(input: ClassifierTestReportInput, backend: string, testedModel: string | undefined): string[] {
   const configuredModel = configuredModelOf(input, backend);
   if (!configuredModel || configuredModel === testedModel) return [];
-  return [`configured model: ${configuredModel}`];
+  return [`配置模型：${configuredModel}`];
 }
 
 export function buildClassifierTestReport(raw: ClassifierTestReportInput): string[] {
@@ -308,22 +308,22 @@ export function buildClassifierTestReport(raw: ClassifierTestReportInput): strin
   return [
     verdictOf(input, backend, accepted, judgment),
     ...(input.mode ? [
-      `mode: ${modeLabel(input.mode)}`,
-      "scope: classifier transport test only; no real Auto history or generation",
+      `模式：${modeLabel(input.mode)}`,
+      "范围：仅测试判定传输；不使用真实 Auto 历史或生成",
       "",
     ] : []),
-    `backend: ${backendLabelOf(input, backend)}`,
-    `model: ${testedModel ?? "unknown"}`,
+    `判定后端：${backendLabelOf(input, backend)}`,
+    `模型：${testedModel ?? "未知"}`,
     ...configuredModelLine(input, backend, testedModel),
-    `proposed: ${observedTierOf(input, backend) ?? "unknown"}`,
-    `confidence: ${observedConfidenceOf(input, backend)}`,
-    `threshold: ${thresholdLabel(input, backend)}`,
-    `probabilities: ${probabilitiesOf(input, backend)}`,
-    `accepted: ${accepted ? "yes" : "no"}`,
-    ...(accepted ? [] : [`reason: ${reasonOf(input, backend, accepted)}`]),
+    `建议能力档：${observedTierOf(input, backend) ?? "未知"}`,
+    `置信度：${observedConfidenceOf(input, backend)}`,
+    `阈值：${thresholdLabel(input, backend)}`,
+    `概率分布：${probabilitiesOf(input, backend)}`,
+    `已接受：${accepted ? "是" : "否"}`,
+    ...(accepted ? [] : [`原因：${reasonOf(input, backend, accepted)}`]),
     ...finalLines(input, judgment, backend, testedModel),
     ...diagnosticLines(input),
-    `classifier fallback: ${fallbackKindOf(result)}`,
+    `判定回退：${fallbackKindOf(result)}`,
     ...conditionalLines(backend, input),
   ];
 }

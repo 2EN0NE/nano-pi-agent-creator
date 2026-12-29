@@ -16,10 +16,10 @@ function stylePreviewLine(theme: InitTheme, line: string): string {
   }
   const [, label, spacing, rawValue] = match;
   let value = rawValue!;
-  if (label === "Models") {
-    value = value.replace(/\b\d+ working models? found\b/, (count) => theme.fg("success", count));
+  if (label === "模型") {
+    value = value.replace(/\b\d+ 个可用模型\b/, (count) => theme.fg("success", count));
   }
-  if (label === "Lower layers") {
+  if (label === "较低层") {
     value = value.replace(/\b(global|workspace)\b/g, (layer) => theme.fg("accent", layer));
   }
   return theme.fg("muted", label!) + spacing + value;
@@ -126,19 +126,19 @@ export function initSavePreviewLines(input: {
   } = input;
   const { modelTiers, fieldsAdded, fieldsChanged, unverifiedSavedCount } = summary;
   return [
-    "Bifrost · ready to save",
-    `Save to      ${sourceLabel}`,
-    `Models       ${workingCount} working model${workingCount === 1 ? "" : "s"} found${ranProbe ? "" : ` · cached ${probeAge} ago`}`,
+    "模型路由 · 准备保存",
+    `保存到      ${sourceLabel}`,
+    `模型       ${workingCount} 个可用模型${ranProbe ? "" : ` · 缓存于 ${probeAge} 前`}`,
     modelTiers,
-    receiptOnly ? "Setup        model-management information will be saved" : "",
-    fieldsAdded.length ? `Fields added   ${fieldsAdded.join(", ")}` : "",
-    fieldsChanged.length ? `Fields changed   ${fieldsChanged.join(", ")}` : "",
-    `Classifier  ${classifier}`,
+    receiptOnly ? "初始化     将保存模型管理信息" : "",
+    fieldsAdded.length ? `新增字段   ${fieldsAdded.join(", ")}` : "",
+    fieldsChanged.length ? `变更字段   ${fieldsChanged.join(", ")}` : "",
+    `判定后端  ${classifier}`,
     ...inheritedLines,
-    uncategorizedCount ? `Uncategorized  ${uncategorizedCount}` : "",
-    uncategorizedCount ? "Uncategorized models stay out of generated pools." : "",
+    uncategorizedCount ? `未归类  ${uncategorizedCount}` : "",
+    uncategorizedCount ? "未归类模型不会进入生成的模型池。" : "",
     unverifiedSavedCount
-      ? `${unverifiedSavedCount} saved model tier entries were not verified by this check; handwritten entries are preserved.`
+      ? `${unverifiedSavedCount} 条已保存的模型分档条目未被本次检查验证；手写条目已保留。`
       : "",
   ].filter(Boolean);
 }
@@ -149,11 +149,11 @@ export function initClassifierSummary(
   configuredModel: string | string[] | undefined,
   detectedModel: string | undefined,
 ): string {
-  if (!enabled) return "off";
+  if (!enabled) return "已关闭";
   if (detected.backend !== CLASSIFIER_BACKEND_IDS.prompt) {
-    return `${detected.backend} (${detected.auto ? "detected" : "configured"})`;
+    return `${detected.backend} (${detected.auto ? "检测到的默认值" : "配置指定"})`;
   }
-  if (configuredModel) return `prompt (${configuredModel}, configured)`;
-  if (detectedModel) return `prompt (${detectedModel}, detected default)`;
-  return "prompt (no eligible model; regex fallback)";
+  if (configuredModel) return `prompt (${configuredModel}, 配置指定)`;
+  if (detectedModel) return `prompt (${detectedModel}, 检测到的默认值)`;
+  return "prompt (没有可用模型；使用正则回退)";
 }

@@ -53,7 +53,7 @@ describe("result viewer", () => {
     assert.equal(viewer.render(5)[2], "路径0");
     assert.equal(viewer.render(4)[2], "路径");
     assert.deepEqual(viewer.render(3).slice(2, 4), ["路 ", "径0"]);
-    assert.equal(viewer.render(1).join(""), "Resize wider");
+    assert.equal(viewer.render(1).join(""), "");
     assert.equal(viewer.render(5)[2], "路径0");
     const before = viewer.render(12);
     assert.equal(before[3], "│ 路径0    │");

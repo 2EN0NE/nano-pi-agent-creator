@@ -76,3 +76,39 @@ describe('aaCalibration', () => {
 		expect(aaCalibration([1.0], [100], true)).toBeNull();
 	});
 });
+
+describe('checkSRM 加权期望（ADR-0192 D1）', () => {
+	it('符合声明权重比例的非等权样本不误报', () => {
+		// 70 / 15 / 15：总 100 → 期望 70/15/15，实测完全一致
+		const r = checkSRM([70, 15, 15], [70, 15, 15]);
+		expect(r.ok).toBe(true);
+		expect(r.detail).toContain('SRM 正常');
+	});
+
+	it('非等权权重下真实偏离仍被判出', () => {
+		// 声明 70/15/15，实测 10/45/45 → 严重偏离
+		const r = checkSRM([10, 45, 45], [70, 15, 15]);
+		expect(r.ok).toBe(false);
+		expect(r.detail).toContain('声明权重');
+	});
+
+	it('缺省权重保持等权语义（向后兼容）', () => {
+		expect(checkSRM([10, 10]).ok).toBe(true);
+		expect(checkSRM([100, 0]).ok).toBe(false);
+	});
+
+	it('weight: 0 与 stableHashAssign 同义（零份额），不兜底成 1 制造假阳性', () => {
+		// 声明 [1, 0]：第二臂永远拿不到样本是预期行为
+		const r = checkSRM([100, 0], [1, 0]);
+		expect(r.ok).toBe(true);
+		// 零权重臂期望为 0，不应触发小样本护栏而跳过判定
+		const skewed = checkSRM([10, 90], [1, 0]);
+		expect(skewed.ok).toBe(false);
+	});
+
+	it('零权重臂不虚增自由度与取消 Yates 校正（按有效臂数判定）', () => {
+		// 声明 [1, 0, 1]：有效臂 2（df=1、阈值 3.84、Yates 校正）；实测 62/0/38 → χ²≈5.29
+		// 若按 3 臂 df=2（阈值 5.99）且不做连续性校正，会漏报为 SRM 正常
+		expect(checkSRM([62, 0, 38], [1, 0, 1]).ok).toBe(false);
+	});
+});

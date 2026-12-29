@@ -54,3 +54,23 @@ export function logWarn(...args: unknown[]): void {
 export function logInfo(...args: unknown[]): void {
 	logAt('info', args);
 }
+
+/**
+ * 路由关键阶段的结构化日志埋点：只在 pi-logger 桥接存在时输出（上游单测无桥接、
+ * 不污染其 console 捕获断言），带耗时与关键上下文，不写用户原文或凭据。
+ */
+export function logRouteStage(
+	level: Level,
+	event: string,
+	fields: Record<string, unknown>,
+): void {
+	const target = bridge();
+	if (!target) return;
+	const parts = Object.entries(fields)
+		.filter(([, value]) => value !== undefined)
+		.map(([key, value]) => {
+			if (value === null) return `${key}=null`;
+			return `${key}=${typeof value === 'object' ? JSON.stringify(value) : String(value)}`;
+		});
+	target.log(level, `[route] ${event}${parts.length > 0 ? ' ' + parts.join(' ') : ''}`);
+}

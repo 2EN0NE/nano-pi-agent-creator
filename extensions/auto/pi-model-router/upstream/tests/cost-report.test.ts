@@ -36,8 +36,8 @@ describe("session cost report", () => {
     assert.equal(data.activeBranch.malformed, 4);
     assert.equal(data.allRetained.totals.incomplete, 4);
     const report = formatCostText(data).join("\n");
-    assert.match(report, /Current branch: \$0\.100000 \+ unknown/);
-    assert.match(report, /All retained: \$0\.100000 · partial/);
+    assert.match(report, /当前分支：\$0\.100000 \+ 未知/);
+    assert.match(report, /全部保留：\$0\.100000 · 部分数据/);
   });
   it("groups active-branch responses by user boundary without merging mixed models", () => {
     const firstUser = { type: "message", message: { role: "user", content: "PRIVATE PROMPT CANARY" } };
@@ -91,11 +91,11 @@ describe("session cost report", () => {
     const report = formatCostText(data).join("\n");
     assert.equal(data.allRetained.totals.input, 1024);
     assert.match(report, /p\/openai\/gpt-4 · \$0\.750000/);
-    assert.match(report, /Input 15 · Output 4/);
-    assert.match(report, /Other: compaction \(model unspecified\) · \$0\.100000/);
-    assert.match(report, /Other: auxiliary usage entry/);
-    assert.match(report, /Other: tool result/);
-    assert.match(report, /Other: branch summary \(model unspecified\)/);
+    assert.match(report, /输入 15 · 输出 4/);
+    assert.match(report, /其他：compaction \(model unspecified\) · \$0\.100000/);
+    assert.match(report, /其他：auxiliary usage entry/);
+    assert.match(report, /其他：tool result/);
+    assert.match(report, /其他：branch summary \(model unspecified\)/);
     assert.doesNotMatch(report, /CANARY|secret-tool|cache_warm/);
   });
 
@@ -109,11 +109,11 @@ describe("session cost report", () => {
     ] as any;
     const data = getCostReportData(entries, entries);
     const report = formatCostText(data).join("\n");
-    assert.match(report, /p\/m · \$0\.000000[\s\S]*?Input 1 · Output 0 \(partial\)/);
+    assert.match(report, /p\/m · \$0\.000000[\s\S]*?输入 1 · 输出 0（部分数据）/);
     assert.match(report, /p\/n · \$0\.000000/);
-    assert.match(report, /p\/missing · unavailable/);
+    assert.match(report, /p\/missing · 不可用/);
     assert.equal(data.activeBranch.malformed, 1);
-    assert.match(report, /Zero does not prove usage is free/);
+    assert.match(report, /显示为零不能证明用量免费/);
 
     const incompleteEntries = [
       { type: "message", message: { role: "assistant", provider: "p", model: "m", usage: usage(1, 0.1) } }, null,
@@ -122,7 +122,7 @@ describe("session cost report", () => {
     assert.equal(incomplete.allRetained.totals.usageValid, false);
     assert.equal(incomplete.allRetained.totals.costValid, false);
     assert.equal(incomplete.allRetained.totals.incomplete, 1);
-    assert.match(formatCostText(incomplete).join("\n"), /Current branch: \$0\.100000 \+ unknown/);
+    assert.match(formatCostText(incomplete).join("\n"), /当前分支：\$0\.100000 \+ 未知/);
   });
 
   it("registers and runs the real /model-router cost command repeatedly", async () => {
@@ -161,20 +161,20 @@ describe("session cost report", () => {
       assert.ok(command);
       await command("cost", ctx);
       await command("cost", ctx);
-      assert.equal(output.filter((value) => value.includes("Current branch: $0.200000")).length, 2);
-      assert.equal(output.filter((value) => value.includes("Models (current branch)")).length, 2);
+      assert.equal(output.filter((value) => value.includes("当前分支：$0.200000")).length, 2);
+      assert.equal(output.filter((value) => value.includes("模型（当前分支）")).length, 2);
 
       recorded = [...recorded, { type: "message", message: null }] as any;
       await command("cost", ctx);
-      assert.ok(output.some((value) => value.includes("Current branch: $0.200000 + unknown")));
+      assert.ok(output.some((value) => value.includes("当前分支：$0.200000 + 未知")));
 
       recorded = Array.from({ length: 16 }, (_, index) => ({ type: "message", message: { role: "assistant", provider: "fake", model: `model-${String(index).padStart(2, "0")}`, usage: usage(index, 0.1) } })) as any;
       const tuiCtx = Object.assign(ctx, { mode: "tui", hasUI: true });
       await command("cost", tuiCtx);
       assert.equal(overlayOptions.overlay, true);
-      assert.match(viewer.render(120).join("\n"), /Requests.*Models/);
+      assert.match(viewer.render(120).join("\n"), /请求.*模型/);
       viewer.handleInput("\t");
-      assert.match(viewer.render(120).join("\n"), /\[Models\]/);
+      assert.match(viewer.render(120).join("\n"), /\[模型\]/);
       viewer.handleInput("\x1b[6~");
       viewer.handleInput("\x1b[B");
       assert.match(viewer.render(120).join("\n"), /fake\/model-15/);

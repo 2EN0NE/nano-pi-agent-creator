@@ -1,10 +1,13 @@
-import { logError, logWarn } from "./logging.ts";
+import { logError, logRouteStage, logWarn } from "./logging.ts";
+import { budgetDowngradeTier, budgetNoticeText, clearPendingClassifierCost, configureBudgetRuntime, currentBudgetSnapshot, markDegradedNotified, noteClassifierCost, recordBudgetTurn, sessionKeyOf, shouldEmitBudgetWarn } from "./budget-runtime.ts";
+import { AB_SUMMARY_UNAVAILABLE_LINES, abSummaryLines, collectTuningSuggestions, hasLabExperimentManager, loadTuningState, rememberPendingSuggestions, saveTuningState, tuningSuggestionLines } from "./ab-insights.ts";
 import { askPoolJudgment, poolCandidates, resolvePoolJudgmentVersion, POOL_CAPABILITY, POOL_TIMEOUT_MS } from "./pool-judgment.ts";
 import { appendDecision, decisionIdOf, readRecentDecisions, recordNotOptedIn, recordOutcome, recordPausedByPreset, recordRouteDecision, recordStateTransition, resetStateTransitions, ROUTING_DECISION_KINDS, type OutcomeUsage } from "./router-decisions.ts";
 import { openRouterPanel, type PanelClassifierView, type PanelData, type PanelConfigView, type PoolTier, type RouterPanelView } from "./router-panel.ts";
 import { applyPanelConfigMutation, panelCatalogModels } from "./modules/pi/commands/panel-config.ts";
 import { RUNTIME_STATE_HINT, runtimeFile } from "./router-paths.ts";
-import { generateClassifierCriteria, loadModelProfiles } from "./model-profiles.ts";
+import { generateClassifierCriteria, loadModelProfiles, matchedPromptBoosts } from "./model-profiles.ts";
+import { effectiveStrategyArm, strategyArmFor, type EffectiveStrategyArm } from "./experiment-arms.ts";
 import { resolveClassifierTakeover } from "./classifier-takeover.ts";
 import { createClassifierDecisionGate } from "./classifier-decision-gate.ts";
 import { inspectDimoutFields } from "./modules/dimout/diagnostics.ts";
@@ -33,6 +36,7 @@ import {
   type DirectClassifierAttempt,
   type DirectClassifierObservation,
   type ClassificationResult,
+  type RouteDecisionSummary,
 } from "./classification-pipeline.ts";
 import type { ClassificationJudgment } from "./classifier-backends.ts";
 import type { TypeSafeObservation } from "./classifier-metrics.ts";
@@ -233,6 +237,8 @@ function reportClassifierAttempt(
 ): void {
   try {
     const attempt = result.classifierAttempt;
+    // ADR-0193 D1：本回合已知判定费用并入预算账本（未知 → 记 null，由 turn_end 计入 unknown）。
+    if (attempt) noteClassifierCost(ctx, attempt.fallbackKind === "prompt" ? null : attempt.costUsd ?? null);
     if (!attempt) {
       if (result.kind === "classified" && result.source === "classifier" && result.judgment?.backend === "prompt") {
         const recovered = classifierNoticeStates.get(ctx.sessionManager)?.delete("pipeline") ?? false;
@@ -746,6 +752,7 @@ export default function bifrostExtension(pi: ExtensionAPI) {
   }
 
   const config = bootConfig;
+  configureBudgetRuntime(() => runtimeFile("budget-ledger.json", process.cwd()));
   const detectionEngine = createDetectionEngine();
 
   // Validate config on startup. Errors are logged; the extension
@@ -1208,6 +1215,14 @@ export default function bifrostExtension(pi: ExtensionAPI) {
       candidatePool: [], skipped: [], classifierCostUsd: attempt?.fallbackKind === "prompt" ? null : attempt?.costUsd ?? null, promptTokens: null,
       tierJudgment,
     });
+    logRouteStage("info", "tier-judgment", {
+      decisionId: id,
+      tier: result.kind === "unclassified" ? undefined : result.tier,
+      source: tierJudgment.source,
+      outcome: tierJudgment.outcome,
+      durationMs: tierJudgment.durationMs,
+      confidence: tierJudgment.confidence,
+    });
   }
 
   async function chooseInPool(ctx: ExtensionContext, input: {
@@ -1241,15 +1256,19 @@ export default function bifrostExtension(pi: ExtensionAPI) {
     const callerSignal = signal ? AbortSignal.any([signal, timeout]) : timeout;
     const started = performance.now();
     let answer: Awaited<ReturnType<typeof askPoolJudgment>> | undefined;
+    logRouteStage("info", "pool-judgment-start", { decisionId: input.judgmentId, tier, candidateCount: candidates.length });
     const recommended = await poolDecisionGate.run({
       callerSignal,
       classify: (gateSignal, offline) => offline || poolDecisionGate.token() !== token || !current()
         ? Promise.resolve(undefined) : askPoolJudgment({
           registry: ctx.modelRegistry as PiClassifierRegistry, model, prompt, tier, version, cwd: ctx.cwd,
+          ...(typeof state.config.poolSelection?.minConfidence === "number" ? { minConfidence: state.config.poolSelection.minConfidence } : {}),
           candidates, profiles: loadModelProfiles(process.cwd()), signal: gateSignal ?? callerSignal,
         }).then(result => { answer = result; return result.model; }),
       fallback: async () => undefined,
     });
+    // 池内选模判定费用同样属于本回合已知判定费用（未实际发起则不记）。
+    if (answer) noteClassifierCost(ctx, answer.costUsd ?? null);
     const authorityCurrent = current();
     const fresh = authorityCurrent ? refresh() : initial;
     const authorized = poolDecisionGate.token() === token;
@@ -1265,12 +1284,39 @@ export default function bifrostExtension(pi: ExtensionAPI) {
         ...(admitted ? { model: modelKey(admitted) } : {}), durationMs: Math.round(performance.now() - started),
       },
     });
+    logRouteStage("info", "pool-judgment-result", {
+      decisionId: input.judgmentId,
+      tier,
+      outcome: !answer ? "not-called" : admitted ? "accepted" : "rejected",
+      reason: !admitted ? (!authorityCurrent ? "authority-changed" : !authorized ? "unauthorized" : answer?.reason) : undefined,
+      recommended: recommended ?? undefined,
+      admitted: admitted ? modelKey(admitted) : undefined,
+      confidence: answer?.confidence,
+      durationMs: Math.round(performance.now() - started),
+    });
     if (!authorityCurrent) throw new Error("Bifrost: routing authority changed during pool selection; no model was dispatched.");
     if (!admitted) return fresh;
     input.onAccepted(token);
     const { weighted: _weighted, ...resolution } = fresh.resolution;
-    return { ...fresh, resolution: { ...resolution, selected: admitted,
-      skipped: resolution.skipped.filter(candidate => candidate.reason !== "weighted_score"),
+    const withoutWeightedScore = (skipped: typeof resolution.skipped) =>
+      skipped.filter(candidate => candidate.reason !== "weighted_score");
+    // 采纳后不仅替换顶层 selected/skipped，还要同步 primary（以及显式边界下的 attemptedTiers），
+    // 否则 buildRouteDecisionSummary 仍从 primary.skipped 读到旧的 weighted_score 剔除项，
+    // 会出现「派发模型同时被记为 weighted_score 剔除」的自相矛盾审计记录。
+    const attemptResolutionOf = (pool: (typeof resolution)["primary"]) => ({
+      ...pool,
+      selected: admitted,
+      skipped: withoutWeightedScore(pool.skipped),
+    });
+    const updatedAttempted = resolution.attemptedTiers?.map(attempt =>
+      attempt.tier === tier ? { ...attempt, resolution: attemptResolutionOf(attempt.resolution) } : attempt,
+    );
+    return { ...fresh, resolution: {
+      ...resolution,
+      selected: admitted,
+      skipped: withoutWeightedScore(resolution.skipped),
+      primary: attemptResolutionOf(resolution.primary),
+      ...(updatedAttempted ? { attemptedTiers: updatedAttempted } : {}),
     } };
   }
 
@@ -3225,6 +3271,208 @@ export default function bifrostExtension(pi: ExtensionAPI) {
     return generation === undefined || (generation === (state.configGeneration ?? 0) && state.enabled && !state.pinned && !signal?.aborted);
   }
 
+  /**
+   * 预算降档目标档位：优先 `general`；若配置里没有该档（自定义档名很常见），
+   * 按 profiles 的 cost 分（5=省）选最省档位，并优先排除当前请求档位——
+   * 不能回退 `config.default`，它很可能就是正在被降档的 frontier 档本身（那等于没降档）。
+   *
+   * 候选必须严格更省（cost 分更高）：请求档本身已最省时不把请求改派到更贵档位；
+   * 没有任何 cost 评分时不静默落到任意池键（那可能选回更贵档位）：保留请求档（仍切 cheapest 策略）
+   * 并返回 `resolved: false`，由调用方在日志/决策记录中显式留痕。
+   */
+  function resolveDowngradeTier(requested: string, config: BifrostConfig): { tier: string; resolved: boolean } {
+    const pools = config.models ?? {};
+    const has = (tier: string) => Object.prototype.hasOwnProperty.call(pools, tier);
+    const tiers = Object.keys(pools).filter(has);
+    if (tiers.length === 0) return { tier: requested, resolved: false };
+    // 请求档本身就是 general（降档约定目标）时视为已到位。
+    if (requested === "general" && has("general")) return { tier: "general", resolved: true };
+    const others = tiers.filter(tier => tier !== requested);
+    // 没有其他档位可降：保留请求档位但标记 unresolved（仅切 cheapest 策略，审计字段不谎报已换档）。
+    if (others.length === 0) return { tier: requested, resolved: false };
+    const profiles = loadModelProfiles(process.cwd());
+    const avgCost = (tier: string): number | undefined => {
+      const declared = pools[tier];
+      const ids = Array.isArray(declared) ? declared : typeof declared === "string" ? [declared] : [];
+      const scores = ids
+        .map(id => profiles.models?.[id]?.scores?.cost)
+        .filter((value): value is number => typeof value === "number" && Number.isFinite(value));
+      return scores.length > 0 ? scores.reduce((sum, value) => sum + value, 0) / scores.length : undefined;
+    };
+    const requestedCost = has(requested) ? avgCost(requested) : undefined;
+    if (requestedCost === undefined) return { tier: requested, resolved: false };
+    // 优先 general，但同样受「严格更省」约束：请求档已不贵于 general 时不改派到更贵档位。
+    if (has("general")) {
+      const generalCost = avgCost("general");
+      if (generalCost !== undefined && generalCost > requestedCost) return { tier: "general", resolved: true };
+    }
+    let best: string | undefined;
+    let bestCost = requestedCost;
+    for (const tier of others) {
+      const cost = avgCost(tier);
+      if (cost !== undefined && cost > bestCost) {
+        best = tier;
+        bestCost = cost;
+      }
+    }
+    if (best === undefined) return { tier: requested, resolved: false };
+    return { tier: best, resolved: true };
+  }
+
+  function budgetGateFor(ctx: ExtensionContext, requestedTier: string) {
+    const cfg = state.config.budget;
+    if (!cfg?.enabled) return undefined;
+    const gate = budgetDowngradeTier(ctx, cfg, { pinned: state.pinned, presetTakeover: presetTakesOverModel() !== null });
+    // 状态栏每轮重设（不是一次性通知）：输入阶段会先写 classifying 覆盖同一 status key
+    if (gate?.downgraded) {
+      const target = resolveDowngradeTier(requestedTier, state.config);
+      if (!target.resolved) {
+        logRouteStage("warn", "budget-downgrade-unresolved", {
+          requestedTier,
+          configuredTiers: Object.keys(state.config.models ?? {}),
+        });
+      }
+      setBifrostStatus(ctx, `预算降档 · ${target.tier}`, "warning");
+    }
+    if (gate?.notice) {
+      markDegradedNotified(sessionKeyOf(ctx));
+      log(ctx, gate.notice, "warning");
+    }
+    return gate;
+  }
+
+  function budgetAttributionFor(ctx: ExtensionContext, requestedTier: string): RouteDecisionSummary["budget"] | undefined {
+    const cfg = state.config.budget;
+    if (!cfg?.enabled) return undefined;
+    const gate = budgetDowngradeTier(ctx, cfg, { pinned: state.pinned, presetTakeover: presetTakesOverModel() !== null });
+    const ev = gate?.evaluation;
+    if (!ev || ev.status === "ok") return undefined;
+    const target = gate?.downgraded ? resolveDowngradeTier(requestedTier, state.config) : undefined;
+    return {
+      status: ev.status,
+      dailyUsd: ev.dailyUsd,
+      sessionUsd: ev.sessionUsd,
+      ...(ev.reason ? { reason: ev.reason } : {}),
+      // 实际降档目标档位（配置无 general 时可能与 general 不同），与 resolveForTier/状态栏同口径。
+      ...(target ? { downgradedTo: target.tier } : {}),
+      ...(target && !target.resolved ? { downgradeUnresolved: true } : {}),
+    };
+  }
+
+  const loggedBudgetFailures = new Set<string>();
+
+  async function recordBudgetFromTurn(
+    event: { message?: { role?: string } },
+    ctx: ExtensionContext,
+  ): Promise<void> {
+    if (event.message?.role !== "assistant") return;
+    const usage = outcomeUsageOf(event.message);
+    let evaluation: Awaited<ReturnType<typeof recordBudgetTurn>>;
+    try {
+      evaluation = await recordBudgetTurn(ctx, usage, state.config.budget);
+    } catch (error) {
+      // 边界：账本/锁 IO 失败（EACCES/EROFS/ENOSPC 等）不能打断 turn_end 后续的可靠性记账与重试。
+      const detail = error instanceof Error ? error.message : String(error);
+      const key = `${(error as NodeJS.ErrnoException)?.code ?? ""}:${detail}`;
+      logError("[budget] failed to record turn spend; budget guardrail skipped this turn", {
+        error: detail,
+        code: (error as NodeJS.ErrnoException)?.code ?? null,
+      });
+      if (!loggedBudgetFailures.has(key) && loggedBudgetFailures.size < 20) {
+        loggedBudgetFailures.add(key);
+        try {
+          log(ctx, "预算记账失败；本次回合跳过预算护栏，路由继续。请检查运行态账本目录的读写权限。", "warning");
+        } catch { /* 告警失败不阻塞回合收尾 */ }
+      }
+      return;
+    }
+    if (!evaluation) return;
+    if (evaluation.status === "warn" && shouldEmitBudgetWarn(sessionKeyOf(ctx))) {
+      log(ctx, budgetNoticeText(evaluation), "warning");
+    }
+  }
+
+  interface ExperimentArmBridge {
+    armFor?: (sessionId: string) => string | undefined;
+  }
+
+  /** 在线实验策略臂桥（根层 lab-wiring 在 pi-lab 可用时挂载；缺失即按既有配置路由）。 */
+  function experimentStrategyArm(ctx: ExtensionContext, config: BifrostConfig = state.config): EffectiveStrategyArm | undefined {
+    const bridge = (globalThis as { __piModelRouterExperiment?: ExperimentArmBridge }).__piModelRouterExperiment;
+    const sessionId = observedClassifierSessionId(ctx.sessionManager);
+    if (!bridge?.armFor || !sessionId) return undefined;
+    const assignedRaw = bridge.armFor(sessionId);
+    const assigned = assignedRaw === "weighted" || assignedRaw === "in-pool-explore" || assignedRaw === "pool-judgment" ? assignedRaw : undefined;
+    if (!assigned) return undefined;
+    const authorityBlocked = !state.enabled || state.pinned || presetTakesOverModel() !== null;
+    const budgetGate = config.budget?.enabled
+      ? budgetDowngradeTier(ctx, config.budget, { pinned: state.pinned, presetTakeover: presetTakesOverModel() !== null })
+      : undefined;
+    return effectiveStrategyArm({
+      assigned,
+      authorityBlocked,
+      budgetBlocked: budgetGate?.downgraded === true,
+      poolJudgmentEnabled: config.poolSelection?.enabled === true,
+    });
+  }
+
+  /** 任务信号（用于效果实验 tier:signal 分桶，取第一个命中的 promptSignal id，否则 general） */
+  const loggedTaskSignalFailures = new Set<string>();
+  function taskSignalFor(prompt: string | undefined): string {
+    if (!prompt) return "general";
+    try {
+      const matched = matchedPromptBoosts(prompt, loadModelProfiles(process.cwd()).promptSignals).matched;
+      return matched[0] ?? "general";
+    } catch (error) {
+      // 边界：分桶信号属遥测，失败不阻断路由，但必须留痕（区分「未命中信号」与「采集报错」）。
+      const detail = error instanceof Error ? error.message : String(error);
+      if (!loggedTaskSignalFailures.has(detail) && loggedTaskSignalFailures.size < 20) {
+        loggedTaskSignalFailures.add(detail);
+        logWarn("[pi-model-router] task signal resolution failed; falling back to general bucket", { error: detail });
+      }
+      return "general";
+    }
+  }
+
+  /** 派发决策记录的归因附加字段（ADR-0193 预算 + ADR-0194 任务信号 / 实验臂）。
+   *  虚拟（router/auto）与物理（input 切模型）两条派发路径共用，避免字段漂移。 */
+  function dispatchAttributionFields(
+    ctx: ExtensionContext,
+    config: BifrostConfig,
+    requestedTier: string,
+    prompt: string | undefined,
+  ): Pick<RouteDecisionSummary, "budget" | "taskSignal" | "experiment"> {
+    const budgetAttr = budgetAttributionFor(ctx, requestedTier);
+    const experimentArmInput = experimentStrategyArm(ctx, config);
+    return {
+      ...(budgetAttr ? { budget: budgetAttr } : {}),
+      taskSignal: taskSignalFor(prompt),
+      ...(experimentArmInput ? { experiment: { arm: experimentArmInput.arm, ...(experimentArmInput.blocked ? { blocked: true } : {}) } } : {}),
+    };
+  }
+
+  /** 池内选模被实验分臂抑制的一次性留痕去重（见 poolSelectionRequested） */
+  const poolSelectionSuppressedByExperiment = new Set<string>();
+
+  /** 策略实验激活时由臂决定是否走池内选模；实验未激活时按配置（既有行为）。 */
+  function poolSelectionRequested(ctx: ExtensionContext, config: BifrostConfig): boolean {
+    const experiment = experimentStrategyArm(ctx, config);
+    if (experiment) {
+      // 用户显式开启池内选模但被实验分臂压成对照臂时留痕（不静默改变生效行为）。
+      if (config.poolSelection?.enabled === true && !(experiment.arm === "pool-judgment" && !experiment.blocked)) {
+        const key = `${experiment.arm}:${experiment.blocked ? "blocked" : "active"}`;
+        if (!poolSelectionSuppressedByExperiment.has(key) && poolSelectionSuppressedByExperiment.size < 8) {
+          poolSelectionSuppressedByExperiment.add(key);
+          logWarn(
+            `[bifrost] pool selection requested in config but suppressed by router-strategy experiment arm=${experiment.arm}${experiment.blocked ? " (blocked)" : ""}; only the pool-judgment arm enables pool selection this session`,
+          );
+        }
+      }
+      return experiment.arm === "pool-judgment" && !experiment.blocked;
+    }
+    return config.poolSelection?.enabled === true;
+  }
+
   function resolveForTier(
     ctx: ExtensionContext,
     tier: string,
@@ -3251,10 +3499,35 @@ export default function bifrostExtension(pi: ExtensionAPI) {
       );
     }
     const bootstrap = bootstrapVerifiedSelectionConfig(ctx);
+    const baseConfig = bootstrap ?? state.config;
+    // ADR-0193 D2：预算降档时 router 放弃 frontier/高价模型，强制走 general 档最便宜可用模型。
+    // pin/preset 权威优先（`budgetDowngradeTier` 已判），此处只约束 router 自己有权派发的自动路由。
+    const budgetGate = budgetGateFor(ctx, tier);
+    const downgradeTarget = budgetGate?.downgraded ? resolveDowngradeTier(tier, baseConfig) : undefined;
+    const downgradedTier = downgradeTarget?.tier;
+    const effectiveTier = downgradedTier ?? tier;
+    const effectiveConfig = downgradedTier
+      ? {
+          ...baseConfig,
+          strategy: "cheapest" as const,
+          categoryStrategies: { ...(baseConfig.categoryStrategies ?? {}), [effectiveTier]: "cheapest" as const },
+        }
+      : baseConfig;
+    if (downgradeTarget) {
+      logRouteStage(downgradeTarget.resolved ? "info" : "warn", "budget-downgrade", {
+        requestedTier: tier,
+        downgradedTo: downgradeTarget.tier,
+        resolved: downgradeTarget.resolved,
+        strategy: "cheapest",
+        dailyUsd: budgetGate?.evaluation.dailyUsd,
+        sessionUsd: budgetGate?.evaluation.sessionUsd,
+        reason: budgetGate?.evaluation.reason,
+      });
+    }
     return resolveConfiguredTier(
       ctx,
-      tier,
-      bootstrap ?? state.config,
+      effectiveTier,
+      effectiveConfig,
       reliabilityState,
       state.config.reliability,
       undefined,
@@ -3267,7 +3540,14 @@ export default function bifrostExtension(pi: ExtensionAPI) {
       affinityContext,
       signInExclusionFor(ctx, preparedSignIn),
       excludedRequestModels,
-      { profiles: loadModelProfiles(process.cwd()), ...(prompt !== undefined ? { prompt } : {}) },
+      (() => {
+        const experiment = experimentStrategyArm(ctx, effectiveConfig);
+        return {
+          profiles: loadModelProfiles(process.cwd()),
+          ...(prompt !== undefined ? { prompt } : {}),
+          ...(experiment?.arm === "in-pool-explore" && !experiment.blocked ? { sample: random ?? Math.random } : {}),
+        };
+      })(),
     );
   }
 
@@ -3949,7 +4229,7 @@ export default function bifrostExtension(pi: ExtensionAPI) {
           }
           const classificationConfig = state.config;
           const tierJudgmentStarted = performance.now();
-          const poolDeadline = classificationConfig.poolSelection?.enabled && request.reason === "user" && !activeRecoveryToken
+          const poolDeadline = poolSelectionRequested(ctx, classificationConfig) && request.reason === "user" && !activeRecoveryToken
             ? performance.now() + (classificationConfig.classifier?.totalTimeoutMs ?? 6_000) : undefined;
           const classificationSignal = poolDeadline === undefined ? signal : AbortSignal.any([
             ...(signal ? [signal] : []), AbortSignal.timeout(Math.max(1, Math.floor(poolDeadline - performance.now()))),
@@ -4117,7 +4397,10 @@ export default function bifrostExtension(pi: ExtensionAPI) {
               && state.dimoutPolicy?.mode === "observe" && !routingPolicyInvalid(state),
             state.config.dimoutWidget);
           dimoutGeneration = resolved.primary.dimout?.status === "preferred" ? dimoutGeneration : undefined;
-          const routeDecision = buildRouteDecisionSummary(classification, attempt);
+          const routeDecision = {
+            ...buildRouteDecisionSummary(classification, attempt),
+            ...dispatchAttributionFields(ctx, classificationConfig, classification.tier, prompt),
+          };
           let virtualDecisionId: string | undefined;
           if (poolDeadline !== undefined) pendingPoolDispatch = routeDecision;
           else virtualDecisionId = recordRouteDecision(routeDecision, undefined, undefined, tierEvidence);
@@ -4801,6 +5084,29 @@ export default function bifrostExtension(pi: ExtensionAPI) {
     }
   };
 
+  let panelAbSummary: readonly string[] | undefined;
+  const refreshAbSummary = async (): Promise<void> => {
+    try {
+      const state = loadTuningState();
+      const lines = [...(await abSummaryLines({ since: state.since }))];
+      if (state.loadWarning) lines.unshift(state.loadWarning);
+      const suggestions = await collectTuningSuggestions({ state });
+      const suggestionLines = tuningSuggestionLines(suggestions);
+      if (suggestionLines.length > 0) lines.push("", ...suggestionLines);
+      if (suggestions.length > 0) {
+        try {
+          saveTuningState(rememberPendingSuggestions(state, suggestions));
+        } catch (error) {
+          logWarn(`[pi-model-router] failed to record pending tuning suggestions: ${error instanceof Error ? error.message : String(error)}`);
+        }
+      }
+      panelAbSummary = lines;
+    } catch (error) {
+      logWarn(`[pi-model-router] failed to refresh A/B summary: ${error instanceof Error ? error.message : String(error)}`);
+      panelAbSummary = undefined;
+    }
+  };
+
   const loadPanelData = (ctx: ExtensionContext): PanelData => {
     const { pool, issue } = routerPanelPool(ctx);
     // 决策列表只列路由决策与状态转换；outcome 按 decisionId 并到对应 dispatch 行（ADR-0177 D6）。
@@ -4845,6 +5151,8 @@ export default function bifrostExtension(pi: ExtensionAPI) {
       },
       classifierCatalog: classifierCatalogModels(ctx),
       catalogMeta: panelCatalogMeta(ctx),
+      budget: currentBudgetSnapshot(ctx, state.config.budget),
+      ...(panelAbSummary ? { abSummary: panelAbSummary } : {}),
     };
   };
 
@@ -4957,15 +5265,29 @@ export default function bifrostExtension(pi: ExtensionAPI) {
     // 无参 + TUI → 打开面板；其余参数形态（含非 TUI 的无参）走原命令路由——
     // 非 TUI 下无参由 handleCommand 打印一行状态，
     // 不能落到 openRouterPanel 的 `ctx.mode !== "tui"` 提前返回，那会变成静默无输出。
-    handler: (args, ctx) =>
-      args.trim().length === 0 && ctx.mode === "tui"
-        ? openRouterPanel(ctx, () => loadPanelData(ctx), {
-            recover: (model) => recoverCooldown(ctx, model),
-            setEnabled: (enabled) => (enabled ? handleModeOn(ctx, state) : handleModeOff(ctx, state)),
-            setPinned: (pinned) => (pinned ? handleModePin(ctx, state) : handleModeUnpin(ctx, state)),
-            mutateConfig: (mutation) => applyPanelConfigMutation(ctx, state, mutation),
-          })
-        : runBifrostCommand(args, ctx, handleCommand),
+    handler: async (args, ctx) => {
+      if (args.trim().length === 0 && ctx.mode === "tui") {
+        if (hasLabExperimentManager()) {
+          // pi-lab 可用时先等 A/B 摘要加载完成再开面板，避免首次打开时摘要区为空；等待期间给出进度提示。
+          uiBusy(ctx, "正在加载 A/B 摘要…");
+          try {
+            await refreshAbSummary();
+          } finally {
+            uiDone(ctx);
+          }
+        } else {
+          // pi-lab 缺失时无异步数据可等，同步给出降级提示并立即开面板（无进度提示等待）。
+          panelAbSummary = [...AB_SUMMARY_UNAVAILABLE_LINES];
+        }
+        return openRouterPanel(ctx, () => loadPanelData(ctx), {
+          recover: (model) => recoverCooldown(ctx, model),
+          setEnabled: (enabled) => (enabled ? handleModeOn(ctx, state) : handleModeOff(ctx, state)),
+          setPinned: (pinned) => (pinned ? handleModePin(ctx, state) : handleModeUnpin(ctx, state)),
+          mutateConfig: (mutation) => applyPanelConfigMutation(ctx, state, mutation),
+        });
+      }
+      return runBifrostCommand(args, ctx, handleCommand);
+    },
   });
 
   pi.on("session_start", async (_event, ctx) => {
@@ -4981,6 +5303,7 @@ export default function bifrostExtension(pi: ExtensionAPI) {
     pendingInferredRateBySession.delete(ctx.sessionManager);
     allowanceActivityBySession.delete(ctx.sessionManager);
     pendingOutcomeBySession.delete(ctx.sessionManager);
+    clearPendingClassifierCost(ctx);
     // 新会话的 pinned 恒为 false（runtime-state：pinned 是 session-local、不继承）：
     // 上一次会话钉住留下的去重标记在这里清掉，否则再次 pin 会因「已标记」而不落记录。
     resetStateTransitions(["pinned"]);
@@ -5044,6 +5367,7 @@ export default function bifrostExtension(pi: ExtensionAPI) {
     dimoutObservations.reset(ctx.sessionManager);
     pendingInferredRateBySession.delete(ctx.sessionManager);
     allowanceActivityBySession.delete(ctx.sessionManager);
+    clearPendingClassifierCost(ctx);
     const classifierSession = classifierSessions.get(ctx.sessionManager);
     classifierSession?.controller.abort(new Error("Classifier session ended"));
     classifierSessions.delete(ctx.sessionManager);
@@ -5086,6 +5410,7 @@ export default function bifrostExtension(pi: ExtensionAPI) {
 
   pi.on("turn_end", async (event, ctx) => {
     recordTurnOutcome(event, ctx);
+    await recordBudgetFromTurn(event, ctx);
     pendingInferredRateBySession.delete(ctx.sessionManager);
     if (ctx.signal?.aborted) return;
     const allowanceRetryEnabled = state.config.reliability?.enabled !== false
@@ -5395,6 +5720,7 @@ export default function bifrostExtension(pi: ExtensionAPI) {
     recordDimoutInput(ctx, event);
     // 新用户回合开始：上一回合没被 turn_end 消费的待归因派发已作废，不带进本轮。
     pendingOutcomeBySession.delete(ctx.sessionManager);
+    clearPendingClassifierCost(ctx);
     installPendingBootstrapConfig(ctx.sessionManager);
     const admissionSession = ctx.sessionManager;
     selfSetModelChangeBySession.delete(admissionSession);
@@ -5607,7 +5933,7 @@ export default function bifrostExtension(pi: ExtensionAPI) {
       const endClassify = debugMeasure("input", "classify");
       const classificationConfig = state.config;
       const tierJudgmentStarted = performance.now();
-      const routeJudgmentDeadline = classificationConfig.poolSelection?.enabled
+      const routeJudgmentDeadline = poolSelectionRequested(ctx, classificationConfig)
         ? performance.now() + (classificationConfig.classifier?.totalTimeoutMs ?? 6_000) : undefined;
       const judgmentTimeLeft = () => Math.floor((routeJudgmentDeadline ?? Infinity) - performance.now());
       const cacheEligible = classifierCacheEnabled(classificationConfig, effectiveBackendOf(classificationConfig, detectionEngine).backend);
@@ -5743,7 +6069,10 @@ export default function bifrostExtension(pi: ExtensionAPI) {
           && state.dimoutPolicy?.mode === "observe" && !routingPolicyInvalid(state),
         state.config.dimoutWidget);
       recordPressureModel(resolved);
-      const routeDecision = buildRouteDecisionSummary(classification, attempt);
+      const routeDecision = {
+        ...buildRouteDecisionSummary(classification, attempt),
+        ...dispatchAttributionFields(ctx, classificationConfig, tier, promptText),
+      };
       let physicalDecisionId: string | undefined;
       if (routeJudgmentDeadline !== undefined) pendingPoolDispatch = routeDecision;
       else physicalDecisionId = recordRouteDecision(routeDecision, undefined, undefined, tierEvidence);
@@ -5950,41 +6279,57 @@ export default function bifrostExtension(pi: ExtensionAPI) {
         try { await finishProviderDispatch(ctx, owned.key, undefined, false, owned.claim); }
         catch { providerCooldownWriteFailed = true; }
       };
+      const thinkingChangeMatches = (
+        change:
+          | { type?: unknown; id?: unknown; parentId?: unknown; thinkingLevel?: unknown }
+          | undefined,
+      ): boolean =>
+        !!selfSetModelChange?.thinkingEntryId &&
+        change?.type === "thinking_level_change" &&
+        change.id === selfSetModelChange.thinkingEntryId &&
+        change.parentId === selfSetModelChange.entryId &&
+        change.thinkingLevel === selfSetModelChange.thinkingLevel &&
+        selfSetModelChange.thinkingLevel === ctx.thinkingLevel;
+      const branchMatchesOwnSetModel = (
+        currentBranch: ReturnType<typeof admissionSession.getBranch>,
+        modelChange:
+          | { type?: unknown; id?: unknown; parentId?: unknown; provider?: unknown; modelId?: unknown }
+          | undefined,
+        thinkingChange:
+          | { type?: unknown; id?: unknown; parentId?: unknown; thinkingLevel?: unknown }
+          | undefined,
+      ): boolean =>
+        !!selfSetModelChange &&
+        selfSetModelChange.modelKey === modelKey(activeModel) &&
+        currentBranch.length === admissionBranchLength + (selfSetModelChange.thinkingEntryId ? 2 : 1) &&
+        modelChange?.type === "model_change" &&
+        modelChange.id === selfSetModelChange.entryId &&
+        modelChange.parentId === admissionBranchHeadId &&
+        modelChange.provider === activeModel.provider &&
+        modelChange.modelId === activeModel.id &&
+        (!selfSetModelChange.thinkingEntryId || thinkingChangeMatches(thinkingChange));
+      const admissionContextCurrent = (): boolean =>
+        physicalAdmissionCurrent() &&
+        (!admissionClassifier || classifierSessionIsCurrent(admissionSession, admissionClassifier.session, admissionClassifier.generation)) &&
+        ctx.sessionManager === admissionSession &&
+        ctx.model === activeModel &&
+        modelKey(ctx.model) === modelKey(activeModel) &&
+        admissionSession.getHeader?.()?.id === admissionSessionId &&
+        (autoBootstrapLifecycleBySession.get(admissionSession) ?? 0) === admissionLifecycle &&
+        (state.pinned || v2Receipts.forSession(admissionSession).manualGeneration === admissionManualGeneration);
       const admissionIsCurrent = (): boolean => {
         const currentBranch = admissionSession.getBranch();
         const branchPrefixIsOriginal = admissionBranchEntryIds.every((id, index) => currentBranch[index]?.id === id);
         const branchIsOriginal = branchPrefixIsOriginal && currentBranch.length === admissionBranchLength
           && currentBranch.at(-1)?.id === admissionBranchHeadId;
-        const modelChange = currentBranch[admissionBranchLength] as {
-          type?: unknown; id?: unknown; parentId?: unknown; provider?: unknown; modelId?: unknown;
-        } | undefined;
-        const thinkingChange = currentBranch[admissionBranchLength + 1] as {
-          type?: unknown; id?: unknown; parentId?: unknown; thinkingLevel?: unknown;
-        } | undefined;
-        const branchHasOnlyOwnSetModelEntries = !!selfSetModelChange
-          && selfSetModelChange.modelKey === modelKey(activeModel)
-          && currentBranch.length === admissionBranchLength + (selfSetModelChange.thinkingEntryId ? 2 : 1)
-          && modelChange?.type === "model_change"
-          && modelChange.id === selfSetModelChange.entryId
-          && modelChange.parentId === admissionBranchHeadId
-          && modelChange.provider === activeModel.provider
-          && modelChange.modelId === activeModel.id
-          && (!selfSetModelChange.thinkingEntryId || (
-            thinkingChange?.type === "thinking_level_change"
-            && thinkingChange.id === selfSetModelChange.thinkingEntryId
-            && thinkingChange.parentId === selfSetModelChange.entryId
-            && thinkingChange.thinkingLevel === selfSetModelChange.thinkingLevel
-            && selfSetModelChange.thinkingLevel === ctx.thinkingLevel
-          ));
-        return physicalAdmissionCurrent()
-          && (!admissionClassifier || classifierSessionIsCurrent(admissionSession, admissionClassifier.session, admissionClassifier.generation))
-          && ctx.sessionManager === admissionSession
-          && ctx.model === activeModel
-          && modelKey(ctx.model) === modelKey(activeModel)
-          && admissionSession.getHeader?.()?.id === admissionSessionId
-          && (autoBootstrapLifecycleBySession.get(admissionSession) ?? 0) === admissionLifecycle
-          && (state.pinned || v2Receipts.forSession(admissionSession).manualGeneration === admissionManualGeneration)
-          && (branchIsOriginal || (branchPrefixIsOriginal && branchHasOnlyOwnSetModelEntries));
+        const modelChange = currentBranch[admissionBranchLength] as
+          | { type?: unknown; id?: unknown; parentId?: unknown; provider?: unknown; modelId?: unknown }
+          | undefined;
+        const thinkingChange = currentBranch[admissionBranchLength + 1] as
+          | { type?: unknown; id?: unknown; parentId?: unknown; thinkingLevel?: unknown }
+          | undefined;
+        return admissionContextCurrent()
+          && (branchIsOriginal || (branchPrefixIsOriginal && branchMatchesOwnSetModel(currentBranch, modelChange, thinkingChange)));
       };
       if (!admissionIsCurrent()) {
         await releaseAdmissionClaim();

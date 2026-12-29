@@ -322,7 +322,7 @@ async function assertContextAvailability(config: BifrostConfig, credential: () =
     effectiveClassifierBackend: () => ({ backend: config.classifier?.backend, auto: false, reason: "explicit config" }),
   };
   const notice = classifierHistoryNotice(state as unknown as Parameters<typeof classifierHistoryNotice>[0], fixture.ctx);
-  assert.ok(notice.includes("Configured on; inactive:"));
+  assert.ok(notice.includes("已配置开启；未生效："));
   const result = await createDiagnosticsTool(state as unknown as DiagnosticState, peeks)
     .execute("diagnostic", { subject: "classifier" }, undefined, undefined, fixture.ctx);
   const report = JSON.parse((result.content[0] as { text: string }).text);

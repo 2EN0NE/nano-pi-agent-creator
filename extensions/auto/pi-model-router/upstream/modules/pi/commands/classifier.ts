@@ -38,8 +38,8 @@ import {
 
 /** Fixed, non-sensitive synthetic exchange. Never sourced from a real session. */
 const SYNTHETIC_HISTORY: ClassifierHistory = Object.freeze({
-  user: "Synthetic prior request for classifier transport verification.",
-  assistant: "Synthetic prior answer: verify the classifier transport only.",
+  user: "用于判定传输校验的合成上一轮请求。",
+  assistant: "合成上一轮回答：仅校验判定传输。",
 });
 
 type DiagnosticAuthority = {
@@ -88,8 +88,8 @@ function contextTestDenied(mode: "prompt" | "context", authority: DiagnosticAuth
 
 function testPrompt(mode: "prompt" | "context", requestId: string): string {
   return mode === "context"
-    ? `Assess this synthetic follow-up for tier selection. Verification nonce ${requestId}.`
-    : `Assess this small bounded request for tier selection. Verification nonce ${requestId}.`;
+    ? `请为这次合成的后续请求评定能力档。校验随机串 ${requestId}。`
+    : `请为这次小型受限请求评定能力档。校验随机串 ${requestId}。`;
 }
 
 function syntheticContext(
@@ -149,19 +149,19 @@ export async function handleClassifierTest(
   if (enablement.runtimeStateIssue) {
     log(
       ctx,
-      `Classifier is paused because runtime state is invalid. Repair ${RUNTIME_STATE_HINT}: it must be a JSON object, and enabled and classifierEnabled must be booleans if present. Then run /model-router reload.`,
+      `档位判定已暂停：运行时状态无效。请修复 ${RUNTIME_STATE_HINT}：须为 JSON 对象，若含 enabled 与 classifierEnabled 字段须为布尔值，然后运行 /model-router reload。`,
       "error",
     );
     return;
   }
   if (!enablement.enabled) {
-    log(ctx, "Classifier is disabled; run /model-router classifier on first", "warning");
+    log(ctx, "档位判定已关闭；请先运行 /model-router classifier on", "warning");
     return;
   }
   const effective = state.effectiveClassifierBackend(state.config, ctx);
   const errors = classifierConfigErrors(state.config, effective.backend, true);
   if (errors.length > 0) {
-    log(ctx, `Classifier test blocked by configuration errors: ${errors.join(" ")}`, "error");
+    log(ctx, `判定测试被配置错误阻断：${errors.join(" ")}`, "error");
     return;
   }
   const configSnapshot = state.config;
@@ -172,7 +172,7 @@ export async function handleClassifierTest(
   const prompt = testPrompt(mode, requestId);
   const options = testOptions(mode, requestId, ctx, state, configSnapshot, authority);
   clearBifrostWidgets(ctx);
-  uiBusy(ctx, "Testing classifier backend...");
+  uiBusy(ctx, "正在测试判定后端…");
   let result: ClassificationResult;
   const startedAt = performance.now();
   try {
@@ -183,7 +183,7 @@ export async function handleClassifierTest(
   }
   await uiResult(
     ctx,
-    "Classifier test",
+    "判定测试",
     buildClassifierTestReport({
       classifier,
       result,
@@ -329,7 +329,7 @@ function classifierActivityFact(state: BifrostState, backend: ClassifierBackend)
 export function classifierHistoryNotice(state: BifrostState, ctx: ExtensionContext): string {
   const effective = state.effectiveClassifierBackend(state.config, ctx);
   const scope = historySummary(state.getClassifierContextEvidence?.(ctx).find(item => item.source === "classifier_context"));
-  return `Classifier history: ${scope}.${effective.backend === CLASSIFIER_BACKEND_IDS.typesafe ? ` Recipient: ${TYPE_SAFE_ENDPOINT}.` : ""}`;
+  return `判定历史：${scope}。${effective.backend === CLASSIFIER_BACKEND_IDS.typesafe ? ` 接收方：${TYPE_SAFE_ENDPOINT}。` : ""}`;
 }
 
 /** Stateful facts builder for /model-router classifier status; panel rendering stays in ui/. */
@@ -355,7 +355,7 @@ export function handleClassifierOn(ctx: ExtensionContext, state: BifrostState): 
   if (state.classifierRuntimeStateIssue) {
     log(
       ctx,
-      `Classifier remains disabled because runtime state is invalid. Repair ${RUNTIME_STATE_HINT}: it must be a JSON object, and enabled and classifierEnabled must be booleans if present. Then run /model-router reload.`,
+      `档位判定保持关闭：运行时状态无效。请修复 ${RUNTIME_STATE_HINT}：须为 JSON 对象，若含 enabled 与 classifierEnabled 字段须为布尔值，然后运行 /model-router reload。`,
       "error",
     );
     return;
@@ -365,7 +365,7 @@ export function handleClassifierOn(ctx: ExtensionContext, state: BifrostState): 
   if (errors.length > 0) {
     log(
       ctx,
-      `Classifier remains disabled because its configuration is invalid: ${errors.join(" ")}`,
+      `档位判定保持关闭：配置无效：${errors.join(" ")}`,
       "error",
     );
     return;
@@ -375,7 +375,7 @@ export function handleClassifierOn(ctx: ExtensionContext, state: BifrostState): 
   debug("command", "classifier_toggle", { enabled: true, persistence: "session" });
   log(
     ctx,
-    `Classifier enabled for this Pi session. Backend ${effective.backend}. ${classifierHistoryNotice(state, ctx)} Configuration was not changed.`,
+    `本次 Pi 会话已开启档位判定。后端 ${effective.backend}。${classifierHistoryNotice(state, ctx)} 未修改配置。`,
   );
 }
 
@@ -383,7 +383,7 @@ export function handleClassifierOff(ctx: ExtensionContext, state: BifrostState):
   state.setClassifierSessionOverride(ctx.sessionManager, false);
   syncBifrostModeStatus(ctx, state);
   debug("command", "classifier_toggle", { enabled: false, persistence: "session" });
-  log(ctx, "Classifier disabled for this Pi session; configuration was not changed.");
+  log(ctx, "本次 Pi 会话已关闭档位判定；配置未改变。");
 }
 
 function hasLegacyConflict(enablement: ClassifierEnablement): boolean {
@@ -391,25 +391,25 @@ function hasLegacyConflict(enablement: ClassifierEnablement): boolean {
 }
 
 function classifierEnabledWord(enablement: ClassifierEnablement): string {
-  return enablement.enabled ? "enabled" : "disabled";
+  return enablement.enabled ? "已开启" : "已关闭";
 }
 
 function classifierInheritNotice(enablement: ClassifierEnablement): { message: string; level?: "warning" | "error" } {
   if (hasLegacyConflict(enablement)) {
     return {
-      message: `Classifier session override cleared; ${classifierConflictNote(enablement.legacyConflict!, enablement.source)}.`,
+      message: `已清除会话级判定覆盖；${classifierConflictNote(enablement.legacyConflict!, enablement.source)}。`,
       level: "warning",
     };
   }
   if (enablement.runtimeStateIssue) {
     return {
       message:
-        `Classifier remains disabled because runtime state is invalid. Repair ${RUNTIME_STATE_HINT}: it must be a JSON object, and enabled and classifierEnabled must be booleans if present. Then run /model-router reload.`,
+        `档位判定保持关闭：运行时状态无效。请修复 ${RUNTIME_STATE_HINT}：须为 JSON 对象，若含 enabled 与 classifierEnabled 字段须为布尔值，然后运行 /model-router reload。`,
       level: "error",
     };
   }
   return {
-    message: `Classifier now follows configuration for this session (${classifierEnabledWord(enablement)}).`,
+    message: `本次会话的档位判定已跟随配置（${classifierEnabledWord(enablement)}）。`,
   };
 }
 

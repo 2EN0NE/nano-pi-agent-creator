@@ -206,8 +206,8 @@ export function formatAuditText(summary: DecisionAuditSummary): string[] {
 		`窗口 近 ${summary.window.days} 天（${summary.window.from} ~ ${summary.window.to}）`,
 		`记录 ${Object.values(summary.counts.byKind).reduce((sum, count) => sum + count, 0)} 条：${kinds || "（无）"}`,
 		`派发 ${summary.dispatches.total} 次：${models || "（无）"}`,
-		`结果 ${summary.outcomes.total} 条：${statuses}（改模型未归因 ${summary.outcomes.mismatched} · usage unknown ${summary.outcomes.usageUnknown} · 未匹配派发 ${summary.outcomes.unmatched} · 无结果派发 ${summary.outcomes.noOutcome}）`,
+		`结果 ${summary.outcomes.total} 条：${statuses}（改模型未归因 ${summary.outcomes.mismatched} · 用量未知 ${summary.outcomes.usageUnknown} · 未匹配派发 ${summary.outcomes.unmatched} · 无结果派发 ${summary.outcomes.noOutcome}）`,
 		`剔除原因 top：${skipped || "（无）"}`,
-		`分类器成本 $${summary.classifierCostUsd.known.toFixed(4)}（unknown ${summary.classifierCostUsd.unknown} 次）`,
+		`分类器成本 $${summary.classifierCostUsd.known.toFixed(4)}（未知 ${summary.classifierCostUsd.unknown} 次）`,
 	];
 }

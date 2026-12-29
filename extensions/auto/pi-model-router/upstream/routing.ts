@@ -246,6 +246,8 @@ export interface SkippedCandidate {
 export interface WeightedSelectionInput {
   readonly profiles?: ModelProfiles;
   readonly prompt?: string;
+  /** `in-pool-explore` 实验臂：按有效权重概率抽样 */
+  readonly sample?: () => number;
 }
 
 export interface WeightedSelectionContext extends WeightedSelectionInput {
@@ -329,6 +331,7 @@ function selectFromHealthyPool<M extends RoutingModelBase>(
       prompt: weighted?.prompt,
       profiles: weighted?.profiles ?? emptyProfiles(),
       keyOf: modelKey,
+      ...(weighted?.sample ? { sample: weighted.sample } : {}),
     });
     return {
       selected: result.selected,

@@ -195,7 +195,7 @@ describe('/model-router pin 在 preset 接管时被拒（票 14）', () => {
 
 		expect(state.pinned).toBe(false);
 		expect(calls).not.toContain('selectPhysical');
-		expect(notified.join('\n')).toContain('Pin refused: preset「plan」declares model');
+		expect(notified.join('\n')).toContain('拒绝钉住：预设「plan」声明了模型');
 	});
 
 	it('preset 未声明 model → 正常钉住', async () => {

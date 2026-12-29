@@ -111,10 +111,10 @@ function inspectReliabilityV2(state: DiagnosticsState): ReliabilityV2InspectEvid
 
 function dimoutInspectLines(value?: EconomicInspectEvidence["dimout"]): string[] {
   if (!value) return [];
-  const state = value.enabled ? "enabled" : "disabled";
-  const tiers = `${value.tierCount} configured tier${value.tierCount === 1 ? "" : "s"}`;
+  const state = value.enabled ? "已启用" : "已关闭";
+  const tiers = `${value.tierCount} 个已配置能力档`;
   const rules = value.enabled ? (value.rules ?? []).map((rule) => `  ${dimoutRuleLine(rule)}`) : [];
-  return [`Dimout: ${state} (${tiers}) · ${value.mode} (${value.modeSource})`, ...rules];
+  return [`Dimout 降档偏好：${state}（${tiers}）· ${value.mode}（${value.modeSource}）`, ...rules];
 }
 
 /**
@@ -219,51 +219,51 @@ function diagnosticHeaderLines(
 ): string[] {
   const lines = [
     report.kind === "validation"
-      ? "--- validation (loaded effective config) ---"
-      : "--- inspection (local snapshot) ---",
+      ? "--- 校验（已加载生效配置） ---"
+      : "--- 检视（本地快照） ---",
   ];
   if (report.kind === "validation") {
-    lines.push("config source: loaded effective config (run /model-router reload after editing files)");
+    lines.push("配置来源：已加载生效配置（编辑配置文件后请运行 /model-router reload）");
   }
   const classifier = report.classifier;
   const backend = classifier.backend ? `; backend=${classifier.backend}` : "";
   const configured = classifier.configuredEnabled ? "on" : "off";
   lines.push(
-    `classifier runtime: ${classifier.enabled ? "enabled" : "disabled"} (${classifier.source}); ` +
-      `configured=${configured}; readiness=${classifier.readiness}${backend}`,
+    `判定运行时：${classifier.enabled ? "已启用" : "已禁用"}（${classifier.source}）；` +
+      `配置=${configured}；就绪=${classifier.readiness}${backend}`,
   );
   if (classifier.legacyConflict) {
     const conflict = classifier.legacyConflict;
     const note = classifierConflictNote(conflict, classifier.source);
     lines.push(
-      `classifier conflict: saved=${conflict.saved}, configured=${conflict.configured}; ${note}`,
+      `判定冲突：saved=${conflict.saved}，configured=${conflict.configured}；${note}`,
     );
   }
   if (classifier.runtimeStateIssue) {
     lines.push(
-      `classifier runtime state: invalid (${classifier.runtimeStateIssue}); classification is paused by default. ` +
-        `Repair ${RUNTIME_STATE_HINT}: it must be a JSON object, and enabled and classifierEnabled must be booleans if present. ` +
-        `Then run /model-router reload.`,
+      `判定运行时状态无效（${classifier.runtimeStateIssue}）；档位判定默认暂停。` +
+        `请修复 ${RUNTIME_STATE_HINT}：须为 JSON 对象，若含 enabled 与 classifierEnabled 字段须为布尔值。` +
+        `然后运行 /model-router reload。`,
     );
   }
-  for (const error of report.classifier.errors) lines.push(`classifier error: ${error}`);
+  for (const error of report.classifier.errors) lines.push(`判定错误：${error}`);
   return lines;
 }
 
 function tierCandidateLines(report: InspectReport): string[] {
   const lines: string[] = [];
   for (const tier of report.tiers) {
-    lines.push(`${tier.tier}: ${tier.configuredEntryCount} configured entries`);
+    lines.push(`${tier.tier}：${tier.configuredEntryCount} 个配置项`);
     for (const candidate of tier.candidates) {
       const evidence = candidate.failureEvidence;
       const failure = evidence
-        ? `, lastFailure=${evidence.category}, evidence=${evidence.evidence}, scope=${evidence.scope}`
+        ? `，最近失败=${evidence.category}，证据=${evidence.evidence}，范围=${evidence.scope}`
         : "";
       const openUntil =
-        candidate.openUntil === undefined ? "" : ` until ${formatDiagnosticTimestamp(candidate.openUntil)}`;
+        candidate.openUntil === undefined ? "" : `，打开至 ${formatDiagnosticTimestamp(candidate.openUntil)}`;
       lines.push(
-        `  ${candidate.model}: available=${candidate.available}, auth=${candidate.auth}, ` +
-          `circuit=${candidate.circuit}${openUntil}${failure}`,
+        `  ${candidate.model}：可用=${candidate.available}，凭据=${candidate.auth}，` +
+          `健康熔断=${candidate.circuit}${openUntil}${failure}`,
       );
     }
   }
@@ -282,23 +282,23 @@ function pushLines(target: string[], lines: string[]): void {
 function economicsReportLines(report: InspectReport): string[] {
   const lines: string[] = [];
   if (report.economics) {
-    lines.push(`reserve policy: ${report.economics.mode}`);
+    lines.push(`预留策略：${report.economics.mode}`);
     pushLines(lines, dimoutInspectLines(report.economics.dimout));
     for (const source of report.economics.sources) {
-      const age = source.observedAgeMs === undefined ? "" : ` age=${source.observedAgeMs}ms`;
+      const age = source.observedAgeMs === undefined ? "" : ` 年龄=${source.observedAgeMs}ms`;
       const periods =
         source.periods
           .map((period) => `${period.window}:${period.period}(${period.applicability})`)
-          .join(", ") || "none";
+          .join(", ") || "无";
       lines.push(
-        `  source=${source.source} scope=${source.scope} authority=${source.authority} ` +
-          `freshness=${source.freshness}${age} periods=${periods}`,
+        `  来源=${source.source} 范围=${source.scope} 权威=${source.authority} ` +
+          `新鲜度=${source.freshness}${age} 周期=${periods}`,
       );
     }
     for (const diagnostic of report.economics.diagnostics) {
       const origin =
-        (diagnostic.source ? ` source=${diagnostic.source}` : "") +
-        (diagnostic.scope ? ` scope=${diagnostic.scope}` : "");
+        (diagnostic.source ? ` 来源=${diagnostic.source}` : "") +
+        (diagnostic.scope ? ` 范围=${diagnostic.scope}` : "");
       lines.push(`  ${diagnostic.severity} ${diagnostic.code}${origin}`);
     }
   }
@@ -310,28 +310,28 @@ const RELIABILITY_V2_OBSERVATION_DISPLAY_LIMIT = 200;
 
 function reliabilityV2ScopeLines(reliability: NonNullable<InspectReport["reliabilityV2"]>): string[] {
   const lines: string[] = [];
-  if (reliability.reasonCode) lines.push(`  reason=${reliability.reasonCode}`);
+  if (reliability.reasonCode) lines.push(`  原因=${reliability.reasonCode}`);
   for (const scope of reliability.scopes ?? []) {
     const openUntil =
-      scope.openUntil === undefined ? "" : ` openUntil=${formatDiagnosticTimestamp(scope.openUntil)}`;
+      scope.openUntil === undefined ? "" : ` 打开至=${formatDiagnosticTimestamp(scope.openUntil)}`;
     lines.push(
-      `  model=${scope.model} generation=${scope.generation} ` +
-        `recentFailures=${scope.recentFailureCount}${openUntil}`,
+      `  模型=${scope.model} 代次=${scope.generation} ` +
+        `最近失败=${scope.recentFailureCount}${openUntil}`,
     );
   }
   for (const observation of reliability.observations ?? []) {
     const retryAt =
-      observation.retryAt === undefined ? "" : ` retryAt=${formatDiagnosticTimestamp(observation.retryAt)}`;
+      observation.retryAt === undefined ? "" : ` 重试于=${formatDiagnosticTimestamp(observation.retryAt)}`;
     const observedAt = formatDiagnosticTimestamp(observation.observedAt);
     lines.push(
-      `  observation model=${observation.model} category=${observation.category} ` +
-        `evidence=${observation.categoryEvidence} at=${observedAt}${retryAt} ` +
-        `source=${observation.source}`,
+      `  观测 模型=${observation.model} 类别=${observation.category} ` +
+        `证据=${observation.categoryEvidence} 于=${observedAt}${retryAt} ` +
+        `来源=${observation.source}`,
     );
   }
   if ((reliability.observationCount ?? 0) > RELIABILITY_V2_OBSERVATION_DISPLAY_LIMIT)
     lines.push(
-      `  ... ${reliability.observationCount! - RELIABILITY_V2_OBSERVATION_DISPLAY_LIMIT} more observations`,
+      `  … 另有 ${reliability.observationCount! - RELIABILITY_V2_OBSERVATION_DISPLAY_LIMIT} 条观测`,
     );
   return lines;
 }
@@ -341,11 +341,11 @@ function reliabilityV2ReportLines(report: InspectReport): string[] {
   if (report.reliabilityV2) {
     const reliability = report.reliabilityV2;
     const revision = reliability.revision === undefined ? "" : ` revision=${reliability.revision}`;
-    const observations = reliability.observationsEnabled ? "on" : "off";
-    const allowanceCooldown = reliability.cooldownOnAllowanceExhausted ? "on" : "off";
+    const observations = reliability.observationsEnabled ? "开启" : "关闭";
+    const allowanceCooldown = reliability.cooldownOnAllowanceExhausted ? "开启" : "关闭";
     lines.push(
-      `reliability v2: ${reliability.status}${revision} observations=${observations} ` +
-        `allowanceCooldown=${allowanceCooldown}`,
+      `健康熔断 v2：${reliability.status}${revision} 观测=${observations} ` +
+        `额度冷却=${allowanceCooldown}`,
     );
     pushLines(lines, reliabilityV2ScopeLines(reliability));
   }
@@ -356,13 +356,13 @@ function affinityReportLines(report: InspectReport): string[] {
   const lines: string[] = [];
   if (report.affinity) {
     lines.push(
-      `affinity: ${report.affinity.mode} (${report.affinity.status}; source=${report.affinity.source})`,
+      `亲和：${report.affinity.mode}（${report.affinity.status}；来源=${report.affinity.source}）`,
     );
     if (report.affinity.anchor) {
       const anchor = report.affinity.anchor;
       lines.push(
-        `  last successful model=${anchor.model} provider=${anchor.provider} ` +
-          `at=${anchor.lastSuccessfulAt} age=${anchor.ageMs}ms`,
+        `  最近成功 模型=${anchor.model} 供应商=${anchor.provider} ` +
+          `于=${anchor.lastSuccessfulAt} 年龄=${anchor.ageMs}ms`,
       );
     }
   }
@@ -372,7 +372,7 @@ function affinityReportLines(report: InspectReport): string[] {
 function classifierContextLines(report: InspectReport): string[] {
   const lines: string[] = [];
   for (const evidence of report.classifierContext ?? []) {
-    lines.push(evidence.source + ": " + evidence.status + (evidence.reason ? " (" + evidence.reason + ")" : ""));
+    lines.push(evidence.source + "：" + evidence.status + (evidence.reason ? "（" + evidence.reason + "）" : ""));
     for (const [key, value] of Object.entries(evidence.facts ?? {})) lines.push("  " + key + ": " + value);
   }
   return lines;
@@ -385,27 +385,27 @@ function renderDiagnosticLines(
 ): string[] {
   const lines = [...diagnosticHeaderLines(report)];
   if (report.kind === "inspection") {
-    lines.push(`observed: ${formatDiagnosticTimestamp(report.observedAt)}`);
+    lines.push(`观测时间：${formatDiagnosticTimestamp(report.observedAt)}`);
     lines.push(
-      `registry: ${report.registry.knownModelCount} known, ${report.registry.availableModelCount} available`,
+      `模型目录：已知 ${report.registry.knownModelCount}，可用 ${report.registry.availableModelCount}`,
     );
     const policy = report.reliabilityPolicy;
     lines.push(
-      `reliability policy: ${policy.enabled ? "enabled" : "disabled"}; ` +
-        `usage/billing cooldown=${policy.cooldownOnAllowanceExhausted ? "on" : "off"} ` +
-        `(${policy.allowanceCooldownScope} scope); ` +
-        `provider rate-limit throttles=on`,
+      `健康熔断策略：${policy.enabled ? "已启用" : "已禁用"}；` +
+        `用量/账单冷却=${policy.cooldownOnAllowanceExhausted ? "开启" : "关闭"} ` +
+        `（范围：${policy.allowanceCooldownScope}）；` +
+        `供应商限流节流=开启`,
     );
     if (report.registry.bifrostLastRefreshAgeMs !== undefined) {
       lines.push(
-        `Bifrost last registry refresh age: ${report.registry.bifrostLastRefreshAgeMs} ms`,
+        `模型路由上次刷新模型目录距今：${report.registry.bifrostLastRefreshAgeMs} ms`,
       );
     }
     lines.push(
-      `Registry refresh threshold: ${report.registry.bifrostRegistryRefreshTtlMs / 1000}s`,
+      `模型目录刷新阈值：${report.registry.bifrostRegistryRefreshTtlMs / 1000}s`,
     );
     if (report.registry.forceRegistryRefresh) {
-      lines.push("Model catalog: refresh needed");
+      lines.push("模型目录：需要刷新");
     }
     pushLines(lines, tierCandidateLines(report));
     pushLines(lines, economicsReportLines(report));
@@ -413,8 +413,8 @@ function renderDiagnosticLines(
     pushLines(lines, affinityReportLines(report));
     pushLines(lines, classifierContextLines(report));
   }
-  if (report.diagnostics.length === 0) lines.push("diagnostics: none");
-  else lines.push("diagnostics:", ...report.diagnostics.map(renderDiagnostic));
+  if (report.diagnostics.length === 0) lines.push("诊断：无");
+  else lines.push("诊断：", ...report.diagnostics.map(renderDiagnostic));
   lines.push("----------------");
   return lines;
 }
@@ -520,7 +520,7 @@ export async function handleDiagnosticsCommand(
 ): Promise<void> {
   const json = parseDiagnosticJsonFlag(args, command);
   if (json === undefined) {
-    log(ctx, `usage: /model-router ${command} [--json]`, "warning");
+    log(ctx, `用法：/model-router ${command} [--json]`, "warning");
     return;
   }
   const v2Evidence = command === "inspect" ? inspectReliabilityV2(state) : undefined;
@@ -545,10 +545,10 @@ export async function handleDiagnosticsCommand(
     lines.splice(
       -1,
       0,
-      `model pool source: ${state.bootstrapModelsInMemory
-        ? "Pi catalog (in memory; run /model-router init to refresh and save)"
-        : "configuration"}`,
+      `模型池来源：${state.bootstrapModelsInMemory
+        ? "Pi 内存目录（运行 /model-router init 可刷新并保存）"
+        : "配置"}`,
     );
   if (report.kind === "inspection" && await showInspectView(ctx, report, state.config)) return;
-  await uiResult(ctx, `Bifrost ${command}`, lines);
+  await uiResult(ctx, `模型路由 ${command}`, lines);
 }

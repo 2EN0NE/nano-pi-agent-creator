@@ -141,7 +141,13 @@ export type PanelConfigMutation =
 	| { kind: "set-classifier-model"; backend: "prompt" | "pi-native"; model: string | null }
 	| { kind: "set-classifier-criteria"; tier: string; text: string }
 	| { kind: "regenerate-classifier-criteria" }
-	| { kind: "repair-legacy-classifier-state" };
+	| { kind: "repair-legacy-classifier-state" }
+	| {
+			kind: "set-budget";
+			enabled: boolean;
+			dailyUsdLimit?: number | null;
+			sessionUsdLimit?: number | null;
+	  };
 
 export interface PanelActionResult {
 	ok: boolean;
@@ -170,6 +176,21 @@ export interface PanelData {
 	classifierCatalog?: string[];
 	/** Pi registry 元数据（评分向导的离线预填参考：cost 为 input+output 合计） */
 	catalogMeta?: Record<string, { cost?: number; contextWindow?: number }>;
+	/** 日常预算护栏快照（ADR-0193）：缺省时不展示预算区（兼容旧调用） */
+	budget?: PanelBudgetView;
+	/** A/B 效果摘要行（ADR-0194）：由 pi-lab 公共 API 拉取，缺失时降级提示 */
+	abSummary?: readonly string[];
+}
+
+export interface PanelBudgetView {
+	readonly enabled: boolean;
+	readonly status: "ok" | "warn" | "degraded";
+	readonly dailyUsd: number;
+	readonly sessionUsd: number;
+	readonly unknownCount: number;
+	readonly dailyUsdLimit?: number;
+	readonly sessionUsdLimit?: number;
+	readonly reason?: string;
 }
 
 export type PanelViewName = "status" | "pool" | "decisions" | "cost" | "config" | "classifier";
@@ -191,7 +212,8 @@ export type PanelPicker =
 	| { kind: "input-tier"; buffer: string; afterCreate: "pick-models" | null }
 	| { kind: "classifier-backend"; cursor: number }
 	| { kind: "classifier-model"; backend: "prompt" | "pi-native"; cursor: number }
-	| { kind: "input-criteria"; tier: string; buffer: string };
+	| { kind: "input-criteria"; tier: string; buffer: string }
+	| { kind: "input-budget"; buffer: string; field: "daily" | "session" };
 
 export type PanelConfirm = { kind: "generate" } | { kind: "delete-tier"; tier: string };
 

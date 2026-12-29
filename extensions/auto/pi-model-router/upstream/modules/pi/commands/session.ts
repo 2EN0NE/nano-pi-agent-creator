@@ -23,7 +23,7 @@ export function handleModeOn(ctx: ExtensionContext, state: BifrostState): void {
   state.saveModeState();
   syncBifrostModeStatus(ctx, state);
   clearBifrostWidgets(ctx);
-  log(ctx, "Bifrost enabled");
+  log(ctx, "模型路由已开启");
 }
 
 export async function handleModeOff(ctx: ExtensionContext, state: BifrostState): Promise<void> {
@@ -35,14 +35,14 @@ export async function handleModeOff(ctx: ExtensionContext, state: BifrostState):
   state.saveModeState();
   syncBifrostModeStatus(ctx, state);
   clearBifrostWidgets(ctx);
-  log(ctx, "Bifrost disabled");
+  log(ctx, "模型路由已关闭");
 }
 
 export async function handleModePin(ctx: ExtensionContext, state: BifrostState): Promise<void> {
   // ADR-0171 D4：preset 声明 model 时模型由 preset 决定，pin 必须被拒且不改模型。
   const preset = presetTakesOverModel();
   if (preset) {
-    log(ctx, `Pin refused: preset「${preset.label ?? preset.name}」declares model; routing stepped aside`, "warning");
+    log(ctx, `拒绝钉住：预设「${preset.label ?? preset.name}」声明了模型，模型路由已让位`, "warning");
     return;
   }
   if (state.selectPhysicalFromVirtual && !(await state.selectPhysicalFromVirtual(ctx))) return;
@@ -51,7 +51,7 @@ export async function handleModePin(ctx: ExtensionContext, state: BifrostState):
   recordStateTransition("pinned", { requestedModel: requestedModelOf(ctx) });
   syncBifrostModeStatus(ctx, state);
   clearBifrostWidgets(ctx);
-  log(ctx, "Bifrost pinned");
+  log(ctx, "已钉住当前模型");
 }
 
 export function handleModeUnpin(ctx: ExtensionContext, state: BifrostState): void {
@@ -60,5 +60,5 @@ export function handleModeUnpin(ctx: ExtensionContext, state: BifrostState): voi
   resetStateTransitions(["pinned"]);
   syncBifrostModeStatus(ctx, state);
   clearBifrostWidgets(ctx);
-  log(ctx, "Bifrost unpinned");
+  log(ctx, "已取消钉住");
 }

@@ -1505,13 +1505,13 @@ describe("auto virtual production path", { timeout: 240_000, concurrency: 1 }, (
       "the first pinned request must settle as a provider failure");
       await rpc.userTurn("the fresh follow-up after failure");
       await rpc.userTurn("/model-router debug");
-      assert.match(rpc.stderr, /pinned: true/,
+      assert.match(rpc.stderr, /已钉住: true/,
         "status after the follow-up must show that the failed turn did not clear the manual pin");
-      assert.match(rpc.stderr, /debug: on/,
+      assert.match(rpc.stderr, /调试: 开/,
         "status must report the effective debug state rather than the raw config object");
-      assert.match(rpc.stderr, /debugLog: .*\.pi\/bifrost-debug\.jsonl/,
+      assert.match(rpc.stderr, /调试日志: .*\.pi\/bifrost-debug\.jsonl/,
         "status must print the resolved debug log path");
-      assert.match(rpc.stderr, /debugRotation: 10 MiB per file → .*bifrost-debug\.old\.jsonl \(replaced at each rotation\)/,
+      assert.match(rpc.stderr, /调试轮转: 10 MiB\/文件 → .*bifrost-debug\.old\.jsonl（每次轮转替换）/, 
         "status must print the fixed rotation target and replacement behavior");
       const after = await fakeStats(server.port);
       assert.equal((after.attempts.fail ?? 0) - (before.attempts.fail ?? 0), 2,

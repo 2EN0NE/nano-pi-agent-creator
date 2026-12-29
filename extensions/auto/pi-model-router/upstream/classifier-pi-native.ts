@@ -520,8 +520,12 @@ export function createPiNativeClassifier(options: PiNativeOptions) {
           attemptActive = false;
         }
         const charge = result?.usage?.cost?.total;
-        const combined: number = (costUsd ?? NaN) + (charge ?? NaN);
-        costUsd = typeof charge === "number" && charge >= 0 && Number.isFinite(combined) ? combined : undefined;
+        // provider 未上报费用（非有限数/负数）时视为未知；明确上报 0 是合法费用
+        // （免费/本地/订阅模型），不伪改成未知（与 pool-judgment.ts 同口径）。
+        // 任一次尝试无有效费用 → 总计保持未知（不拿部分已知值冒充总计）。
+        const validCharge = typeof charge === "number" && Number.isFinite(charge) && charge >= 0 ? charge : undefined;
+        const combined: number = (costUsd ?? NaN) + (validCharge ?? NaN);
+        costUsd = validCharge !== undefined && Number.isFinite(combined) ? combined : undefined;
         if (isCancelled()) return finish("aborted");
         if (deadlineExpired()) {
           return finish("timeout");

@@ -163,6 +163,7 @@ const PICKER_KEY_HINTS: Record<PanelPicker["kind"], string> = {
 	"classifier-backend": "↑↓ 选择 · Enter 确认 · Esc 取消",
 	"classifier-model": "↑↓ 选择 · Enter 确认 · Esc 取消",
 	"input-criteria": "Enter 保存 · Esc 取消 · Backspace 删除",
+	"input-budget": "Enter 保存 · Esc 取消 · Backspace 删除",
 };
 
 const CLASSIFIER_BACKEND_OPTIONS = ["auto", "pi-native", "typesafe", "prompt"] as const;
@@ -189,6 +190,13 @@ export function pickerLines(state: PanelState): { rows: string[]; focus: number 
 	const picker = state.picker!;
 	const rows: string[] = [];
 	let focus = 0;
+	if (picker.kind === "input-budget") {
+		const label = picker.field === "daily" ? "自然日预算上限（美元）" : "单会话预算上限（美元）";
+		rows.push(`编辑${label}：${picker.buffer}_`);
+		rows.push("");
+		rows.push("  （Enter 保存；留空 = 不设该项上限；Esc 取消）");
+		return { rows, focus: 0 };
+	}
 	if (picker.kind === "input-criteria") {
 		rows.push(`编辑 ${picker.tier} criteria：${picker.buffer}_`);
 		rows.push("");
@@ -393,7 +401,7 @@ function classifierLines(state: PanelState, theme: PanelTheme): { rows: string[]
 	return { rows, focus };
 }
 
-/** 成本视图：执行/判定/合计分列；unknown 绝不写成 0。 */
+/** 成本视图：执行/判定/合计分列；unknown 绝不写成 0。含日常预算护栏区（ADR-0193）。 */
 export function costLines(state: PanelState): string[] {
 	const { execution, classifier, total } = state.data.cost;
 	const lines = [
@@ -411,7 +419,32 @@ export function costLines(state: PanelState): string[] {
 		lines.push("合计因此不等于直接相加。");
 	}
 	if (execution.cost === null && classifier.cost === null && total.cost === null && unknownParts.length === 0) {
-		return ["（本会话尚无成本记录）"];
+		lines.push("（本会话尚无成本记录）");
+	}
+	const budget = state.data.budget;
+	if (budget) {
+		const statusText = budget.enabled
+			? budget.status === "degraded"
+				? budget.reason === "ledger-unreadable"
+					? "账本不可读·已降档"
+					: "已达上限·已降档"
+				: budget.status === "warn"
+					? "接近上限"
+					: "正常"
+			: "已关闭";
+		const limit = (value: number | undefined) => (value === undefined ? "未设" : `$${value.toFixed(2)}`);
+		const mark = (index: number) => (state.selected === index ? "> " : "  ");
+		lines.push("");
+		lines.push(`预算            ${statusText}`);
+		lines.push(`${mark(0)}当日 ${limit(budget.dailyUsdLimit)}：$${budget.dailyUsd.toFixed(2)}`);
+		lines.push(`${mark(1)}会话 ${limit(budget.sessionUsdLimit)}：$${budget.sessionUsd.toFixed(2)}`);
+		if (budget.unknownCount > 0) lines.push(`  未知费用 ${budget.unknownCount} 次`);
+	}
+	const ab = state.data.abSummary;
+	if (ab && ab.length > 0) {
+		lines.push("");
+		lines.push("A/B 效果摘要");
+		for (const line of ab) lines.push(`  ${line}`);
 	}
 	return lines;
 }
@@ -439,6 +472,7 @@ const PICKER_DESCRIPTIONS: Record<PanelPicker["kind"], string> = {
 	"classifier-backend": "说明  选择分类器后端；auto 按凭证可用性自动选择",
 	"classifier-model": "说明  选择判定模型；第一项为自动选择",
 	"input-criteria": "说明  编辑该档位给分类器的 criteria（中文判断标准）",
+	"input-budget": "说明  编辑预算上限（美元）；留空表示不设该项上限",
 };
 
 function editorContext(editor: PanelProfileEditor): string {
@@ -463,6 +497,9 @@ function editorContext(editor: PanelProfileEditor): string {
 
 function pickerContext(state: PanelState): string {
 	const picker = state.picker!;
+	if (picker.kind === "input-budget") {
+		return `当前输入：${picker.buffer || "（空）"} · ${picker.field === "daily" ? "自然日上限" : "单会话上限"}`;
+	}
 	if (picker.kind === "input-tier") return `当前输入：${picker.buffer || "（空）"}`;
 	if (picker.kind === "input-criteria") return `当前 ${picker.tier} criteria：${picker.buffer.length} 字`;
 	if (picker.kind === "model") {
@@ -560,8 +597,13 @@ function selectedContextFor(state: PanelState): string {
 			const time = localStamp(record.ts);
 			return `选中：${time} ${record.tier}（${tierSourceText(record.tierSource)}）→ ${record.model} · ${state.expanded ? "折叠" : "展开"}`;
 		}
-		case "cost":
-			return "只读汇总（无选中项）；数据来自本会话记录";
+		case "cost": {
+			const budget = state.data.budget;
+			if (!budget) return "只读汇总（无选中项）；数据来自本会话记录";
+			const label = state.selected === 0 ? "当日上限" : "单会话上限";
+			const limit = state.selected === 0 ? budget.dailyUsdLimit : budget.sessionUsdLimit;
+			return `选中：${label} ${limit === undefined ? "未设" : `$${limit.toFixed(2)}`} · Space 开关护栏 · Enter 编辑`;
+		}
 		case "config":
 			return configContext(state);
 		case "classifier":
@@ -593,7 +635,9 @@ export function footerFor(state: PanelState): string {
 		case "decisions":
 			return "Tab/←→ 切页 · ↑↓ 选择 · Enter/^⇧O 展开 · r 刷新 · q 关闭";
 		case "cost":
-			return "Tab/←→ 切页 · r 刷新 · q 关闭";
+			return state.data.budget
+				? "Tab/←→ 切页 · ↑↓ 选择 · d/s 改上限 · t 开关护栏 · r 刷新 · q 关闭"
+				: "Tab/←→ 切页 · r 刷新 · q 关闭";
 		case "classifier":
 			return "Tab/←→ · ↑↓ · Space 开关 · Enter 操作 · g 重生成 · q 关";
 		case "config": {
@@ -664,8 +708,11 @@ export function renderPanel(state: PanelState, width: number, theme: PanelTheme)
 		body = styled(classifier.rows);
 		focus = classifier.focus;
 	} else {
-		body = costLines(state).map((line) => truncateToWidth(INDENT + theme.fg("text", line), width));
-		focus = 0;
+		const cost = costLines(state);
+		body = styled(cost);
+		const selectedLine = cost.findIndex((line) => line.startsWith(">"));
+		// 选中会话上限时锚定底部，保证预算尾部与 A/B 摘要可达；选中当日上限时跟随该行。
+		focus = selectedLine < 0 ? 0 : state.selected === 1 ? cost.length - 1 : selectedLine;
 	}
 
 	// 视窗裁剪：正文恒为 BODY_ROWS 行，超出部分按聚焦行居中开窗。

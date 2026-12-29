@@ -186,6 +186,7 @@ import { handleModeOff, handleModeOn, handleModePin, handleModeUnpin } from "./m
 import { handleCacheClear, handleCacheStats } from "./modules/pi/commands/cache.ts";
 import { handleProviders } from "./modules/pi/commands/providers.ts";
 import { handleCost } from "./modules/pi/commands/cost.ts";
+import { handleAb } from "./modules/pi/commands/ab.ts";
 import { handleDecisions } from "./modules/pi/commands/decisions.ts";
 import { handleDiagnosticsCommand } from "./modules/pi/commands/diagnostics.ts";
 import { handlePreview } from "./modules/pi/commands/preview.ts";
@@ -238,7 +239,7 @@ function installConfigIfTierPoliciesValid(
     });
     reloadLog(
       ctx,
-      `Bifrost config reload rejected: ${errors.map((issue) => issue.message).join(" ")}`,
+      `模型路由配置重载被拒绝：${errors.map((issue) => issue.message).join(" ")}`,
       "error",
     );
     return false;
@@ -286,7 +287,7 @@ function installReloadedConfig(
     });
     reloadLog(
       ctx,
-      `Bifrost config reload rejected: ${loaded.diagnostics.map(({ message }) => message).join(" ")}`,
+      `模型路由配置重载被拒绝：${loaded.diagnostics.map(({ message }) => message).join(" ")}`,
       "error",
     );
     revokeClassifierContext(state, ctx, reloadLog);
@@ -297,7 +298,7 @@ function installReloadedConfig(
   if (installed && loaded.warnings.length > 0) {
     reloadLog(
       ctx,
-      `Bifrost config loaded with warnings: ${loaded.warnings.map(({ message }) => message).join(" ")}`,
+      `模型路由配置加载完成，但有警告：${loaded.warnings.map(({ message }) => message).join(" ")}`,
       "warning",
     );
   }
@@ -582,7 +583,7 @@ async function runInitProbe(
 > {
   let okCount = 0;
   let errCount = 0;
-  uiBusy(ctx, `Probing ${available.length} models...`);
+  uiBusy(ctx, `正在探测 ${available.length} 个模型…`);
   let probeRun: Awaited<ReturnType<typeof runProbe>>;
   let probeSignal = ctx.signal;
   try {
@@ -603,8 +604,8 @@ async function runInitProbe(
     initLog(
       ctx,
       probeSignal?.aborted
-        ? "Init probing was cancelled; no configuration was changed."
-        : "Init probing failed; no configuration was changed.",
+        ? "已取消 Init 探测；未修改任何配置。"
+        : "Init 探测失败；未修改任何配置。",
       probeSignal?.aborted ? "warning" : "error",
     );
     return undefined;
@@ -613,7 +614,7 @@ async function runInitProbe(
     clearProbeProgress(ctx);
   }
   if (probeRun.cancelled || ctx.signal?.aborted) {
-    initLog(ctx, "Init probing was cancelled; no configuration was changed.", "warning");
+    initLog(ctx, "已取消 Init 探测；未修改任何配置。", "warning");
     return undefined;
   }
   const { results } = probeRun;
@@ -621,7 +622,7 @@ async function runInitProbe(
   const errors = results.filter((r) => r.status === "error").length;
   const timeouts = results.filter((r) => r.status === "timeout").length;
   const skipped = results.filter((r) => r.status === "skipped").length;
-  initLog(ctx, `${ok} model${ok === 1 ? "" : "s"} worked; ${errors} failed${timeouts ? `; ${timeouts} timed out` : ""}${skipped ? `; ${skipped} skipped` : ""}.`);
+  initLog(ctx, `${ok} 个模型可用；${errors} 个失败${timeouts ? `；${timeouts} 个超时` : ""}${skipped ? `；${skipped} 个跳过` : ""}。`);
   return {
     workingModels: results
       .filter((r) => r.status === "ok")
@@ -659,9 +660,9 @@ interface InitCommitFailureDiagnosis {
 }
 
 const INIT_LOCK_FAILURE_MESSAGE =
-  "Init could not acquire reconciliation locks. Verify no Bifrost writer is active and repair only exact stale lock files before retrying.";
+  "Init 无法获取一致性锁。请确认没有其他模型路由进程正在写入，并在重试前只修复确认陈旧的锁文件。";
 const INIT_PRESERVED_MESSAGE =
-  "Init could not safely commit the reviewed membership update; existing files were preserved.";
+  "Init 无法安全提交已审核的成员更新；既有文件保持不变。";
 
 function inspectJournalState(path: string): JournalState {
   try {
@@ -712,7 +713,7 @@ function inspectInstalledOwnership(
 }
 
 function initRecoveryAdvice(recoveryCommand: string): string {
-  return `Run ${recoveryCommand} before you retry; it reports nothing to recover when no journal exists.`;
+  return `重试前请先运行 ${recoveryCommand}；若无日志存在，它会报告无需恢复。`;
 }
 
 function describeAbsentJournalFailure(
@@ -727,22 +728,22 @@ function describeAbsentJournalFailure(
         // Unreadable proves nothing either way; promise neither outcome.
         message:
           ownership === "matches"
-            ? `Init could not finish the reviewed membership update and could not read ${failure.target} to check what it now holds. No reconciliation journal is currently present, but the ownership record matches the planned update. Inspect that file and Init's status before retrying; rerunning Init may report that no files were changed.`
+            ? `Init 未能完成已审核的成员更新，且无法读取 ${failure.target} 以确认其当前内容。当前没有待处理的核对日志，但归属记录与计划更新一致。重试前请检查该文件与 Init 状态；重新运行 Init 可能报告没有文件被改动。`
             : ownership === "unknown"
-              ? `Init could not finish the reviewed membership update and could not read ${failure.target} to check what it now holds. No reconciliation journal is currently present and the ownership record could not be checked. Inspect that file and its ownership record before you retry.`
-              : `Init could not finish the reviewed membership update and could not read ${failure.target} to check what it now holds. No reconciliation journal is currently present; inspect that file before you retry.`,
+              ? `Init 未能完成已审核的成员更新，且无法读取 ${failure.target} 以确认其当前内容。当前没有待处理的核对日志，且无法检查归属记录。重试前请检查该文件及其归属记录。`
+              : `Init 未能完成已审核的成员更新，且无法读取 ${failure.target} 以确认其当前内容。当前没有待处理的核对日志；重试前请检查该文件。`,
       };
     }
     if (ownership === "matches") {
       return {
         ownership,
-        message: `Init could not finish the reviewed membership update. ${failure.target} does not hold the planned configuration, but the ownership record matches the planned update and no reconciliation journal is currently present. Inspect ${failure.target} and its ownership record before you retry; rerunning Init may report that no files were changed.`,
+        message: `Init 未能完成已审核的成员更新。${failure.target} 未保存计划配置，但归属记录与计划更新一致，且当前没有待处理的核对日志。重试前请检查 ${failure.target} 及其归属记录；重新运行 Init 可能报告没有文件被改动。`,
       };
     }
     if (ownership === "unknown") {
       return {
         ownership,
-        message: `Init could not finish the reviewed membership update. ${failure.target} does not hold the planned configuration, no reconciliation journal is currently present, and the ownership record could not be checked. Inspect ${failure.target} and its ownership record before you retry.`,
+        message: `Init 未能完成已审核的成员更新。${failure.target} 未保存计划配置，当前没有待处理的核对日志，且无法检查归属记录。重试前请检查 ${failure.target} 及其归属记录。`,
       };
     }
     // No journal and no planned ownership bytes on disk: no reconciliation rename started.
@@ -755,18 +756,18 @@ function describeAbsentJournalFailure(
   if (ownership === "matches") {
     return {
       ownership,
-      message: `Init could not confirm the reviewed membership update completed. ${failure.target} already holds the planned configuration, the ownership record matches the planned update, and no reconciliation journal is currently present. Inspect Init's status before retrying; rerunning Init may report that no files were changed.`,
+      message: `Init 无法确认已审核的成员更新已完成。${failure.target} 已保存计划配置，归属记录与计划更新一致，且当前没有待处理的核对日志。重试前请检查 Init 状态；重新运行 Init 可能报告没有文件被改动。`,
     };
   }
   if (ownership === "unknown") {
     return {
       ownership,
-      message: `Init could not finish the reviewed membership update. ${failure.target} already holds the planned configuration, but no reconciliation journal is currently present and the ownership record could not be checked. Inspect ${failure.target} and its ownership record before you retry.`,
+      message: `Init 未能完成已审核的成员更新。${failure.target} 已保存计划配置，但当前没有待处理的核对日志，且无法检查归属记录。重试前请检查 ${failure.target} 及其归属记录。`,
     };
   }
   return {
     ownership,
-    message: `Init could not finish the reviewed membership update. ${failure.target} already holds the planned configuration, but no reconciliation journal is currently present and the ownership record does not hold the planned update. Inspect ${failure.target} and its ownership record before you retry.`,
+    message: `Init 未能完成已审核的成员更新。${failure.target} 已保存计划配置，但当前没有待处理的核对日志，且归属记录未保存计划更新。重试前请检查 ${failure.target} 及其归属记录。`,
   };
 }
 
@@ -778,12 +779,12 @@ function describeUnknownJournalFailure(
   // `nothing_to_recover`, so asking for it first is safe even with no journal.
   const advice = initRecoveryAdvice(failure.recoveryCommand);
   if (config === "matches") {
-    return `Init could not finish the reviewed membership update. ${failure.target} already holds the planned configuration, but Init could not check whether a reconciliation journal is pending. ${advice}`;
+    return `Init 未能完成已审核的成员关系更新。${failure.target} 已保存计划配置，但 Init 无法检查是否有待处理的核对日志。${advice}`;
   }
   if (config === "unknown") {
-    return `Init could not finish the reviewed membership update, and could not read ${failure.target} or check whether a reconciliation journal is pending. Inspect that file. ${advice}`;
+    return `Init 未能完成已审核的成员关系更新，且无法读取 ${failure.target} 或检查是否有待处理的核对日志。请检查该文件。${advice}`;
   }
-  return `Init could not finish the reviewed membership update. ${failure.target} does not hold the planned configuration, and Init could not check whether a reconciliation journal is pending, so the new memberships may already be partly installed. ${advice}`;
+  return `Init 未能完成已审核的成员更新。${failure.target} 未保存计划配置，且 Init 无法检查是否有待处理的核对日志，因此新成员关系可能已部分安装。${advice}`;
 }
 
 function describePresentJournalFailure(
@@ -791,14 +792,14 @@ function describePresentJournalFailure(
   config: InstalledFileState,
 ): string {
   if (config === "matches") {
-    return `Init could not finish the reviewed membership update. ${failure.target} already holds the planned configuration and a reconciliation journal is pending. Run ${failure.recoveryCommand} before you retry.`;
+    return `Init 未能完成已审核的成员更新。${failure.target} 已保存计划配置，且有核对日志待处理。重试前请先运行 ${failure.recoveryCommand}。`;
   }
   if (config === "unknown") {
-    return `Init could not finish the reviewed membership update and could not read ${failure.target} to check what it now holds. A reconciliation journal is pending; inspect that file, then run ${failure.recoveryCommand} before you retry.`;
+    return `Init 未能完成已审核的成员更新，且无法读取 ${failure.target} 以确认其当前内容。有待处理的核对日志；请检查该文件，然后在重试前运行 ${failure.recoveryCommand}。`;
   }
   // The journal can reach `config_installed` before a later conflict throws, so
   // differing bytes no longer prove the rename did not happen.
-  return `Init could not finish the reviewed membership update. ${failure.target} does not hold the planned configuration, but a reconciliation journal is pending, so the new memberships may already be partly installed. Run ${failure.recoveryCommand} before you retry.`;
+  return `Init 未能完成已审核的成员更新。${failure.target} 未保存计划配置，但有待处理的核对日志，因此新成员关系可能已部分安装。重试前请先运行 ${failure.recoveryCommand}。`;
 }
 
 function describeReceiptOnlyPresentJournalFailure(
@@ -806,12 +807,12 @@ function describeReceiptOnlyPresentJournalFailure(
   config: InstalledFileState,
 ): string {
   if (config === "matches") {
-    return `Init could not finish recording the ownership receipt. ${failure.target} already holds the planned configuration and a reconciliation journal is pending. Run ${failure.recoveryCommand} before you retry.`;
+    return `Init 未能完成归属凭据记录。${failure.target} 已保存计划配置，且有核对日志待处理。重试前请先运行 ${failure.recoveryCommand}。`;
   }
   if (config === "unknown") {
-    return `Init could not finish recording the ownership receipt and could not read ${failure.target} to check what it now holds. A reconciliation journal is pending; inspect that file, then run ${failure.recoveryCommand} before you retry.`;
+    return `Init 未能完成归属凭据记录，且无法读取 ${failure.target} 以确认其当前内容。有待处理的核对日志；请检查该文件，然后在重试前运行 ${failure.recoveryCommand}。`;
   }
-  return `Init could not finish recording the ownership receipt. ${failure.target} does not hold the planned configuration, but a reconciliation journal is pending, so the new memberships may already be partly installed. Run ${failure.recoveryCommand} before you retry.`;
+  return `Init 未能完成归属凭据记录。${failure.target} 未保存计划配置，但有待处理的核对日志，因此新成员关系可能已部分安装。重试前请先运行 ${failure.recoveryCommand}。`;
 }
 
 function describeReceiptOnlyUnknownJournalFailure(
@@ -820,12 +821,12 @@ function describeReceiptOnlyUnknownJournalFailure(
 ): string {
   const recoveryAdvice = initRecoveryAdvice(failure.recoveryCommand);
   if (config === "matches") {
-    return `Init could not finish recording the ownership receipt. ${failure.target} already holds the planned configuration, but Init could not check whether a reconciliation journal is pending. ${recoveryAdvice}`;
+    return `Init 未能完成归属凭据记录。${failure.target} 已保存计划配置，但 Init 无法检查是否有待处理的核对日志。${recoveryAdvice}`;
   }
   if (config === "unknown") {
-    return `Init could not finish recording the ownership receipt, and could not read ${failure.target} or check whether a reconciliation journal is pending. Inspect that file. ${recoveryAdvice}`;
+    return `Init 未能完成归属凭据记录，且无法读取 ${failure.target} 或检查是否有待处理的核对日志。请检查该文件。${recoveryAdvice}`;
   }
-  return `Init could not finish recording the ownership receipt. ${failure.target} does not hold the planned configuration, and Init could not check whether a reconciliation journal is pending, so the new memberships may already be partly installed. ${recoveryAdvice}`;
+  return `Init 未能完成归属凭据记录。${failure.target} 未保存计划配置，且 Init 无法检查是否有待处理的核对日志，因此新成员关系可能已部分安装。${recoveryAdvice}`;
 }
 
 function describeReceiptOnlyAbsentJournalFailure(
@@ -835,29 +836,29 @@ function describeReceiptOnlyAbsentJournalFailure(
 ): string {
   if (ownership === "matches") {
     if (config === "matches") {
-      return `Init could not confirm the ownership receipt was recorded. ${failure.target} already holds the planned configuration, the ownership record matches the planned update, and no reconciliation journal is currently present. Inspect Init's status before retrying; rerunning Init may report that no files were changed.`;
+      return `Init 无法确认归属凭据已记录。${failure.target} 已保存计划配置，归属记录与计划更新一致，且当前没有待处理的核对日志。重试前请检查 Init 状态；重新运行 Init 可能报告没有文件被改动。`;
     }
     if (config === "unknown") {
-      return `Init could not finish recording the ownership receipt and could not read ${failure.target} to check what it now holds. No reconciliation journal is currently present, but the ownership record matches the planned update. Inspect that file and Init's status before retrying; rerunning Init may report that no files were changed.`;
+      return `Init 未能完成归属凭据记录，且无法读取 ${failure.target} 以确认其当前内容。当前没有待处理的核对日志，但归属记录与计划更新一致。重试前请检查该文件与 Init 状态；重新运行 Init 可能报告没有文件被改动。`;
     }
-    return `Init could not finish recording the ownership receipt. ${failure.target} does not hold the planned configuration, but the ownership record matches the planned update and no reconciliation journal is currently present. Inspect ${failure.target} and its ownership record before you retry; rerunning Init may report that no files were changed.`;
+    return `Init 未能完成归属凭据记录。${failure.target} 未保存计划配置，但归属记录与计划更新一致，且当前没有待处理的核对日志。重试前请检查 ${failure.target} 及其归属记录；重新运行 Init 可能报告没有文件被改动。`;
   }
 
   if (ownership === "unknown") {
     if (config === "matches") {
-      return `Init could not finish recording the ownership receipt. ${failure.target} already holds the planned configuration, but the ownership record could not be checked and no reconciliation journal is currently present. Inspect ${failure.target} and its ownership record before you retry.`;
+      return `Init 未能完成归属凭据记录。${failure.target} 已保存计划配置，但无法检查归属记录且当前没有待处理的核对日志。重试前请检查 ${failure.target} 及其归属记录。`;
     }
     if (config === "unknown") {
-      return `Init could not finish recording the ownership receipt and could not read ${failure.target} to check what it now holds. No reconciliation journal is currently present, but the ownership record could not be checked. Inspect that file and its ownership record before you retry.`;
+      return `Init 未能完成归属凭据记录，且无法读取 ${failure.target} 以确认其当前内容。当前没有待处理的核对日志，且无法检查归属记录。重试前请检查该文件及其归属记录。`;
     }
-    return `Init could not finish recording the ownership receipt. ${failure.target} does not hold the planned configuration, no reconciliation journal is currently present, and the ownership record could not be checked. Inspect ${failure.target} and its ownership record before you retry.`;
+    return `Init 未能完成归属凭据记录。${failure.target} 未保存计划配置，当前没有待处理的核对日志，且无法检查归属记录。重试前请检查 ${failure.target} 及其归属记录。`;
   }
 
   if (config === "unknown") {
-    return `Init could not finish recording the ownership receipt and could not read ${failure.target} to check what it now holds. No reconciliation journal is currently present and the ownership record does not hold the planned update. Inspect that file and its ownership record before you retry.`;
+    return `Init 未能完成归属凭据记录，且无法读取 ${failure.target} 以确认其当前内容。当前没有待处理的核对日志，且归属记录未保存计划更新。重试前请检查该文件及其归属记录。`;
   }
   if (config === "matches") {
-    return `Init could not finish recording the ownership receipt. ${failure.target} already holds the planned configuration, but no reconciliation journal is currently present and the ownership record does not hold the planned update. Inspect ${failure.target} and its ownership record before you retry.`;
+    return `Init 未能完成归属凭据记录。${failure.target} 已保存计划配置，但当前没有待处理的核对日志，且归属记录未保存计划更新。重试前请检查 ${failure.target} 及其归属记录。`;
   }
   return INIT_PRESERVED_MESSAGE;
 }
@@ -1155,31 +1156,31 @@ function initSourceLabel(source: ReconciliationSourceSnapshot): string {
 
 function reconciliationReportLines(report: ReconciliationCommandReport): string[] {
   const lines = [
-    "--- config reconcile ---",
-    `source: ${report.source}`,
-    `status: ${report.status}`,
+    "--- 配置一致性核对 ---",
+    `来源：${report.source}`,
+    `状态：${report.status}`,
   ];
-  if (report.provider) lines.push(`provider: ${report.provider}`);
-  if (report.tier) lines.push(`tier: ${report.tier}`);
-  if (report.inventoryStatus) lines.push(`inventory: ${report.inventoryStatus}`);
-  if (report.reason) lines.push(`reason: ${report.reason}`);
-  if (report.proposalDigest) lines.push(`proposal: ${report.proposalDigest}`);
+  if (report.provider) lines.push(`供应商：${report.provider}`);
+  if (report.tier) lines.push(`能力档：${report.tier}`);
+  if (report.inventoryStatus) lines.push(`模型清单：${report.inventoryStatus}`);
+  if (report.reason) lines.push(`原因：${report.reason}`);
+  if (report.proposalDigest) lines.push(`提案：${report.proposalDigest}`);
   if (report.changes.length) {
     lines.push(
-      "changes:",
+      "变更：",
       ...report.changes.map(
         (change) => `  ${change.disposition} ${change.kind} ${change.tier}: ${change.modelKey}`,
       ),
     );
-  } else lines.push("changes: none");
-  if (report.warnings.length) lines.push(`warnings: ${report.warnings.join(", ")}`);
+  } else lines.push("变更：无");
+  if (report.warnings.length) lines.push(`警告：${report.warnings.join(", ")}`);
   if (report.applyResult?.configBackupPath)
-    lines.push(`config backup: ${report.applyResult.configBackupPath}`);
+    lines.push(`配置备份：${report.applyResult.configBackupPath}`);
   if (report.applyResult?.ownershipBackupPath)
-    lines.push(`ownership backup: ${report.applyResult.ownershipBackupPath}`);
+    lines.push(`归属备份：${report.applyResult.ownershipBackupPath}`);
   if (report.reason === "operator_repair_required") {
     lines.push(
-      "repair: verify no Bifrost writer is active, inspect and remove only its exact stale reconciliation lock files, then retry recover.",
+      "修复：确认没有模型路由写入方正在运行，仅检查并删除确认为陈旧的核对锁文件，然后重试 recover。",
     );
   }
   lines.push("-----------------------");
@@ -1232,7 +1233,7 @@ async function handleReconciliationCommand(
   if (!parsed.ok) {
     log(
       ctx,
-      "usage: /model-router config reconcile [--source project|workspace|user] [--tier <tier> --provider <provider>] [--refresh | --apply --proposal <digest> | --recover] [--json]",
+      "用法：/model-router config reconcile [--source project|workspace|user] [--tier <tier> --provider <provider>] [--refresh | --apply --proposal <digest> | --recover] [--json]",
       "warning",
     );
     return;
@@ -1277,14 +1278,14 @@ async function handleReconciliationCommand(
       ctx.hasUI &&
       // dialog-source: human /model-router 确认框：仅人类键入命令后交互
       !(await ctx.ui.confirm(
-        "Refresh provider model catalog?",
-        `Contact ${request.provider} to refresh its model catalog before previewing. This will not apply config changes.`,
+        "刷新供应商模型目录？",
+        `预览前将联系 ${request.provider} 刷新模型目录；此操作不会应用配置变更。`,
       ))
     ) {
-      log(ctx, "catalog refresh cancelled; no config proposal was made");
+      log(ctx, "已取消目录刷新；未生成任何配置提案");
       return;
     }
-    uiBusy(ctx, `Refreshing ${request.provider} model catalog...`);
+    uiBusy(ctx, `正在刷新 ${request.provider} 的模型目录…`);
     try {
       const outcome = await waitForRegistryRefresh(
         (signal) =>
@@ -1362,7 +1363,7 @@ async function handleReconciliationCommand(
   if (report.status === "ready" && prospectiveWarnings.length > 0) {
     log(
       ctx,
-      `Bifrost config would load with warnings: ${prospectiveWarnings.map(({ message }) => message).join(" ")}`,
+      `模型路由配置加载后将出现警告：${prospectiveWarnings.map(({ message }) => message).join(" ")}`,
       "warning",
     );
   }
@@ -1399,14 +1400,14 @@ async function handleInit(args: string, ctx: ExtensionContext, state: BifrostSta
   try {
     await handleInitInner(args, ctx, state, initLog);
   } catch {
-    outcome.messages = ["Init failed unexpectedly; check the configuration before retrying."];
+    outcome.messages = ["Init 意外失败；请检查配置后重试。"];
     outcome.type = "error";
   } finally {
     clearBifrostWidgets(ctx);
     logNotice(
       ctx,
       "Init",
-      outcome.messages.join("\n") || "Init did not complete.",
+      outcome.messages.join("\n") || "Init 未完成。",
       outcome.type ?? "info",
     );
   }
@@ -1414,12 +1415,12 @@ async function handleInit(args: string, ctx: ExtensionContext, state: BifrostSta
 
 function initMembershipFailureMessage(status: string, reason: string | undefined): string {
   return status === "advisory"
-    ? "Pi's model inventory is incomplete or stale, so Init cannot safely change memberships. Refresh the catalog and retry; no files were changed."
+    ? "Pi 的模型清单不完整或已过期，Init 无法安全修改成员关系。请刷新目录后重试；未修改任何文件。"
     : reason === "no_changes"
-      ? "No changes to apply from this check. Your config was kept."
-      : "Init could not safely prepare a membership update (" +
-        (reason ?? "unknown source state") +
-        "); no files were changed.";
+      ? "本次检查没有需要应用的变更；你的配置已保留。"
+      : "Init 无法安全准备成员更新（" +
+        (reason ?? "来源状态未知") +
+        "）；未修改任何文件。";
 }
 
 function installInitReloadedConfig(
@@ -1433,8 +1434,8 @@ function installInitReloadedConfig(
   initLog(
     ctx,
     receiptOnly
-      ? "Setup information was saved, but configuration could not be activated."
-      : "Configuration was saved, but could not be activated.",
+      ? "初始化信息已保存，但配置未能激活。"
+      : "配置已保存，但未能激活。",
     "error",
   );
   return false;
@@ -1448,7 +1449,7 @@ async function handleInitInner(
 ): Promise<void> {
   const tokens = args.trim().split(/\s+/).slice(1);
   if (tokens.some((token) => !["-f", "--write", "-g"].includes(token))) {
-    initLog(ctx, "usage: /model-router init [-f] [--write] [-g]", "warning");
+    initLog(ctx, "用法：/model-router init [-f] [--write] [-g]", "warning");
     return;
   }
   const selectedSource: ReconciliationConfigSource = tokens.includes("-g") ? "user" : "project";
@@ -1467,7 +1468,7 @@ async function handleInitInner(
         ]),
       ),
     );
-    uiBusy(ctx, "Refreshing Pi's model catalog...");
+    uiBusy(ctx, "正在刷新 Pi 的模型目录…");
     try {
       const outcome = await withProgressCancellation(ctx, (cancelSignal, cancellable) => {
         setProbeProgress(ctx, { phase: "preparing" }, cancellable);
@@ -1509,7 +1510,7 @@ async function handleInitInner(
         state.forceRegistryRefresh = true;
         initLog(
           ctx,
-          "Model catalog refresh was cancelled; no configuration was changed.",
+          "已取消模型目录刷新；未修改任何配置。",
           "warning",
         );
         return;
@@ -1530,7 +1531,7 @@ async function handleInitInner(
       state.forceRegistryRefresh = true;
       initLog(
         ctx,
-        "Pi's model catalog could not be refreshed; using the available catalog snapshot.",
+        "无法刷新 Pi 的模型目录；使用当前已有的目录快照。",
         "warning",
       );
     } finally {
@@ -1566,11 +1567,11 @@ async function handleInitInner(
   }
 
   if (workingModels.length === 0) {
-    const source = ranProbe ? "this check" : `saved probe results (${probeAge} old)`;
+    const source = ranProbe ? "本次检查" : `已保存的探测结果（${probeAge} 前）`;
     const action = ranProbe
-      ? "Check API keys, network, and credits; no configuration was changed."
-      : "Run /model-router init -f after checking access. Configuration unchanged.";
-    initLog(ctx, `No usable models found in ${source}. ${action}`, "error");
+      ? "请检查 API 密钥、网络与额度；未修改任何配置。"
+      : "检查访问权限后运行 /model-router init -f。配置未改变。";
+    initLog(ctx, `在${source}中没有可用模型。${action}`, "error");
     return;
   }
 
@@ -1596,7 +1597,7 @@ async function handleInitInner(
   if (!ranProbe) {
     initLog(
       ctx,
-      `Using model check from ${probeAge} ago: ${workingModels.length} worked. Run /model-router init -f to check again.`,
+      `沿用 ${probeAge} 前的模型检查结果：${workingModels.length} 个可用。运行 /model-router init -f 可重新检查。`,
     );
   }
 
@@ -1622,7 +1623,7 @@ async function handleInitInner(
   if (Object.values(models).every((pool) => pool.length === 0)) {
     initLog(
       ctx,
-      "No usable models remain in Pi's current catalog; no configuration was changed.",
+      "Pi 当前目录中没有可用模型；未修改任何配置。",
       "error",
     );
     return;
@@ -1642,7 +1643,7 @@ async function handleInitInner(
   } catch {
     initLog(
       ctx,
-      "Init could not safely snapshot the current config; no files were changed.",
+      "Init 无法安全快照当前配置；未修改任何文件。",
       "error",
     );
     return;
@@ -1657,7 +1658,7 @@ async function handleInitInner(
     } catch {
       initLog(
         ctx,
-        "Init could not safely read the selected config; no files were changed.",
+        "Init 无法安全读取所选配置；未修改任何文件。",
         "error",
       );
       return;
@@ -1687,7 +1688,7 @@ async function handleInitInner(
     } catch {
       initLog(
         ctx,
-        "Init could not safely read inherited config; no configuration was changed.",
+        "Init 无法安全读取继承配置；未修改任何配置。",
         "error",
       );
       return;
@@ -1761,7 +1762,7 @@ async function handleInitInner(
     if (!classifierModel) {
       initLog(
         ctx,
-        "No working models found for classifier. Init will omit classifier.model; regex fallback remains available.",
+        "没有找到可用于判定模型的模型；Init 将省略 classifier.model，正则回退仍可用。",
         "warning",
       );
     }
@@ -1890,7 +1891,7 @@ async function handleInitInner(
           ) {
             initLog(
               ctx,
-              "Init's proposed config is invalid or exceeds the safe write limit; no files were changed.",
+              "Init 提出的配置无效或超出安全写入上限；未修改任何文件。",
               "error",
             );
             return;
@@ -1910,7 +1911,7 @@ async function handleInitInner(
           if (source.ownershipBytes !== null) {
             initLog(
               ctx,
-              "No changes to apply from this check. Your config was kept.",
+              "本次检查没有需要应用的变更；你的配置已保留。",
             );
             return;
           }
@@ -1958,7 +1959,7 @@ async function handleInitInner(
       ) {
         initLog(
           ctx,
-          "Init's proposed config is invalid or exceeds the safe write limit; no files were changed.",
+          "Init 提出的配置无效或超出安全写入上限；未修改任何文件。",
           "error",
         );
         return;
@@ -1969,7 +1970,7 @@ async function handleInitInner(
     if (source.ownershipBytes !== null) {
       initLog(
         ctx,
-        "Init found an ownership receipt without its config and cannot safely replace it.",
+        "Init 发现只有归属凭据而没有对应配置，无法安全替换。",
         "error",
       );
       return;
@@ -1978,7 +1979,7 @@ async function handleInitInner(
     if (!ownership) {
       initLog(
         ctx,
-        "Init could not create a safe exact-membership ownership receipt; no files were changed.",
+        "Init 无法创建安全的精确成员归属凭据；未修改任何文件。",
         "error",
       );
       return;
@@ -1997,7 +1998,7 @@ async function handleInitInner(
     ) {
       initLog(
         ctx,
-        "Init's proposed config is invalid or exceeds the safe write limit; no files were changed.",
+        "Init 提出的配置无效或超出安全写入上限；未修改任何文件。",
         "error",
       );
       return;
@@ -2015,7 +2016,7 @@ async function handleInitInner(
   const summary = initSaveSummary(source.configBytes, transaction.nextConfigBytes, probeVerified);
   const inheritedLines = configLayerPaths(process.cwd(), state.extensionDir)
     .filter(([layer]) => inheritedSourceLayers.includes(layer))
-    .map(([layer, path], index) => `${index === 0 ? "Lower layers" : "            "}    ${layer} (${displayPath(path)})`);
+    .map(([layer, path], index) => `${index === 0 ? "较低层" : "            "}    ${layer} (${displayPath(path)})`);
   const previewLines = initSavePreviewLines({
     sourceLabel: initSourceLabel(source), workingCount: workingModels.length, ranProbe, probeAge,
     summary, receiptOnly, classifier: effectiveClassifierSummary, inheritedLines,
@@ -2026,13 +2027,13 @@ async function handleInitInner(
   if (uncategorized.length > 0) {
     initLog(
       ctx,
-      `${uncategorized.length} model(s) uncategorized — edit ${source.configPath} to assign them.`,
+      `${uncategorized.length} 个模型未归类 — 请编辑 ${source.configPath} 为其分配档位。`,
     );
   }
 
   const writeWithoutPrompt = args.trim().split(/\s+/).includes("--write");
   if (!ctx.hasUI && !writeWithoutPrompt) {
-    initLog(ctx, "run in TUI or use --write to persist", "warning");
+    initLog(ctx, "请在 TUI 中运行，或使用 --write 持久化保存", "warning");
     return;
   }
 
@@ -2040,16 +2041,16 @@ async function handleInitInner(
     writeWithoutPrompt ||
     // dialog-source: human /model-router 确认框：仅人类键入命令后交互
     (await ctx.ui.confirm(
-      "Apply this configuration?",
+      "应用此配置？",
       ctx.mode === "tui" ? "" : previewLines.join("\n"),
     ));
   if (!ok) {
-    initLog(ctx, "config not written");
+    initLog(ctx, "配置未写入");
     return;
   }
 
   if (ctx.signal?.aborted) {
-    initLog(ctx, "Init was cancelled before the reviewed update could be saved.", "warning");
+    initLog(ctx, "Init 在保存已审核更新前被取消。", "warning");
     return;
   }
   const currentKeys = ctx.modelRegistry
@@ -2087,7 +2088,7 @@ async function handleInitInner(
   ) {
     initLog(
       ctx,
-      "Pi's model inventory changed while Init was awaiting confirmation; no files were changed. Retry to review the new memberships.",
+      "Init 等待确认期间 Pi 模型清单发生变化；未修改任何文件。请重试以审核新的成员关系。",
       "warning",
     );
     return;
@@ -2098,7 +2099,7 @@ async function handleInitInner(
   } catch {
     initLog(
       ctx,
-      "The config destination changed while Init was awaiting confirmation; no files were changed.",
+      "Init 等待确认期间配置目标发生变化；未修改任何文件。",
       "warning",
     );
     return;
@@ -2108,20 +2109,20 @@ async function handleInitInner(
       if (readInheritedConfigSnapshot(path) !== text) {
         initLog(
           ctx,
-          "Inherited config changed while Init was awaiting confirmation; no files were changed. Retry to review the new configuration.",
+          "Init 等待确认期间继承配置发生变化；未修改任何文件。请重试以审核新的配置。",
           "warning",
         );
         return;
       }
     }
   } catch {
-    initLog(ctx, "Inherited config could not be checked; no files were changed.", "warning");
+    initLog(ctx, "无法检查继承配置；未修改任何文件。", "warning");
     return;
   }
   if (currentSource.source !== source.source || currentSource.configPath !== source.configPath) {
     initLog(
       ctx,
-      "The config destination changed while Init was awaiting confirmation; no files were changed.",
+      "Init 等待确认期间配置目标发生变化；未修改任何文件。",
       "warning",
     );
     return;
@@ -2183,11 +2184,11 @@ async function handleInitInner(
   });
   const classifier = state.effectiveClassifierBackend(state.config, ctx);
   const classifierStatus = classifierEnablementFor(state, ctx).enabled
-    ? `${classifier.backend} (${classifier.auto ? "detected default" : "configured"})`
-    : "off";
+    ? `${classifier.backend} (${classifier.auto ? "检测到的默认值" : "配置指定"})`
+    : "已关闭";
   initLog(
     ctx,
-    `${receiptOnly ? "Setup information saved" : `Configuration saved to ${initSourceLabel(source)}`}. Routing ${state.enabled ? "enabled" : "disabled"}. Classifier: ${classifierStatus}.`,
+    `${receiptOnly ? "初始化信息已保存" : `配置已保存到 ${initSourceLabel(source)}`}。模型路由：${state.enabled ? "已开启" : "已关闭"}。判定后端：${classifierStatus}。`,
   );
 
   // Clear the init widget so it doesn't persist in the TUI.
@@ -2386,7 +2387,7 @@ function persistBootstrapConfig(
   } catch {
     log(
       ctx,
-      "Cannot safely save Bifrost's in-memory model setup because a config source is invalid.",
+      "配置来源无效，无法安全保存模型路由的内存模型设置。",
       "error",
     );
     return false;
@@ -2445,7 +2446,7 @@ function persistBootstrapConfig(
     } catch {
       log(
         ctx,
-        "Cannot safely update the classifier because the selected config is invalid JSON.",
+        "所选配置不是合法 JSON，无法安全更新判定后端。",
         "error",
       );
       return false;
@@ -2453,7 +2454,7 @@ function persistBootstrapConfig(
   } else if (source.ownershipBytes !== null) {
     log(
       ctx,
-      "Cannot save Bifrost's starter setup because an ownership receipt exists without its config.",
+      "存在归属凭据但缺少对应配置，无法保存模型路由的初始设置。",
       "error",
     );
     return false;
@@ -2486,7 +2487,7 @@ function persistBootstrapConfig(
       if (!receipt) {
         log(
           ctx,
-          "Cannot safely save Bifrost's generated model pools and default; no files were changed.",
+          "无法安全保存模型路由生成的模型池与默认档；未修改任何文件。",
           "error",
         );
         return false;
@@ -2522,7 +2523,7 @@ function persistBootstrapConfig(
   ) {
     log(
       ctx,
-      "The requested classifier config is invalid or exceeds a safe write limit; no files were changed.",
+      "请求的判定配置无效或超出安全写入上限；未修改任何文件。",
       "error",
     );
     return false;
@@ -2550,14 +2551,14 @@ function persistBootstrapConfig(
   } catch {
     log(
       ctx,
-      "Could not safely save the classifier and starter model setup; existing files were preserved.",
+      "无法安全保存判定与初始模型设置；既有文件已保留。",
       "error",
     );
     return false;
   }
   state.bootstrapModelsInMemory = false;
   if (stillFresh)
-    log(ctx, "Saving Bifrost's detected starter model pools with your classifier choice.");
+    log(ctx, "正在随你的判定后端选择保存模型路由自动检测到的初始模型池。");
   return true;
 }
 
@@ -2566,15 +2567,15 @@ async function selectPiNativeClassifierModel(
   models: SelectItem[],
 ): Promise<string | undefined> {
   return searchableSelect(ctx, {
-    title: "Select classifier model",
-    noMatch: "No matching models",
+    title: "选择判定模型",
+    noMatch: "没有匹配的模型",
     items: models,
   });
 }
 
 async function handleClassifierChoose(ctx: ExtensionContext, state: BifrostState): Promise<void> {
   if (!ctx.hasUI) {
-    log(ctx, "Choose classifier backend in Pi UI: prompt, typesafe, or pi-native", "warning");
+    log(ctx, "请在 Pi 界面选择判定后端：prompt、typesafe 或 pi-native", "warning");
     return;
   }
   let bootstrapSourceAtStart: ReconciliationSourceSnapshot | undefined;
@@ -2583,21 +2584,21 @@ async function handleClassifierChoose(ctx: ExtensionContext, state: BifrostState
     try {
       bootstrapSourceAtStart = selectInitSource();
     } catch {
-      log(ctx, "Cannot safely change the classifier because a config source is invalid.", "error");
+      log(ctx, "配置来源无效，无法安全更改判定后端。", "error");
       return;
     }
   }
   const backendOptions = [
-    "prompt — choose a Pi model",
-    `${CLASSIFIER_BACKEND_IDS.typesafe} — use Jev (requires Pi auth.json or ${TYPE_SAFE_API_KEY_ENV})`,
+    "prompt — 选择一个 Pi 模型",
+    `${CLASSIFIER_BACKEND_IDS.typesafe} — 使用 Jev（需要 Pi auth.json 或 ${TYPE_SAFE_API_KEY_ENV}）`,
   ];
   if (piClassificationSupported(ctx.modelRegistry)) {
     backendOptions.push(
-      `${CLASSIFIER_BACKEND_IDS.piNative} — use Pi native classify (requires provider credentials)`,
+      `${CLASSIFIER_BACKEND_IDS.piNative} — 使用 Pi 原生判定（需要供应商凭据）`,
     );
   }
   // dialog-source: human /model-router 选择器：仅人类键入命令后交互
-  const selected = await ctx.ui.select("Classifier backend", backendOptions);
+  const selected = await ctx.ui.select("判定后端", backendOptions);
   if (!selected) return;
   const backend = selected.startsWith(CLASSIFIER_BACKEND_IDS.typesafe)
     ? CLASSIFIER_BACKEND_IDS.typesafe
@@ -2612,13 +2613,13 @@ async function handleClassifierChoose(ctx: ExtensionContext, state: BifrostState
     if (ctx.modelRegistry.getAvailable().length === 0) {
       log(
         ctx,
-        "No Pi models available for prompt classifier; regex fallback remains active.",
+        "没有可用于提示词判定模型的 Pi 模型；正则回退仍生效。",
         "warning",
       );
     } else {
       selectedPromptModel = (await requestPromptClassifierModel(ctx)) ?? undefined;
       if (!selectedPromptModel) {
-        log(ctx, "Prompt classifier model selection cancelled", "warning");
+        log(ctx, "已取消提示词判定模型选择", "warning");
         return;
       }
     }
@@ -2633,24 +2634,24 @@ async function handleClassifierChoose(ctx: ExtensionContext, state: BifrostState
     } catch {
       log(
         ctx,
-        "Pi classifier catalog could not be loaded; Auto-pick availability is unknown. Restore catalog access and retry /model-router classifier.",
+        "无法加载 Pi 判定模型目录；自动选择的可用性未知。请恢复目录访问后重试 /model-router classifier。",
         "warning",
       );
     }
     if (catalogModels?.length === 0) {
       log(
         ctx,
-        "Pi classifier catalog loaded but has no available models; sign in or check provider access.",
+        "Pi 判定模型目录已加载，但没有可用模型；请登录或检查供应商访问权限。",
         "warning",
       );
     }
     const options: SelectItem[] = [
-      { value: "", label: "Auto-pick", description: "Auto-pick · Uses first model in Pi's catalog" },
+      { value: "", label: "自动选择", description: "自动选择 · 使用 Pi 目录中的第一个模型" },
       ...(catalogModels ?? []).map((model) => {
         const slash = model.indexOf("/");
         const provider = model.slice(0, slash);
         const id = model.slice(slash + 1);
-        return { value: model, label: `${id} [${provider}]`, description: `Model name: ${id}` };
+        return { value: model, label: `${id} [${provider}]`, description: `模型名称：${id}` };
       }),
     ];
     const picked = await selectPiNativeClassifierModel(ctx, options);
@@ -2664,7 +2665,7 @@ async function handleClassifierChoose(ctx: ExtensionContext, state: BifrostState
       ? (JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>)
       : {};
   } catch {
-    log(ctx, `Cannot update classifier: ${path} is invalid JSON`, "error");
+    log(ctx, `无法更新判定后端：${path} 不是合法 JSON`, "error");
     return;
   }
   const classifier =
@@ -2695,7 +2696,7 @@ async function handleClassifierChoose(ctx: ExtensionContext, state: BifrostState
         state.effectiveClassifierBackend(state.config).backend,
       ),
     });
-    log(ctx, `classifier backend set to ${backend}; config reloaded`);
+    log(ctx, `判定后端已设为 ${backend}；配置已重载`);
     if (
       backend === CLASSIFIER_BACKEND_IDS.typesafe &&
       resolveTypeSafeApiKey().source === "missing"
@@ -2720,7 +2721,7 @@ async function handleClassifierChoose(ctx: ExtensionContext, state: BifrostState
       state.effectiveClassifierBackend(state.config).backend,
     ),
   });
-  log(ctx, `classifier backend set to ${backend}; config reloaded`);
+  log(ctx, `判定后端已设为 ${backend}；配置已重载`);
   if (backend === CLASSIFIER_BACKEND_IDS.typesafe && resolveTypeSafeApiKey().source === "missing") {
     log(
       ctx,
@@ -2742,7 +2743,7 @@ function revokeClassifierContext(state: BifrostState, ctx: ExtensionContext, rel
   state.config = { ...state.config, classifier: { ...state.config.classifier, context: { enabled: false } } };
   state.invalidatePipeline();
   debug("classifier-context", "permission_revoked", { reason: "activation_rejected" });
-  reloadLog(ctx, "Classifier history disabled. Repair the configuration and run /model-router reload.", "warning");
+  reloadLog(ctx, "判定历史已禁用。请修复配置后运行 /model-router reload。", "warning");
 }
 
 export function reloadBifrostConfig(state: BifrostState, ctx: ExtensionContext): boolean {
@@ -2790,6 +2791,7 @@ export function createCommandRouter(
 ): (args: string, ctx: ExtensionContext) => Promise<void> {
   const routes: CommandEntry[] = [
     exact("cost", (_args, ctx) => handleCost(ctx)),
+    spaced("ab", (args, ctx) => handleAb(ctx, state, args)),
     spaced("decisions", (args, ctx) => handleDecisions(ctx, args)),
     exact("on", (_args, ctx) => handleModeOn(ctx, state)),
     exact("off", (_args, ctx) => handleModeOff(ctx, state)),
@@ -2797,7 +2799,7 @@ export function createCommandRouter(
     exact("unpin", (_args, ctx) => handleModeUnpin(ctx, state)),
     exact("reload", (_, ctx) => {
       if (!reloadBifrostConfig(state, ctx)) return;
-      log(ctx, `Bifrost config reloaded. ${classifierHistoryNotice(state, ctx)}`);
+      log(ctx, `模型路由配置已重载。${classifierHistoryNotice(state, ctx)}`);
     }),
 
     spaced("validate", (args, ctx) => handleDiagnosticsCommand("validate", args, ctx, state)),
@@ -2811,12 +2813,12 @@ export function createCommandRouter(
     exact("probe", async (_, ctx) => {
       const available = ctx.modelRegistry.getAvailable();
       if (available.length === 0) {
-        log(ctx, "No models available in registry.", "warning");
+        log(ctx, "模型目录里没有可用模型。", "warning");
         return;
       }
       clearBifrostWidgets(ctx);
-      uiBusy(ctx, `Probing ${available.length} models...`);
-      log(ctx, `Probing ${available.length} model(s) with "${PROBE_PROMPT_TEXT}"...`);
+      uiBusy(ctx, `正在探测 ${available.length} 个模型…`);
+      log(ctx, `正在用「${PROBE_PROMPT_TEXT}」探测 ${available.length} 个模型…`);
 
       let okCount = 0;
       let errCount = 0;
@@ -2843,10 +2845,10 @@ export function createCommandRouter(
       } catch {
         logNotice(
           ctx,
-          probeSignal?.aborted ? "Probe was cancelled." : "Probe failed unexpectedly",
+          probeSignal?.aborted ? "探测已取消。" : "探测意外失败",
           probeSignal?.aborted
             ? "partial results were not saved."
-            : "check the configuration before retrying.",
+            : "请检查配置后重试。",
           probeSignal?.aborted ? "warning" : "error",
         );
         return;
@@ -2855,7 +2857,7 @@ export function createCommandRouter(
         clearProbeProgress(ctx);
       }
       if (probeRun.cancelled || ctx.signal?.aborted) {
-        logNotice(ctx, "Probe was cancelled", "partial results were not saved.", "warning");
+        logNotice(ctx, "探测已取消", "未保存任何部分结果。", "warning");
         return;
       }
       const { results, path, persisted } = probeRun;
@@ -2896,29 +2898,29 @@ export function createCommandRouter(
       const tiers = Object.keys(state.config.models ?? {});
       const debugLog = debugLogInfo();
       const lines = [
-        "--- config ---",
-        `cwd: ${process.cwd()}`,
-        `enabled: ${state.enabled}`,
-        `pinned: ${state.pinned}`,
-        `classifierEnabled: ${classifierEnablementFor(state, ctx).enabled}`,
-        `default: ${state.config.default}`,
-        `strategy: ${state.config.strategy}`,
-        `tiers: ${tiers.join(", ")}`,
-        `debug: ${debugLog.enabled ? "on" : "off"}`,
-        `debugLog: ${debugLog.path ? displayPath(debugLog.path) : "(not initialized)"}`,
-        `debugRotation: ${debugLog.maxBytes / (1024 * 1024)} MiB per file${debugLog.rotatedPath ? ` → ${displayPath(debugLog.rotatedPath)}` : ""} (replaced at each rotation)`,
-        `Registry refresh threshold: ${REGISTRY_REFRESH_TTL_MS / 1000}s`,
-        `cache: ${state.cacheEntries.length} entries (retention ${state.config.cache?.ttlHours ?? 720}h)`,
-        `reliability: ${JSON.stringify(state.config.reliability ?? {})}`,
-        `openCircuits: ${openCircuitCount(state)}`,
-        `classifierMetrics: ${JSON.stringify(state.classifierMetricsStore.snapshot())}`,
+        "--- 配置 ---",
+        `工作目录: ${process.cwd()}`,
+        `已启用: ${state.enabled}`,
+        `已钉住: ${state.pinned}`,
+        `档位判定已启用: ${classifierEnablementFor(state, ctx).enabled}`,
+        `默认能力档: ${state.config.default}`,
+        `选择策略: ${state.config.strategy}`,
+        `能力档: ${tiers.join(", ")}`,
+        `调试: ${debugLog.enabled ? "开" : "关"}`,
+        `调试日志: ${debugLog.path ? displayPath(debugLog.path) : "(未初始化)"}`,
+        `调试轮转: ${debugLog.maxBytes / (1024 * 1024)} MiB/文件${debugLog.rotatedPath ? ` → ${displayPath(debugLog.rotatedPath)}` : ""}（每次轮转替换）`,
+        `模型目录刷新阈值：${REGISTRY_REFRESH_TTL_MS / 1000}s`,
+        `缓存: ${state.cacheEntries.length} 条（保留 ${state.config.cache?.ttlHours ?? 720} 小时）`,
+        `健康熔断配置: ${JSON.stringify(state.config.reliability ?? {})}`,
+        `熔断开路数: ${openCircuitCount(state)}`,
+        `判定指标: ${JSON.stringify(state.classifierMetricsStore.snapshot())}`,
         "",
-        `rules (${rules.length}):`,
+        `规则 (${rules.length}):`,
         ...rules.map((r, i) => `  ${i}: "${r.pattern}" → "${r.model}"`),
         "---",
       ];
       uiOutput(ctx, lines);
-      log(ctx, "debug info printed above");
+      log(ctx, "调试信息已输出在上方");
     }),
     prefix(PREVIEW_SUB, (args, ctx) =>
       handlePreview(args, ctx, state, (tier, intrinsicOrigin, dimoutIntent, prompt) =>

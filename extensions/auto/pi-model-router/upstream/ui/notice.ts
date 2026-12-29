@@ -47,7 +47,7 @@ export function registerBifrostNotices(pi: ExtensionAPI) {
     const box = new Box(1, 0.2, (text) => theme.style(text, { bg }));
 
     const lines = [
-      theme.fg("dim", "bifrost") +
+      theme.fg("dim", "模型路由") +
         " " +
         theme.fg(style.color, style.icon) +
         " " +
@@ -65,7 +65,7 @@ export function registerBifrostNotices(pi: ExtensionAPI) {
       lines.push(theme.fg("dim", `  ${detail}`));
     }
     if (expandable && !expanded) {
-      lines.push(theme.fg("muted", `(${options.keyHint("app.tools.expand", "to expand")})`));
+      lines.push(theme.fg("muted", `（${options.keyHint("app.tools.expand", "展开")}）`));
     }
 
     box.addChild(new Text(lines.join("\n"), 0, 0));

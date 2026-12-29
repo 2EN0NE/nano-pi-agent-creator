@@ -35,7 +35,7 @@ export async function searchableSelect(
     };
     updateList();
     container.addChild(selectedDetail);
-    container.addChild(new Text(theme.fg("muted", "Enter select · Esc / Ctrl+C cancel")));
+    container.addChild(new Text(theme.fg("muted", "Enter 选择 · Esc / Ctrl+C 取消")));
     container.addChild(new DynamicBorder((text) => theme.fg("border", text)));
     return {
       get focused() { return search.focused; },

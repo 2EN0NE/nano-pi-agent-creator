@@ -339,7 +339,10 @@ export function showPanel(ctx: ExtensionCommandContext, manager: ExperimentManag
 				const armCounts = info.arms.map(
 					(a) => events.filter((e) => e.armId === a.id).length,
 				);
-				const srm = checkSRM(armCounts);
+				const srm = checkSRM(
+					armCounts,
+					info.arms.map((a) => a.weight ?? 1),
+				);
 				if (!srm.ok) {
 					lines.push(
 						truncateToWidth(`  ${theme.fg('error', '· ' + srm.detail)}`, currentWidth),

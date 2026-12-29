@@ -450,3 +450,26 @@ compaction 侧文件，**不碰** pi-schedule 的 `0187`。
 
 合并完成后 `0187`/`0188`（dev 侧）由 pi-schedule 与 turn_end 压缩占用，`0189`–`0191` 为本次顺延号，
 编号无空洞，故 `RETIRED.md` 不登记墓碑。
+
+## 第十二批（2026-12-29，`wt/tool` → `dev` 合并前）
+
+`wt/tool` 侧四份 ADR 与 `dev` 上已合入的编号撞号：分支 `0187`–`0190` 分别撞 `dev` 的
+`0187`（pi-schedule 总控）、`0188`（turn_end 压缩边界）、`0189`（审查循环恢复点）、
+`0190`（review 吸收 doc-review）；`dev` 侧另有 `0191`（插件同前缀规范）。按「进入 dev 的先后」，
+`dev` 侧保留 `0187`–`0191`，`wt/tool` 侧四份整体顺延到 `0191` 之后：
+`0187` → `0192`、`0188` → `0193`、`0189` → `0194`、`0190` → `0195`。本批只改 `wt/tool` 侧文件
+（changeset 内）的引用，**不碰** dev 侧的 `0187`–`0191`。
+
+| 旧编号 | 新编号 | 主题                                                  | 文件                                                  |
+| ------ | ------ | ----------------------------------------------------- | ----------------------------------------------------- |
+| 0187   | 0192   | pi-lab 加权 SRM、事件流留存归档与分桶时间窗查询       | `0192-pi-lab-weighted-srm-retention-and-query-api.md` |
+| 0188   | 0193   | pi-model-router 日常运行态预算账本与软降级护栏        | `0193-model-router-runtime-budget-guardrail.md`       |
+| 0189   | 0194   | pi-model-router 双正交在线实验与人工确认调优闭环      | `0194-model-router-online-ab-and-human-tuning.md`     |
+| 0190   | 0195   | pi-model-router 运行期 TUI 文案全中文化与上游豁免收口 | `0195-model-router-runtime-tui-chinese-l10n.md`       |
+
+已改位置：四份 ADR 的 H1 与相对链接、`docs/adr/{0011,0023,0170}` 修订注记、`docs/specs/0006-pi-model-router.md`、
+`extensions/auto/pi-model-router/**`（README/CHANGELOG/UPSTREAM/源码注释与测试）、
+`extensions/meta/pi-lab/{CHANGELOG.md,index.ts}`、`test/vitest/extensions/{pi-lab*,pi-model-router*}.test.ts`、
+`bench/reports/2026-12-27-router-pool-judgment-tuning.md`，然后 `npm run adr:index`。
+
+合并完成后 `0187`–`0191`（dev 侧）与 `0192`–`0195`（本次顺延号）编号无空洞，故 `RETIRED.md` 不登记墓碑。

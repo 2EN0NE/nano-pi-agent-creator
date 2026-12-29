@@ -31,25 +31,25 @@ export function probeProgressComponent(
   if ("phase" in stats) {
     const box = new Box(0, 0, (text) => text);
     box.addChild(
-      new Text(theme.bold("◆ Bifrost") + theme.fg("warning", "  Refreshing model catalog"), 0, 0),
+      new Text(theme.bold("◆ 模型路由") + theme.fg("warning", "  正在刷新模型目录"), 0, 0),
     );
     box.addChild(progressBar(theme, { frame }));
-    if (cancellable) box.addChild(new Text(theme.fg("dim", "  Esc to cancel"), 0, 0));
+    if (cancellable) box.addChild(new Text(theme.fg("dim", "  Esc 取消"), 0, 0));
     return box;
   }
   const header =
-    theme.bold("◆ Bifrost") +
-    theme.fg("warning", `  Probing models · ${stats.done}/${stats.total}`);
+    theme.bold("◆ 模型路由") +
+    theme.fg("warning", `  正在探测模型 · ${stats.done}/${stats.total}`);
   const counts =
-    theme.fg("success", `✓ ${stats.okCount} working`) +
+    theme.fg("success", `✓ ${stats.okCount} 个可用`) +
     theme.fg("dim", "   ·   ") +
-    theme.fg("error", `✗ ${stats.errCount} failed`);
+    theme.fg("error", `✗ ${stats.errCount} 个失败`);
 
   const box = new Box(0, 0, (text) => text);
   box.addChild(new Text(header, 0, 0));
   box.addChild(progressBar(theme, { value: stats.done, max: stats.total }));
   box.addChild(new Text(`  ${counts}`, 0, 0));
-  if (cancellable) box.addChild(new Text(theme.fg("dim", "  Esc to cancel"), 0, 0));
+  if (cancellable) box.addChild(new Text(theme.fg("dim", "  Esc 取消"), 0, 0));
   return box;
 }
 
@@ -100,10 +100,10 @@ export function setProbeProgress(
     ctx.ui.setWidget(
       "bifrost-probe",
       "phase" in stats
-        ? ["Refreshing model catalog"]
+        ? ["正在刷新模型目录"]
         : [
-            `Probing models: ${stats.done}/${stats.total}`,
-            `  ok: ${stats.okCount}  errors: ${stats.errCount}`,
+            `正在探测模型：${stats.done}/${stats.total}`,
+            `  可用：${stats.okCount}  失败：${stats.errCount}`,
           ],
     );
   }

@@ -51,13 +51,13 @@ export function renderProbeResults(
   const skipped = results.filter((r) => r.status === "skipped");
 
   const lines = [
-    reportHeader(`probe results (${results.length} models)`),
+    reportHeader(`探测结果（${results.length} 个模型）`),
     ...reportRows(
       [
-        ["  ok", String(ok.length)],
-        ["  error", String(errs.length)],
-        ["  timeout", String(timeouts.length)],
-        ["  skipped", String(skipped.length)],
+        ["  可用", String(ok.length)],
+        ["  错误", String(errs.length)],
+        ["  超时", String(timeouts.length)],
+        ["  跳过", String(skipped.length)],
       ],
       { align: true },
     ),
@@ -65,15 +65,15 @@ export function renderProbeResults(
   ];
 
   if (errs.length > 0) {
-    lines.push("errors:");
+    lines.push("错误：");
     for (const e of errs.slice(0, 10)) {
-      lines.push(reportIndented(`${e.provider}/${e.model} — error`));
+      lines.push(reportIndented(`${e.provider}/${e.model} — 错误`));
     }
-    if (errs.length > 10) lines.push(reportIndented(`... and ${errs.length - 10} more`));
+    if (errs.length > 10) lines.push(reportIndented(`… 另有 ${errs.length - 10} 个`));
   }
 
   if (timeouts.length > 0) {
-    lines.push("timeouts:");
+    lines.push("超时：");
     for (const t of timeouts) {
       lines.push(reportIndented(`${t.provider}/${t.model}`));
     }
@@ -81,7 +81,7 @@ export function renderProbeResults(
 
   lines.push(
     "",
-    persisted ? `full results → ${path}` : "Current probe results could not be saved.",
+    persisted ? `完整结果 → ${path}` : "当前探测结果无法保存。",
   );
   uiOutput(ctx, lines);
 
@@ -102,30 +102,30 @@ function renderProbeNotice(
 ): void {
   if (okCount < total) {
     const message = persisted
-      ? `${okCount}/${total} models responded. Check ${path} for details.`
-      : `${okCount}/${total} models responded. Current probe results could not be saved.`;
-    if (usesNoticeEntry(ctx)) logNotice(ctx, "Probe", message, "warning");
+      ? `${okCount}/${total} 个模型响应。详情见 ${path}。`
+      : `${okCount}/${total} 个模型响应。当前探测结果无法保存。`;
+    if (usesNoticeEntry(ctx)) logNotice(ctx, "探测", message, "warning");
     else log(ctx, message, "warning");
     return;
   }
   if (okCount === 0) return;
   const message = persisted
-    ? `All ${okCount} models responded successfully.`
-    : `All ${okCount} models responded successfully. Current probe results could not be saved.`;
-  if (usesNoticeEntry(ctx)) logNotice(ctx, "Probe", message, persisted ? "success" : "warning");
+    ? `全部 ${okCount} 个模型均响应成功。`
+    : `全部 ${okCount} 个模型均响应成功。当前探测结果无法保存。`;
+  if (usesNoticeEntry(ctx)) logNotice(ctx, "探测", message, persisted ? "success" : "warning");
   else log(ctx, message, persisted ? "info" : "warning");
 }
 
 function tierLines(tierName: string, display: PreviewTierDisplay): string[] {
   const lines = [reportIndented(`${tierName} (${display.strategy} → ${display.selectedTier ?? REPORT_NONE}):`)];
-  if (display.fallbackReason) lines.push(reportIndented(`fallback: ${display.fallbackReason}`, 2));
+  if (display.fallbackReason) lines.push(reportIndented(`回退原因：${display.fallbackReason}`, 2));
   lines.push(...display.requestedCandidateLines.map((line) => reportIndented(line, 2)));
   if (
     display.fallbackCandidateLines.length > 0 &&
     display.defaultTier &&
     display.defaultTier !== tierName
   ) {
-    lines.push(reportIndented(`fallback candidates (${display.defaultTier}):`, 2));
+    lines.push(reportIndented(`回退候选（${display.defaultTier}）：`, 2));
     lines.push(...display.fallbackCandidateLines.map((line) => reportIndented(line, 2)));
   }
   return lines;
@@ -141,13 +141,13 @@ export async function handleBenchmark(
   const categories = Object.keys(state.config.models ?? {});
 
   if (categories.length === 0) {
-    log(ctx, "no categories configured; run /model-router init first", "warning");
+    log(ctx, "尚未配置任何能力档；请先运行 /model-router init", "warning");
     return;
   }
 
   clearBifrostWidgets(ctx);
-  setBifrostStatus(ctx, "benchmarking prompt...", "accent");
-  uiBusy(ctx, "Classifying benchmark prompt...");
+  setBifrostStatus(ctx, "正在基准测试提示词…", "accent");
+  uiBusy(ctx, "正在判定基准提示词的能力档…");
   let classification;
   try {
     classification = await state.getPipeline(ctx).classify(prompt);
@@ -159,15 +159,15 @@ export async function handleBenchmark(
   const source = classification.kind === "classified" ? classification.source : "fallback";
 
   const lines = [
-    reportHeader("benchmark"),
-    reportRow("prompt", prompt),
-    reportRow("tier", tier ?? REPORT_NONE),
-    reportRow("source", source),
-    "per-tier selection:",
+    reportHeader("基准测试"),
+    reportRow("提示词", prompt),
+    reportRow("能力档", tier ?? REPORT_NONE),
+    reportRow("来源", source),
+    "各档位选择结果：",
   ];
 
   for (const tierName of categories) lines.push(...tierLines(tierName, resolveTierDisplay(tierName)));
 
   lines.push(reportFooter());
-  await uiResult(ctx, "Bifrost benchmark", lines);
+  await uiResult(ctx, "模型路由基准测试", lines);
 }

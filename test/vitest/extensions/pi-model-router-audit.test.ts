@@ -158,7 +158,7 @@ describe('summarizeDecisions', () => {
 		const text = formatAuditText(summary).join('\n');
 		expect(text).toContain('近 7 天');
 		expect(text).toContain('派发 1 次');
-		expect(text).toContain('usage unknown 1');
+		expect(text).toContain('用量未知 1');
 		expect(text).toContain('未匹配派发 1');
 		expect(text).toContain('无结果派发 0');
 	});

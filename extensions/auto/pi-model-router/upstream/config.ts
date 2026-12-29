@@ -17,6 +17,7 @@ import { SUPPORTED_SCHEMA_VERSIONS, schemaVersionAtLeast } from "./schema-versio
 import { mergeRoutingScope, routingScopeConflicts, type RoutingScope } from "./routing-scope.ts";
 import { ALL_STRATEGIES } from "./modules/strategies/selection.ts";
 import { isAffinityMode, type AffinityMode } from "./modules/affinity/mode.ts";
+import type { BudgetConfig } from "./budget-guard.ts";
 
 export { CLASSIFIER_BACKEND_IDS, TYPE_SAFE_ENDPOINT, TYPE_SAFE_MODEL } from "./classifier-backends.ts";
 export type { ClassifierBackend, TierCriterion } from "./classifier-backends.ts";
@@ -149,7 +150,9 @@ export interface BifrostConfig {
   models?: Record<string, string | string[]>;
   rules?: RouteRule[];
   classifier?: ClassifierConfig;
-  poolSelection?: { enabled?: boolean; model?: string; version?: "v1" | "v2" | "v3" };
+  poolSelection?: { enabled?: boolean; model?: string; version?: "v1" | "v2" | "v3"; minConfidence?: number };
+  /** 日常运行态预算护栏（ADR-0193） */
+  budget?: BudgetConfig;
   cache?: CacheOptions;
   debug?: DebugConfig;
   reliability?: ReliabilityConfig;
@@ -984,6 +987,35 @@ export function validateConfig(
     }
   }
 
+  const poolMinConfidence = config.poolSelection?.minConfidence;
+  if (poolMinConfidence !== undefined && (!Number.isFinite(poolMinConfidence) || poolMinConfidence <= 0 || poolMinConfidence > 1)) {
+    issues.push({
+      severity: "error",
+      message: `poolSelection.minConfidence 必须是 (0, 1] 区间的数字，实际为 ${JSON.stringify(poolMinConfidence)}。`,
+    });
+  }
+
+  const budget = config.budget;
+  if (budget !== undefined) {
+    if (!criterionObject(budget)) {
+      issues.push({ severity: "error", message: "budget 必须是对象。" });
+    } else {
+      if (budget.enabled !== undefined && typeof budget.enabled !== "boolean") {
+        issues.push({ severity: "error", message: `budget.enabled 必须是布尔值，实际为 ${JSON.stringify(budget.enabled)}。` });
+      }
+      for (const field of ["dailyUsdLimit", "sessionUsdLimit"] as const) {
+        const value = budget[field];
+        if (value !== undefined && (typeof value !== "number" || !Number.isFinite(value) || value < 0)) {
+          issues.push({ severity: "error", message: `budget.${field} 必须是有限的非负数字，实际为 ${JSON.stringify(value)}。` });
+        }
+      }
+      const warnRatio = budget.warnRatio;
+      if (warnRatio !== undefined && (typeof warnRatio !== "number" || !Number.isFinite(warnRatio) || warnRatio <= 0 || warnRatio > 1)) {
+        issues.push({ severity: "error", message: `budget.warnRatio 必须是 (0, 1] 区间的数字，实际为 ${JSON.stringify(warnRatio)}。` });
+      }
+    }
+  }
+
   return issues;
 }
 
@@ -1075,6 +1107,8 @@ export function mergeConfig(
   }
   merged.poolSelection = mergeObj(base.poolSelection, override.poolSelection);
   if (merged.poolSelection === undefined) delete merged.poolSelection;
+  merged.budget = mergeObj(base.budget, override.budget);
+  if (merged.budget === undefined) delete merged.budget;
   merged.cache = mergeObj(base.cache, override.cache);
   merged.debug = mergeObj(base.debug, override.debug);
   merged.reliability = mergeObj(base.reliability, override.reliability);

@@ -14,12 +14,12 @@
  * 路径：`<agent>/extensions-data/pi-model-router/runtime/decisions/<YYYY-MM-DD>.jsonl`（用户级，与 cwd 无关）。
  * 记录失败只 warn：审计数据不该让路由本身失败。
  */
-import { appendFileSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
+import { appendFileSync, closeSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, renameSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import type { RouteDecisionSummary } from "./classification-pipeline.ts";
 import type { WeightedSelectionRecord } from "./modules/strategies/weighted.ts";
-import { logWarn } from "./logging.ts";
+import { logRouteStage, logWarn } from "./logging.ts";
 import { runtimeDir, runtimeFile } from "./router-paths.ts";
 import { readJsonFile, writeJsonFile } from "./storage.ts";
 
@@ -90,6 +90,22 @@ export interface RouteDecisionRecord {
 	readonly durationMs?: number;
 	readonly stopReason?: string;
 	readonly usage?: OutcomeUsage;
+	/** 运行期预算护栏归因（ADR-0193）：仅在 warn/degraded 时出现 */
+	readonly budget?: {
+		readonly status: "warn" | "degraded";
+		readonly dailyUsd: number;
+		readonly sessionUsd: number;
+		readonly reason?: string;
+		readonly downgradedTo?: string;
+		readonly downgradeUnresolved?: boolean;
+	};
+	/** 任务信号（tier:signal 分桶用） */
+	readonly taskSignal?: string;
+	/** 在线实验策略臂归因（ADR-0194）：仅在 pi-lab 实验激活时出现 */
+	readonly experiment?: {
+		readonly arm: "weighted" | "in-pool-explore" | "pool-judgment";
+		readonly blocked?: boolean;
+	};
 }
 
 export function decisionsDir(cwd?: string): string {
@@ -129,6 +145,9 @@ export function projectDecision(summary: RouteDecisionSummary): RouteDecisionRec
 		classifierCostUsd: summary.classifierAttempt?.fallbackKind === "prompt" ? null : summary.classifierAttempt?.costUsd ?? null,
 		promptTokens: null,
 		...(summary.selection ? { selection: summary.selection } : {}),
+		...(summary.budget ? { budget: summary.budget } : {}),
+		...(summary.taskSignal ? { taskSignal: summary.taskSignal } : {}),
+		...(summary.experiment ? { experiment: summary.experiment } : {}),
 	};
 }
 
@@ -183,19 +202,50 @@ export function recordRouteDecision(
 	summary: RouteDecisionSummary, cwd?: string, decisionId?: string, tierJudgment?: RouteDecisionRecord["tierJudgment"],
 ): string {
 	const id = decisionId ?? randomDecisionId();
+	noteLocalDecisionId(id);
 	// 派发意味着「离开不派发状态」：清掉这些状态（全局开关 / preset 权威）的去重标记（ADR-0177 D2）。
 	// 不清 `pinned`：它是**会话内**状态，别的进程一次派发不能抹掉本会话的钉住（否则同一 pin 会被反复记录）；
 	// `pinned` 的清理由 unpin、切回 virtual auto、session_start 三处显式承担。
 	resetStateTransitions(["not-opted-in", "disabled", "paused-by-preset"], cwd);
-	appendDecision({ ...projectDecision(summary),
+	const projected = projectDecision(summary);
+	appendDecision({ ...projected,
 		decisionId: id,
 		...(decisionId ? { classifierCostUsd: null } : tierJudgment ? { tierJudgment } : {}),
 	}, cwd);
+	logRouteStage("info", "dispatch", {
+		decisionId: id,
+		tier: projected.tier,
+		tierSource: projected.tierSource,
+		model: projected.model,
+		candidateCount: projected.candidatePool.length,
+		skippedCount: projected.skipped.length,
+		skippedTop: projected.skipped.slice(0, 3).map((item) => `${item.model}:${item.reason}`).join(",") || undefined,
+	});
 	return id;
 }
 
 function randomDecisionId(): string {
 	return `d-${randomUUID()}`;
+}
+
+/**
+ * 本进程派发过的 decisionId（有界）：`outcome` 归因只认自己派发的记录，
+ * 避免并发 pi 进程共享用户级 decisions 目录时把别的会话结果当成本会话样本（ADR-0194 D3）。
+ */
+const localDecisionIds = new Set<string>();
+const MAX_LOCAL_DECISION_IDS = 2000;
+
+export function isLocalDecisionId(decisionId: string): boolean {
+	return localDecisionIds.has(decisionId);
+}
+
+/** 登记本进程派发的 decisionId（有界）；recordRouteDecision 内部调用，测试可直接登记。 */
+export function noteLocalDecisionId(decisionId: string): void {
+	localDecisionIds.add(decisionId);
+	if (localDecisionIds.size > MAX_LOCAL_DECISION_IDS) {
+		const oldest = localDecisionIds.values().next().value;
+		if (oldest !== undefined) localDecisionIds.delete(oldest);
+	}
 }
 
 const SKIPPED_FIELDS = ["model", "reason", "evidence"] as const;
@@ -232,12 +282,42 @@ export const ROUTING_DECISION_KINDS: readonly RouteDecisionKind[] = [
 	"cooldown-reset",
 ];
 
-/** 读一天的分片：当日分片缺失时回退到 `archive/<年>/`（90 天后惰性归档，ADR-0177 D5）。 */
-function readShardText(dir: string, day: string): { text: string; label: string } | undefined {
+/**
+ * 读一天的分片：当日分片缺失时回退到 `archive/<年>/`（90 天后惰性归档，ADR-0177 D5）。
+ * `tailBytes` 给定且分片大于该值时只读末尾字节（丢弃可能被截断的首行），
+ * 供高频调用方（每回合 `turn_end`）做有界扫描，避免整文件读入。
+ */
+function readShardText(
+	dir: string,
+	day: string,
+	tailBytes?: number,
+): { text: string; label: string } | undefined {
 	const label = `${day}.jsonl`;
 	for (const candidate of [join(dir, label), join(dir, "archive", day.slice(0, 4), label)]) {
 		try {
-			return { text: readFileSync(candidate, "utf8"), label };
+			if (tailBytes === undefined) return { text: readFileSync(candidate, "utf8"), label };
+			const fd = openSync(candidate, "r");
+			try {
+				const size = fstatSync(fd).size;
+				if (size <= tailBytes) return { text: readFileSync(candidate, "utf8"), label };
+				const buffer = Buffer.alloc(tailBytes);
+				// 尾读起点前一字节若为换行，说明起点正好落在行首，首行无需丢弃。
+				const boundary = Buffer.alloc(1);
+				readSync(fd, boundary, 0, 1, size - tailBytes - 1);
+				const aligned = boundary[0] === 0x0a;
+				let offset = 0;
+				while (offset < tailBytes) {
+					const read = readSync(fd, buffer, offset, tailBytes - offset, size - tailBytes + offset);
+					if (read <= 0) break;
+					offset += read;
+				}
+				const text = buffer.subarray(0, offset).toString("utf8");
+				if (aligned) return { text, label };
+				const firstNewline = text.indexOf("\n");
+				return { text: firstNewline >= 0 ? text.slice(firstNewline + 1) : "", label };
+			} finally {
+				closeSync(fd);
+			}
 		} catch (error) {
 			// 只有「分片不存在」等于该日无记录；其余 IO 错误（EACCES / EISDIR …）
 			// 静默成空表会让面板与 bench 把「读不到数据」读成「没派发过」。
@@ -260,14 +340,18 @@ export function readRecentDecisions(
 	now = new Date(),
 	kinds?: readonly RouteDecisionKind[],
 	lookbackDays = MAX_LOOKBACK_DAYS,
+	options?: { tailBytes?: number },
 ): RouteDecisionRecord[] {
 	const dir = decisionsDir(cwd);
 	const records: RouteDecisionRecord[] = [];
 	for (let back = 0; back < lookbackDays && records.length < limit; back += 1) {
 		const day = new Date(now.getTime() - back * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
-		const shard = readShardText(dir, day);
+		const shard = readShardText(dir, day, options?.tailBytes);
 		if (!shard) continue;
-		for (const [index, line] of shard.text.split("\n").entries()) {
+		const lines = shard.text.split("\n");
+		// 从分片末尾倒序解析，凑够 limit 条即停：避免每回合全量 JSON.parse 当日分片。
+		for (let index = lines.length - 1; index >= 0 && records.length < limit; index -= 1) {
+			const line = lines[index] ?? "";
 			if (line.trim().length === 0) continue;
 			let parsed: unknown;
 			try {
@@ -284,8 +368,9 @@ export function readRecentDecisions(
 			records.push(parsed);
 		}
 	}
-	// 分片按日期新→旧读入：直接 slice(-limit) 会在「今日条数 < limit」时把今日记录挤掉、
-	// 返回顺序也变成旧日在前。先按 ts 升序（同 ts 保留读入顺序）再取尾部反转。
+	// 分片内是倒序解析的：先翻回文件顺序，再按 ts 升序（同 ts 保留文件顺序，避免并列 tie 顺序抖动），
+	// 取尾部反转（最新在前）。直接 slice(-limit) 会在「今日条数 < limit」时挤掉今日记录。
+	records.reverse();
 	records.sort((a, b) => (a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : 0));
 	return records.slice(-limit).reverse();
 }

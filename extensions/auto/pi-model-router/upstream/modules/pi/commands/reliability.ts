@@ -20,6 +20,7 @@ import { providerScopeModelKey } from "../../../provider-cooldowns.ts";
 import { ReliabilityV2StoreError, type ReliabilityV2Store } from "../../../reliability-v2-store.ts";
 import type { BifrostState } from "../state.ts";
 import { log } from "./host-ops.ts";
+import { formatLocalTime } from "../../../zh-copy.ts";
 
 // Pi adapter handler for /model-router reliability: list provider cooldowns, reset
 // one provider, or import a legacy v1 reliability file into the v2 sidecar.
@@ -45,8 +46,8 @@ function cooldownLine(item: {
   readonly recoveryPending?: boolean;
 }): string {
   const until =
-    item.openUntil === undefined ? "cooldown expired" : `paused until ${new Date(item.openUntil).toISOString()}`;
-  const trial = item.trialActive ? "; recovery trial active" : item.recoveryPending ? "; recovery trial available" : "";
+    item.openUntil === undefined ? "冷却已结束" : `暂停至 ${formatLocalTime(item.openUntil)}`;
+  const trial = item.trialActive ? "；恢复试验进行中" : item.recoveryPending ? "；可开始恢复试验" : "";
   return `  ${item.providerId}: ${until}${trial}`;
 }
 
@@ -58,14 +59,14 @@ function showCooldowns(ctx: ExtensionContext, state: ReliabilityState): void {
   try {
     const paused = cooldownStore(state).list();
     if (paused.length === 0) {
-      log(ctx, "No provider cooldowns or recovery trials are active.");
+      log(ctx, "当前没有生效的供应商冷却或恢复试验。");
       return;
     }
-    log(ctx, ["Provider cooldowns:", ...paused.map(cooldownLine)].join("\n"));
+    log(ctx, ["供应商冷却：", ...paused.map(cooldownLine)].join("\n"));
   } catch {
     log(
       ctx,
-      "Provider cooldown state is invalid or unavailable; inspect the project .pi provider reliability sidecar.",
+      "供应商冷却状态无效或不可用；请检查项目 .pi 下的可靠性状态文件。",
       "error",
     );
   }
@@ -89,9 +90,9 @@ function knownProviders(state: ReliabilityState, ctx: ExtensionContext): Set<str
 }
 
 function resetOutcomeMessage(providerId: string, result: "reset" | "trial_active" | "already_clear"): string {
-  if (result === "trial_active") return `Provider ${providerId} has an active recovery trial; cooldown reset was stopped.`;
-  if (result === "reset") return `Provider ${providerId} cooldown was reset.`;
-  return `Provider ${providerId} has no active cooldown.`;
+  if (result === "trial_active") return `供应商 ${providerId} 正在恢复试验中；已停止清除冷却。`;
+  if (result === "reset") return `已清除供应商 ${providerId} 的冷却。`;
+  return `供应商 ${providerId} 当前没有生效的冷却。`;
 }
 
 async function resetProvider(
@@ -101,7 +102,7 @@ async function resetProvider(
 ): Promise<void> {
   const match = /^reset\s+--provider\s+([A-Za-z0-9][A-Za-z0-9._:+@-]{0,200})$/u.exec(rest);
   if (!match) {
-    log(ctx, "usage: /model-router reliability reset --provider <provider-id>", "warning");
+    log(ctx, "用法：/model-router reliability reset --provider <provider-id>", "warning");
     return;
   }
   const providerId = match[1]!;
@@ -109,18 +110,18 @@ async function resetProvider(
   try {
     providerScopeModelKey("usage", providerId);
   } catch {
-    log(ctx, "Provider ID is outside the supported reliability namespace.", "warning");
+    log(ctx, "供应商 ID 不在支持的可靠性命名空间内。", "warning");
     return;
   }
   try {
     const store = cooldownStore(state);
     if (!known.has(providerId) && !store.list().some((item) => item.providerId === providerId)) {
-      log(ctx, `Provider ${providerId} is not configured or present in cooldown state; nothing was reset.`, "warning");
+      log(ctx, `供应商 ${providerId} 未配置或不在冷却状态中；未做任何修改。`, "warning");
       return;
     }
     log(ctx, resetOutcomeMessage(providerId, await store.reset(providerId)));
   } catch {
-    log(ctx, `Provider ${providerId} cooldown could not be reset; provider state was left unchanged.`, "error");
+    log(ctx, `无法清除供应商 ${providerId} 的冷却；供应商状态保持不变。`, "error");
   }
 }
 
@@ -131,7 +132,7 @@ function migrationAllowed(ctx: ExtensionContext, state: ReliabilityState): boole
   );
   const allowed = errors.length === 0 && Boolean(state.reliabilityV2ConfigValid);
   if (!allowed) {
-    log(ctx, "Repair the reliability settings and validate the config before importing the v1 reliability file.", "error");
+    log(ctx, "导入 v1 可靠性文件前，请先修复可靠性设置并通过配置校验。", "error");
   }
   return allowed;
 }
@@ -142,7 +143,7 @@ function prepareV2Store(ctx: ExtensionContext, state: ReliabilityState): Reliabi
   try {
     store = createReliabilityV2Store(process.cwd(), state.config.reliability);
   } catch {
-    log(ctx, "Reliability migration could not prepare a safe sidecar location; no files were changed.", "error");
+    log(ctx, "健康熔断迁移无法准备安全的目标位置；未修改任何文件。", "error");
     return undefined;
   }
   if (existsSync(reliabilityV2Path(process.cwd()))) {
@@ -151,11 +152,11 @@ function prepareV2Store(ctx: ExtensionContext, state: ReliabilityState): Reliabi
     } catch {
       // 非法 JSON / schema 不符已在建 store 时隔离归档（runtime-reliability-v2.ts healCorruptSidecar），
       // 走到这里只剩「读不了」：不安全目标（符号链接/目录）或 IO 失败。
-      log(ctx, "An existing reliability v2 sidecar could not be read (unsafe target or IO failure); migration left it unchanged.", "error");
+      log(ctx, "无法读取既有的 v2 健康熔断状态（目标不安全或 IO 失败）；迁移保持原样。", "error");
       return undefined;
     }
     state.reliabilityV2Store = store;
-    log(ctx, "Reliability v2 sidecar already exists and was left unchanged.");
+    log(ctx, "v2 健康熔断状态已存在，保持原样。");
     return undefined;
   }
   return store;
@@ -164,15 +165,15 @@ function prepareV2Store(ctx: ExtensionContext, state: ReliabilityState): Reliabi
 function migrationFailureMessage(code: string): string {
   switch (code) {
     case "source_lock_contended":
-      return "Reliability migration stopped safely because its v1 source lock is busy. Stop other Pi sessions that may write the source and ensure this session has no active or queued generation. If the lock remains, inspect the exact default `.pi/bifrost-reliability.json.migration.lock` or custom `reliability.path` plus `.migration.lock`; remove only a proven stale lock, never based on age or PID alone. V1 state and backup were left untouched; no v2 state was committed.";
+      return "健康熔断迁移已安全停止：v1 来源锁正被占用。请先停止可能写入该来源的其他 Pi 会话，并确认当前会话没有进行中或排队的生成。若锁仍在，请检查默认 `.pi/bifrost-reliability.json.migration.lock` 或自定义 `reliability.path` 对应的 `.migration.lock`；只有在证实为陈旧锁时才删除，切勿仅凭时间或 PID 判断。v1 状态与备份未改动，未提交任何 v2 状态。";
     case "source_missing":
-      return "No v1 reliability file exists; pass --fresh only if you intend to initialize an empty v2 sidecar.";
+      return "不存在 v1 健康熔断文件；仅当你希望初始化一个空的 v2 状态文件时才使用 --fresh。";
     case "source_exists":
-      return "--fresh is allowed only when no v1 reliability file exists; existing v1 state was left unchanged.";
+      return "仅当不存在 v1 健康熔断文件时才允许 --fresh；既有 v1 状态保持不变。";
     case "source_changed":
-      return "Reliability migration stopped because the v1 source changed during migration. No v2 state was committed; review the source and retry.";
+      return "迁移过程中 v1 来源发生变化，健康熔断迁移已停止；未提交任何 v2 状态，请检查来源后重试。";
     default:
-      return `Reliability migration stopped safely (${code}); existing files were preserved.`;
+      return `健康熔断迁移已安全停止（${code}）；既有文件保持不变。`;
   }
 }
 
@@ -199,7 +200,7 @@ async function migrate(
   const selection = selectMigrationSource(process.cwd(), currentV1Path);
   const legacySource = selection.kind === "legacy" ? selection.path : undefined;
   if (selection.reason === "already_migrated") {
-    log(ctx, `Legacy reliability v1 file already migrated; not read again (marker: ${migrationMarkerPath(process.cwd())}).`, "info");
+    log(ctx, `旧版 v1 健康熔断文件已迁移，不再读取（标记：${migrationMarkerPath(process.cwd())}）。`, "info");
     return;
   }
   const store = prepareV2Store(ctx, state);
@@ -208,7 +209,7 @@ async function migrate(
   // authoritative bounded source only after it owns the cooperative v1 source fence.
   const snapshot = Buffer.from(JSON.stringify(emptyReliabilityState()) + "\n", "utf8");
   // 配置里的 v1 路径不存在时，允许读**旧 cwd 文件一次**（标记挡住二次读）。
-  if (legacySource) log(ctx, `Migrating legacy reliability v1 state from ${legacySource} (one-time read).`, "info");
+  if (legacySource) log(ctx, `正在从 ${legacySource} 一次性迁移旧版 v1 健康熔断状态。`, "info");
   const sourcePath = legacySource ?? currentV1Path;
   try {
     const destination = reliabilityV2Path(process.cwd());
@@ -223,13 +224,13 @@ async function migrate(
     if (legacySource && result.status === "seeded") {
       const migrated = countV1Models(legacySource);
       noteLegacyMigrationComplete(process.cwd(), legacySource, migrated);
-      log(ctx, `Migrated ${migrated} model record(s) from the legacy reliability v1 file ${legacySource}.`, "info");
+      log(ctx, `已从旧版 v1 健康熔断文件 ${legacySource} 迁移 ${migrated} 条模型记录。`, "info");
     }
     log(
       ctx,
       result.status === "seeded"
-        ? "Reliability v2 sidecar initialized. Auto routing can now use receipt-owned circuit trials; model selection was not changed."
-        : "Reliability v2 sidecar already exists and was left unchanged.",
+        ? "v2 健康熔断状态已初始化，自动路由现可使用凭据隔离的熔断恢复试验；模型选择未被修改。"
+        : "v2 健康熔断状态已存在，保持原样。",
     );
   } catch (error) {
     const code = error instanceof ReliabilityV2StoreError ? error.code : "migration_failed";
@@ -247,7 +248,7 @@ export async function handleReliabilityCommand(
   if (!rest) return showCooldowns(ctx, state);
   if (rest.startsWith("reset ")) return resetProvider(ctx, state, rest);
   if (rest !== "migrate" && rest !== "migrate --fresh") {
-    log(ctx, "usage: /model-router reliability [reset --provider <provider-id> | migrate [--fresh]]", "warning");
+    log(ctx, "用法：/model-router reliability [reset --provider <provider-id> | migrate [--fresh]]", "warning");
     return;
   }
   await migrate(ctx, state, rest === "migrate --fresh");

@@ -20,35 +20,35 @@ describe("classifier test presentation", () => {
   it("puts the mode and transport-only scope first for both modes", () => {
     for (const mode of ["prompt", "context"] as const) {
       const lines = report({ kind: "classified", tier: "quick", source: "classifier", judgment: { tier: "quick", backend: "pi-native", model: "fixture/observed" } }, mode);
-      assert.equal(lines[0], "Accepted: quick");
-      assert(lines.includes("classifier fallback: none"));
-      assert.equal(lines[1], mode === "context" ? "mode: synthetic context" : "mode: synthetic prompt only");
-      assert.equal(lines[2], "scope: classifier transport test only; no real Auto history or generation");
+      assert.equal(lines[0], "已接受：quick");
+      assert(lines.includes("判定回退：none"));
+      assert.equal(lines[1], mode === "context" ? "模式：合成上下文" : "模式：仅合成提示词");
+      assert.equal(lines[2], "范围：仅测试判定传输；不使用真实 Auto 历史或生成");
     }
   });
 
   it("distinguishes an unobserved model from the configured model", () => {
     const lines = report({ kind: "unclassified", diagnosticTermination: { reason: "context_denied", sends: 0 } });
-    assert(lines.includes("model: unknown"));
-    assert(lines.includes("configured model: fixture/configured"));
-    assert(lines.includes("delegated sends: 0"));
+    assert(lines.includes("模型：未知"));
+    assert(lines.includes("配置模型：fixture/configured"));
+    assert(lines.includes("已发送次数：0"));
   });
 
   it("does not claim a send occurred when revocation has zero or unknown sends", () => {
     for (const sends of [0, undefined, 1]) {
       const lines = report({ kind: "unclassified", diagnosticTermination: { reason: "authority_revoked", sends } });
-      assert.doesNotMatch(lines[0]!, /after sending/);
-      assert.match(lines[0]!, /authority changed/);
-      assert(lines.includes(`delegated sends: ${sends ?? "unknown"}`));
+      assert.doesNotMatch(lines[0]!, /发送后/);
+      assert.match(lines[0]!, /路由权威已变化/);
+      assert(lines.includes(`已发送次数：${sends ?? "未知"}`));
     }
   });
 
   it("reports the default tier even when no direct attempt was recorded", () => {
     const lines = report({ kind: "fallback", tier: "general" }, "prompt");
-    assert.equal(lines[0], "No confirmed classifier judgment — used general (default tier)");
-    assert(lines.includes("final source: fallback"));
-    assert(lines.includes("classifier fallback: default"));
-    assert(lines.includes("delegated sends: unknown"));
+    assert.equal(lines[0], "无已确认的判定结果 — 使用 general（默认能力档）");
+    assert(lines.includes("最终来源：fallback"));
+    assert(lines.includes("判定回退：default"));
+    assert(lines.includes("已发送次数：未知"));
   });
 
   it("keeps the default tier label when a correlated attempt is available", () => {
@@ -56,9 +56,9 @@ describe("classifier test presentation", () => {
       kind: "fallback", tier: "general",
       classifierAttempt: { backend: "pi-native", outcome: "timeout", fallbackKind: "default", requestId: "req-1" },
     }, "prompt");
-    assert.match(lines[0]!, /used general \(default tier\)$/);
-    assert(lines.includes("classifier fallback: default"));
-    assert(lines.includes("reason: timeout"));
+    assert.match(lines[0]!, /使用 general（默认能力档）$/);
+    assert(lines.includes("判定回退：default"));
+    assert(lines.includes("原因：timeout"));
   });
 
   it("rejects every foreign or uncorrelated attempt fact, not only probabilities", () => {
@@ -72,17 +72,17 @@ describe("classifier test presentation", () => {
           credentialSource: "unknown", rejectedProbabilities: { quick: 0.6, general: 0.4 },
         },
       });
-      assert(lines.includes("proposed: unknown"));
-      assert(lines.includes("confidence: unknown"));
-      assert(lines.includes("model: unknown"));
-      assert(lines.includes("probabilities: unknown"));
-      assert(lines.includes("delegated sends: unknown"));
-      assert(lines.includes("history: unknown (not observed)"));
-      assert(lines.includes("reason: unknown"));
-      assert.equal(lines[0], "No confirmed classifier judgment — used general (default tier)");
-      assert(lines.includes("final source: fallback"));
-      assert(lines.includes("classifier fallback: default"));
-      assert(lines.includes("correlation: req-1"));
+      assert(lines.includes("建议能力档：未知"));
+      assert(lines.includes("置信度：未知"));
+      assert(lines.includes("模型：未知"));
+      assert(lines.includes("概率分布：未知"));
+      assert(lines.includes("已发送次数：未知"));
+      assert(lines.includes("历史：未知（未观测到）"));
+      assert(lines.includes("原因：未知"));
+      assert.equal(lines[0], "无已确认的判定结果 — 使用 general（默认能力档）");
+      assert(lines.includes("最终来源：fallback"));
+      assert(lines.includes("判定回退：default"));
+      assert(lines.includes("关联键：req-1"));
       assert(!lines.join("\n").includes("foreign"));
     }
   });
@@ -97,7 +97,7 @@ describe("classifier test presentation", () => {
     } } };
     await showBifrostResult(ctx as never, "Inspection", ["report fact"], () => current);
     assert(viewer);
-    assert.equal(viewer.render(1).join(""), "Resize wider");
+    assert.equal(viewer.render(1).join(""), "");
     current = false;
     assert.deepEqual(viewer.render(40), []);
     assert.equal(closed, 1);

@@ -7,6 +7,8 @@ import { initSummaryPanel } from "../../../ui/init-save-summary.ts";
 import { summaryPanel, summaryText, type SummaryPanelContent } from "../../../ui/summary-panel.ts";
 import { showBifrostResult } from "../../../result-viewer.ts";
 import { setBifrostModeStatus } from "../../../ux-status.ts";
+import { budgetDowngradeTier } from "../../../budget-runtime.ts";
+import { presetTakesOverModel } from "../../../preset-bridge.ts";
 import { RUNTIME_STATE_HINT } from "../../../router-paths.ts";
 import type { BifrostState } from "../state.ts";
 
@@ -32,10 +34,10 @@ export function classifierConflictNote(
   conflict: { readonly saved: boolean; readonly configured: boolean },
   source: string,
 ): string {
-  if (source === "session") return "explicit session-only override is active";
+  if (source === "session") return "显式会话级覆盖已生效";
   if (!conflict.configured && conflict.saved)
-    return "configured off takes precedence; /model-router classifier on overrides only this session";
-  return `classification paused. /model-router classifier on or off affects only this session. To resume configured behavior after restart, back up ${RUNTIME_STATE_HINT}, remove only classifierEnabled, then run /model-router reload`;
+    return "配置的关闭项优先；/model-router classifier on 仅覆盖本次会话";
+  return `档位判定已暂停。/model-router classifier on 或 off 仅影响本次会话。重启后若要恢复配置行为，请备份 ${RUNTIME_STATE_HINT}，仅删除 classifierEnabled，然后运行 /model-router reload`;
 }
 
 export function log(ctx: ExtensionContext, message: string, type?: "info" | "warning" | "error") {
@@ -110,6 +112,10 @@ export function clearBifrostWidgets(ctx: ExtensionContext) {
 }
 
 export function syncBifrostModeStatus(ctx: ExtensionContext, state: BifrostModeStatusState) {
+  const budget = state.config.budget;
+  // ADR-0193 D2：降档提示必须持续可见，不受本回合后续 mode 状态刷新覆盖。
+  const budgetDegraded = budget?.enabled === true
+    && budgetDowngradeTier(ctx, budget, { pinned: state.pinned, presetTakeover: presetTakesOverModel() !== null })?.downgraded === true;
   setBifrostModeStatus(ctx, {
     enabled: state.enabled,
     pinned: state.pinned,
@@ -117,5 +123,6 @@ export function syncBifrostModeStatus(ctx: ExtensionContext, state: BifrostModeS
     // The footer label is "reserve"; Dimout or billing preference alone is not a reserve.
     economicMode: state.config.economics?.admission?.length ? state.config.economics.mode : undefined,
     economicPolicyValid: state.economicPolicyValid,
+    budgetDegraded,
   });
 }

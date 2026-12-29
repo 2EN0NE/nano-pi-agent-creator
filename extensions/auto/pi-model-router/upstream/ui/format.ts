@@ -1,14 +1,12 @@
-/** Render a timestamp as ISO text, or `unknown` for an invalid value. */
+/** [pi-model-router patch-62] 用户可见时间按本机时区显示（YYYY-MM-DD HH:mm）；无效值显示「未知」。 */
 export function formatDiagnosticTimestamp(timestamp: number): string {
   const date = new Date(timestamp);
-  return Number.isNaN(date.getTime()) ? "unknown" : date.toISOString();
+  if (Number.isNaN(date.getTime())) return "未知";
+  const pad = (value: number) => String(value).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
-/**
- * Render a filesystem path on one line. Backslashes double so output escapes
- * cannot be confused with literal backslashes; newlines and other control
- * characters cannot split the status line or reach the terminal raw.
- */
+/** 把非法字符转义到单行：反斜杠翻倍，控制字符写成 \uXXXX，避免换行/逃逸破坏输出。 */
 export function displayPath(value: string): string {
   return value
     .replace(/\\/g, "\\\\")

@@ -15,19 +15,19 @@ const theme = { fg: (_role: string, text: string) => text };
 test("inspect shows warnings and expands diagnostic report", () => {
   const view = new InspectView(report, () => ({ columns: 100, rows: 40 }), theme, () => {}, () => {});
   const render = () => view.render(100).join("\n");
-  assert.match(render(), /Warning · quick: Check model/);
-  assert.match(render(), /Model catalog refresh needed/);
+  assert.match(render(), /警告 · quick：Check model/);
+  assert.match(render(), /需要刷新模型目录/);
   assert.doesNotMatch(render(), /Tier: quick/);
   for (let i = 0; i < 4; i++) view.handleInput("j");
   view.handleInput("\r");
-  assert.match(render(), /Model catalog · 1 known · 1 available/);
+  assert.match(render(), /模型目录 · 已知 1 · 可用 1/);
   assert.doesNotMatch(render(), /inspection \(local snapshot\)/);
 });
 
 test("inspect keeps navigation hints visible at narrow widths", () => {
   const view = new InspectView(report, () => ({ columns: 24, rows: 40 }), theme, () => {}, () => {});
   const output = view.render(24).join("\n");
-  assert.match(output, /Esc close/);
+  assert.match(output, /Esc 关闭/);
   assert.match(output, /Enter/);
 });
 
@@ -40,16 +40,16 @@ test("classifier warnings use structured state rather than report lines", () => 
   const view = new InspectView({ ...report, classifier }, () => ({ columns: 100, rows: 40 }), theme, () => {}, () => {});
   const output = view.render(100).join("\n");
   assert.match(output, /Check classifier backend/);
-  assert.match(output, /Saved classifier setting conflicts/);
+  assert.match(output, /保存的判定开关与配置冲突/);
   assert.doesNotMatch(output, /stale text/);
-  assert.doesNotMatch(output, /Models by tier/);
+  assert.doesNotMatch(output, /各能力档模型/);
 });
 
 test("inspect grows with expanded rows and caps height on resize", () => {
   let height = 40;
   const view = new InspectView(report, () => ({ columns: 100, rows: height }), theme, () => {}, () => {});
   const closed = view.render(100);
-  assert.match(closed.join("\n"), /Classification/);
+  assert.match(closed.join("\n"), /分类链/);
   assert.ok(closed.length < 15);
   view.handleInput("j"); view.handleInput("j"); view.handleInput("\r");
   assert.ok(view.render(100).length > closed.length);
@@ -62,7 +62,7 @@ test("inspect reports runtime state issue and actionable constraints", () => {
   const view = new InspectView({ ...report, classifier }, () => ({ columns: 120, rows: 40 }), theme, () => {}, () => {});
   const output = view.render(120).join("\n");
   assert.match(output, /invalid-json/);
-  assert.match(output, /JSON object/);
+  assert.match(output, /JSON 对象/);
   assert.doesNotMatch(output, /\[object Object\]/);
 });
 
@@ -84,7 +84,7 @@ test("inspect renders loaded nested config safely without mutation", () => {
   const view = new InspectView(report, () => ({ columns: 120, rows: 80 }), theme, () => {}, () => {}, config);
   const render = () => view.render(120).join("\n");
   for (let i = 0; i < 3; i++) view.handleInput("j");
-  assert.match(render(), /Full configuration/);
+  assert.match(render(), /完整配置/);
   view.handleInput("\r"); view.handleInput("j"); view.handleInput("\r");
   assert.match(render(), /nested-schema/);
   assert.doesNotMatch(render(), /top-schema/);
@@ -101,14 +101,14 @@ test("diagnostics show unknown catalog and disabled reliability without stale li
   const view = new InspectView(edge, () => ({ columns: 120, rows: 40 }), theme, () => {}, () => {});
   view.handleInput("j"); view.handleInput("j"); view.handleInput("\r");
   let text = view.render(120).join("\n");
-  assert.match(text, /unknown known · unknown available/);
-  assert.match(text, /Models by tier · 0 tiers/);
-  assert.match(text, /Reliability · off/);
+  assert.match(text, /已知 unknown · 可用 unknown/);
+  assert.match(text, /各能力档模型 · 0 个能力档/);
+  assert.match(text, /健康熔断 · 关闭/);
   assert.doesNotMatch(text, /stale report|refresh needed/);
   view.handleInput("j"); view.handleInput("\r");
   text = view.render(120).join("\n");
-  assert.match(text, /Last Bifrost refresh age: unknown/);
-  assert.match(text, /not a provider health or credential check/);
+  assert.match(text, /模型路由上次刷新距今：未知/);
+  assert.match(text, /不代表供应商健康或凭据校验/);
 });
 
 test("extended diagnostics expose reserve, unavailable reliability, affinity and pool source", () => {
@@ -123,10 +123,10 @@ test("extended diagnostics expose reserve, unavailable reliability, affinity and
   const text = () => view.render(150).join("\n");
   view.handleInput("j"); view.handleInput("j"); view.handleInput("\r");
   view.handleInput("j"); view.handleInput("\r");
-  assert.match(text(), /Pi catalog in memory/);
+  assert.match(text(), /Pi 内存目录/);
   view.handleInput("\x1b[D");
   view.handleInput("j"); view.handleInput("j"); view.handleInput("j"); view.handleInput("\r");
-  assert.match(text(), /Source: estimate · scope: provider · authority: estimated/);
+  assert.match(text(), /来源：estimate · 范围：provider · 权威：estimated/);
   view.handleInput("\x1b[D"); view.handleInput("j"); view.handleInput("\r");
   assert.match(text(), /"reasonCode": "state_unavailable"/);
   view.handleInput("\x1b[D"); view.handleInput("j"); view.handleInput("\r");
@@ -139,10 +139,10 @@ test("diagnostic counts use singular and plural labels", () => {
     const sample = { ...report, diagnostics: [], registry: { ...report.registry, forceRegistryRefresh: false }, tiers: Array.from({ length: count }, () => ({ ...tier, configuredEntryCount: count, candidates: Array.from({ length: count }, () => tier.candidates[0]!) })) };
     const view = new InspectView(sample, () => ({ columns: 120, rows: 40 }), theme, () => {}, () => {});
     view.handleInput("j"); view.handleInput("j"); view.handleInput("\r");
-    assert.match(view.render(120).join("\n"), new RegExp(`Models by tier · ${count} ${count === 1 ? "tier" : "tiers"}\\b`));
+    assert.match(view.render(120).join("\n"), new RegExp(`各能力档模型 · ${count} 个能力档`));
     if (count) {
       view.handleInput("j"); view.handleInput("j"); view.handleInput("\r");
-      assert.match(view.render(120).join("\n"), new RegExp(`${count} ${count === 1 ? "entry" : "entries"} · ${count} ${count === 1 ? "match" : "matches"}\\b`));
+      assert.match(view.render(120).join("\n"), new RegExp(`${count} 个配置项 · ${count} 个匹配`));
     }
   }
 });
@@ -150,8 +150,8 @@ test("diagnostic counts use singular and plural labels", () => {
 test("classifier row distinguishes enabled runtime from blocked readiness", async () => {
   const { classifierRow } = await import("../ui/inspect-diagnostics.ts");
   const row = classifierRow({ ...report, classifier: { ...report.classifier, enabled: true, readiness: "blocked" } });
-  assert.match(row.label, /paused/);
-  assert.ok(row.children?.some((child) => child.label === "Runtime setting: on"));
+  assert.match(row.label, /已暂停/);
+  assert.ok(row.children?.some((child) => child.label === "运行时设置：开启"));
 });
 
 test("diagnostic tree retains formatter facts and filters unsafe paths", async () => {
@@ -171,20 +171,20 @@ test("diagnostic tree retains formatter facts and filters unsafe paths", async (
   } as never;
   const flatten = (rows: readonly any[]): string => rows.map((r) => `${r.label}\n${flatten(r.children ?? [])}`).join("\n");
   const output = flatten([...warningRows(full), classifierRow(full), diagnosticsRow(full)]);
-  for (const fact of ["42 ms", "safe-code", "tierPolicies", "entryIndex", "ruleIndex", "allowance_exhausted", "structured", "source-a", "scope-a", "freshness", "daily", "reserve-code", "revision", "observationCount", "201", "generation", "categoryEvidence", "lastSuccessfulAt", "backend error", "info-code", "Info: note"]) assert.ok(output.includes(fact), fact);
-  assert.match(output, /Observed: 1970-01-01T00:00:01\.000Z/);
-  assert.match(output, /Open until: 1970-01-01T00:00:00\.123Z/);
+  for (const fact of ["42 ms", "safe-code", "tierPolicies", "entryIndex", "ruleIndex", "allowance_exhausted", "structured", "source-a", "scope-a", "freshness", "daily", "reserve-code", "revision", "observationCount", "201", "generation", "categoryEvidence", "lastSuccessfulAt", "backend error", "info-code", "信息：note"]) assert.ok(output.includes(fact), fact);
+  assert.match(output, /观测时间：\d{4}-\d{2}-\d{2} \d{2}:\d{2}/);
+  assert.match(output, /熔断打开至：\d{4}-\d{2}-\d{2} \d{2}:\d{2}/);
   assert.doesNotMatch(output, /private-canary/);
-  assert.match(flatten([diagnosticsRow({ ...report, diagnostics: [] })]), /Diagnostics: none/);
+  assert.match(flatten([diagnosticsRow({ ...report, diagnostics: [] })]), /诊断：无/);
 });
 
 test("dimout row reports configuration with correct tier plural", async () => {
   const { diagnosticsRow } = await import("../ui/inspect-diagnostics.ts");
   const flatten = (rows: readonly any[]): string => rows.map((row) => `${row.label}\n${flatten(row.children ?? [])}`).join("\n");
   const economics = { mode: "policy", dimout: { enabled: true, tierCount: 1, mode: "observe", modeSource: "explicit" }, sources: [], diagnostics: [] };
-  assert.match(flatten([diagnosticsRow({ ...report, economics } as never)]), /Dimout: enabled \(1 configured tier\)/);
+  assert.match(flatten([diagnosticsRow({ ...report, economics } as never)]), /Dimout 降档偏好：已启用（1 个已配置能力档）/);
   const many = { ...economics, dimout: { enabled: false, tierCount: 2, mode: "policy", modeSource: "inherited" } };
-  assert.match(flatten([diagnosticsRow({ ...report, economics: many } as never)]), /Dimout: disabled \(2 configured tiers\)/);
+  assert.match(flatten([diagnosticsRow({ ...report, economics: many } as never)]), /Dimout 降档偏好：已关闭（2 个已配置能力档）/);
 });
 
 
@@ -199,8 +199,8 @@ test("reserve evidence is not disabled merely because Dimout is disabled", async
   const rows = diagnosticsRow({ ...report, economics }).children!;
   const reserve = rows.find(row => row.id === "reserve")!;
   const rendered = reserve.children?.map(child => `${child.label}\n${child.children?.map(grandchild => grandchild.label).join("\n") ?? ""}`).join("\n") ?? "";
-  assert.match(rendered, /Evidence: partial/);
-  assert.doesNotMatch(rendered, /Evidence: disabled/);
+  assert.match(rendered, /证据：partial/);
+  assert.doesNotMatch(rendered, /证据：disabled/);
 });
 
 test("diagnostic sections use domain-owned evidence for status, source, state and limitation", async () => {
@@ -211,10 +211,10 @@ test("diagnostic sections use domain-owned evidence for status, source, state an
   const rows = diagnosticsRow(sample).children!;
   const labels = (row: { readonly children?: readonly { readonly label: string }[] }) => row.children?.map(child => child.label) ?? [];
   const expected = [
-    [classifierRow(sample), ["Evidence: partial", "Source: classifier", "Reason: backend_not_observed", "Read at: 1970-01-01T00:00:01.000Z"]],
-    [rows.find(r => r.id === "reliability")!, ["Evidence: available", "Source: reliability", "State: enabled", "Read at: 1970-01-01T00:00:01.000Z"]],
-    [rows.find(r => r.id === "reliability-v2")!, ["Evidence: unavailable", "Source: reliability_v2", "State: unavailable", "Reason: state_unavailable", "Read at: 1970-01-01T00:00:01.000Z"]],
-    [rows.find(r => r.id === "affinity")!, ["Evidence: unknown", "Source: affinity", "State: locality_unknown", "Reason: anchor_not_collected", "Read at: 1970-01-01T00:00:01.000Z"]],
+    [classifierRow(sample), ["证据：partial", "来源：classifier", "原因：backend_not_observed"]],
+    [rows.find(r => r.id === "reliability")!, ["证据：available", "来源：reliability", "状态：enabled"]],
+    [rows.find(r => r.id === "reliability-v2")!, ["证据：unavailable", "来源：reliability_v2", "状态：unavailable", "原因：state_unavailable"]],
+    [rows.find(r => r.id === "affinity")!, ["证据：unknown", "来源：affinity", "状态：locality_unknown", "原因：anchor_not_collected"]],
   ] as const;
   for (const [row, wanted] of expected) {
     const present = labels(row);
@@ -227,8 +227,8 @@ test("disabled affinity omits an inapplicable anchor reason", async () => {
   const sample = { ...report, affinity: { mode: "off" as const, source: "config" as const, status: "disabled" as const } };
   const rows = diagnosticsRow(sample).children!;
   const affinity = rows.find(r => r.id === "affinity")!;
-  assert.ok(affinity.children?.some(r => r.label === "Evidence: disabled"));
-  assert.ok(!affinity.children?.some(r => r.label === "Reason: anchor_not_collected"));
+  assert.ok(affinity.children?.some(r => r.label === "证据：disabled"));
+  assert.ok(!affinity.children?.some(r => r.label === "原因：anchor_not_collected"));
 });
 
 test("diagnostic sections share explicit evidence status and read time without changing legacy facts", async () => {
@@ -237,7 +237,7 @@ test("diagnostic sections share explicit evidence status and read time without c
     affinity: { mode: "observe" as const, source: "config" as const, status: "locality_unknown" as const } };
   const rows = diagnosticsRow(sample).children!;
   for (const [row, status] of [[classifierRow(sample), "partial"], [rows.find(r => r.id === "reliability")!, "available"], [rows.find(r => r.id === "reliability-v2")!, "unavailable"], [rows.find(r => r.id === "affinity")!, "unknown"]] as const) {
-    assert.ok(row.children?.some(r => r.label === "Evidence: " + status));
-    assert.ok(row.children?.some(r => r.label === "Read at: 1970-01-01T00:00:01.000Z"));
+    assert.ok(row.children?.some(r => r.label === "证据：" + status));
+    assert.ok(row.children?.some(r => /^读取时间：\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/u.test(r.label)));
   }
 });

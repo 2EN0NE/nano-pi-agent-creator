@@ -92,7 +92,7 @@ export type BifrostPreviewFailure = {
 /** Marker prefix for machine-readable command output, so a caller can find the line without guessing. */
 export const BIFROST_JSON_PREFIX = "[bifrost-json] ";
 
-const PREVIEW_NONE = "none";
+const PREVIEW_NONE = "无";
 
 export type PreviewFlags = { prompt: string; json: boolean; trace?: true; offline?: true };
 
@@ -259,22 +259,22 @@ function shouldRenderClassifierAttempt(
 /** The attempt block, built once so a new field cannot drift between views. */
 function classifierAttemptLines(attempt: ClassifierAttemptSummary): string[] {
   return [
-    `classifier attempt: ${attempt.backend} (${attempt.outcome}, fallback=${attempt.fallbackKind})`,
-    ...(attempt.tier !== undefined ? [`classifier attempt tier: ${attempt.tier}`] : []),
-    ...(attempt.model !== undefined ? [`classifier attempt model: ${attempt.model}`] : []),
+    `档位判定尝试：${attempt.backend}（outcome=${attempt.outcome}, fallback=${attempt.fallbackKind}）`,
+    ...(attempt.tier !== undefined ? [`档位判定尝试能力档：${attempt.tier}`] : []),
+    ...(attempt.model !== undefined ? [`档位判定尝试模型：${attempt.model}`] : []),
     ...(attempt.confidence !== undefined
-      ? [`classifier attempt confidence: ${attempt.confidence}`]
+      ? [`档位判定尝试置信度：${attempt.confidence}`]
       : []),
   ];
 }
 
 function dimoutTraceLine(dimout: NonNullable<RouteDecisionSummary["dimout"]>): string {
-  if (dimout.status === "neutral") return `Dimout: not applied (${dimout.reason.replaceAll("_", " ")})`;
+  if (dimout.status === "neutral") return `Dimout 降档偏好：未应用（${dimout.reason.replaceAll("_", " ")}）`;
   const count = dimout.alternativeCount ?? 0;
-  const alternatives = `${count} eligible alternative${count === 1 ? "" : "s"}`;
+  const alternatives = `${count} 个合格备选`;
   return dimout.status === "would_prefer"
-    ? `Dimout: pressure reached; ${alternatives}; observe leaves selection unchanged`
-    : `Dimout: pressure reached; selection pool limited to ${alternatives}`;
+    ? `Dimout 降档偏好：已达压力阈值；${alternatives}；仅观察不改变选择`
+    : `Dimout 降档偏好：已达压力阈值；选择范围限定为 ${alternatives}`;
 }
 
 type TracePool = RouteDecisionSummary["requested"] | RouteDecisionSummary["fallback"];
@@ -287,14 +287,14 @@ function renderPool(label: string, pool: TracePool): string[] {
       ?.map(({ code, source }) => `${code} from ${source}`)
       .join(", ");
     lines.push(
-      `  ${candidate.status}: ${candidate.model}${candidate.exclusion ? ` (${candidate.exclusion})` : ""}${evidence ? `; evidence: ${evidence}` : ""}`,
+      `  ${candidate.status}: ${candidate.model}${candidate.exclusion ? `（${candidate.exclusion}）` : ""}${evidence ? `；证据：${evidence}` : ""}`,
     );
   }
   for (const entry of pool.unresolvedPatterns ?? []) {
     const evidence = entry.exclusionEvidence
       .map(({ code, source }) => `${code} from ${source}`)
       .join(", ");
-    lines.push(`  excluded: ${entry.pattern} (${entry.exclusion}); evidence: ${evidence}`);
+    lines.push(`  已剔除：${entry.pattern}（${entry.exclusion}）；证据：${evidence}`);
   }
   return lines;
 }
@@ -305,36 +305,36 @@ function renderTracePools(trace: BifrostTracePreview): string[] {
   // RangeError while an array literal keeps growing past it.
   if (trace.explicitBoundary && trace.attempted) {
     return [
-      "fallback boundary: explicit",
-      ...trace.attempted.flatMap((pool, index) => renderPool(`attempt ${index + 1}`, pool)),
+      "回退边界：显式",
+      ...trace.attempted.flatMap((pool, index) => renderPool(`尝试 ${index + 1}`, pool)),
     ];
   }
-  return [...renderPool("requested", trace.requested), ...renderPool("fallback", trace.fallback)];
+  return [...renderPool("请求池", trace.requested), ...renderPool("回退池", trace.fallback)];
 }
 
 function renderAffinity(affinity: NonNullable<BifrostTracePreview["affinity"]>): string[] {
   const lines = [
-    `affinity: ${affinity.mode} (${affinity.status}; source=${affinity.modeSource ?? "config"}; selection=${affinity.selection})`,
+    `亲和：${affinity.mode}（${affinity.status}；source=${affinity.modeSource ?? "config"}；selection=${affinity.selection}）`,
   ];
   if (affinity.status !== "not_applicable" && affinity.anchor) {
     lines.push(
-      `  anchor: ${affinity.anchor.modelKey} at ${formatDiagnosticTimestamp(affinity.anchor.lastSuccessfulDispatchAt)}`,
+      `  锚点：${affinity.anchor.modelKey}（${formatDiagnosticTimestamp(affinity.anchor.lastSuccessfulDispatchAt)}）`,
     );
   }
-  if (affinity.strategyWinner) lines.push(`  strategy winner: ${affinity.strategyWinner}`);
-  if (affinity.selectedModel) lines.push(`  selected model: ${affinity.selectedModel}`);
-  if (affinity.selectedTier) lines.push(`  selected tier: ${affinity.selectedTier}`);
+  if (affinity.strategyWinner) lines.push(`  策略胜出：${affinity.strategyWinner}`);
+  if (affinity.selectedModel) lines.push(`  选中模型：${affinity.selectedModel}`);
+  if (affinity.selectedTier) lines.push(`  选中能力档：${affinity.selectedTier}`);
   return lines;
 }
 
 function renderClassifierDisclosure(trace: BifrostTracePreview): string[] {
   const enabled = trace.classifierDisclosure.enabled;
   return [
-    `classification: ${trace.classification.source}${trace.classification.tier ? ` → ${trace.classification.tier}` : ""}`,
-    `classifier disclosure: ${
+    `分类链：${trace.classification.source}${trace.classification.tier ? ` → ${trace.classification.tier}` : ""}`,
+    `判定披露：${
       enabled
-        ? "enabled; the configured classifier may receive the preview prompt"
-        : "disabled; preview prompt is not sent to a classifier"
+        ? "已启用；已配置的判定模型可能接收该预览提示词"
+        : "已关闭；预览提示词不会发送给判定模型"
     }`,
   ];
 }
@@ -343,10 +343,10 @@ function renderAcceptedClassifier(trace: BifrostTracePreview): string[] {
   const classifier = trace.classification.classifier;
   if (!classifier) return [];
   return [
-    `classifier: ${classifier.backend}`,
-    ...(classifier.model !== undefined ? [`classifier model: ${classifier.model}`] : []),
+    `判定后端：${classifier.backend}`,
+    ...(classifier.model !== undefined ? [`判定模型：${classifier.model}`] : []),
     ...(classifier.confidence !== undefined
-      ? [`classifier confidence: ${classifier.confidence}`]
+      ? [`判定置信度：${classifier.confidence}`]
       : []),
   ];
 }
@@ -354,9 +354,9 @@ function renderAcceptedClassifier(trace: BifrostTracePreview): string[] {
 export function renderTracePreview(trace: BifrostTracePreview): string[] {
   const traceAttempt = trace.classifierAttempt;
   const head = [
-    "--- route trace v1 ---",
-    `outcome: ${trace.outcome}`,
-    ...(trace.error ? [`error: ${trace.error}`] : []),
+    "--- 路由追踪 v1 ---",
+    `结果：${trace.outcome}`,
+    ...(trace.error ? [`错误：${trace.error}`] : []),
     ...renderClassifierDisclosure(trace),
     ...(trace.dimout ? [dimoutTraceLine(trace.dimout)] : []),
     ...renderAcceptedClassifier(trace),
@@ -365,10 +365,10 @@ export function renderTracePreview(trace: BifrostTracePreview): string[] {
       : []),
   ];
   const tail = [
-    ...(trace.fallbackReason ? [`fallback reason: ${trace.fallbackReason}`] : []),
+    ...(trace.fallbackReason ? [`回退原因：${trace.fallbackReason}`] : []),
     ...(trace.affinity ? renderAffinity(trace.affinity) : []),
-    ...(trace.selectedStrategy ? [`selected strategy: ${trace.selectedStrategy}`] : []),
-    `selected: ${trace.selected ? `${trace.selectedTier} → ${trace.selected}` : "none"}`,
+    ...(trace.selectedStrategy ? [`选中策略：${trace.selectedStrategy}`] : []),
+    `选中：${trace.selected ? `${trace.selectedTier} → ${trace.selected}` : "无"}`,
     "----------------------",
   ];
   // Array-literal concatenation, never push(...rows): a valid tier can carry
@@ -381,9 +381,9 @@ function renderPreviewJudgment(report: BifrostPreviewSuccess): string[] {
   // The JSON report omits absent fields; the human view keeps the historical
   // "none" / "n/a" placeholders so the TUI output does not change.
   return [
-    `backend:   ${report.backend}`,
-    `model:     ${report.model ?? "none"}`,
-    `confidence:${report.confidence === undefined ? " n/a" : ` ${report.confidence}`}`,
+    `判定后端：${report.backend}`,
+    `判定模型：${report.model ?? "无"}`,
+    `置信度：${report.confidence === undefined ? "无" : report.confidence}`,
   ];
 }
 
@@ -397,10 +397,10 @@ function renderPreviewCandidates(report: BifrostPreviewSuccess): string[] {
   // Array-literal concatenation, never push(...rows), so a very large pool
   // still renders instead of overflowing the argument limit.
   return [
-    `requested candidates (${report.tier}):`,
+    `请求候选（${report.tier}）：`,
     ...report.requestedCandidates,
     ...(showsFallback
-      ? [`fallback candidates (${report.defaultTier}):`, ...report.fallbackCandidates]
+      ? [`回退候选（${report.defaultTier}）：`, ...report.fallbackCandidates]
       : []),
   ];
 }
@@ -408,9 +408,9 @@ function renderPreviewCandidates(report: BifrostPreviewSuccess): string[] {
 function renderPreviewBoundary(report: BifrostPreviewSuccess): string[] {
   if (report.fallbackBoundary !== "explicit") return [];
   return [
-    "fallback boundary: explicit",
+    "回退边界：显式",
     ...(report.attemptedTiers ?? []).flatMap((attemptedTier, index) => [
-      `attempt ${index + 1} (${attemptedTier.tier}, ${attemptedTier.strategy}):`,
+      `尝试 ${index + 1}（${attemptedTier.tier}, ${attemptedTier.strategy}）：`,
       ...attemptedTier.candidates.map((candidate) => `  ${candidate}`),
     ]),
   ];
@@ -427,19 +427,19 @@ export function renderPreviewReport(report: BifrostPreviewSuccess): string[] {
     });
 
   return [
-    "--- preview ---",
-    `prompt:    ${report.prompt}`,
-    `source:    ${report.source}`,
+    "--- 预览 ---",
+    `提示词：  ${report.prompt}`,
+    `来源：    ${report.source}`,
     ...renderPreviewJudgment(report),
     ...(showAttempt && attempt ? classifierAttemptLines(attempt) : []),
-    `tier:      ${report.tier}`,
-    `strategy:  ${report.strategy}`,
-    `selected tier: ${report.selectedTier ?? PREVIEW_NONE}`,
-    ...(report.fallbackReason ? [`fallback:  ${report.fallbackReason}`] : []),
-    ...(report.signInNote ? [`sign-in:  ${report.signInNote}`] : []),
+    `能力档：  ${report.tier}`,
+    `策略：    ${report.strategy}`,
+    `选中能力档：${report.selectedTier ?? PREVIEW_NONE}`,
+    ...(report.fallbackReason ? [`回退原因：${report.fallbackReason}`] : []),
+    ...(report.signInNote ? [`登录态：  ${report.signInNote}`] : []),
     ...renderPreviewCandidates(report),
     ...renderPreviewBoundary(report),
-    `selected:  ${report.selected ?? PREVIEW_NONE}`,
+    `选中模型：${report.selected ?? PREVIEW_NONE}`,
     "---------------",
   ];
 }
@@ -447,12 +447,12 @@ export function renderPreviewReport(report: BifrostPreviewSuccess): string[] {
 export function renderPreviewFailureReport(report: BifrostPreviewFailure): string[] {
   const attempt = report.classifierAttempt;
   return [
-    "--- preview ---",
-    `prompt:    ${report.prompt}`,
-    "source:    unclassified",
+    "--- 预览 ---",
+    `提示词：  ${report.prompt}`,
+    "来源：    未分类",
     ...(attempt ? classifierAttemptLines(attempt) : []),
-    `result:    ${report.error}`,
-    "selected:  none",
+    `结果：    ${report.error}`,
+    "选中模型：无",
     "---------------",
   ];
 }

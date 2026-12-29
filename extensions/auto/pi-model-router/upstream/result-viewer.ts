@@ -117,7 +117,7 @@ class ResultViewer {
     if (!this.firstRenderAllowed()) return [];
     const { height, framed, header, contentWidth, visibleLines } = resultLayout(width, this.terminalRows());
     this.visibleLines = visibleLines;
-    if (contentWidth === 1) return Array.from("Resize wider", (character) => this.theme.fg("dim", character)).slice(0, height);
+    if (contentWidth === 1) return Array.from({ length: height }, () => "");
     const lines = wrapResultLines(this.lines, contentWidth);
     this.maxOffset = Math.max(0, lines.length - this.visibleLines);
     this.scrollOffset = Math.min(this.scrollOffset, this.maxOffset);
@@ -130,8 +130,8 @@ class ResultViewer {
     };
     const title = this.title;
     const scroll = lines.length > this.visibleLines
-      ? `${this.scrollOffset + 1}-${this.scrollOffset + visible.length}/${lines.length} · ↑↓/jk scroll · esc close`
-      : "esc close";
+      ? `${this.scrollOffset + 1}-${this.scrollOffset + visible.length}/${lines.length} · ↑↓/jk 滚动 · Esc 关闭`
+      : "Esc 关闭";
 
     // A resize hint or empty viewport is not a report-bearing render.
     if (contentWidth > 1 && visible.some((line) => truncateToWidth(line, contentWidth, "").trim() !== "")) {

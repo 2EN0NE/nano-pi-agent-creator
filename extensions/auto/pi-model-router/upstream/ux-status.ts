@@ -14,6 +14,8 @@ export interface BifrostModeState {
   classifierEnabled: boolean;
   economicMode?: "observe" | "policy";
   economicPolicyValid?: boolean;
+  /** 当日预算护栏已触发软降档（ADR-0193 D2 状态栏可见降档提示） */
+  budgetDegraded?: boolean;
 }
 
 export function shouldRefreshRegistry(
@@ -71,8 +73,9 @@ function modeLabel(state: BifrostModeState): { tone: "warning" | "success" | "er
   if (state.pinned) return { tone: "warning", text: "pinned" };
   if (state.economicPolicyValid === false) return { tone: "error", text: "routing policy invalid" };
   const reserve = economicStatus(state);
-  if (!state.classifierEnabled) return { tone: "warning", text: `on · classifier off${reserve}` };
-  return { tone: "success", text: `on${reserve}` };
+  const budget = state.budgetDegraded ? " · 预算降档" : "";
+  if (!state.classifierEnabled) return { tone: "warning", text: `on · classifier off${reserve}${budget}` };
+  return { tone: "success", text: `on${reserve}${budget}` };
 }
 
 export function setBifrostModeStatus(ctx: ExtensionContext, state: BifrostModeState): void {

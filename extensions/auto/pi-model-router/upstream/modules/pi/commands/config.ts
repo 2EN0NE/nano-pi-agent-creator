@@ -229,14 +229,14 @@ function emitConfigMigrationReport(
     return;
   }
   const lines = [
-    `Config migration: ${String(report.status)} (${String(report.source)} source).`,
-    ...(typeof report.reason === "string" ? [`No changes made: ${report.reason}.`] : []),
+    `配置迁移：${String(report.status)}（来源：${String(report.source)}）。`,
+    ...(typeof report.reason === "string" ? [`未做任何修改：${report.reason}。`] : []),
     ...(typeof report.proposalDigest === "string"
-      ? [`Review digest: ${report.proposalDigest}`]
+      ? [`审核摘要：${report.proposalDigest}`]
       : []),
-    ...(typeof report.backupPath === "string" ? [`Exact backup: ${report.backupPath}`] : []),
+    ...(typeof report.backupPath === "string" ? [`精确备份：${report.backupPath}`] : []),
     ...(report.status === "committed"
-      ? ["Run /model-router reload to activate the migrated configuration."]
+      ? ["运行 /model-router reload 以激活迁移后的配置。"]
       : []),
   ];
   uiOutput(ctx, lines);
@@ -337,7 +337,7 @@ export async function handleConfigMigrationCommand(
   if (!parsed.ok) {
     log(
       ctx,
-      "usage: /model-router config migrate [--source project|workspace|user] [--apply --proposal <digest>] [--json]",
+      "用法：/model-router config migrate [--source project|workspace|user] [--apply --proposal <digest>] [--json]",
       "warning",
     );
     return;

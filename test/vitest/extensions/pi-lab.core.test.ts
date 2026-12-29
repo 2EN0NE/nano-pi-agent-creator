@@ -11,7 +11,7 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmSync, writeFileSync, existsSync } from 'node:fs';
 import { appendFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -1211,5 +1211,173 @@ describe('pi-lab: ingestion sources', () => {
 
 		const stats = await exp.stats();
 		expect(stats.a.metrics['match_success'].count).toBe(0);
+	});
+});
+
+describe('pi-lab: 公共 API 分桶与时间窗查询（ADR-0192 D3）', () => {
+	let manager: ExperimentManager;
+
+	beforeEach(() => {
+		setupTempHome();
+		manager = new ExperimentManager();
+	});
+
+	afterEach(() => {
+		cleanupTempHome();
+	});
+
+	it('ExperimentAPI 暴露 getContextKeys / queryByCtxKey 与 since 时间窗', async () => {
+		const exp = manager.registerWeakExperiment({
+			owner: 'test',
+			name: 'test-api-ctx',
+			contextKey: (c: { model: string }) => c.model,
+			assignKey: 'global',
+			arms: [
+				{ id: 'a', label: 'A' },
+				{ id: 'b', label: 'B' },
+			],
+			metrics: [{ id: 'ok', type: 'binary', direction: 'maximize' }],
+		})!;
+
+		await exp.record('a', { metrics: { ok: 1 } }, { model: 'm1' });
+		await exp.record('b', { metrics: { ok: 0 } }, { model: 'm2' });
+
+		const keys = await exp.getContextKeys();
+		expect(keys.sort()).toEqual(['m1', 'm2']);
+
+		const q = await exp.queryByCtxKey('ok', 'm1');
+		const armA = q.arms.find((x) => x.armId === 'a')!;
+		const armB = q.arms.find((x) => x.armId === 'b')!;
+		expect(armA.n).toBe(1);
+		expect(armB.n).toBe(0);
+
+		// since 在未来 → 全部样本被过滤掉
+		const future = new Date(Date.now() + 60_000).toISOString();
+		const qEmpty = await exp.query('ok', undefined, { since: future });
+		expect(qEmpty.arms.every((x) => x.n === 0)).toBe(true);
+
+		// 无毫秒的合法 ISO 也应被正确解析（不能用字符串字典序比较）
+		const sinceNoMs = new Date(Date.now() - 60_000).toISOString().replace(/\.\d{3}Z$/, 'Z');
+		const qNoMs = await exp.query('ok', undefined, { since: sinceNoMs });
+		expect(qNoMs.arms.find((x) => x.armId === 'a')!.n).toBe(1);
+	});
+
+	it('appendEvent 只失效受影响分桶缓存，其他分桶缓存仍复用', async () => {
+		const exp = manager.registerWeakExperiment({
+			owner: 'test',
+			name: 'test-api-append-cache',
+			contextKey: (c: { model: string }) => c.model,
+			assignKey: 'global',
+			arms: [
+				{ id: 'a', label: 'A' },
+				{ id: 'b', label: 'B' },
+			],
+			metrics: [{ id: 'ok', type: 'binary', direction: 'maximize' }],
+		})!;
+		await exp.record('a', { metrics: { ok: 1 } }, { model: 'm1' });
+		await exp.record('b', { metrics: { ok: 0 } }, { model: 'm2' });
+		const before = await exp.queryByCtxKey('ok', 'm2');
+		manager.getExperimentRaw('test-api-append-cache')!.appendEvent({
+			armId: 'a',
+			ctxKey: 'm1',
+			metrics: { ok: 1 },
+		});
+		const after = await exp.queryByCtxKey('ok', 'm2');
+		expect(after).toBe(before);
+	}, 12000);
+
+	it('record 只失效相关分桶缓存，其他分桶后验不受影响', async () => {
+		const exp = manager.registerWeakExperiment({
+			owner: 'test',
+			name: 'test-api-cache',
+			contextKey: (c: { model: string }) => c.model,
+			assignKey: 'global',
+			arms: [
+				{ id: 'a', label: 'A' },
+				{ id: 'b', label: 'B' },
+			],
+			metrics: [{ id: 'ok', type: 'binary', direction: 'maximize' }],
+		})!;
+		await exp.record('a', { metrics: { ok: 1 } }, { model: 'm1' });
+		await exp.record('b', { metrics: { ok: 0 } }, { model: 'm2' });
+
+		const before = await exp.queryByCtxKey('ok', 'm2');
+		await exp.record('a', { metrics: { ok: 1 } }, { model: 'm1' });
+		const after = await exp.queryByCtxKey('ok', 'm2');
+		expect(after.arms.find((x) => x.armId === 'b')!.n).toBe(
+			before.arms.find((x) => x.armId === 'b')!.n,
+		);
+		// m1 分桶的新样本可见
+		const m1 = await exp.queryByCtxKey('ok', 'm1');
+		expect(m1.arms.find((x) => x.armId === 'a')!.n).toBe(2);
+	});
+});
+
+describe('pi-lab: 事件流留存与惰性归档（ADR-0192 D2）', () => {
+	beforeEach(() => {
+		setupTempHome();
+	});
+
+	afterEach(() => {
+		cleanupTempHome();
+	});
+
+	it('超期事件不载入活跃内存，刷盘时移入归档且活跃文件只留窗口内事件', async () => {
+		const dir = resolve(tmpHome, '.pi', 'agent', 'extensions-data', 'pi-lab');
+		const expName = 'test-retention';
+		const oldTs = '2026-01-01T00:00:00.000Z';
+		const recentTs = new Date().toISOString();
+		writeFileSync(
+			resolve(dir, `${expName}.jsonl`),
+			`${JSON.stringify({ ts: oldTs, armId: 'a', ctxKey: 'm1', metrics: { ok: 1 } })}\n` +
+				`${JSON.stringify({ ts: recentTs, armId: 'a', ctxKey: 'm1', metrics: { ok: 1 } })}\n`,
+			'utf8',
+		);
+
+		const storage = new ExperimentStorage(expName, { retentionDays: 30 });
+		expect(storage.getEvents()).toHaveLength(1);
+		expect(storage.getEvents()[0]!.ts).toBe(recentTs);
+
+		await storage.flush();
+		const archived = storage.getArchivedEvents();
+		expect(archived).toHaveLength(1);
+		expect(archived[0]!.ts).toBe(oldTs);
+
+		// 活跃文件被重写为仅含窗口内事件
+		const activeRaw = readFileSync(resolve(dir, `${expName}.jsonl`), 'utf8');
+		expect(activeRaw).not.toContain(oldTs);
+		expect(activeRaw).toContain(recentTs);
+	});
+
+	it('reset() 清理归档跳过 marker 与归档文件，避免 reset 后旧数据仍可读出或混入新基线', async () => {
+		const dir = resolve(tmpHome, '.pi', 'agent', 'extensions-data', 'pi-lab');
+		const expName = 'test-reset-marker';
+		const markerPath = resolve(dir, 'archive', `${expName}.jsonl.marker.json`);
+		const archivePath = resolve(dir, 'archive', `${expName}.jsonl`);
+		mkdirSync(resolve(dir, 'archive'), { recursive: true });
+		writeFileSync(markerPath, JSON.stringify({ skipLines: 3 }) + '\n', 'utf8');
+		writeFileSync(
+			archivePath,
+			JSON.stringify({ ts: 't-old', armId: 'a', ctxKey: 'm1', metrics: {} }) + '\n',
+			'utf8',
+		);
+		const storage = new ExperimentStorage(expName, { retentionDays: 30 });
+		await storage.reset();
+		expect(existsSync(markerPath)).toBe(false);
+		expect(existsSync(archivePath)).toBe(false);
+		expect(storage.getArchivedEvents()).toEqual([]);
+	});
+
+	it('无可解析时间戳的旧样式事件默认全部保留（不被误归档）', () => {
+		const dir = resolve(tmpHome, '.pi', 'agent', 'extensions-data', 'pi-lab');
+		const expName = 'test-retention-legacy';
+		writeFileSync(
+			resolve(dir, `${expName}.jsonl`),
+			`${JSON.stringify({ ts: 't1', armId: 'a', ctxKey: 'm1', metrics: { ok: 1 } })}\n`,
+			'utf8',
+		);
+		const storage = new ExperimentStorage(expName, { retentionDays: 1 });
+		expect(storage.getEvents()).toHaveLength(1);
+		expect(storage.getArchivedEvents()).toEqual([]);
 	});
 });

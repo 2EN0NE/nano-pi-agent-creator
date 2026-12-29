@@ -25,6 +25,7 @@
 | `/model-router cache stats` | Inspect local classification cache |
 | `/model-router cost` | Browse usage recorded in this Pi session and Pi-reported cost estimates |
 | `/model-router decisions` | Summarize routing decision records for the last 7 days (flags: `--days N`, `--json`, `--export <dir>`) |
+| `/model-router ab` | Show the Chinese A/B effectiveness summary for the routing strategy and model experiments (via the pi-lab public API) |
 | `/model-router cache clear` | Empty saved local classification-cache entries |
 | `/model-router classifier` | Choose `prompt`, `typesafe`, or `pi-native`. The Pi-native picker can select a catalog model or use the default |
 | `/model-router classifier on` | Enable classifier for this Pi session after classifier validation |

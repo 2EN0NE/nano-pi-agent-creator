@@ -28,11 +28,33 @@ export function poolCandidateCriteria<M extends RoutingModelBase>(
   candidates: readonly M[],
   profiles: ModelProfiles,
 ): Record<string, string> {
+  const dims: Array<[string, string]> = [
+    ["reasoning", "推理"],
+    ["coding", "编码"],
+    ["longContext", "长上下文"],
+    ["contextWindow", "窗口"],
+    ["toolUse", "工具"],
+    ["cost", "成本(5=省)"],
+    ["speed", "速度"],
+  ];
   return Object.fromEntries(candidates.map(candidate => {
     const id = modelKey(candidate);
-    return [id, JSON.stringify({ scores: profiles.models[id]?.scores ?? "未知", contextWindow: candidate.contextWindow ?? "未知" })];
+    const scores = profiles.models[id]?.scores;
+    const readable = scores
+      ? Object.entries(scores)
+          .filter(([, value]) => typeof value === "number")
+          .map(([key, value]) => {
+            const label = dims.find(([dim]) => dim === key)?.[1] ?? key;
+            return `${label}${value}`;
+          })
+          .join(" ")
+      : "未知";
+    const window = candidate.contextWindow ?? "未知";
+    return [id, JSON.stringify({ 能力: readable, 上下文窗口: window })];
   }));
 }
+
+export const DEFAULT_POOL_MIN_CONFIDENCE = 0.8;
 
 export interface PoolAnswer {
   readonly model?: string;
@@ -61,10 +83,13 @@ export async function askPoolJudgment(input: {
   candidates: readonly RoutingModelBase[];
   profiles: ModelProfiles;
   version?: PoolJudgmentVersion;
+  minConfidence?: number;
   cwd?: string;
   signal: AbortSignal;
 }): Promise<PoolAnswer> {
   const { registry, model, prompt, tier, candidates, profiles, signal } = input;
+  const minConfidence = typeof input.minConfidence === "number" && input.minConfidence > 0 && input.minConfidence <= 1
+    ? input.minConfidence : DEFAULT_POOL_MIN_CONFIDENCE;
   const slash = model.indexOf("/");
   const classifier = registry.getModelOfType("classifier", model.slice(0, slash), model.slice(slash + 1));
   const cancelled: PoolAnswer = { costUsd: null, reason: "cancelled" };
@@ -92,13 +117,14 @@ export async function askPoolJudgment(input: {
       const confidence = answer?.type === "choice" && Number.isFinite(answer.confidence)
         && answer.confidence >= 0 && answer.confidence <= 1 ? answer.confidence : undefined;
       const cost = result.usage?.cost?.total;
+      // provider 未上报费用（非有限数/负数）时记 null（未知）；明确上报 0 是合法费用（免费/本地/订阅模型），不伪改成未知
       const costUsd = typeof cost === "number" && Number.isFinite(cost) && cost >= 0 ? cost : null;
       if (signal.aborted) return cancelled;
       if (result.stopReason !== "stop") return { costUsd, reason: "provider-error" } as const;
       if (answer?.type !== "choice" || confidence === undefined || !Object.hasOwn(criteria, answer.choice)) {
         return { costUsd, reason: "invalid-answer" } as const;
       }
-      if (confidence < 0.8) return { costUsd, confidence, reason: "low-confidence" } as const;
+      if (confidence < minConfidence) return { costUsd, confidence, reason: "low-confidence" } as const;
       return { costUsd, confidence, model: answer.choice };
     }).then(resolve, () => resolve({ costUsd: null, reason: "provider-error" })).finally(() => signal.removeEventListener("abort", abort));
   });

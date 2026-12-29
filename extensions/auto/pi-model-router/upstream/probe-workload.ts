@@ -7,4 +7,4 @@ export const PROBE_MAX_TOKENS = 5;
  * the probe will reach, so its height competes with that list on small terminals.
  */
 export const PROBE_RESOURCE_DISCLOSURE =
-  `${PROBE_MAX_TOKENS} output tokens each; host may raise/omit; retries may add; charges may apply.`;
+  `每次 ${PROBE_MAX_TOKENS} 个输出 token；宿主可能提高或省略；重试会累加；可能产生费用。`;

@@ -81,6 +81,28 @@ describe("config schema contract", () => {
     });
   });
 
+  it("accepts budget and poolSelection.minConfidence in source layers", () => {
+    assert.deepEqual(
+      validateConfigSourceStructure({
+        poolSelection: { enabled: true, minConfidence: 0.7 },
+        budget: { enabled: true, dailyUsdLimit: 5, sessionUsdLimit: 2, warnRatio: 0.8 },
+      }),
+      [],
+    );
+    assert.deepEqual(
+      issuePaths(validateConfigSourceStructure({ budget: { dailyUsdLimit: -1 } })),
+      ["config.schema_minimum@budget.dailyUsdLimit"],
+    );
+    assert.deepEqual(
+      issuePaths(validateConfigSourceStructure({ poolSelection: { minConfidence: 0 } })),
+      ["config.schema_exclusiveMinimum@poolSelection.minConfidence"],
+    );
+    assert.deepEqual(
+      issuePaths(validateConfigSourceStructure({ budget: { bogus: true } })),
+      ["config.schema_unsupported_field@budget.bogus"],
+    );
+  });
+
   it("preserves hard provider scope across metadata and layered validation", () => {
     withTree(({ cwd, extensionDir }) => {
       const project = join(cwd, ".pi", "bifrost.json");

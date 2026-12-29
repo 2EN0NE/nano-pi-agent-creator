@@ -109,19 +109,43 @@ export function extractLifecycleDelta(event: {
 /** turn 级归因：select 登记活跃臂 → 事件累积 → turn_end flush（共享观测 + turnId） */
 export class TurnAttributor {
 	private _activeArms = new Map<string, string>();
+	/** 早于 turn_start（如 input 阶段路由选臂）预登记的待生效臂，下一个 turn_start 晋升为活跃臂 */
+	private _pendingArms = new Map<string, string>();
 	private _delta: LifecycleDelta = zeroDelta();
 	private _turnId: string | null = null;
+	/** 当前是否处于一个已 startTurn 的回合周期中 */
+	private _inTurn = false;
 
-	/** turn 开始：清空活跃臂与累积，重置观测键 */
+	/** turn 开始：清空活跃臂与累积，重置观测键；早于回合预登记的臂晋升为本回合活跃臂 */
 	startTurn(turnId?: string): void {
-		this._activeArms.clear();
+		this._activeArms = new Map(this._pendingArms);
+		this._pendingArms.clear();
 		this._delta = zeroDelta();
 		this._turnId = turnId ?? null;
+		this._inTurn = true;
 	}
 
-	/** 实验 select 时登记该 turn 的活跃臂（同实验后 select 覆盖先 select） */
+	/**
+	 * 实验 select 时登记该 turn 的活跃臂（同实验后 select 覆盖先 select）。
+	 * 若 select 发生在 turn_start 之前（如 pi-model-router 在 input 阶段选臂），
+	 * 记入待生效集合，由紧接着的 turn_start 晋升，避免被 startTurn 清空。
+	 */
 	noteSelect(experimentName: string, armId: string): void {
-		this._activeArms.set(experimentName, armId);
+		if (this._inTurn) this._activeArms.set(experimentName, armId);
+		else this._pendingArms.set(experimentName, armId);
+	}
+
+	/**
+	 * 异常中断/会话结束时整体复位回合态：清空预登记臂、活跃臂与累积增量并退出回合态。
+	 * 只清 pending 不够——若某回合未走到 `endTurn()`（异常中断/切会话），`_inTurn` 仍为 true，
+	 * 下一次 input 阶段的 `noteSelect` 会落进活跃集合、随即被 `startTurn` 覆盖清空。
+	 */
+	reset(): void {
+		this._pendingArms.clear();
+		this._activeArms.clear();
+		this._delta = zeroDelta();
+		this._turnId = null;
+		this._inTurn = false;
 	}
 
 	/** 累积一条 lifecycle 增量 */
@@ -165,6 +189,10 @@ export class TurnAttributor {
 				metadata: { ...metadata },
 			});
 		}
+		// 回合结束：退出回合态并清空活跃臂，确保下一回合 input 阶段（turn_start 之前）
+		// 的 noteSelect 重新进入待生效集合，而非落在上一回合遗留的活跃集合里被 startTurn 抹掉。
+		this._activeArms.clear();
+		this._inTurn = false;
 		return results;
 	}
 }

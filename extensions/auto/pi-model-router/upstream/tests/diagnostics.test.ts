@@ -366,7 +366,7 @@ describe("offline diagnostics", () => {
       classifierEnabled: false,
       effectiveClassifierBackend: "typesafe",
     });
-    assert.ok(malformedReport.classifier.errors.some((message) => /criteria have an invalid shape/u.test(message)));
+    assert.ok(malformedReport.classifier.errors.some((message) => /判定规则格式或能力档引用无效/u.test(message)));
 
     const activeMalformed = config({
       models: { custom: ["fixture/allowed"] },
@@ -379,7 +379,7 @@ describe("offline diagnostics", () => {
       effectiveClassifierBackend: "typesafe",
     });
     assert.equal(activeReport.classifier.readiness, "blocked");
-    assert.ok(activeReport.classifier.errors.some((message) => /criteria have an invalid shape/u.test(message)));
+    assert.ok(activeReport.classifier.errors.some((message) => /判定规则格式或能力档引用无效/u.test(message)));
   });
 
 });

@@ -623,3 +623,94 @@ describe('weighted 信号与上下文窗口接入路由（票 29/30）', () => {
 		);
 	});
 });
+
+describe('档位权重默认模板差异（T01 根因修复）', () => {
+	it('未配置 tiers 时 general 与 frontier 生成的 criteria 不再逐字相同', () => {
+		const profiles = emptyProfiles();
+		const criteria = generateClassifierCriteria(profiles, {
+			general: ['fixture/a'],
+			frontier: ['fixture/b'],
+		});
+		expect(criteria.general).toBeTruthy();
+		expect(criteria.frontier).toBeTruthy();
+		expect(criteria.general).not.toBe(criteria.frontier);
+		// general 默认偏成本/速度，frontier 默认偏推理/编码
+		expect(criteria.general).toContain('成本');
+		expect(criteria.frontier).toContain('推理');
+	});
+
+	it('general 默认模板与 frontier 模板权重向量不同', () => {
+		const g = defaultWeightsForTier('general');
+		const f = defaultWeightsForTier('frontier');
+		expect(g).not.toEqual(f);
+		expect(g.cost).toBeGreaterThan(f.cost);
+		expect(f.reasoning).toBeGreaterThan(g.reasoning);
+	});
+});
+
+describe('档内探索抽样（T08 in-pool-explore 臂）', () => {
+	const profiles: ModelProfiles = {
+		...emptyProfiles(),
+		models: {
+			'fixture/a': {
+				scores: scores({ coding: 5, cost: 5 }),
+				updatedAt: '2026-12-27T00:00:00.000Z',
+			},
+			'fixture/b': {
+				scores: scores({ coding: 4, cost: 4 }),
+				updatedAt: '2026-12-27T00:00:00.000Z',
+			},
+		},
+		tiers: {
+			general: {
+				weights: {
+					reasoning: 1,
+					coding: 5,
+					longContext: 1,
+					contextWindow: 1,
+					toolUse: 1,
+					cost: 5,
+					speed: 1,
+				},
+			},
+		},
+	};
+	const a = {
+		provider: 'fixture',
+		id: 'a',
+		cost: { input: 0, output: 0 },
+		contextWindow: 100_000,
+	};
+	const b = {
+		provider: 'fixture',
+		id: 'b',
+		cost: { input: 0, output: 0 },
+		contextWindow: 100_000,
+	};
+
+	it('确定性选择取最高分，给 sample 时按有效权重概率可抽到次高分', () => {
+		const deterministic = selectWeightedModel([a, b], { tier: 'general', profiles });
+		expect(deterministic.selected?.id).toBe('a');
+		expect(deterministic.selection.sampled).toBeUndefined();
+
+		const sampled = selectWeightedModel([a, b], {
+			tier: 'general',
+			profiles,
+			sample: () => 0.99,
+		});
+		expect(sampled.selected?.id).toBe('b');
+		expect(sampled.selection.sampled).toBe(true);
+		const skipped = sampled.skipped.find((s) => s.model === 'fixture/a');
+		expect(skipped?.evidence).toContain('not sampled');
+	});
+
+	it('sample 值落回低位时仍可选最高分', () => {
+		const sampled = selectWeightedModel([a, b], {
+			tier: 'general',
+			profiles,
+			sample: () => 0.001,
+		});
+		expect(sampled.selected?.id).toBe('a');
+		expect(sampled.selection.sampled).toBe(true);
+	});
+});

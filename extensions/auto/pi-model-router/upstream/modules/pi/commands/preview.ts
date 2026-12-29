@@ -102,7 +102,7 @@ async function emitTraceOnly(
   classifierReady: boolean,
 ): Promise<void> {
   if (json) emitTrace(summary, classifierReady);
-  else await uiResult(ctx, "Bifrost route trace", renderTracePreview(buildTracePreview(summary, classifierReady)));
+  else await uiResult(ctx, "模型路由追踪", renderTracePreview(buildTracePreview(summary, classifierReady)));
 }
 
 function hasInvalidRoutingConfig(state: PreviewState): boolean {
@@ -175,9 +175,9 @@ async function reportUnclassified(
   if (flags.json) {
     emitPreviewReport(failure);
   } else if (classification.classifierAttempt) {
-    await uiResult(ctx, "Bifrost preview", renderPreviewFailureReport(failure));
+    await uiResult(ctx, "模型路由预览", renderPreviewFailureReport(failure));
   }
-  log(ctx, "no tier matched", "warning");
+  log(ctx, "未匹配到任何能力档", "warning");
 }
 
 /** Without a prompt, a machine caller still gets its line; the host gets usage text. */
@@ -187,7 +187,7 @@ function reportMissingPrompt(ctx: ExtensionContext, flags: PreviewFlags, classif
   if (flags.json && flags.trace) emitTrace(traceSummaryForOutcome("usage"), classifierReady);
   else if (flags.json) emitPreviewReport(buildPreviewFailure(flags.prompt, "usage"));
   const modifiers = `${flags.offline ? "--offline " : ""}${flags.trace ? "--trace " : ""}`;
-  log(ctx, `usage: /model-router preview ${modifiers}${flags.json ? "--json " : ""}<prompt>`, "warning");
+  log(ctx, `用法：/model-router preview ${modifiers}${flags.json ? "--json " : ""}<prompt>`, "warning");
 }
 
 async function reportInvalidConfig(
@@ -198,7 +198,7 @@ async function reportInvalidConfig(
   else if (flags.json) emitPreviewReport(buildPreviewFailure(flags.prompt, "config_invalid"));
   log(
     ctx,
-    "Preview is unavailable because a configuration source is invalid. Run /model-router validate and repair the reported source.",
+    "配置来源无效，无法预览。请运行 /model-router validate 并修复报告指出的来源。",
     "error",
   );
 }
@@ -233,7 +233,7 @@ async function reportClassified(
     emitPreviewReport(report);
     return;
   }
-  await uiResult(ctx, "Bifrost preview", renderPreviewReport(report));
+  await uiResult(ctx, "模型路由预览", renderPreviewReport(report));
 }
 
 export async function handlePreview(
@@ -249,12 +249,12 @@ export async function handlePreview(
   clearBifrostWidgets(ctx);
   if (hasInvalidRoutingConfig(state)) return reportInvalidConfig(ctx, flags);
   if (flags.trace && classifierReady) {
-    log(ctx, "Preview may send the prompt to the configured classifier", "warning");
+    log(ctx, "预览可能把提示词发送给已配置的判定模型", "warning");
   }
 
   // Snapshot after the status/busy calls, as the former inline handler did.
-  setBifrostStatus(ctx, "previewing prompt...", "accent");
-  uiBusy(ctx, "Classifying preview prompt...");
+  setBifrostStatus(ctx, "正在预览提示词…", "accent");
+  uiBusy(ctx, "正在判定预览提示词的能力档…");
   const config = state.config;
   const generation = state.configGeneration;
   let classification: ClassificationResult;

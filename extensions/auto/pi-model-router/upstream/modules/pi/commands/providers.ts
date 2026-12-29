@@ -5,7 +5,7 @@ import { uiBusy, uiDone, uiOutput } from "./host-ops.ts";
 // rendered through the host output helpers. No routing or session-state effect.
 
 export function handleProviders(ctx: ExtensionContext): void {
-  uiBusy(ctx, "Loading providers...");
+  uiBusy(ctx, "正在加载供应商…");
   const available = ctx.modelRegistry.getAvailable();
   const counts = new Map<string, number>();
   for (const m of available) {
@@ -13,9 +13,9 @@ export function handleProviders(ctx: ExtensionContext): void {
   }
   uiDone(ctx);
   uiOutput(ctx, [
-    "available providers:",
+    "可用供应商：",
     ...Array.from(counts.entries()).map(
-      ([provider, count]) => `  ${provider}: ${count} model(s)`,
+      ([provider, count]) => `  ${provider}：${count} 个模型`,
     ),
   ]);
 }

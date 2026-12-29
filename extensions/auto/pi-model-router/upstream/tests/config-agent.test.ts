@@ -309,8 +309,8 @@ describe("agent-facing configuration inspection", () => {
             },
           }],
         } });
-        const line = text.split("\n").find((entry) => entry.includes("2 evaluated alternatives (showing 2): "));
-        assert.equal(line?.trim(), `2 evaluated alternatives (showing 2): ${JSON.stringify(alternativeIds)}`);
+        const line = text.split("\n").find((entry) => entry.includes("2 个已评估替代项（显示 2 个）："));
+        assert.equal(line?.trim(), `2 个已评估替代项（显示 2 个）：${JSON.stringify(alternativeIds)}`);
       }
     } finally {
       harness.cleanup();
@@ -367,8 +367,8 @@ describe("agent-facing configuration inspection", () => {
       assert.equal(details.issues.filter((issue) => issue.severity === "error").length, 0);
 
       // The inventory mirrors the registry, including cost and context metadata.
-      assert.match(text, /alpha\/strong \(\$5\.00 in \+ \$15\.00 out per 1M, ctx 200000/);
-      assert.match(text, /beta\/code \(\$0\.50 in \+ \$1\.50 out per 1M, ctx 128000/);
+      assert.match(text, /alpha\/strong（输入 \$5\.00 \/ 输出 \$15\.00 每百万 token，上下文 200000/);
+      assert.match(text, /beta\/code（输入 \$0\.50 \/ 输出 \$1\.50 每百万 token，上下文 128000/);
       assert.doesNotMatch(text, /beta\/retired/);
 
       // No credential or account field may appear anywhere in the payload.
@@ -394,8 +394,8 @@ describe("agent-facing configuration inspection", () => {
       assert.equal(filtered.availableModelCount, 3);
       assert.equal(filtered.inventoryProvider, "beta");
       assert.equal(filtered.knownUnavailableCount, 1);
-      assert.match(contentOf(await harness.run({ operation: "inspect", provider: "beta" })), /available models: 1 of 3/);
-      assert.match(contentOf(await harness.run({ operation: "inspect", provider: "beta" })), /known but unavailable models: 1/);
+      assert.match(contentOf(await harness.run({ operation: "inspect", provider: "beta" })), /可用模型：1（共 3/);
+      assert.match(contentOf(await harness.run({ operation: "inspect", provider: "beta" })), /已知但不可用模型：1/);
 
       const empty = detailsOf<ConfigAgentInspectResult>(await harness.run({ operation: "inspect", provider: "zeta" }));
       assert.deepEqual(empty.inventory, []);
@@ -451,8 +451,8 @@ describe("provider sign-in state", () => {
       assert.equal(inspected.providerAuth.find((entry) => entry.provider === "beta")?.state, "ready");
 
       const inspectText = contentOf(await harness.run({ operation: "inspect" }));
-      assert.match(inspectText, /provider sign-in:/);
-      assert.match(inspectText, /alpha: invalid -- the stored sign-in cannot be used for this provider/);
+      assert.match(inspectText, /供应商登录态：/);
+      assert.match(inspectText, /alpha：无效 -- the stored sign-in cannot be used for this provider/);
       assert.doesNotMatch(inspectText, /resolved-value-not-reported/);
       assert.doesNotMatch(JSON.stringify(inspected), /resolved-value-not-reported/);
 
@@ -470,7 +470,7 @@ describe("provider sign-in state", () => {
       assert.match(contentOf(await harness.run({
         operation: "check",
         candidate: { schemaVersion: 2, default: "review", models: { review: ["alpha/strong"] } },
-      })), /warnings:/);
+      })), /警告：/);
     } finally {
       harness.cleanup();
     }
@@ -634,8 +634,8 @@ describe("provider sign-in state", () => {
       const hidden = inspected.providerAuth.find((entry) => entry.provider === "hidden");
       assert.equal(hidden?.state, "invalid");
       const text = contentOf(await harness.run({ operation: "inspect" }));
-      assert.match(text, /provider sign-in:/);
-      assert.match(text, /hidden: invalid/);
+      assert.match(text, /供应商登录态：/);
+      assert.match(text, /hidden：无效/);
     } finally {
       harness.cleanup();
     }
@@ -770,7 +770,7 @@ describe("provider sign-in state", () => {
       assert.match(warning?.message ?? "", /beta\/code failed/);
       assert.equal(probed.status, "ok");
       assert.equal(probed.writeEligible, true);
-      assert.match(contentOf(checked), /live probe \(one primary probe per model\):/);
+      assert.match(contentOf(checked), /实测（每个模型一次主探测）：/);
 
       // Without the flag nothing is sent, so a plain check keeps costing nothing.
       const plain = detailsOf<ConfigAgentCheckResult>(await harness.run({ operation: "check", candidate }));
@@ -797,7 +797,7 @@ describe("provider sign-in state", () => {
       assert.equal(plain.liveProbe, undefined);
       assert.equal(harness.probeCalls().length, 0);
       assert.equal(harness.probeConfirmations().length, 0, "a plain check must not even ask");
-      assert.match(contentOf(await harness.run({ operation: "check", candidate })), /live probe not run: 2 model\(s\), one primary probe each, no session fallback -- alpha\/strong, beta\/code/);
+      assert.match(contentOf(await harness.run({ operation: "check", candidate })), /未运行实测：2 个模型，每个仅一次主探测，不回落会话 -- alpha\/strong, beta\/code/);
 
       // A declined dialog sends nothing and says so.
       const declined = detailsOf<ConfigAgentCheckResult>(await harness.run({ operation: "check", candidate, probe: true }));
@@ -922,10 +922,10 @@ describe("provider sign-in state", () => {
       available: [makeModel("alpha", "strong", 5, 15, 200_000)],
     });
     try {
-      assert.match(PROBE_RESOURCE_DISCLOSURE, new RegExp(`${PROBE_MAX_TOKENS} output tokens each`));
-      assert.match(PROBE_RESOURCE_DISCLOSURE, /may raise\/omit/);
-      assert.match(PROBE_RESOURCE_DISCLOSURE, /retries may add/);
-      assert.match(PROBE_RESOURCE_DISCLOSURE, /charges may apply/);
+      assert.match(PROBE_RESOURCE_DISCLOSURE, new RegExp(`每次 ${PROBE_MAX_TOKENS} 个输出 token`));
+      assert.match(PROBE_RESOURCE_DISCLOSURE, /宿主可能提高或省略/);
+      assert.match(PROBE_RESOURCE_DISCLOSURE, /重试会累加/);
+      assert.match(PROBE_RESOURCE_DISCLOSURE, /可能产生费用/);
       assert.ok(JSON.stringify(harness.tool.parameters).includes(PROBE_RESOURCE_DISCLOSURE));
       const checked = await harness.run({
         operation: "check",
@@ -974,8 +974,8 @@ describe("provider sign-in state", () => {
         probe: true,
       });
       const content = contentOf(checked);
-      assert.match(content, /live probe \(one primary probe per model\): 1\/2 answered, 1 without a reported outcome/);
-      assert.match(content, /treat them as unverified, not as passing/);
+      assert.match(content, /实测（每个模型一次主探测）：1\/2 已应答，1 个无结果上报/);
+      assert.match(content, /它们应视为未验证，而非通过/);
     } finally {
       harness.cleanup();
     }
@@ -1138,7 +1138,7 @@ describe("provider sign-in state", () => {
       assert.equal(checked.issues.some((issue) => issue.code === "config.probe_failed"), false);
       assert.match(checked.notes.join("\n"), /not probed because their provider's sign-in does not resolve/);
       const text = contentOf(await harness.run({ operation: "check", candidate, probe: true }));
-      assert.match(text, /live probe skipped: 1 model\(s\) whose provider's sign-in does not resolve/);
+      assert.match(text, /实测跳过：1 个模型的供应商登录态在本会话无法解析/);
       assert.match(text, /skipped is not a probe failure/);
     } finally {
       harness.cleanup();
@@ -1350,8 +1350,8 @@ esac
         probe: true,
       });
       const text = contentOf(result);
-      assert.match(text, /live probe \(one primary probe per model\): 1\/2 answered/);
-      assert.match(text, /beta\/code: error/);
+      assert.match(text, /实测（每个模型一次主探测）：1\/2 已应答/);
+      assert.match(text, /beta\/code：error/);
       assert.doesNotMatch(text, /alpha\/strong: ok/);
     } finally {
       harness.cleanup();
@@ -1376,8 +1376,8 @@ esac
         probe: true,
       });
       const text = contentOf(result);
-      assert.match(text, /live probe \(one primary probe per model\): 1\/2 answered, 1 skipped/);
-      assert.match(text, /1 model skipped: the check was cancelled, or the model was not asked; a cancelled request may already have been sent and charged/);
+      assert.match(text, /实测（每个模型一次主探测）：1\/2 已应答，1 个跳过/);
+      assert.match(text, /1 个模型跳过：核对被取消，或模型未被请求；被取消的请求可能已经发出并计费/);
       assert.doesNotMatch(text, /2\/2 answered/);
     } finally {
       harness.cleanup();
@@ -1411,7 +1411,7 @@ esac
       assert.equal(checked.issues.filter((issue) => issue.code === "config.probe_failed").length, 0,
         "a cancelled run must not turn a partial outcome into a probe warning");
       assert.match(checked.notes.join("\n"), /Live probe was cancelled; the reported outcomes are partial and were not turned into warnings\./);
-      assert.match(contentOf(result), /alpha\/strong: error/);
+      assert.match(contentOf(result), /alpha\/strong：error/);
     } finally {
       harness.cleanup();
     }
@@ -1470,7 +1470,7 @@ esac
       assert.deepEqual(planned.probePlan, ["alpha/strong"], "a transport-free check still plans");
       assert.equal(planned.liveProbe, undefined);
       assert.match(contentOf(await harness.run({ operation: "check", candidate })),
-        /live probe not run: 1 model\(s\), one primary probe each, no session fallback -- alpha\/strong/);
+        /未运行实测：1 个模型，每个仅一次主探测，不回落会话 -- alpha\/strong/);
 
       const checked = detailsOf<ConfigAgentCheckResult>(await harness.run({
         operation: "check",
@@ -1720,7 +1720,7 @@ describe("candidate validation reuses Bifrost semantics", () => {
       ]) {
         if (digest) assert.ok(text.includes(digest), `the report must print the full ${digest.slice(0, 8)}… digest`);
       }
-      assert.match(text, /apply digests \(pass these back unchanged\):/);
+      assert.match(text, /应用摘要（原样回传）：/);
     } finally {
       harness.cleanup();
     }
@@ -1767,7 +1767,7 @@ describe("preview is offline, deterministic, and non-mutating", () => {
       assert.equal(details.promptExecution, "none");
       assert.equal(harness.classifyCalls(), 0);
       assert.equal(harness.readFile(".pi/bifrost.json"), before);
-      assert.match(contentOf(result), /apply digests \(pass these back unchanged\):/);
+      assert.match(contentOf(result), /应用摘要（原样回传）：/);
       assert.match(contentOf(result), /proposalDigest: [a-f0-9]{64}/);
 
       const tiers = new Map(details.tiers.map((tier) => [tier.tier, tier]));
@@ -1908,17 +1908,17 @@ describe("preview is offline, deterministic, and non-mutating", () => {
 
   for (const [mode, enabled, now, expectedStatus, expectedReason, expectedModel, expectedText, childMode] of [
     ["observe", true, 1500, "would_prefer", "pressure_reached", "p/premium",
-      "Dimout: pressure reached; 1 eligible alternative; observe leaves selection unchanged"],
+      "Dimout：已达压力阈值；1 个可选替代项；观察模式不改变选模"],
     ["policy", true, 1500, "preferred", "pressure_reached", "q/standard",
-      "Dimout: pressure reached; selection pool limited to 1 eligible alternative"],
+      "Dimout：已达压力阈值；选择池限制为 1 个可选替代项"],
     ["policy", true, 1999, "preferred", "pressure_reached", "q/standard",
-      "Dimout: pressure reached; selection pool limited to 1 eligible alternative"],
+      "Dimout：已达压力阈值；选择池限制为 1 个可选替代项"],
     ["policy", true, 2000, "neutral", "stale_fact", "p/premium",
-      "Dimout: not applied (stale fact)"],
+      "Dimout：未应用（stale fact）"],
     ["policy", true, 1500, "would_prefer", "pressure_reached", "p/premium",
-      "Dimout: pressure reached; 1 eligible alternative; observe leaves selection unchanged", "observe"],
+      "Dimout：已达压力阈值；1 个可选替代项；观察模式不改变选模", "observe"],
     ["policy", false, 1500, "neutral", "disabled", "p/premium",
-      "Dimout: not applied (disabled)"],
+      "Dimout：未应用（disabled）"],
   ] as const) it(`explains ${mode}/${enabled}${childMode ? "/override" : ""} Dimout in agent preview at ${now}`, async () => {
     const example = JSON.parse(readFileSync(new URL("../examples/economic-dimout.json", import.meta.url), "utf-8")) as BifrostConfig;
     assert.ok(example.economics?.dimout);
@@ -1955,9 +1955,9 @@ describe("preview is offline, deterministic, and non-mutating", () => {
       assert.equal(forcedRoutine?.dimout?.status, "neutral");
       const rendered = reportText(details);
       assert.ok(rendered.includes(expectedText), rendered);
-      if (childMode) assert.match(rendered, /Economics: policy; reserves: not configured; billing: not configured; Dimout: observe \(explicit\)/);
+      if (childMode) assert.match(rendered, /经济策略：policy；预留：未配置；计费：未配置；Dimout：observe（explicit）/);
       assert.doesNotMatch(rendered, /Dimout: (?:neutral|would_prefer|preferred)/);
-      assert.match(rendered, /forced-tier inventory bypass/);
+      assert.match(rendered, /强制档位清单绕过/);
       assert.match(rendered, /authored facts only/);
       assert.doesNotMatch(JSON.stringify(details.cases[0]?.dimout), /manual|premium|remaining/);
       assert.equal(harness.classifyCalls(), 0);
@@ -2033,8 +2033,8 @@ describe("preview is offline, deterministic, and non-mutating", () => {
       const before = harness.readFile(".pi/bifrost.json");
       const params = { patch: { strategy: "cheapest" } };
       const { details, result } = await checkedCandidate(harness, params);
-      const loadedLine = `Loaded now: Economics: ${loadedMode}; reserves: ${loadedMode === "policy" ? "enforce" : "observe"} (1 rules)`;
-      const diskLine = `Effective disk before: Economics: ${diskMode}`;
+      const loadedLine = `当前加载：经济策略：${loadedMode}；预留：${loadedMode === "policy" ? "enforce" : "observe"}（1 条规则）`;
+      const diskLine = `之前磁盘生效：经济策略：${diskMode}`;
       assert.ok(contentOf(result).includes(loadedLine));
       assert.ok(contentOf(result).includes(diskLine));
       const preview = await harness.run({ operation: "preview", ...params, prompts: ["routine task"] });
@@ -2175,7 +2175,7 @@ describe("preview is offline, deterministic, and non-mutating", () => {
       const details = detailsOf<ConfigAgentPreviewResult>(result);
       assert.equal(details.cases.length, 8);
       assert.ok(details.notes.includes("preview considered the first 8 of 11 supplied prompts."));
-      assert.match(contentOf(result), /note: preview considered the first 8 of 11 supplied prompts\./);
+      assert.match(contentOf(result), /备注：preview considered the first 8 of 11 supplied prompts\./);
     } finally {
       harness.cleanup();
     }
@@ -2301,13 +2301,13 @@ describe("preview is offline, deterministic, and non-mutating", () => {
       };
       const text = reportText(synthetic);
       const lines = text.split("\n");
-      assert.match(text, /note: preview considered the first 8 of 11 supplied prompts\./);
-      assert.match(text, /note: prompt 2 exceeded 2,000 characters; each route was computed from the first 2,000 characters\./);
-      assert.match(text, /note: tier\\nname/);
+      assert.match(text, /备注：preview considered the first 8 of 11 supplied prompts\./);
+      assert.match(text, /备注：prompt 2 exceeded 2,000 characters; each route was computed from the first 2,000 characters\./);
+      assert.match(text, /备注：tier\\nname/);
       assert.match(text, /proposalDigest: [a-f0-9]{64}/);
       assert.match(text, /catalogDigest: [a-f0-9]{64}/);
       assert.equal(lines.length, 120, `report should respect 120-line bound, got ${lines.length}`);
-      assert.ok(lines.some((line) => line.includes("more line(s)")), "expected report to be bounded in this fixture");
+      assert.ok(lines.some((line) => line.includes("省略")), "expected report to be bounded in this fixture");
     } finally {
       harness.cleanup();
     }
@@ -2821,10 +2821,10 @@ describe("nested patches merge instead of replacing a whole field (#237)", () =>
 
       assert.equal(details.status, "ok", JSON.stringify(details.issues));
       assert.ok(details.nestedChanges.length > 40, `fixture must exceed the change budget: ${details.nestedChanges.length}`);
-      assert.match(text, /more change\(s\) omitted/, "the report counts what it omitted");
-      assert.match(text, /warnings:/, "a warning survives a long change list");
-      assert.match(text, /live probe not run: \d+ model\(s\)/, "the probe scope survives");
-      assert.match(text, /write eligible: true/, "write eligibility survives");
+      assert.match(text, /省略 \d+ 项变更/, "the report counts what it omitted");
+      assert.match(text, /警告：/, "a warning survives a long change list");
+      assert.match(text, /未运行实测：\d+ 个模型/, "the probe scope survives");
+      assert.match(text, /可写入：true/, "write eligibility survives");
       assert.match(text, /proposalDigest: [0-9a-f]{64}/, "the apply digests survive");
       assert.match(text, /Session-local proposalHandle: [0-9a-f]{12}/, "the proposal handle survives");
       const report = text.split("\nSession-local proposalHandle:")[0]!;
@@ -2859,10 +2859,10 @@ describe("nested patches merge instead of replacing a whole field (#237)", () =>
       const report = contentOf(result).split("\nSession-local proposalHandle:")[0]!;
       const lines = report.split("\n");
       assert.ok(lines.length <= 120, `the report stays bounded: ${lines.length} lines`);
-      assert.match(report, /warnings:/);
-      assert.match(report, /more warning\(s\) omitted/);
-      assert.match(report, /more failed probe\(s\) omitted/);
-      assert.match(report, /write eligible: true/);
+      assert.match(report, /警告：/);
+      assert.match(report, /省略 \d+ 条警告/);
+      assert.match(report, /省略 \d+ 条失败探测/);
+      assert.match(report, /可写入：true/);
       assert.match(report, /proposalDigest: [0-9a-f]{64}/);
     } finally {
       harness.cleanup();
@@ -3353,8 +3353,8 @@ describe("apply requires matching digests and proves the result", () => {
       assert.equal(applied.status, "reload_failed");
       assert.equal(applied.applied, true);
       assert.equal(applied.reloaded, false);
-      assert.match(contentOf(result), /effective disk default tier: fast/);
-      assert.doesNotMatch(contentOf(result), /active default tier: fast/);
+      assert.match(contentOf(result), /磁盘生效默认能力档：fast/);
+      assert.doesNotMatch(contentOf(result), /当前生效默认能力档：fast/);
       assert.match(contentOf(result), /saved, but Bifrost did not activate it.*\/model-router reload/);
       assert.equal(JSON.parse(harness.readFile(".pi/bifrost.json")!).default, "fast");
     } finally {
@@ -3377,8 +3377,8 @@ describe("apply requires matching digests and proves the result", () => {
       assert.equal(applied.applied, true);
       assert.equal(applied.reloaded, false);
       assert.equal(harness.reloadCalls(), 0);
-      assert.match(contentOf(result), /effective disk default tier: fast/);
-      assert.doesNotMatch(contentOf(result), /active default tier: fast/);
+      assert.match(contentOf(result), /磁盘生效默认能力档：fast/);
+      assert.doesNotMatch(contentOf(result), /当前生效默认能力档：fast/);
       assert.match(contentOf(result), /Repair the reported issue and run \/model-router reload/);
       assert.equal(JSON.parse(harness.readFile(".pi/bifrost.json")!).default, "fast");
     } finally { harness.cleanup(); }
@@ -3415,7 +3415,7 @@ describe("apply requires matching digests and proves the result", () => {
       assert.ok(warningCount > 120);
       assert.match(report, /saved, but Bifrost did not activate it.*\/model-router reload/);
       assert.match(report, /Saving and reload do not confirm acceptance of authored economic observations/);
-      assert.ok(report.includes(`${warningCount - 12} more warning(s) omitted; inspect the structured result.`));
+      assert.ok(report.includes(`备注：省略 ${warningCount - 12} 条警告；请查看结构化结果。`));
       assert.ok(report.split("\n").length <= 120);
     } finally { harness.cleanup(); }
   });
@@ -4037,7 +4037,7 @@ describe("stale proposals and preview fidelity", () => {
       const manyUnknown = Array.from({ length: 140 }, (_, index) => `zeta/no-model-${index}`);
       const candidate = { schemaVersion: 2, default: "work", models: { work: manyUnknown } };
       const checkText = contentOf(await harness.run({ operation: "check", candidate }));
-      assert.match(checkText, /more line\(s\)/, "the body is truncated");
+      assert.match(checkText, /省略 \d+ 行/, "the body is truncated");
       assert.match(checkText, /proposalDigest: [0-9a-f]{12}/, "the proposal digest survives truncation");
       assert.match(checkText, /catalogDigest: [0-9a-f]{12}/, "the catalog digest survives truncation");
       const previewText = contentOf(await harness.run({ operation: "preview", candidate }));
@@ -4076,7 +4076,7 @@ describe("structural findings reach the agent", () => {
       assert.ok(checked.diagnostics.every((diagnostic) => !/Unsupported configuration field/.test(diagnostic.message)),
         "a warnable finding is not a layer-rejecting diagnostic");
       const checkText = contentOf(await harness.run({ operation: "check", patch: { strategy: "cheapest" } }));
-      assert.match(checkText, /warnings:/, "check renders the warnings it reports");
+      assert.match(checkText, /警告：/, "check renders the warnings it reports");
     } finally {
       harness.cleanup();
     }
@@ -4087,9 +4087,9 @@ describe("structural findings reach the agent", () => {
     try {
       harness.writeFile(".pi/bifrost.json", { schemaVersion: 2, default: "a", models: { a: ["alpha/strong"] }, unsupportedField: 1 });
       const warning = contentOf(await harness.run({ operation: "preview", patch: { strategy: "cheapest" } }));
-      assert.match(warning, /warning:.*Unsupported configuration field "unsupportedField"/u);
+      assert.match(warning, /warning：.*Unsupported configuration field "unsupportedField"/u);
       const rejected = contentOf(await harness.run({ operation: "preview", candidate: { schemaVersion: 99 } }));
-      assert.match(rejected, /error:.*schemaVersion/u);
+      assert.match(rejected, /error：.*schemaVersion/u);
     } finally {
       harness.cleanup();
     }
@@ -4148,7 +4148,7 @@ describe("effective classifier runtime in the agent tool", () => {
       const checked = detailsOf<ConfigAgentCheckResult>(checkedResult);
       assert.equal(checked.status, "ok", checked.issues.map((issue) => issue.message).join("; "));
       assert.equal(checked.issues.some((issue) => /criteria missing/u.test(issue.message)), false);
-      assert.match(contentOf(checkedResult), /classifier runtime now: disabled \(legacy-conflict\).*configured=off; backend=typesafe/);
+      assert.match(contentOf(checkedResult), /分类链当前运行态：停用（legacy-conflict）；配置=关；后端=typesafe/);
       assert.match(contentOf(checkedResult), /configured false overrides legacy classifierEnabled=true/);
       assert.doesNotMatch(contentOf(checkedResult), /Classifier is paused/u);
 
@@ -4265,7 +4265,7 @@ describe("effective classifier runtime in the agent tool", () => {
       assert.equal(inspected.routing.classifier.projected?.enabled, false, "disk projection remains separate");
       assert.equal(inspected.routing.classifier.projected?.configuredEnabled, false);
       assert.equal(inspected.routing.classifier.loadedConfigMatches, false);
-      assert.match(reportText(inspected), /loaded config differs from effective disk layers/);
+      assert.match(reportText(inspected), /已加载配置与磁盘生效层不一致/);
 
       const patch = { strategy: "cheapest" };
       const { details } = await checkedCandidate(harness, { patch });
@@ -4331,8 +4331,8 @@ describe("effective classifier runtime in the agent tool", () => {
       assert.equal(entry?.selectedTier, "general");
       assert.equal(entry?.fallbackReason, "requested_tier_unavailable");
       const text = contentOf(result);
-      assert.match(text, /requested=quick; selected=general => beta\/code/u);
-      assert.match(text, /fallback: requested_tier_unavailable/u);
+      assert.match(text, /请求=quick；选中=general => beta\/code/u);
+      assert.match(text, /回退：requested_tier_unavailable/u);
     } finally {
       harness.cleanup();
     }

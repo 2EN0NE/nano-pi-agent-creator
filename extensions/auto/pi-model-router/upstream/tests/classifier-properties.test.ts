@@ -983,8 +983,8 @@ describe("preview report confidence echo", () => {
         // rather than trusting the in-memory object.
         const serialized = JSON.parse(serializePreviewReport(report));
         assert.equal(serialized.classifierAttempt.confidence, confidence);
-        const lines = renderPreviewReport(report).filter((line) => line.startsWith("classifier attempt confidence:"));
-        assert.deepEqual(lines, [`classifier attempt confidence: ${confidence}`]);
+        const lines = renderPreviewReport(report).filter((line) => line.startsWith("档位判定尝试置信度："));
+        assert.deepEqual(lines, [`档位判定尝试置信度：${confidence}`]);
       }),
       { numRuns: 250 },
     );
@@ -1005,8 +1005,8 @@ describe("preview report confidence echo", () => {
         });
 
         assert.equal(report.confidence, confidence);
-        const lines = renderPreviewReport(report).filter((line) => line.startsWith("confidence:"));
-        assert.deepEqual(lines, [`confidence: ${confidence}`]);
+        const lines = renderPreviewReport(report).filter((line) => line.startsWith("置信度："));
+        assert.deepEqual(lines, [`置信度：${confidence}`]);
       }),
       { numRuns: 250 },
     );

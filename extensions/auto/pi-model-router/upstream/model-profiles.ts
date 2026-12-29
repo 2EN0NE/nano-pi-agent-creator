@@ -84,7 +84,16 @@ export const DEFAULT_WEIGHT_TEMPLATES: Readonly<Record<string, DimensionScores>>
     cost: 5,
     speed: 5,
   }) as DimensionScores,
-  general: NEUTRAL_WEIGHTS,
+  // general 默认偏成本/速度（ADR-0168 D4 部分修订 2026-12-27：避免与 frontier criteria 逐字相同）。
+  general: Object.freeze({
+    reasoning: 2,
+    coding: 3,
+    longContext: 3,
+    contextWindow: 3,
+    toolUse: 4,
+    cost: 5,
+    speed: 4,
+  }) as DimensionScores,
   frontier: Object.freeze({
     reasoning: 5,
     coding: 5,

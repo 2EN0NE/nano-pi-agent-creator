@@ -11,6 +11,6 @@ export async function handleCost(ctx: ExtensionContext): Promise<void> {
   const entries = ctx.sessionManager.getEntries();
   const data = getCostReportData(ctx.sessionManager.getBranch(), entries);
   if (!(await showCostView(ctx, data))) {
-    await uiResult(ctx, "Session usage", formatCostText(data));
+    await uiResult(ctx, "会话用量", formatCostText(data));
   }
 }

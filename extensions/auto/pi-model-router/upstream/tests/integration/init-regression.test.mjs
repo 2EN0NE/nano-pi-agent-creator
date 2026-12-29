@@ -964,12 +964,12 @@ describe("Pi init probe regression", { concurrency: 1, timeout: 120_000 }, () =>
       assert.equal((output.match(/\[bifrost\] Init:/gu) ?? []).length, 1, output);
       assert.equal(result.timedOut, false);
       assert.equal(result.violations, "");
-      assert.match(output, /\[bifrost\] Init:[\s\S]*could not finish the reviewed membership update/u);
-      assert.match(output, /already holds the planned configuration/u);
-      assert.match(output, /a reconciliation journal is pending/u);
+      assert.match(output, /\[bifrost\] Init:[\s\S]*未能完成已审核的成员更新/u);
+      assert.match(output, /已保存计划配置/u);
+      assert.match(output, /有核对日志待处理/u);
       assert.match(output, /\/model-router config reconcile --recover/u);
-      assert.doesNotMatch(output, /existing files were preserved/u);
-      assert.doesNotMatch(output, /may already be partly installed/u);
+      assert.doesNotMatch(output, /既有文件保持不变/u);
+      assert.doesNotMatch(output, /可能已部分安装/u);
 
       assert.equal(existsSync(journalPath), true, "expected pending reconciliation journal");
       assert.equal(existsSync(configPath), true, "expected config to remain on disk");
@@ -998,9 +998,9 @@ describe("Pi init probe regression", { concurrency: 1, timeout: 120_000 }, () =>
       const output = result.stdout + result.stderr;
       assert.equal(result.timedOut, false);
       assert.equal(result.violations, "");
-      assert.match(output, /could not finish the reviewed membership update/u);
+      assert.match(output, /未能完成已审核的成员更新/u);
       assert.match(output, /\/model-router config reconcile --source user --recover/u);
-      assert.doesNotMatch(output, /Run \/model-router config reconcile --recover before you retry/u);
+      assert.doesNotMatch(output, /重试前请先运行 \/model-router config reconcile --recover/u);
       assert.equal(existsSync(journalPath), true, "expected pending user reconciliation journal");
       assert.equal(existsSync(userConfigPath), true, "expected user config to remain on disk");
     } finally {

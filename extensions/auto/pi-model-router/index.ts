@@ -14,6 +14,8 @@ import { resolveConfigPaths } from '@zenone/pi-config';
 import type { ExtensionAPI } from '@earendil-works/pi-coding-agent';
 import bifrostExtension from './upstream/index.ts';
 import { wrapRouterCommand } from './help-wrapper.js';
+import { withChineseUi } from './zh-wiring.ts';
+import { initRouterLab, initRouterLabInput } from './lab-wiring.ts';
 
 const PLUGIN = 'pi-model-router';
 const log = createLogger(PLUGIN);
@@ -58,5 +60,29 @@ interface RouterLoggerBridge {
 };
 
 export default function (pi: ExtensionAPI) {
-	bifrostExtension(wrapRouterCommand(pi));
+	const wrapped = withChineseUi(wrapRouterCommand(pi));
+	// ADR-0194：lab 的 input 处理器必须先于路由扩展注册——Pi 的 `emitInput` 遇到任一处理器
+	// 返回 `handled` 会立即短路后续处理器，而路由在严格失败路径返回 handled（否则会丢回合
+	// 起点更新、重发纠正回退归因与 `select()` 预登记）。重复注册由 WeakSet 幂等拦下。
+	try {
+		initRouterLabInput(wrapped);
+	} catch (error) {
+		// 边界：实验接线失败不影响路由（fail-open），但必须留痕便于排查接线异常。
+		log.warn(
+			`[pi-model-router] lab input wiring init failed; rollback attribution disabled: ${
+				error instanceof Error ? error.message : String(error)
+			}`,
+		);
+	}
+	bifrostExtension(wrapped);
+	try {
+		initRouterLab(wrapped);
+	} catch (error) {
+		// 边界：实验接线失败不影响路由（fail-open），但必须留痕便于排查接线异常。
+		log.warn(
+			`[pi-model-router] lab wiring init failed; experiments disabled: ${
+				error instanceof Error ? error.message : String(error)
+			}`,
+		);
+	}
 }

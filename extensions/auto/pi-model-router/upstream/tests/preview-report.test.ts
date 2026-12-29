@@ -70,8 +70,8 @@ describe("preview report construction and rendering", () => {
     });
 
     const text = renderPreviewReport(report).join("\n");
-    assert.match(text, /--- preview ---/u);
-    assert.match(text, /tier:\s+general/u);
+    assert.match(text, /--- 预览 ---/u);
+    assert.match(text, /能力档：\s+general/u);
     assert.match(text, /fake\/chat/u);
 
     const parsed = JSON.parse(serializePreviewReport(report)) as Record<string, unknown>;
@@ -88,15 +88,15 @@ describe("preview report construction and rendering", () => {
       defaultTier: "",
       selected: "model-a",
     }));
-    assert.ok(withEmptyTier.includes("requested candidates (general):"));
-    assert.ok(!withEmptyTier.some((line) => line.includes("fallback candidates")));
+    assert.ok(withEmptyTier.includes("请求候选（general）："));
+    assert.ok(!withEmptyTier.some((line) => line.includes("回退候选")));
 
     const withOtherTier = renderPreviewReport(fallbackReport({
       requestedCandidates: [],
       fallbackCandidates: ["  model-b"],
       defaultTier: "other",
     }));
-    assert.ok(withOtherTier.includes("fallback candidates (other):"));
+    assert.ok(withOtherTier.includes("回退候选（other）："));
   });
 
   it("renders classifier disclosure from the trace summary", () => {
@@ -108,8 +108,8 @@ describe("preview report construction and rendering", () => {
     };
     const enabled = renderTracePreview(buildTracePreview(summary, true)).join("\n");
     const disabled = renderTracePreview(buildTracePreview(summary, false)).join("\n");
-    assert.match(enabled, /classifier disclosure: enabled/u);
-    assert.match(disabled, /classifier disclosure: disabled/u);
+    assert.match(enabled, /判定披露：已启用/u);
+    assert.match(disabled, /判定披露：已关闭/u);
   });
 });
 
@@ -124,21 +124,21 @@ describe("large preview pools", () => {
       requested: { tier: "general", strategy: "first", patterns: [], candidates: [], unresolvedPatterns },
     }, false));
 
-    const headerIdx = lines.findIndex((line) => line.startsWith("requested: general"));
+    const headerIdx = lines.findIndex((line) => line.startsWith("请求池: general"));
     assert.ok(headerIdx >= 0);
 
     const expectedPool = [
-      "requested: general (first)",
+      "请求池: general (first)",
       ...unresolvedPatterns.map(
         (entry) =>
-          `  excluded: ${entry.pattern} (${entry.exclusion}); evidence: ${entry.exclusionEvidence[0].code} from ${entry.exclusionEvidence[0].source}`,
+          `  已剔除：${entry.pattern}（${entry.exclusion}）；证据：${entry.exclusionEvidence[0].code} from ${entry.exclusionEvidence[0].source}`,
       ),
     ];
 
     // Full ordered equality of the header + every row, not just first/last.
     assert.deepEqual(lines.slice(headerIdx, headerIdx + expectedPool.length), expectedPool);
     // Exact tail immediately after the pool.
-    assert.equal(lines[headerIdx + expectedPool.length], "selected: none");
+    assert.equal(lines[headerIdx + expectedPool.length], "选中：无");
   });
 
   it("renders every fallback candidate in exact order without overflowing the argument limit", () => {
@@ -150,25 +150,25 @@ describe("large preview pools", () => {
       selected: "chosen",
     }));
 
-    const reqIdx = lines.indexOf("requested candidates (general):");
+    const reqIdx = lines.indexOf("请求候选（general）：");
     assert.ok(reqIdx >= 0);
 
     const expectedBlock = [
-      "requested candidates (general):",
-      "fallback candidates (default):",
+      "请求候选（general）：",
+      "回退候选（default）：",
       ...fallbackCandidates,
     ];
 
     assert.deepEqual(lines.slice(reqIdx, reqIdx + expectedBlock.length), expectedBlock);
     // Boundary renders nothing here, so the selection line directly follows.
-    assert.equal(lines[reqIdx + expectedBlock.length], "selected:  chosen");
+    assert.equal(lines[reqIdx + expectedBlock.length], "选中模型：chosen");
   });
 });
 
 describe("pure text formatters", () => {
   it("formats timestamps and escapes paths for one-line terminal output", () => {
-    assert.equal(formatDiagnosticTimestamp(Number.NaN), "unknown");
-    assert.match(formatDiagnosticTimestamp(0), /^\d{4}-\d{2}-\d{2}T/u);
+    assert.equal(formatDiagnosticTimestamp(Number.NaN), "未知");
+    assert.match(formatDiagnosticTimestamp(0), /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/u);
     assert.equal(displayPath("a\\b"), "a\\\\b");
     assert.equal(displayPath("line\nbreak"), "line\\u000abreak");
   });

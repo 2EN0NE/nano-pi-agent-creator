@@ -1190,12 +1190,12 @@ export function summarizeEconomicConfig(config: BifrostConfig): ConfigAgentRouti
 }
 
 export function economicModeLine(value: ConfigAgentRoutingSummary["economics"]): string {
-  if (!value.configured) return "Economics: off";
-  if (value.mode === "invalid") return "Economics: invalid";
-  const reserves = value.reserveRules ? `${value.mode === "policy" ? "enforce" : "observe"} (${value.reserveRules} rules)` : "not configured";
-  const billing = value.billingPreference ? `${value.mode === "policy" ? "apply" : "observe"} (${value.billingPreference})` : "not configured";
-  const dimout = value.dimout?.enabled ? `${value.dimout.mode} (${value.dimout.modeSource})` : "off";
-  return `Economics: ${value.mode}; reserves: ${reserves}; billing: ${billing}; Dimout: ${dimout}`;
+  if (!value.configured) return "经济策略：未启用";
+  if (value.mode === "invalid") return "经济策略：无效";
+  const reserves = value.reserveRules ? `${value.mode === "policy" ? "enforce" : "observe"}（${value.reserveRules} 条规则）` : "未配置";
+  const billing = value.billingPreference ? `${value.mode === "policy" ? "apply" : "observe"}（${value.billingPreference}）` : "未配置";
+  const dimout = value.dimout?.enabled ? `${value.dimout.mode}（${value.dimout.modeSource}）` : "关";
+  return `经济策略：${value.mode}；预留：${reserves}；计费：${billing}；Dimout：${dimout}`;
 }
 
 /** Show both effective configurations when either has Economics enabled. */
@@ -1207,8 +1207,8 @@ export function economicModeLines(
 ): string[] {
   if (!before?.configured && !after?.configured) return [];
   return [
-    ...(before ? [`${beforeLabel}: ${economicModeLine(before)}`] : []),
-    ...(after ? [`${afterLabel}: ${economicModeLine(after)}`] : []),
+    ...(before ? [`${beforeLabel}：${economicModeLine(before)}`] : []),
+    ...(after ? [`${afterLabel}：${economicModeLine(after)}`] : []),
   ];
 }
 
@@ -1221,9 +1221,9 @@ export function economicTransitionLines(
 ): string[] {
   if (![loaded, disk, candidate].some((value) => value?.configured)) return [];
   return [
-    ...(loaded ? [`Loaded now: ${economicModeLine(loaded)}`] : []),
-    ...(disk ? [`Effective disk before: ${economicModeLine(disk)}`] : []),
-    ...(candidate ? [`${candidateLabel}: ${economicModeLine(candidate)}`] : []),
+    ...(loaded ? [`当前加载：${economicModeLine(loaded)}`] : []),
+    ...(disk ? [`之前磁盘生效：${economicModeLine(disk)}`] : []),
+    ...(candidate ? [`${candidateLabel}：${economicModeLine(candidate)}`] : []),
   ];
 }
 

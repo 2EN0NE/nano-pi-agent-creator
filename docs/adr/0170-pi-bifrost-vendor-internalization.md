@@ -3,6 +3,7 @@
 - 状态：accepted
 - 日期：2026-12-14
 - 关系：延伸 [ADR-0127](0127-context-assembler-identity.md)（路由职责从 smart-context 移出后的承接方）；同批 [ADR-0171](0171-model-router-authority-boundary.md)、[ADR-0172](0172-model-router-capability-scope.md)、[ADR-0173](0173-pi-baseline-bump-1-10.md)、[ADR-0166](0166-model-router-evaluation-form.md)
+- ⚠️ **部分被修订**（2026-12-27，ADR-0195）：D2 的运行期 TUI 通知、告警、进度反馈与子命令输出收口英文与 `Bifrost` 豁免，纳入全量中文化与术语对齐（详见 ADR-0195 D1–D3，待审核落地）。
 - 涉及路径：`extensions/auto/pi-model-router/`、`eslint.config.js`、`package.json`
 
 ## 背景

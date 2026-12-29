@@ -18,7 +18,7 @@ export function handleCacheStats(ctx: ExtensionContext, state: BifrostState): vo
   const entries = loadCache(path);
   log(
     ctx,
-    `cache: ${entries.length} entries (cap ${state.config.cache?.maxEntries ?? DEFAULT_MAX_ENTRIES}, retention ${state.config.cache?.ttlHours ?? 720}h, threshold ${state.config.cache?.threshold ?? DEFAULT_THRESHOLD})`,
+    `分类缓存：${entries.length} 条（上限 ${state.config.cache?.maxEntries ?? DEFAULT_MAX_ENTRIES}，保留 ${state.config.cache?.ttlHours ?? 720} 小时，阈值 ${state.config.cache?.threshold ?? DEFAULT_THRESHOLD}）`,
   );
 }
 
@@ -27,5 +27,5 @@ export function handleCacheClear(ctx: ExtensionContext, state: BifrostState): vo
   saveCache(path, []);
   state.cacheEntries = [];
   state.invalidatePipeline();
-  log(ctx, "cache cleared");
+  log(ctx, "分类缓存已清空");
 }

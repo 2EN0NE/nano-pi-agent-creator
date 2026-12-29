@@ -314,7 +314,7 @@ describe("config reconciliation command router", () => {
       assert.equal(jsonReport(lines).status, "ready");
       // A prospective change that loads with findings must say so before the
       // user commits it; the committed path reports them through the reload.
-      const warning = lines.find((line) => line.includes("would load with warnings"));
+      const warning = lines.find((line) => line.includes("模型路由配置加载后将出现警告"));
       assert.ok(warning, `expected a structural warning line, got: ${lines.join(" | ")}`);
       assert.match(warning!, /Unsupported configuration field "unsupportedField"/);
     });

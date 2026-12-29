@@ -123,32 +123,32 @@ export interface InspectDiagnosticsReport {
   readonly diagnostics: readonly BifrostDiagnostic[];
 }
 
-const CONFIG_REPAIR = "Review the active configuration and run validation again.";
-const REFERENCE_REPAIR = "Check this pool entry against Pi's current model registry.";
+const CONFIG_REPAIR = "请检查当前生效配置并重新运行校验。";
+const REFERENCE_REPAIR = "请对照 Pi 当前模型注册表核对本模型池条目。";
 
 const configIssueMap: Readonly<Record<string, { code: string; repair: string }>> = {
-  "config.schema_version_unsupported": { code: "config.schema_version_unsupported", repair: "Set schemaVersion to a supported version." },
-  "config.requirements_unsupported": { code: "config.requirements_unsupported", repair: "Remove capability enforcement or unsupported requirement fields; this release supports advisory mode only." },
-  "config.tier_policies_requires_v2": { code: "config.tier_policies_requires_v2", repair: "Set schemaVersion to 2 or later, or remove tierPolicies." },
-  "config.v3_reserved_description": { code: "config.v3_reserved_description", repair: "Rename the user-defined key, or keep schemaVersion 2 so it stays a user-defined key." },
-  "config.tier_policies_invalid": { code: "config.tier_policies_invalid", repair: "Set tierPolicies to an object keyed by configured tier." },
-  "config.tier_policy_invalid": { code: "config.tier_policy_invalid", repair: "Set each tier policy to an object with a fallbackTiers array." },
-  "config.tier_policy_unknown_field": { code: "config.tier_policy_unknown_field", repair: "Remove unsupported fields from this tier policy." },
-  "config.tier_policy_unknown_tier": { code: "config.tier_policy_unknown_tier", repair: "Use a tier name that exists in models." },
-  "config.tier_policy_fallback_invalid": { code: "config.tier_policy_fallback_invalid", repair: "Set fallbackTiers to an array of tier names." },
-  "config.tier_policy_unknown_fallback": { code: "config.tier_policy_unknown_fallback", repair: "Use fallback tier names that exist in models." },
-  "config.tier_policy_self_fallback": { code: "config.tier_policy_self_fallback", repair: "Remove the tier from its own fallback list." },
-  "config.tier_policy_duplicate_fallback": { code: "config.tier_policy_duplicate_fallback", repair: "List each fallback tier only once." },
-  "config.tier_policy_cycle": { code: "config.tier_policy_cycle", repair: "Remove a fallback edge to break the cycle." },
-  "config.routing_scope_requires_v2": { code: "config.routing_scope_requires_v2", repair: "Set schemaVersion to 2 or remove routingScope." },
-  "config.routing_scope_invalid": { code: "config.routing_scope_invalid", repair: "Set routingScope to an object with optional providers and tiers." },
-  "config.routing_scope_unknown_field": { code: "config.routing_scope_unknown_field", repair: "Remove unsupported fields from routingScope." },
-  "config.routing_scope_providers_invalid": { code: "config.routing_scope_providers_invalid", repair: "Set each provider allowlist to an array of provider ids." },
-  "config.routing_scope_provider_invalid": { code: "config.routing_scope_provider_invalid", repair: "Use exact provider ids without surrounding whitespace or \"/\"." },
-  "config.routing_scope_duplicate_provider": { code: "config.routing_scope_duplicate_provider", repair: "List each provider id only once." },
-  "config.routing_scope_tier_invalid": { code: "config.routing_scope_tier_invalid", repair: "Set each tier scope to an object with a providers array." },
-  "config.routing_scope_unknown_tier": { code: "config.routing_scope_unknown_tier", repair: "Use a tier name that exists in models." },
-  "config.routing_scope_conflict": { code: "config.routing_scope_conflict", repair: "Make the global and tier provider allowlists intersect." },
+  "config.schema_version_unsupported": { code: "config.schema_version_unsupported", repair: "将 schemaVersion 设为受支持的版本。" },
+  "config.requirements_unsupported": { code: "config.requirements_unsupported", repair: "移除能力强制或不受支持的需求字段；本版本仅支持建议模式。" },
+  "config.tier_policies_requires_v2": { code: "config.tier_policies_requires_v2", repair: "将 schemaVersion 设为 2 或更高版本，或移除 tierPolicies。" },
+  "config.v3_reserved_description": { code: "config.v3_reserved_description", repair: "重命名该用户自定义键，或保持 schemaVersion 2 使其仍为用户自定义键。" },
+  "config.tier_policies_invalid": { code: "config.tier_policies_invalid", repair: "将 tierPolicies 设为以已配置能力档为键的对象。" },
+  "config.tier_policy_invalid": { code: "config.tier_policy_invalid", repair: "将每个能力档策略设为含 fallbackTiers 数组的对象。" },
+  "config.tier_policy_unknown_field": { code: "config.tier_policy_unknown_field", repair: "从该能力档策略中移除不受支持的字段。" },
+  "config.tier_policy_unknown_tier": { code: "config.tier_policy_unknown_tier", repair: "使用 models 中已存在的能力档名。" },
+  "config.tier_policy_fallback_invalid": { code: "config.tier_policy_fallback_invalid", repair: "将 fallbackTiers 设为能力档名数组。" },
+  "config.tier_policy_unknown_fallback": { code: "config.tier_policy_unknown_fallback", repair: "使用 models 中已存在的回退能力档名。" },
+  "config.tier_policy_self_fallback": { code: "config.tier_policy_self_fallback", repair: "从自身的回退列表中移除该能力档。" },
+  "config.tier_policy_duplicate_fallback": { code: "config.tier_policy_duplicate_fallback", repair: "回退能力档不要重复列出。" },
+  "config.tier_policy_cycle": { code: "config.tier_policy_cycle", repair: "移除一条回退边以打破循环。" },
+  "config.routing_scope_requires_v2": { code: "config.routing_scope_requires_v2", repair: "将 schemaVersion 设为 2 或移除 routingScope。" },
+  "config.routing_scope_invalid": { code: "config.routing_scope_invalid", repair: "将 routingScope 设为含可选 providers 与 tiers 的对象。" },
+  "config.routing_scope_unknown_field": { code: "config.routing_scope_unknown_field", repair: "移除 routingScope 中不受支持的字段。" },
+  "config.routing_scope_providers_invalid": { code: "config.routing_scope_providers_invalid", repair: "将每个供应商白名单设为供应商 id 数组。" },
+  "config.routing_scope_provider_invalid": { code: "config.routing_scope_provider_invalid", repair: "使用精确的供应商 id（不含空白或「/」）。" },
+  "config.routing_scope_duplicate_provider": { code: "config.routing_scope_duplicate_provider", repair: "每个供应商 id 只列出一次。" },
+  "config.routing_scope_tier_invalid": { code: "config.routing_scope_tier_invalid", repair: "将每个能力档范围设为含 providers 数组的对象。" },
+  "config.routing_scope_unknown_tier": { code: "config.routing_scope_unknown_tier", repair: "使用 models 中已存在的能力档名。" },
+  "config.routing_scope_conflict": { code: "config.routing_scope_conflict", repair: "让全局与能力档的供应商白名单存在交集。" },
 };
 
 export function safeInteractiveDiagnosticPath(value: unknown): string | undefined {
@@ -203,15 +203,15 @@ function safeClassifierErrors(config: BifrostConfig, effectiveClassifierBackend?
   try {
     return [...new Set(classifierConfigErrors(config, effectiveClassifierBackend, classifierEnabled).map((message) => {
       const lower = message.toLowerCase();
-      if (lower.includes("criteria missing for tier")) return "Classifier criteria are missing for a configured tier.";
-      if (lower.includes("criteria") || lower.includes("criterion")) return "Classifier criteria have an invalid shape or tier reference.";
-      if (lower.includes("unknown classifier backend")) return "Classifier backend is unsupported.";
-      if (lower.includes("minconfidence")) return "Classifier confidence is outside its supported range.";
-      if (lower.includes("timeout")) return "Classifier timeout settings are invalid.";
-      return "Classifier configuration is invalid.";
+      if (lower.includes("criteria missing for tier")) return "已配置的能力档缺少判定规则（criteria）。";
+      if (lower.includes("criteria") || lower.includes("criterion")) return "判定规则格式或能力档引用无效。";
+      if (lower.includes("unknown classifier backend")) return "不支持该判定后端。";
+      if (lower.includes("minconfidence")) return "判定置信度超出支持范围。";
+      if (lower.includes("timeout")) return "判定超时设置无效。";
+      return "判定配置无效。";
     }))];
   } catch {
-    return ["Classifier validation is unavailable."];
+    return ["判定校验暂不可用。"];
   }
 }
 
@@ -242,7 +242,7 @@ function registryPoolDiagnostics(config: BifrostConfig, registry: DiagnosticRegi
     const rawEntries = Array.isArray(rawPool) ? rawPool : rawPool === undefined ? [] : [rawPool];
     const entries = modelPoolEntries(config, tier);
     if (entries.length === 0) {
-      diagnostics.push({ code: "pool.empty", severity: "warning", tier, repair: "Add a model pattern to this tier or leave it intentionally unused." });
+      diagnostics.push({ code: "pool.empty", severity: "warning", tier, repair: "为该能力档添加模型匹配模式，或保留它作为有意留空的档位。" });
       continue;
     }
     for (let entryIndex = 0; entryIndex < rawEntries.length; entryIndex += 1) {
@@ -268,7 +268,7 @@ function registryPoolDiagnostics(config: BifrostConfig, registry: DiagnosticRegi
       code: "rule.target_unresolved",
       severity: "warning",
       ruleIndex,
-      repair: "Check this rule target against configured tiers and Pi's current model registry.",
+      repair: "对照已配置能力档与 Pi 当前模型注册表核对规则目标。",
     });
   }
   return diagnostics;
@@ -284,7 +284,7 @@ function structuralDiagnostics(config: BifrostConfig): BifrostDiagnostic[] {
   return validateEffectiveConfigStructure(config).map((issue) => ({
     code: issue.code ?? "config.schema_invalid",
     severity: "warning" as const,
-    repair: "Correct this path to match the shipped schema.json, then reload the configuration.",
+    repair: "按随包 schema.json 修正该路径，然后重新加载配置。",
     ...(typeof issue.path === "string" && issue.path.length > 0 && issue.path.length <= 280 ? { path: issue.path } : {}),
   }));
 }
@@ -295,7 +295,7 @@ export function validateDiagnostics(input: ValidateDiagnosticsInput): ValidateDi
   const classifierErrors = safeClassifierErrors(input.config, input.effectiveClassifierBackend, classifierEnabled);
   const diagnostics = [...issueDiagnostics(input.config, input.effectiveClassifierBackend, classifierEnabled), ...structuralDiagnostics(input.config)];
   if (!input.registry) {
-    diagnostics.push({ code: "registry.unavailable", severity: "info", repair: "Registry reference checks are unavailable until Pi exposes its local registry snapshot." });
+    diagnostics.push({ code: "registry.unavailable", severity: "info", repair: "Pi 暴露本地注册表快照前，注册表引用检查暂不可用。" });
   } else {
     try {
       const knownModels = input.registry.getAll().filter((model) => !isVirtualModel(model));

@@ -355,6 +355,16 @@ describe("pi-native classifier transport", () => {
     }
   });
 
+  it("treats an explicitly reported zero cost as known (free/local/subscription providers)", async () => {
+    const usage = { input: 20, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 20,
+      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } };
+    const h = harness({ listed: [model()], results: [{ ...answer(), usage }] });
+    const observations: TypeSafeObservation[] = [];
+    const classify = createPiNativeClassifier({ registry: h.registry, observe: (o) => observations.push(o) });
+    assert.equal((await classify(request))?.tier, "general");
+    assert.equal(observations[0]?.costUsd, 0);
+  });
+
   it("does not retry HTTP 400 or unrecognized provider errors", async () => {
     for (const message of ["400 Bad Request", "unexpected provider failure"]) {
       const error = { ...answer(), answers: {}, stopReason: "error", errorMessage: message } as ClassifierResult;

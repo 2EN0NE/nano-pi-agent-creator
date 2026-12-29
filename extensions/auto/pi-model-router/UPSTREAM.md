@@ -3,7 +3,7 @@
 本插件的全部路由能力来自外部开源项目。上游代码整目录放在 `upstream/`，本目录外层只放我们自己的接线
 （`index.ts` 转发、`package.json`、`README.md`、本文件）。
 
-⚠️ **「逐字节快照」只是首次引入时的形态（ADR-0170 D1）**：本插件目前对 `upstream/` 内部共有 47 条
+⚠️ **「逐字节快照」只是首次引入时的形态（ADR-0170 D1）**：本插件目前对 `upstream/` 内部共有 65 条
 登记在案的本地补丁（下方「本地补丁」表），其中 reliability 相关模块已按 ADR-0167 D4 宣告脱轨。
 判据从「与上游 diff 为空」变成了「补丁表齐备 + `npm run test:model-router` 绿」。
 
@@ -41,7 +41,7 @@ git -C ~/.cache/checkouts/github.com/iamaamir/pi-bifrost checkout FETCH_HEAD
 rsync -a --delete --exclude '.git' --exclude 'node_modules' \
   ~/.cache/checkouts/github.com/iamaamir/pi-bifrost/ extensions/auto/pi-model-router/upstream/
 
-# 3) 按「本地补丁」表逐条重放（#1..#47，顺序照表）：
+# 3) 按「本地补丁」表逐条重放（#1..#63，顺序照表）：
 #    · 已脱轨的模块（#22–#24：index.ts / reliability.ts / modules/pi/commands/reliability.ts /
 #      两个 classifier 模块）**不要重放成新上游版本**，直接取回本仓上一个提交的版本
 #      （`git checkout HEAD -- <file>`），再按表里那几行做人工合并；
@@ -134,6 +134,14 @@ rsync -a --delete --exclude '.git' --exclude 'node_modules' \
 | 56 | `upstream/modules/pi/commands/host-ops.ts`、`upstream/tests/bifrost-commands.test.ts` | `uiDone` 不再 `ctx.ui.setWorkingVisible(false)`，只 `setWorkingMessage(undefined)` 还原文案；两处 benchmark 用例改断言「从不传 false」 | 审查 P1：pi 的 `workingVisible` 是进程级偏好（`turn_start` 见 false 即清掉指示器），路由每轮 `uiBusy→uiDone` 后它被永久关到 `/reload`，working 行（含 whimsical 俏皮话）整段消失；显隐本由 pi 的 `turn_start`/`agent_settled` 负责 |
 
 | 57 | `upstream/skills/configure-bifrost/` → `upstream/skills/configure-router/`、`upstream/package.json`（`files` + `pi.skills`）、`upstream/README.md`、`upstream/index.ts`（注释）、`upstream/tests/config-skill.test.ts` | 随包 skill 目录去上游名：`configure-bifrost` → `configure-router`；上游清单、README 链接、skill 标题/描述去上游名与只断言这两处路径/关键字的用例同步（**保留范围**：skill 正文其余 `Bifrost` 表述、运行期文案与工具名按 SPEC-0006 C1 保留上游原文，逐条同步 370+ 上游断言与 C1 例外冲突，另案评估） | 用户要求「清理 bifrost 遗留提示」 |
+| 58 | `upstream/zh-copy.ts`（新增）、`upstream/ui/**`、`upstream/modules/pi/**`、`upstream/{commands,config,diagnostics,pool-judgment,ui/format,index}.ts`、根层 `zh-wiring.ts` | 运行期 TUI 可见文案全量中文化（`ctx.ui.notify`/working message/状态栏/子命令输出与诊断报告）并去 `Bifrost`：集中词典层 + 事件与命令 ctx 中文代理；用户可见时间按本机时区；新增校验消息同步中文 | ADR-0195 D1/D3、SPEC-0006 C1：消除中英混杂与品牌名泄漏 |
+| 59 | `upstream/budget-guard.ts`（新增）、`upstream/budget-runtime.ts`（新增）、`upstream/{config,index,router-decisions,classification-pipeline}.ts`、`upstream/modules/pi/{commands/panel-config,panel-model,panel-render,panel-input}.ts` | 日常预算账本与软降级：本机时区自然日+会话累计、未知费用单独计数、80% 预警/100% 降档、损坏账本隔离为 `.corrupt-<日期>` 并显式降级、`general` 缺失时按 cost 分选最省档位；面板成本页预算区与 `t`/`d`/`s` 键 | ADR-0193 D1–D3：长会话无感超支的软护栏，权威边界不变 |
+| 60 | `upstream/{index,config}.ts`、根层 `lab-experiments.ts`（新增）、`lab-wiring.ts`（新增） | 在线实验接入：`router-strategy`（70/15/15 会话级稳定分流）+ `router-model-effectiveness`（记录型）；input 阶段调用 `select()` 触发 turn 归因；决策记录写入 `experiment.arm`/`taskSignal` 字段 | ADR-0194 D1–D3、ADR-0192 D4：真实任务分布下的策略与模型对照 |
+| 61 | `upstream/ab-insights.ts`（新增）、`upstream/modules/pi/commands/ab.ts`（新增）、`upstream/{commands,modules/commands/catalog}.ts`、`upstream/index.ts` | `/model-router ab` 摘要与人工确认调优闭环：分桶/时间窗查询、候选建议、预览/apply/dismiss/undo；写入复用配置合同（遮蔽检查→原子写→校验→reload，失败回滚） | ADR-0194 D4、ADR-0180：人工确认提升，面板与 `/lab` 职责分离 |
+| 62 | `upstream/experiment-arms.ts`（新增）、`upstream/modules/strategies/weighted.ts`、`upstream/pool-judgment.ts` | 策略臂阻断判定与 `in-pool-explore` 加权抽样臂（按有效权重采样并如实写 evidence）；池内选模 criteria 改可读项；策略臂常量单一来源 | ADR-0194 D1–D2：探索臂归因与权威边界，面板可读性 |
+| 63 | `upstream/{budget-guard,budget-runtime,ab-insights,commands,config-agent,config-agent-report,probe-workload}.ts`、`upstream/tests/{config-agent,integration/config-agent-acceptance.test}.*`、根层 `lab-wiring.ts`/`lab-experiments.ts` | 审查修复：预算锁同步等待 1000ms→80ms 且账本按 stat 指纹短缓存；`user_rollback` 归因到上一轮派发（新增 `recordRouterRollback`）而非重试轮；GOOD/BAD 标签按 entry 去重；`reconciliationReportLines` 与 `reportText`/经济模式行/探针披露全中文化并同步上游断言；虚拟路由（router/auto）派发记录补齐 `taskSignal`/`experiment.arm`（与物理路径共用 `dispatchAttributionFields`）；预算锁等待改异步不阻塞事件循环；补齐 classifier 暂停/遗留冲突三条通知的中文词典 | 审查 P2（预算主线程阻塞、严格归因、幂等、方言收口）与 ADR-0195 D1/D3、ADR-0194 D3 |
+| 64 | `upstream/{zh-copy,diagnostics,result-viewer,budget-guard}.ts`、`upstream/tests/{result-viewer,classifier-test-presentation}.test.ts`、根层 `zh-wiring.ts` | 审查修复：① 未命中规则的中文兜底保留原文（错误码/路径/修复建议不丢失）并新增 `zhMessageKnown` 供结构化 widget 行/通知明细只译已登记规则；② `diagnostics.ts` 的 repair 与分类器校验提示全中文化、`result-viewer` 交互提示中文化（`Esc 关闭`，1 列宽退化为空行）；③ `localizeError` 保留原始栈与自定义字段；④ 预算账本锁等待上限 80ms → 1000ms（异步 sleep，仍不阻塞事件循环） | 审查 P2（ADR-0195 D1 兜底丢原文、widget 逐行翻译破坏 debug/providers 输出、validate/inspect 残留英文）与 P3（异常现场丢失、并发账本丢增量） |
+| 65 | `upstream/{budget-guard,index,ab-insights}.ts`、`upstream/modules/pi/panel-input.ts`、根层 `lab-wiring.ts` | 审查修复：① 预算降档未解析（无 `general`/无 cost 评分）时状态栏与通知如实标注「保留档位 + 最省策略」，不再把请求档冒充降档目标；② `TuningState.loadWarning` 保存时剔除（不持久化）；③ `taskSignalFor`/`labelSignalsOf` 异常由空 catch 改为去重 `logWarn` 留痕；④ 面板设置预算上限不再走失效的 `?? true` 默认值并在护栏关闭时于成功提示中说明 | 审查 P2（ADR-0193 D2 降档状态如实可见）与 P3（不持久化声明、静默吞错、死分支） |
 
 > **ADR-0170 D3 宣告**：补丁 #22–#24 重写了 reliability 相关核心模块（`index.ts`/`reliability.ts`/两个
 > classifier/命令层），触发「3 个以上核心模块被重写 → 转独立 fork」判据（见 ADR-0167 D4）。

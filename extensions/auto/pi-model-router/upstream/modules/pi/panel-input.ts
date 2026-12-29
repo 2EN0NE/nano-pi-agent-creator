@@ -40,7 +40,8 @@ function isTextInputMode(state: PanelState): boolean {
 	return (
 		(state.editor?.kind === "rating" && state.editor.noteMode) ||
 		state.picker?.kind === "input-tier" ||
-		state.picker?.kind === "input-criteria"
+		state.picker?.kind === "input-criteria" ||
+		state.picker?.kind === "input-budget"
 	);
 }
 
@@ -112,7 +113,11 @@ export function openRouterPanel(
 							? classifierTargets(state.data).length
 							: state.view === "decisions"
 								? state.data.decisions.length
-								: 1;
+								: state.view === "cost"
+									? state.data.budget
+										? 2
+										: 1
+									: 1;
 			state.selected = Math.max(0, Math.min(state.selected, Math.max(0, size - 1)));
 			selections[state.view] = state.selected;
 		};
@@ -333,6 +338,59 @@ export function openRouterPanel(
 			if (matchesKey(data, "escape")) {
 				state = { ...state, picker: null, feedback: null };
 				tui.requestRender();
+				return;
+			}
+			if (picker.kind === "input-budget") {
+				if (matchesKey(data, "enter")) {
+					const rawValue = picker.buffer.trim();
+					const parsed = rawValue.length === 0 ? null : Number(rawValue);
+					if (parsed !== null && (!Number.isFinite(parsed) || parsed < 0)) {
+						state = { ...state, picker: null, feedback: { ok: false, message: "预算上限必须是非负数字" } };
+						tui.requestRender();
+						return;
+					}
+					const current = state.data.budget;
+					const enabled = current?.enabled ?? false;
+					runMutation(
+						{
+							kind: "set-budget",
+							enabled,
+							...(picker.field === "daily"
+								? { dailyUsdLimit: parsed }
+								: { sessionUsdLimit: parsed }),
+						},
+						{
+							successMessage: enabled
+								? "预算上限已保存"
+								: "预算上限已保存（护栏仍关闭，按 t 开启）",
+						},
+					);
+					return;
+				}
+				if (matchesKey(data, "ctrl+u")) {
+					state = { ...state, picker: { ...picker, buffer: "" } };
+					tui.requestRender();
+					return;
+				}
+				if (matchesKey(data, "backspace") || matchesKey(data, "delete")) {
+					state = { ...state, picker: { ...picker, buffer: picker.buffer.slice(0, -1) } };
+					tui.requestRender();
+					return;
+				}
+				if (
+					matchesKey(data, "up") ||
+					matchesKey(data, "down") ||
+					matchesKey(data, "left") ||
+					matchesKey(data, "right") ||
+					matchesKey(data, "tab")
+				) {
+					return;
+				}
+				const text = data.replace(/[\u0000-\u001f\u007f]/g, "");
+				if (text.length > 0 && /^[0-9.]*$/.test(text)) {
+					state = { ...state, picker: { ...picker, buffer: picker.buffer + text } };
+					tui.requestRender();
+				}
 				return;
 			}
 			if (picker.kind === "input-criteria") {
@@ -916,6 +974,75 @@ export function openRouterPanel(
 					handleClassifierInput(data);
 					return;
 				}
+				if (state.view === "cost" && state.data.budget) {
+					const budget = state.data.budget;
+					if (isSpace(data)) {
+						runMutation(
+							{
+								kind: "set-budget",
+								enabled: !budget.enabled,
+								...(budget.dailyUsdLimit !== undefined ? { dailyUsdLimit: budget.dailyUsdLimit } : {}),
+								...(budget.sessionUsdLimit !== undefined ? { sessionUsdLimit: budget.sessionUsdLimit } : {}),
+							},
+							{ successMessage: budget.enabled ? "预算护栏已关闭" : "预算护栏已开启" },
+						);
+						return;
+					}
+					if (matchesKey(data, "enter")) {
+						const field = state.selected === 0 ? "daily" : "session";
+						state = {
+							...state,
+							picker: {
+								kind: "input-budget",
+								field,
+								buffer: field === "daily"
+									? budget.dailyUsdLimit !== undefined ? String(budget.dailyUsdLimit) : ""
+									: budget.sessionUsdLimit !== undefined ? String(budget.sessionUsdLimit) : "",
+							},
+							pendingConfirm: null,
+						};
+						tui.requestRender();
+						return;
+					}
+					if (matchesKey(data, "d")) {
+						state = {
+							...state,
+							picker: {
+								kind: "input-budget",
+								field: "daily",
+								buffer: budget.dailyUsdLimit !== undefined ? String(budget.dailyUsdLimit) : "",
+							},
+							pendingConfirm: null,
+						};
+						tui.requestRender();
+						return;
+					}
+					if (matchesKey(data, "s")) {
+						state = {
+							...state,
+							picker: {
+								kind: "input-budget",
+								field: "session",
+								buffer: budget.sessionUsdLimit !== undefined ? String(budget.sessionUsdLimit) : "",
+							},
+							pendingConfirm: null,
+						};
+						tui.requestRender();
+						return;
+					}
+					if (matchesKey(data, "t")) {
+						runMutation(
+							{
+								kind: "set-budget",
+								enabled: !budget.enabled,
+								...(budget.dailyUsdLimit !== undefined ? { dailyUsdLimit: budget.dailyUsdLimit } : {}),
+								...(budget.sessionUsdLimit !== undefined ? { sessionUsdLimit: budget.sessionUsdLimit } : {}),
+							},
+							{ successMessage: budget.enabled ? "预算护栏已关闭" : "预算护栏已开启" },
+						);
+						return;
+					}
+				}
 				if (state.view === "pool" && (matchesKey(data, "a") || matchesKey(data, "b"))) {
 					selections[state.view] = state.selected;
 					state = { ...state, view: "config", selected: 0 };
@@ -950,7 +1077,7 @@ export function openRouterPanel(
 					runAction("recover-cooldown", model && recover ? () => recover(model) : undefined);
 					return;
 				}
-				if ((matchesKey(data, "down") || matchesKey(data, "up")) && (state.view === "pool" || state.view === "decisions")) {
+				if ((matchesKey(data, "down") || matchesKey(data, "up")) && (state.view === "pool" || state.view === "decisions" || (state.view === "cost" && state.data.budget))) {
 					const delta = matchesKey(data, "down") ? 1 : -1;
 					// 焦点换行即折叠：展开的候选只属于当前选中行（票 17）。
 					state = { ...state, selected: state.selected + delta, expanded: false };

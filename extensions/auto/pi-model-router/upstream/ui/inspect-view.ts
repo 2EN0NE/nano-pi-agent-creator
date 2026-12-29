@@ -14,7 +14,7 @@ function configurationRow(config: unknown) {
     config !== null && typeof config === "object" && !Array.isArray(config)
       ? Object.fromEntries(Object.entries(config).filter(([key]) => key !== "$schema"))
       : config;
-  return jsonTreeRow("Full configuration", visibleConfig, "config");
+  return jsonTreeRow("完整配置", visibleConfig, "config");
 }
 
 export class InspectView {
@@ -55,16 +55,16 @@ export class InspectView {
     const contentWidth = Math.max(0, width - 4);
     const fit = (s: string) => sliceByColumn(s, 0, contentWidth, true);
     if (contentWidth < 20 || this.size().rows < 9)
-      return renderPanel([fit("Resize terminal · Esc closes")], width, this.theme);
+      return renderPanel([fit("请调整终端尺寸 · Esc 关闭")], width, this.theme);
     const header = [
-      "Bifrost inspect",
-      "Loaded configuration · local snapshot",
+      "模型路由检视",
+      "已加载配置 · 本地快照",
       "────────────────────",
     ].flatMap((line) => wrapApprovalLines(line, contentWidth));
-    const footer = wrapApprovalLines("↑↓ move · Enter expand · Esc close", contentWidth);
+    const footer = wrapApprovalLines("↑↓ 移动 · Enter 展开 · Esc 关闭", contentWidth);
     this.bodyHeight = Math.floor(this.size().rows * 0.8) - header.length - footer.length - 4;
     if (this.bodyHeight < 1)
-      return renderPanel([fit("Resize terminal · Esc closes")], width, this.theme);
+      return renderPanel([fit("请调整终端尺寸 · Esc 关闭")], width, this.theme);
     return renderPanel(
       [
         this.theme.fg("accent", header[0]!),
