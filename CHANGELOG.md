@@ -2,7 +2,7 @@
 
 All notable changes to nano-pi-agent-creator are documented here.
 
-## Unreleased
+## v0.5.0 (2026-12-30)
 
 ### 破坏性变更与语义调整
 
@@ -23,6 +23,15 @@ All notable changes to nano-pi-agent-creator are documented here.
   分叉点的自身标签。
 - **`pi-model-router` 随包 skill 目录改名（`configure-bifrost` → `configure-router`）**：同步 `pi.skills` 声明、README、
   `UPSTREAM.md` 补丁与测试断言；skill 正文其余 Bifrost 表述及 `bifrost_config` / `bifrost_diagnostics` 工具名暂按上游边界保留。
+- **`review` 命令面收口并吸收 `doc-review`（ADR-0190）**：命令面统一为 `/review` 与 `/review-end`，移除 `/end-review`、
+  `/doc-review`、`/end-doc-review`（不保留旧别名）；文稿评审成为 `/review` 第一屏第 4 项（`/review doc [...]` 直达），
+  非 git 目录可用；独立 `doc-review` 插件目录退役并登记同步退役清单。入口改「薄壳 + 按需懒加载」，启动期零提示词/规则读取。
+- **`custom-compaction` 常规主动压缩迁至 `turn_end` 无中断边界（ADR-0188）**：内置执行体直接提交压缩草稿落盘、不再中断运行中的
+  工具链，外部适配器与切点准备不可用时回退 `agent_end` 中断式路径；`loop` 移除 `session_before_compact` 自建摘要、改在
+  `before_agent_start` 注入循环状态，`goal` / `loop` 正常续跑迁至 `agent_before_settle`；`project-subpath-context` 兼容
+  `turn_end` 压缩后重置已发集合。
+- **`pi-schedule` 定时任务总控收口 `pi-sleep-memory` 调度（ADR-0187）**：记忆整理的定时调度统一迁入总控门（规则统一、存量迁移、
+  设置页与调度视图只读摘要、旧 OS 调度项清理），`pi-schedule` 登记进 `user-install` profile。
 
 ### 新增
 
@@ -77,6 +86,24 @@ All notable changes to nano-pi-agent-creator are documented here.
   新增 `project-sync:pack` / `project-sync:check` 脚本与平台支持登记。
 - **新增按需加载的 Pi 扩展开发指南与 `implement-to-uat` 提示词**：`skills/development/pi-extension-authoring` 随
   `project` profile 按需加载；`prompts/implement-to-uat.md` 提供实现到 UAT 的目标提示词。
+- **`pi-model-router` 0.4.0 预算护栏、在线实验闭环与中文 TUI（ADR-0192~0195）**：用户级日常预算账本（本机时区自然日 +
+  单会话累计已知费用、未知费用单独计数、80% 预警 / 100% 软降级为最低成本档位与策略、pin/preset 权威优先、跨进程锁、
+  损坏账本隔离为 `.corrupt-<日期>`）；双正交在线实验 `router-strategy`（会话级稳定分流）与 `router-model-effectiveness`、
+  `/model-router ab` 候选建议及预览/apply/dismiss/undo 人工确认调优闭环（复用项目级遮蔽 → 原子写 → 校验 → reload 合同，失败回滚）；
+  运行期 TUI 可见文案全量中文化；接入 pi-lab 公共实验 API 与 `in-pool-explore` 按有效权重抽样臂；`general` 档位默认权重改偏
+  成本/速度（修复未配置 `tiers` 时与 `frontier` 生成的 classifier criteria 逐字相同的问题）。
+- **`pi-lab` 0.2.0 加权 SRM 与事件流留存（ADR-0192）**：`checkSRM` 支持不等权期望频数（`weight: 0` 零份额）；活跃事件文件有界
+  留存、超期惰性归档到 `archive/<name>.jsonl` 并以 `marker.json` 的 `skipLines` 判重；公共 `ExperimentAPI` 暴露
+  `getContextKeys()` / `queryByCtxKey()` 与 `query` 的 `since` 时间窗；`TurnAttributor` 区分预登记臂与活跃臂并新增 `reset()`。
+- **`pi-schedule` 0.2.0 定时任务总控 v2（ADR-0187）**：`config.json` 升 v2（读取兼容 v1）追加每任务持久化执行规则与单次跳过截止时刻
+  （到期自动恢复、改规则自动清跳过）；20 条运行历史（`history/<taskId>.jsonl`，0600、按任务独立锁）与健康诊断；周期原语模块
+  `period.mjs`（本机时区解释、跨午夜窗口、`calendar` 单次槽位跳过）；`/schedule` 升级 Master-Detail 两级面板（任务列表 → 概览与运维/
+  执行规则/运行记录三 Tab，恒定 20 行、`Space` 弹闹钟式单次跳过）；零依赖 cron 审计引擎 `src/audit.mjs` 与 `npm run lint:schedule`
+  门禁（挂入 `npm run check`）、`/schedule audit` 只读子命令；内嵌 `pi-schedule` 接入技能。
+- **`review` 审查循环恢复点与同分支报错退避重试（ADR-0189）**：`reviewing` / `fixing` 恢复语义与 `/review resume`
+  （恢复点带可选 `branchLeafId`，默认跳回原审查旁支，节点不可达降级新起旁支重审；不重放旧报告）；模型服务报错不再立刻弃枝回主线，
+  当前旁支冷却退避（30s → 60s，最多 2 次，`Esc` 可中止）后自动续跑提示原地重试；模型输出截断改为独立结局
+  `output-truncated` 并自动尝试一次续写恢复。
 
 ### 修复
 
@@ -89,12 +116,30 @@ All notable changes to nano-pi-agent-creator are documented here.
   `bench/run-cell.sh` 修复 Python 双引号内反引号被 shell 当命令替换；`bench-run` 臂夹具补触发口径与无口径断言；
   btw/mock-llm 的 dump 目录自动创建并统一走 `appendDump` 错误上报；preset 旧 e2e 断言对齐新面板，e2e 单文件入口改为
   递归复制传递依赖。
+- **`btw` 上下文注入改走 `SessionManager`**：修复 pi 1.x 下直接覆写 `agent.state.messages` 导致主会话上下文丢失、请求未带工具
+  定义（部分模型外泄原始工具调用标记）的问题；改为写入剥离主会话 `system` 消息后的种子上下文并新增 leading system 投影，
+  接入 pi-logger 记录会话创建/seed/重建/请求结果，`.semgrep.yml` 增加禁止直接赋值 `agent.state.messages` 的 ERROR 级门禁。
+- **`control` 控制 socket 缺 `error` 监听致 EPIPE 带走进程**：对端提前断开后写响应触发的异步 EPIPE 会冒成 uncaughtException，
+  触发源是 `org` 探活 ping 不被识别；补 `socket.on('error')` 与写前判 `destroyed`/`writable`，新增 `ping` 命令探活，并加 headless 回归用例。
+- **`sandbox` 兜底 pi 内置 `rg` 与失败态可读性**：`PATH` 未含 `~/.pi/agent/bin` 时不再误报缺少 `rg` 进入 fail-closed（遍历 `PATH`
+  并兜底 `bin/rg`）；初始化失败与关键状态日志落盘；状态栏失败态改用 `拒:N` 区分策略拦截 `拦:N`，状态页展示失败原因与依赖探测行，
+  拦截记录带 `failClosed` 标记并按本机时间显示。
+- **`review` 循环落点与发提示词竞态修复**：旁支压缩/自动续跑时确认忙因并取消旁支压缩后再重判落点（`waitLandingIdle`），发提示词前
+  等会话真正空闲并确认落盘（不再等 15s 误报未启动）；压缩态改由 `pi.events` 通道 `custom-compaction:state` 点亮，不依赖自身
+  `session_before_compact` handler 的执行顺序。
+- **`custom-compaction` 分支切换守卫与压缩态广播**：摘要生成期间分支被切换则取消本次压缩（`{cancel:true}`）并不再触发 auto-continue；
+  压缩取消/中止按非失败处理（不弹失败、不记冷却）；经事件总线 `custom-compaction:state` 在阻塞摘要前后广播压缩态。
 
 ### 工程与用例
 
 - **`docs/extensions-reference.md` 刷新**：同步更新扩展参考文档与插件目录说明。
 - **CI 修复**：补齐 dev 流水线多处失败修复（bench 命令替换、缺失夹具降级、btw dump 目录、preset 面板断言、e2e
   单文件依赖递归复制、org/edge 断言与 `no-agent` 弹框阻塞断言时序）。
+- **启动与工具热路径优化（工单 01-06）**：`pi-logger` 新增 `lifecycle.hookOverheadWarnMs`（默认 300ms，工具端到端与纯执行耗时差
+  超阈值打 warn，人工确认与模型背书等待经 `noteAttendedWait` 计为 `attendedMs` 扣除）；`pi-rewind` 首次 checkpoint 改为后台启动，
+  工具调用/回合结束/树导航/回滚前经队列屏障等快照就绪；`permission-gate` 启动只回放会话起始日以来的审计分片、全场证据懒加载；
+  `org` 看板与帮助壳改为打开时动态导入。
+- **插件多顶层命令同前缀规范与 `lint:plugin` 门禁（ADR-0191）**：多顶层命令的插件必须共用同一前缀，门禁校验命令面撞名与命名规范。
 
 ### 基座与兼容（pi 1.12.0）
 
