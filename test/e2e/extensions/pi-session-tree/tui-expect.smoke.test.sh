@@ -367,3 +367,43 @@ test_it "expect: consolidated long-tree panel interactions (single process)" <<'
   fi
   tui_cleanup
 TEST
+
+test_it "expect: leader 快捷键 alt+. 打出第三条自定义标签（ADR-0178 D5）" <<'TEST'
+  # 配置放在隔离 HOME 的 extensions-data/pi-session-tree/config.json（预置目录镜像到 $HOME）
+  preset_home=$(mktemp -d "$ROOT_DIR/.pi/tmp/pst-label-preset-XXXXXX")
+  mkdir -p "$preset_home/.pi/agent/extensions-data/pi-session-tree"
+  cat >"$preset_home/.pi/agent/extensions-data/pi-session-tree/config.json" <<'CFG'
+{
+  "leaderKey": "alt+.",
+  "timeout": 5000,
+  "labels": [
+    { "key": "g", "label": "好", "aliases": ["good", "g"] },
+    { "key": "b", "label": "差", "aliases": ["bad", "b"] },
+    { "key": "x", "label": "第三方", "aliases": ["x"] }
+  ]
+}
+CFG
+  # 沙箱不装 pi-shortcuts → 走 `alt+.` 的回退注册；先发一条消息产生叶子，再快捷键 + 键位 x
+  tui_expect_test "pi-session-tree" '
+    send "hi\r"
+    sleep 3
+    send "\033."
+    sleep 1
+    send "x"
+    sleep 2
+  ' 60 80 "" "$preset_home"
+
+  logs=$(cat "$TUI_TEST_HOME/home/.pi/logs"/*.log "$TUI_TEST_HOME/.pi/logs"/*.log 2>/dev/null || true)
+  if [[ "$logs" != *"Label applied"* ]]; then
+    echo "FAIL: 快捷键打标没有触发 Label applied 日志"
+    printf '%s\n' "$logs" | tail -20
+    exit 1
+  fi
+  if [[ "$logs" != *"第三方"* ]]; then
+    echo "FAIL: 打出的不是配置里的第三条自定义标签「第三方」"
+    printf '%s\n' "$logs" | grep -i "label" | tail -10
+    exit 1
+  fi
+  echo "PASS: leader 快捷键打出第三条自定义标签"
+  tui_cleanup
+TEST

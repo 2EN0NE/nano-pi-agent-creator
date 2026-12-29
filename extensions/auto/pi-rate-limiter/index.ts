@@ -507,6 +507,7 @@ export default function rateLimiterExtension(pi: ExtensionAPI) {
 			}
 
 			try {
+				// dialog-source: human 命令/面板入口：仅人类主动调用（ADR-0161 B 类）
 				await ctx.ui.custom((tui, theme, _kb, done) => {
 					logger.debug('rate-limit: building custom UI panel');
 					let panelClosed = false;
@@ -847,6 +848,7 @@ export default function rateLimiterExtension(pi: ExtensionAPI) {
 						const current = spec.read();
 						const upper = Math.max(spec.max, current);
 
+						// dialog-source: human 命令/面板入口：仅人类主动调用（ADR-0161 B 类）
 						ctx.ui.input(spec.title, String(current)).then((val) => {
 							if (val === undefined) return;
 							const num = Number(val);

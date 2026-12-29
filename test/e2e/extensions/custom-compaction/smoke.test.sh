@@ -354,3 +354,226 @@ TEST
 # → 新 turn 恢复）已迁移到 tui-expect.smoke.test.sh 的 TUI 用例——--no-session 下
 # ctx.compact() 是 fire-and-forget，pi 处理完 prompt 即退出，摘要→onComplete 异步链
 # 无法完成，只能验证「触发信号」而无法确定性验证完整链路。
+
+# ── Test 12: turn_end 无中断边界压缩（长工具链中间轮）─────────────
+test_it "turn_end mid-tool-chain compaction is non-interruptive (no autoContinue)" <<'TEST'
+  cleanup_config && mkdir -p "$CONFIG_DIR" "$ISOLATED_HOME/.pi/agent"
+  cat > "$CONFIG_DIR/config.json" <<'JSONEOF'
+{"v":1,"methods":{"default":{"id":"default","label":"默认摘要","executor":{"kind":"llm","model":"current"},"profile":{"loss":"summarize","cost":"cheap"},"aftermath":{"autoContinue":true,"injectContinueText":false}}},"policy":{"id":"policy","label":"turn_end 测试","gates":{"enabled":true,"minMessagesSinceCompact":4,"cooldownMs":60000,"maxConsecutiveIneffective":2},"rows":[{"when":{"minPercent":1},"use":"default"}],"fallback":"wait","candidates":["default"],"advisor":{"enabled":false,"minConfidence":0.7}}}
+JSONEOF
+  # 调小 keepRecentTokens：mock 会话较小，默认 20000 切不出可摘要历史
+  printf '%s' '{"compaction":{"enabled":false,"reserveTokens":1024,"keepRecentTokens":64}}' > "$ISOLATED_HOME/.pi/agent/settings.json"
+
+  node - <<'NODE' > "$TEST_HOME/tool-script.json"
+const big = Array.from({ length: 80 }, (_, i) => `line ${i}: The quick brown fox jumps over the lazy dog.`).join('\n');
+process.stdout.write(JSON.stringify([
+  { tool: 'write', args: { path: 'chain.txt', content: big } },
+  // turn 1 结束触发 turn_end 边界压缩，complete() 消费本步作为摘要文本
+  { text: 'COMPACTION_SUMMARY_CHAIN' },
+  // 同一 run 不中断继续执行后续工具调用
+  { tool: 'read', args: { path: 'chain.txt' } },
+  { text: 'chain finished' },
+]));
+NODE
+  export MOCK_LLM_TOOL_SCRIPT="$(cat "$TEST_HOME/tool-script.json")"
+  export MOCK_LLM_DUMP_PAYLOAD="$TEST_HOME/turnend-payload.jsonl"
+  rm -f "$MOCK_LLM_DUMP_PAYLOAD"
+
+  cd "$TEST_HOME"
+  set +e
+  timed_run 60 env HOME="$ISOLATED_HOME" "$(which pi)" -a --no-session -e "$ROOT_DIR/extensions/context/custom-compaction" -e "$ROOT_DIR/extensions/meta/pi-logger" -e "$ROOT_DIR/test/e2e/helpers/mock-llm.ts" -p "run tool chain" >"$TEST_HOME/turnend.log" 2>&1 || true
+  set -e; cd "$ROOT_DIR"
+  unset MOCK_LLM_TOOL_SCRIPT MOCK_LLM_DUMP_PAYLOAD
+  rm -f "$ISOLATED_HOME/.pi/agent/settings.json"
+
+  EXT_LOG=$(find_cc_log)
+  DEC=$(find_decisions_jsonl)
+  echo "=== Log: $EXT_LOG ==="
+  [ -n "$EXT_LOG" ] && grep -E "turn_end|Proactive|Compaction|Auto-continue" "$EXT_LOG" || echo "(no log)"
+  echo "=== Decisions: $DEC ==="
+
+  P=0; F=0
+  grep -qE "SyntaxError|TypeError" "$TEST_HOME/turnend.log" 2>/dev/null && { F=$((F+1)); echo "[FAIL] JS errors"; } || { P=$((P+1)); echo "[PASS] No JS errors"; }
+  [ -n "$EXT_LOG" ] && grep -q "turn_end compaction completed:" "$EXT_LOG" 2>/dev/null && { P=$((P+1)); echo "[PASS] turn_end compaction completed"; } || { F=$((F+1)); echo "[FAIL] turn_end compaction did not happen"; }
+  [ -n "$DEC" ] && grep -q '"boundary":"turn_end"' "$DEC" 2>/dev/null && { P=$((P+1)); echo "[PASS] decision record carries boundary=turn_end"; } || { F=$((F+1)); echo "[FAIL] decision record missing boundary=turn_end"; }
+  [ -n "$DEC" ] && grep -q '"reason":"done:default"' "$DEC" 2>/dev/null && { P=$((P+1)); echo "[PASS] compaction done record written"; } || { F=$((F+1)); echo "[FAIL] compaction done record missing"; }
+  if [ -n "$EXT_LOG" ] && grep -q "Auto-continue:" "$EXT_LOG" 2>/dev/null; then
+    F=$((F+1)); echo "[FAIL] autoContinue fired on turn_end path"
+  else
+    P=$((P+1)); echo "[PASS] no autoContinue on turn_end path"
+  fi
+  grep -q "COMPACTION_SUMMARY_CHAIN" "$TEST_HOME/turnend-payload.jsonl" 2>/dev/null && { P=$((P+1)); echo "[PASS] post-compaction turn saw compaction summary"; } || { F=$((F+1)); echo "[FAIL] post-compaction turn missing summary"; }
+  grep -q "chain finished" "$TEST_HOME/turnend.log" 2>/dev/null && { P=$((P+1)); echo "[PASS] tool chain continued to completion"; } || { F=$((F+1)); echo "[FAIL] tool chain did not finish after compaction"; }
+  exit $F
+TEST
+
+# ── Test 13: /goal 与 custom-compaction 协同（跨压缩经 agent_before_settle 续跑且无双压）──
+test_it "goal continues across turn_end compaction without double compaction" <<'TEST'
+  cleanup_config && mkdir -p "$CONFIG_DIR" "$ISOLATED_HOME/.pi/agent"
+  cat > "$CONFIG_DIR/config.json" <<'JSONEOF'
+{"v":1,"methods":{"default":{"id":"default","label":"默认摘要","executor":{"kind":"llm","model":"current"},"profile":{"loss":"summarize","cost":"cheap"},"aftermath":{"autoContinue":false,"injectContinueText":false}}},"policy":{"id":"policy","label":"goal 协同测试","gates":{"enabled":true,"minMessagesSinceCompact":10,"cooldownMs":60000,"maxConsecutiveIneffective":2},"rows":[{"when":{"minPercent":1},"use":"default"}],"fallback":"wait","candidates":["default"],"advisor":{"enabled":false,"minConfidence":0.7}}}
+JSONEOF
+  printf '%s' '{"compaction":{"enabled":false,"reserveTokens":1024,"keepRecentTokens":64}}' > "$ISOLATED_HOME/.pi/agent/settings.json"
+
+  node - <<'NODE' > "$TEST_HOME/goal-script.json"
+const big = Array.from({ length: 80 }, (_, i) => `row ${i}: The quick brown fox jumps over the lazy dog.`).join('\n');
+process.stdout.write(JSON.stringify([
+  // turn 1: 先写大文件（>1% 上下文），turn_end 触发无中断边界压缩
+  { tool: 'write', args: { path: 'goal.txt', content: big } },
+  // 压缩 complete() 消费本步作为摘要文本
+  { text: 'COMPACTION_SUMMARY_GOAL' },
+  // turn 2（同 run 压缩后）: 激活长期目标
+  { tool: 'create_goal', args: { objective: '跨压缩推进目标' } },
+  // turn 3: 返回纯文本触发 agent_before_settle；goal 仍为 active → 注入 goal-continuation 并 continue:true
+  { text: 'goal checkpoint before settle' },
+  // turn 4（由 goal 的 agent_before_settle 续跑触发）: 标记目标完成
+  { tool: 'update_goal', args: { status: 'complete' } },
+  // turn 5: 目标已完成，正常收敛退出
+  { text: 'goal completed after continuation' },
+]));
+NODE
+  export MOCK_LLM_TOOL_SCRIPT="$(cat "$TEST_HOME/goal-script.json")"
+  export MOCK_LLM_DUMP_PAYLOAD="$TEST_HOME/goal-payload.jsonl"
+  rm -f "$MOCK_LLM_DUMP_PAYLOAD" "$TEST_HOME"/.pi/logs/goal_*.log "$LOG_DIR"/goal_*.log
+
+  cd "$TEST_HOME"
+  set +e
+  timed_run 60 env HOME="$ISOLATED_HOME" "$(which pi)" -a --no-session -e "$ROOT_DIR/extensions/context/custom-compaction" -e "$ROOT_DIR/extensions/context/goal" -e "$ROOT_DIR/extensions/meta/pi-logger" -e "$ROOT_DIR/test/e2e/helpers/mock-llm.ts" -p "run goal chain" >"$TEST_HOME/goalchain.log" 2>&1 || true
+  set -e; cd "$ROOT_DIR"
+  unset MOCK_LLM_TOOL_SCRIPT MOCK_LLM_DUMP_PAYLOAD
+  rm -f "$ISOLATED_HOME/.pi/agent/settings.json"
+
+  EXT_LOG=$(find_cc_log)
+  GOAL_LOG=$(ls -t "$TEST_HOME"/.pi/logs/goal_*.log "$LOG_DIR"/goal_*.log 2>/dev/null | head -1 || true)
+  DEC=$(find_decisions_jsonl)
+  echo "=== Log: $EXT_LOG ==="
+  [ -n "$EXT_LOG" ] && grep -E "turn_end|Compaction" "$EXT_LOG" | head -20 || echo "(no log)"
+  echo "=== Goal Log: $GOAL_LOG ==="
+  [ -n "$GOAL_LOG" ] && grep -E "agent_before_settle|续跑" "$GOAL_LOG" | head -20 || echo "(no goal log)"
+
+  P=0; F=0
+  grep -qE "SyntaxError|TypeError" "$TEST_HOME/goalchain.log" 2>/dev/null && { F=$((F+1)); echo "[FAIL] JS errors"; } || { P=$((P+1)); echo "[PASS] No JS errors"; }
+  [ -n "$DEC" ] && grep -q '"boundary":"turn_end"' "$DEC" 2>/dev/null && { P=$((P+1)); echo "[PASS] boundary=turn_end recorded"; } || { F=$((F+1)); echo "[FAIL] boundary=turn_end missing"; }
+  [ -n "$GOAL_LOG" ] && grep -q "agent_before_settle 排入目标续跑" "$GOAL_LOG" 2>/dev/null && { P=$((P+1)); echo "[PASS] goal continued via agent_before_settle"; } || { F=$((F+1)); echo "[FAIL] goal did not continue via agent_before_settle"; }
+  node - "$TEST_HOME/goal-payload.jsonl" <<'NODE' && { P=$((P+1)); echo "[PASS] continued turn carried summary + goal continuation"; } || { F=$((F+1)); echo "[FAIL] continued turn missing summary or goal continuation"; }
+const fs = require('node:fs');
+const lines = fs.readFileSync(process.argv[2], 'utf8').trim().split('\n').filter(Boolean);
+const hasPrompt = lines.some(
+  (l) =>
+    l.includes('COMPACTION_SUMMARY_GOAL') &&
+    l.includes('跨压缩推进目标') &&
+    (l.includes('goal-continuation') || l.includes('继续向当前线程目标推进')),
+);
+if (!hasPrompt) {
+  console.error('lines=', lines.length, lines.map((l) => l.slice(0, 200)));
+  process.exit(1);
+}
+NODE
+  grep -q "goal completed after continuation" "$TEST_HOME/goalchain.log" 2>/dev/null && { P=$((P+1)); echo "[PASS] goal completed after agent_before_settle continuation"; } || { F=$((F+1)); echo "[FAIL] goal did not complete after continuation"; }
+  # 无双压：done:default 记录只应出现一次（interval 门阻止同轮重复）
+  local done_count
+  done_count=$(grep -c '"reason":"done:default"' "$DEC" 2>/dev/null || true)
+  if [ "${done_count:-0}" -eq 1 ] 2>/dev/null; then
+    P=$((P+1)); echo "[PASS] exactly one compaction (no double)"
+  else
+    F=$((F+1)); echo "[FAIL] expected exactly 1 compaction, got ${done_count:-0}"
+  fi
+  exit $F
+TEST
+
+# ── Test 14: /loop 与 custom-compaction 协同（无双重压缩、压缩后保留跳出条件并续跑）──
+test_it "loop continues across turn_end compaction without double compaction and preserves breakout condition" <<'TEST'
+  cleanup_config && mkdir -p "$CONFIG_DIR" "$ISOLATED_HOME/.pi/agent"
+  cat > "$CONFIG_DIR/config.json" <<'JSONEOF'
+{"v":1,"methods":{"default":{"id":"default","label":"默认摘要","executor":{"kind":"llm","model":"current"},"profile":{"loss":"summarize","cost":"cheap"},"aftermath":{"autoContinue":false,"injectContinueText":false}}},"policy":{"id":"policy","label":"loop 协同测试","gates":{"enabled":true,"minMessagesSinceCompact":10,"cooldownMs":60000,"maxConsecutiveIneffective":2},"rows":[{"when":{"minPercent":1},"use":"default"}],"fallback":"wait","candidates":["default"],"advisor":{"enabled":false,"minConfidence":0.7}}}
+JSONEOF
+  printf '%s' '{"compaction":{"enabled":false,"reserveTokens":1024,"keepRecentTokens":64}}' > "$ISOLATED_HOME/.pi/agent/settings.json"
+
+  # 预置激活态 loop-state（含 summary，避免 session_start 并发调用 summarizeBreakoutCondition 干扰脚本顺序）
+  local LOOP_SESSION="$TEST_HOME/loop-session.jsonl"
+  node - "$LOOP_SESSION" "$TEST_HOME" <<'NODE'
+const fs = require('node:fs');
+const [sessionFile, cwd] = process.argv.slice(2);
+const ts = new Date().toISOString();
+const header = { type: 'session', version: 3, id: 'loop-synergy-e2e', timestamp: ts, cwd };
+const entry = {
+  type: 'custom',
+  id: 'loop-entry-1',
+  parentId: null,
+  timestamp: ts,
+  customType: 'loop-state',
+  data: {
+    active: true,
+    mode: 'custom',
+    condition: 'BREAKOUT_MARKER_42',
+    prompt: '继续直到以下条件满足：BREAKOUT_MARKER_42。条件满足时，调用 signal_loop_success 工具。',
+    summary: '满足条件',
+    loopCount: 1,
+  },
+};
+fs.writeFileSync(sessionFile, JSON.stringify(header) + '\n' + JSON.stringify(entry) + '\n', 'utf8');
+NODE
+
+  node - <<'NODE' > "$TEST_HOME/loop-script.json"
+const big = Array.from({ length: 80 }, (_, i) => `loop-row ${i}: The quick brown fox jumps over the lazy dog.`).join('\n');
+process.stdout.write(JSON.stringify([
+  // turn 1: 写大文件触发 turn_end 无中断压缩
+  { tool: 'write', args: { path: 'loop.txt', content: big } },
+  // 压缩 complete() 消费本步作为摘要文本
+  { text: 'COMPACTION_SUMMARY_LOOP' },
+  // turn 2（同 run 压缩后）: 返回纯文本触发 agent_before_settle；loop 仍激活 → 注入第 2 轮消息并 continue:true
+  { text: 'loop round 1 checkpoint' },
+  // turn 3（由 loop 的 agent_before_settle 续跑触发）: 调用 signal_loop_success 结束循环
+  { tool: 'signal_loop_success', args: {} },
+  // turn 4: 循环已结束，正常收敛退出
+  { text: 'loop finished cleanly' },
+]));
+NODE
+  export MOCK_LLM_TOOL_SCRIPT="$(cat "$TEST_HOME/loop-script.json")"
+  export MOCK_LLM_DUMP_PAYLOAD="$TEST_HOME/loop-payload.jsonl"
+  export MOCK_LLM_DUMP_SYSTEM="$TEST_HOME/loop-system.jsonl"
+  rm -f "$MOCK_LLM_DUMP_PAYLOAD" "$MOCK_LLM_DUMP_SYSTEM"
+
+  cd "$TEST_HOME"
+  set +e
+  timed_run 60 env HOME="$ISOLATED_HOME" "$(which pi)" -a --session "$LOOP_SESSION" -e "$ROOT_DIR/extensions/context/custom-compaction" -e "$ROOT_DIR/extensions/auto/loop" -e "$ROOT_DIR/extensions/meta/pi-logger" -e "$ROOT_DIR/test/e2e/helpers/mock-llm.ts" -p "run loop chain" >"$TEST_HOME/loopchain.log" 2>&1 || true
+  set -e; cd "$ROOT_DIR"
+  unset MOCK_LLM_TOOL_SCRIPT MOCK_LLM_DUMP_PAYLOAD MOCK_LLM_DUMP_SYSTEM
+  rm -f "$ISOLATED_HOME/.pi/agent/settings.json"
+
+  EXT_LOG=$(find_cc_log)
+  DEC=$(find_decisions_jsonl)
+  echo "=== Log: $EXT_LOG ==="
+  [ -n "$EXT_LOG" ] && grep -E "turn_end|Compaction" "$EXT_LOG" | head -20 || echo "(no log)"
+
+  P=0; F=0
+  grep -qE "SyntaxError|TypeError" "$TEST_HOME/loopchain.log" 2>/dev/null && { F=$((F+1)); echo "[FAIL] JS errors"; } || { P=$((P+1)); echo "[PASS] No JS errors"; }
+  [ -n "$DEC" ] && grep -q '"boundary":"turn_end"' "$DEC" 2>/dev/null && { P=$((P+1)); echo "[PASS] boundary=turn_end recorded"; } || { F=$((F+1)); echo "[FAIL] boundary=turn_end missing"; }
+  # system prompt 保留跳出条件与 signal_loop_success
+  if grep -q "BREAKOUT_MARKER_42" "$TEST_HOME/loop-system.jsonl" 2>/dev/null && grep -q "signal_loop_success" "$TEST_HOME/loop-system.jsonl" 2>/dev/null; then
+    P=$((P+1)); echo "[PASS] system prompt preserves breakout condition"
+  else
+    F=$((F+1)); echo "[FAIL] system prompt missing breakout condition"
+  fi
+  # 压缩后经 agent_before_settle 续跑：模型实际收到的消息同时含压缩摘要与第 2 轮跳出条件
+  node - "$TEST_HOME/loop-payload.jsonl" <<'NODE' && { P=$((P+1)); echo "[PASS] continued loop turn carried summary + breakout condition"; } || { F=$((F+1)); echo "[FAIL] continued loop turn missing summary or breakout condition"; }
+const fs = require('node:fs');
+const lines = fs.readFileSync(process.argv[2], 'utf8').trim().split('\n').filter(Boolean);
+const ok = lines.some((l) => l.includes('COMPACTION_SUMMARY_LOOP') && l.includes('BREAKOUT_MARKER_42') && l.includes('第 2 轮'));
+if (!ok) {
+  console.error('lines=', lines.length, lines.map((l) => l.slice(0, 200)));
+  process.exit(1);
+}
+NODE
+  grep -q "loop finished cleanly" "$TEST_HOME/loopchain.log" 2>/dev/null && { P=$((P+1)); echo "[PASS] loop exited cleanly via signal_loop_success"; } || { F=$((F+1)); echo "[FAIL] loop did not finish cleanly"; }
+  # 无双压：done:default 只出现一次，且 session 文件里仅一条 compaction 条目
+  local done_count compact_entries
+  done_count=$(grep -c '"reason":"done:default"' "$DEC" 2>/dev/null || true)
+  compact_entries=$(grep -c '"type":"compaction"' "$LOOP_SESSION" 2>/dev/null || true)
+  if [ "${done_count:-0}" -eq 1 ] && [ "${compact_entries:-0}" -eq 1 ] 2>/dev/null; then
+    P=$((P+1)); echo "[PASS] exactly one compaction in decisions and session (no double)"
+  else
+    F=$((F+1)); echo "[FAIL] expected 1 compaction, got decisions=${done_count:-0} session=${compact_entries:-0}"
+  fi
+  exit $F
+TEST

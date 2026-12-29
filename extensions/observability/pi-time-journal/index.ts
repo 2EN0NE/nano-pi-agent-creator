@@ -13,7 +13,7 @@
 import { VERSION, type ExtensionAPI, type ExtensionContext } from '@earendil-works/pi-coding-agent';
 import { resolveConfigPaths } from '@zenone/pi-config';
 import { createLogger } from '@zenone/pi-logger';
-import { footerLastLine, withPluginHelp } from '@zenone/pi-tui-helpers';
+import { footerAboveBottomBorder, withPluginHelp } from '@zenone/pi-tui-helpers';
 import { timeCommands } from './commands.js';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -574,6 +574,7 @@ async function handlePurge(
 		return;
 	}
 	const scope = args.all ? '全部原始分片' : `${args.before} 之前的原始分片`;
+	// dialog-source: human 命令入口：仅人类主动调用（ADR-0161 B 类）
 	const ok = await ctx.ui.confirm('删除时间账本', `将删除 ${scope}（不可撤销）。继续？`);
 	if (!ok) {
 		ctx.ui.notify('已取消', 'info');
@@ -702,6 +703,7 @@ async function showPanel(
 			return toPanel(loadBand());
 		},
 	});
+	// dialog-source: human 命令入口：时间账本面板组件提供者，仅人类主动调用（ADR-0161 B 类）
 	await ctx.ui.custom<void>((tui, theme, _kb, done) => {
 		const styler: Styler = {
 			accent: (text) => theme.fg('accent', text),
@@ -719,8 +721,8 @@ async function showPanel(
 			hintStyle: (text) => theme.fg('dim', text),
 			ui: ctx.ui,
 			close: () => done(),
-			// 面板没有底框：footer 就是最后一行
-			footer: footerLastLine,
+			// 底部补了纯横线底框：帮助提示注入底框上一行的 footer
+			footer: footerAboveBottomBorder,
 		});
 	});
 }

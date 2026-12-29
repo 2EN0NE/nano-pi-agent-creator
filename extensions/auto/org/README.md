@@ -31,20 +31,26 @@ TUI 看板 `/org` 是人的操作台：查看/验收/踢退/负责人转移/公�
 
 ## 2. 公司 / 成员 CRUD 操作矩阵
 
-| 实体 | 操作     | 入口                                                    | 触及文件                                                                            |
-| ---- | -------- | ------------------------------------------------------- | ----------------------------------------------------------------------------------- |
-| 公司 | **C** 建 | `/org create <名>`、TUI 设置「新建公司」                | 新建 `<名>/org.json`                                                                |
-| 公司 | **R** 查 | `/org orgs｜status｜fleet｜tasks｜my-tasks`、TUI 三视角 | 读整棵树                                                                            |
-| 公司 | **U** 改 | TUI 设置「重命名公司」                                  | 目录 rename + `org.json.name` + 全部 `tasks/*.org` + `todo-map.json` 的 `entry.org` |
-| 公司 | **D** 删 | `/org delete <名>`、TUI 设置「删除公司」                | 整树 → `.trash/<名>-<时间戳>/`（可恢复）                                            |
-| 成员 | **C** 加 | `/org join <名>`、TUI 设置「加入公司」（用当前目录）    | `org.json.members`（+ 有历史时回归档案）                                            |
-| 成员 | **R** 查 | TUI 成员视角、`/org fleet｜status`                      | `org.json` + `runtime/`                                                             |
-| 成员 | **U** 改 | TUI 成员视角 `m` 负责人转移                             | `org.json`（两人 role + chiefName/chiefDir）                                        |
-| 成员 | **D** 踢 | `/org leave`（自退）、TUI 成员视角 `d` 踢退（人类强制） | `org.json.members` 移除；**history 档案保留**                                       |
+| 实体 | 操作     | 入口                                                                                                                               | 触及文件                                                                                                |
+| ---- | -------- | ---------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| 公司 | **C** 建 | `/org create <名>`、TUI 设置「新建公司」                                                                                           | 新建 `<名>/org.json`                                                                                    |
+| 公司 | **R** 查 | `/org orgs｜list｜status｜fleet｜tasks｜my-tasks｜task`、TUI 三视角                                                                | 读整棵树                                                                                                |
+| 公司 | **U** 改 | TUI 设置「重命名公司」、`/org settings`（查）、`/org set background｜policy｜auto-wake｜tags`                                      | 目录 rename + `org.json.name` + 全部 `tasks/*.org` + `todo-map.json` 的 `entry.org`                     |
+| 公司 | **D** 删 | `/org delete <名>`、TUI 设置「删除公司」                                                                                           | 整树 → `.trash/<名>-<时间戳>/`（可恢复）                                                                |
+| 成员 | **C** 加 | `/org join <名>`、TUI 设置「加入公司」（用当前目录）                                                                               | `org.json.members`（+ 有历史时回归档案）                                                                |
+| 成员 | **R** 查 | TUI 成员视角、`/org fleet｜status｜settings`                                                                                       | `org.json` + `runtime/`                                                                                 |
+| 成员 | **U** 改 | TUI 成员视角 `m` 负责人转移、`/org transfer <新负责人> [org名] --confirm`、`/org set member-tags｜launch-args｜profile｜territory` | `org.json`（role / chiefName / chiefDir / 成员简档）；`profile｜territory` 另写该成员的 `pi.agent.json` |
+| 成员 | **D** 踢 | `/org leave`（自退）、`/org kick <成员> [org名] --confirm`、TUI 成员视角 `d` 踢退（人类强制）                                      | `org.json.members` 移除；**history 档案保留**                                                           |
 
-**保护规则**：负责人不可踢退（先 `m` 转移）；最后一名成员不可踢退；被指负责人直接上任、原负责人自动降为普通成员（人类强制，不可拒绝）。
+**保护规则**：负责人不可踢退（先 `m` 或 `/org transfer` 转移）；最后一名成员不可踢退；被指负责人直接上任、原负责人自动降为普通成员（人类强制，不可拒绝）。`kick` / `transfer` 必须带 `--confirm`（不带只回显确认指引）。
 
-**明确不做**：成员 `label/描述` 编辑（一次定死）；连历史一起删的「除名」——要彻底抹掉历史，请人工删除 `history/<成员名>.json`。
+**身份校验口径（有意为之）**：命令面 = 人类操作台（ADR-0053 D2），`/org delete｜set｜kick｜transfer` **不校验**本目录是否属于目标 org（只要该 org 在本机存在即可操作，与既有 `/org delete` 同口径）；唯一例外是 `/org dispatch`——它要把派发人写进账本，必须有身份（「你在 org「X」中没有身份，不能派发」）。
+
+**明确不做**：成员 `label` 编辑（一次定死）；连历史一起删的「除名」——要彻底抹掉历史，请人工删除 `history/<成员名>.json`。
+
+> 成员 `description` / `territory` 可由 TUI 成员视角或 `/org set profile|territory <成员> <值…|--clear>` 改写（ADR-0157 D1；人写即清 `draft`，领地只收绝对路径）。
+>
+> 任务侧同理：`/org dispatch <标题> --to <成员>:<描述> [--item …] [--bg …] [--due …] [--org …]` 从命令行派活（负责人单方生效，非负责人走握手），`/org task <任务号> [org名]` 看详情（子任务 / 交付 / 验收 / 最近动态）。顾问偏好（`tag-mode｜route-mode｜advisor-model｜min-confidence`）走 `/org set`，落**本机**配置 `extensions-data/org/config.json`，不进 `org.json`。
 
 ## 3. 公司改名：为什么要动这些文件
 
@@ -65,9 +71,11 @@ TUI 看板 `/org` 是人的操作台：查看/验收/踢退/负责人转移/公�
 | TUI 偏好                | `~/.pi/agent/extensions-data/org/config.json`（用户级）                      | 任务排序方向、行尾标注开关（ADR-0039 §H；旧 `.board.json` 已废弃）                                                                                                                                                                                          |
 | 启动参数                | `~/.pi/agent/extensions-data/org/config.json`（用户级）的 `memberLaunchArgs` | **加入时的初值**（默认 `--no-permission-gate`，ADR-0051 D2）：写入成员记录后即以**记录**为准；改某个成员请用成员面板 `p`（ADR-0051 D4）                                                                                                                     |
 | 成员名单                | `<公司名>/org.json`                                                          | 唯一权威来源                                                                                                                                                                                                                                                |
-| 组织背景                | `<公司名>/org.json` 的 `background`                                          | 设置 →「组织背景（本组织）」Enter 编辑；供在岗简报引用                                                                                                                                                                                                      |
+| 组织背景                | `<公司名>/org.json` 的 `background`                                          | 设置 →「组织背景 [本组织]」Enter 编辑；供在岗简报引用                                                                                                                                                                                                       |
 | 派活顾问·词表           | `<公司名>/org.json` 的 `settings.dispatchAdvisor.tags`                       | **按组织的领域数据**（ADR-0132 D3）：设置 →「派活顾问 → 标签词表」增删；成员标签在成员视角按 `t` 勾选                                                                                                                                                       |
 | 派活顾问·档位/阈值/模型 | `~/.pi/agent/extensions-data/org/config.json`（用户级）                      | **本机偏好**，跨全部所属 org 生效（ADR-0132 D3「存储位置」）：两级的 `关/记录/提醒`、`minConfidence`、判定模型 `provider`/`id`。**判定模型必须在看板里显式选**——未选时顾问一次模型调用都不发（不替用户挑供应商）；切 `提醒` 前会真冲烟一次，失败保持 `记录` |
+
+> **设置页作用域**：每行末尾标 `[本机]`（插件配置，全组织共用）/ `[本组织]`（写本组织 `org.json`）/ `[本会话]`（当前 pi 进程；上岗/离岗因同时写本组织在岗意愿，标 `[本会话/本组织]`）；页底「运行态（只读）」分三行说 **本目录**身份、**负责人进程**在岗状态（跨进程：runtime + socket 探活）、**本会话**里派活顾问为什么没在跑（原因词如「本目录非该组织负责人」「本会话未上岗」）。只有**真生效**（本进程确实在参与判定）时该行才显示流动彩色的「模型接管」标签（ADR-0140 D4）；其余原因一律文字说明，不冒充生效。
 
 ## 5. 人工清理路径
 
@@ -113,7 +121,7 @@ TUI 看板 `/org` 是人的操作台：查看/验收/踢退/负责人转移/公�
 | 让它睡眠（释放资源）      | 选中 → `s` → `y` 确认（tmux 托管走 `kill-session`，人类手工启动的走 PID）                                                                                                      |
 | 直接看某成员在干什么      | `tmux attach -t org-<公司>-<成员>`                                                                                                                                             |
 | 改成员的启动参数          | 成员视角选中 → `Enter` 进成员详情 → `p`（**仅人类操作台**；进入时先显示当前值，留空保存 = 删除该参数）                                                                         |
-| 派活时自动拉起睡眠成员    | 设置 → 「自动唤醒（本组织）」开（存本组织 `org.json` 的 `settings.autoWake`）                                                                                                  |
+| 派活时自动拉起睡眠成员    | 设置 → 「自动唤醒 [本组织]」开（存本组织 `org.json` 的 `settings.autoWake`）                                                                                                   |
 
 - **权限**：唤醒 = 人类（看板）+ 该组织负责人（派活时按开关）；**睡眠 = 仅人类**（看板）。
 - **续接**：睡眠前把当前会话 id 落到 `<公司>/last-session/<成员>.json`，唤醒时以 `--session-id` 续接同一会话。

@@ -48,6 +48,9 @@ export async function selectPanel(
 ): Promise<string | undefined> {
 	const items: SelectItem[] = options.map((option) => ({ value: option, label: option }));
 
+	// dialog-source: human 组件提供者：选择面板，调用方均为人类命令入口（ADR-0161 B 类）。
+	// 注意：本注解只是对「当前调用方」的声明，不传播安全性——新增调用方由你自行确认它也是
+	// 人类入口（加入 agent 链路就要在此换成 `isAttended(` 真闸门，ADR-0161 D5）。
 	return ctx.ui.custom<string | undefined>((tui, theme, _keybindings, done) => {
 		let closed = false;
 		let timer: ReturnType<typeof setTimeout> | undefined;

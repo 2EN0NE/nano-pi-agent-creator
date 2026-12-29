@@ -1,10 +1,10 @@
 /**
- * pi-session-tree — turn_end 自动打标提醒纯函数测试
+ * pi-session-tree — turn_end 自动打标日志的纯函数测试
  *
- * summarizeNewLabels 是 index.ts turn_end 增量扫描提醒逻辑的纯函数部分：
- * 把增量扫描命中的标签汇总为去重逗号分隔字符串（空 = 不触发 UI 提醒）。
- * 集成侧（setLabels 循环 + ctx.ui.setStatus）在 index.ts 扩展工厂内，
- * 由本纯函数 + 代码评审保证一致。
+ * summarizeNewLabels 是 index.ts turn_end 增量扫描的纯函数部分：
+ * 把增量扫描命中的标签汇总为去重逗号分隔字符串（空 = 本轮无新标签，不写日志）。
+ * ADR-0178 D6 之后不再写瞬时状态栏 key `pi-session-tree-tag`：可见反馈由常驻
+ * 标签状态行承担，集成侧（setLabels 循环 + log.info）在 index.ts 扩展工厂内。
  */
 import { describe, it, expect } from 'vitest';
 import { summarizeNewLabels } from '../../../extensions/meta/pi-session-tree/index.js';

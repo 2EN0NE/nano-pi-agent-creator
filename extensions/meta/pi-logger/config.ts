@@ -80,6 +80,9 @@ export function resolveLoggerConfigPaths(cwd: string, homeDir = homedir()): Logg
 const DEFAULT_CONFIG: LoggerRuntimeConfig = {
 	defaultLevel: 'info',
 	loggers: {},
+	lifecycle: {
+		hookOverheadWarnMs: 300,
+	},
 	appenders: {
 		file: {
 			enabled: true,
@@ -105,6 +108,7 @@ function deepClone(cfg: LoggerRuntimeConfig): LoggerRuntimeConfig {
 	return {
 		defaultLevel: cfg.defaultLevel,
 		loggers: { ...cfg.loggers },
+		lifecycle: { ...cfg.lifecycle },
 		appenders: {
 			file: { ...cfg.appenders.file },
 			console: { ...cfg.appenders.console },
@@ -130,6 +134,10 @@ function mergeConfig(base: LoggerRuntimeConfig, overlay: LoggerConfig): LoggerRu
 	return {
 		defaultLevel: overlay.defaultLevel ?? base.defaultLevel,
 		loggers: { ...base.loggers, ...overlay.loggers },
+		lifecycle: {
+			hookOverheadWarnMs:
+				overlay.lifecycle?.hookOverheadWarnMs ?? base.lifecycle.hookOverheadWarnMs,
+		},
 		appenders: {
 			file: { ...base.appenders.file, ...overlay.appenders?.file },
 			console: { ...base.appenders.console, ...overlay.appenders?.console },

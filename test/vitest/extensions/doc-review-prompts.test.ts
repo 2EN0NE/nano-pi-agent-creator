@@ -2,11 +2,11 @@ import { describe, it, expect } from 'vitest';
 import {
 	loadTypes,
 	parsePromptSections,
-} from '../../../extensions/verification/doc-review/prompt-loader.js';
+} from '../../../extensions/verification/review/doc/prompt-loader.js';
 import {
 	BLOCKING_LEVELS,
 	PROMPT_SECTIONS,
-} from '../../../extensions/verification/doc-review/types.js';
+} from '../../../extensions/verification/review/doc/types.js';
 
 /**
  * 判据（rubric 文字）与判定（阻塞级别常量）分居两处，靠这组测试绑死（ADR-0081 决策 4）：

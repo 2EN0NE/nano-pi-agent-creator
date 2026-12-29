@@ -655,6 +655,7 @@ export async function runGroupDeleteFlow(
 	opts: { confirm: boolean },
 ): Promise<void> {
 	if (opts.confirm && ctx.ui.confirm) {
+		// dialog-source: human 命令入口：仅人类主动调用（ADR-0161 B 类）
 		const yes = await ctx.ui.confirm(
 			`删除组声明 '${groupName}'？`,
 			'只删除声明，不动任何 worktree、分支或提交。[Y] 确认 [N/Esc] 取消',

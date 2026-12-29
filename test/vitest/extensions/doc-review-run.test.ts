@@ -7,10 +7,10 @@ import {
 	buildPlan,
 	isOnOriginPath,
 	runReview,
-} from '../../../extensions/verification/doc-review/index.js';
-import { READ_HARD_CAP_BYTES } from '../../../extensions/verification/doc-review/types.js';
-import { REPORT_ENTRY_TYPE } from '../../../extensions/verification/doc-review/report.js';
-import type { DocType } from '../../../extensions/verification/doc-review/types.js';
+} from '../../../extensions/verification/review/doc/pipeline.js';
+import { READ_HARD_CAP_BYTES } from '../../../extensions/verification/review/doc/types.js';
+import { REPORT_ENTRY_TYPE } from '../../../extensions/verification/review/doc/report.js';
+import type { DocType } from '../../../extensions/verification/review/doc/types.js';
 
 /**
  * 评审主循环的「停止语义」与「可行性闸门」——用户 UAT 实测踩到的两个坑：
@@ -85,6 +85,12 @@ function harness(options: {
 	const pi = {
 		sendUserMessage: (prompt: string) => {
 			sent.push(prompt);
+			// 复刻真实 pi：发送提示词会追加一条 user 消息节点（waitForPromptLanded 靠它确认落盘）
+			entries.push({
+				id: `u-sent-${sent.length}`,
+				type: 'message',
+				message: { role: 'user', content: prompt },
+			});
 			send();
 		},
 		appendEntry: (customType: string, data: unknown) => {
@@ -120,6 +126,8 @@ function harness(options: {
 			getLeafId: () => options.leafId ?? 'a0',
 		},
 		waitForIdle: async () => {},
+		isIdle: () => true,
+		hasPendingMessages: () => false,
 		navigateTree: async (entryId: string) => {
 			// 复刻 pi：目标是**用户消息** → 该消息全文进输入框（且只在输入框为空时写）
 			const entry = entries.find((item) => item.id === entryId) as
@@ -492,11 +500,11 @@ describe('评审完成后的分支状态只在有返回点时才留下', () => {
 
 		expect(h.statuses.some((text) => text.includes('评审分支'))).toBe(true);
 		expect(h.appended.some((e) => (e.data as { active?: boolean }).active === true)).toBe(true);
-		expect(h.notices.some((n) => n.message.includes('/end-doc-review'))).toBe(true);
+		expect(h.notices.some((n) => n.message.includes('/review-end'))).toBe(true);
 	});
 
-	it('当前会话模式（无 originId）：不留「评审分支」状态，也不提示 /end-doc-review', async () => {
-		// 该模式没有返回点：设 active 会让状态栏/完成提示指向不存在的 /end-doc-review
+	it('当前会话模式（无 originId）：不留「评审分支」状态，也不提示 /review-end', async () => {
+		// 该模式没有返回点：设 active 会让状态栏/完成提示指向不存在的 /review-end
 		const doc = writeDoc('doc.md', Array.from({ length: 10 }, (_, i) => `L${i}`).join('\n'));
 		const h = harness({ turns: [...turns] });
 
@@ -506,7 +514,7 @@ describe('评审完成后的分支状态只在有返回点时才留下', () => {
 		expect(h.appended.some((e) => (e.data as { active?: boolean }).active === true)).toBe(
 			false,
 		);
-		expect(h.notices.some((n) => n.message.includes('/end-doc-review'))).toBe(false);
+		expect(h.notices.some((n) => n.message.includes('/review-end'))).toBe(false);
 	});
 });
 

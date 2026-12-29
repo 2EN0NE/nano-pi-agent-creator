@@ -3,6 +3,8 @@
 - 状态：accepted
 - 日期：2026-11-14
 - 关系：延伸 ADR-0109（策略模型）；取代 ADR-0036 中"触发评估由插件独占"的隐含假设
+- ⚠️ **部分被修订**（2026-12-27，ADR-0188）：D4 的常规主动发起点已由 `agent_end` 迁至 `turn_end`
+  无中断边界，外部适配器与切点准备不可用时回退 `agent_end` 中断式路径
 - 涉及路径：`extensions/context/custom-compaction/`
 
 ## 背景
@@ -123,3 +125,8 @@ emit 之后求值 ⇒ "入队"本身就会让 pi 续跑一轮；双继续只可�
   `_emitSessionCompact` 之后才 `_clearManualCompactionState()`，`prompt()` 的"压缩中"硬守卫会让
   可见续跑必然抛错、隐形续跑走进未验证路径；需要续跑请显式 `/continue`（见 `compactor.ts` 的
   `suppressAftermath`）。
+
+- 2026-12-27 部分修订（D4）：常规主动压缩发起点已由 `agent_end` 迁至 `turn_end` 无中断边界
+  （返回 `CompactionEntryDraft`），外部适配器与切点准备不可用时回退 `agent_end` 中断式路径；
+  原文「发起点（`agent_end` / pi 发起时）」与「决策记录只在发起点产生」的论证层保留不改，
+  修订理由与契约见 ADR-0188。

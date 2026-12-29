@@ -17,6 +17,7 @@ import type {
 	ExperimentDef,
 	IngestionSource,
 	Outcome,
+	QueryOptions,
 	RegistrationSource,
 	SignalExtractor,
 } from '../types.js';
@@ -363,8 +364,14 @@ export class ExperimentManager {
 			stats: async (context?: unknown) => {
 				return experiment.stats(context);
 			},
-			query: async (metricId: string, context?: unknown) => {
-				return experiment.query(metricId, context);
+			query: async (metricId: string, context?: unknown, options?: QueryOptions) => {
+				return experiment.query(metricId, context, options);
+			},
+			getContextKeys: async () => {
+				return experiment.getContextKeys();
+			},
+			queryByCtxKey: async (metricId: string, ctxKey: string, options?: QueryOptions) => {
+				return experiment.queryByCtxKey(metricId, ctxKey, options);
 			},
 			forceArm: (armId: string | null) => {
 				experiment.forceArm(armId);

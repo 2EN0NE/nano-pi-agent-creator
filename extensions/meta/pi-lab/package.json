@@ -1,6 +1,6 @@
 {
 	"name": "@zenone/pi-lab",
-	"version": "0.1.0",
+	"version": "0.2.0",
 	"description": "实验框架 (A/B Testing / Multi-armed Bandit) — 注册实验、选择臂、收集反馈、贝叶斯决策。支持 Thompson Sampling 和 Epsilon-Greedy。",
 	"type": "module",
 	"main": "./api.ts",

@@ -213,3 +213,26 @@ describe('插件内帮助', () => {
 		expect(line.trimEnd().endsWith('Esc 返回')).toBe(true);
 	});
 });
+
+describe('? 帮助只渲染命令表', () => {
+	it('命令条目来自 commands，文本帮助的键位说明不进入帮助面板', () => {
+		const panel = withPluginHelp(
+			{ render: () => ['── 面板', '内容', 'Esc 关闭', '────'], invalidate() {} },
+			{
+				commands: [{ usage: '/demo <参数>', description: '演示命令' }],
+				rows: () => 12,
+				refresh() {},
+				accent: (s) => s,
+				ui: { getEditorText: () => '', setEditorText: vi.fn(), confirm: async () => false },
+				close() {},
+			},
+		);
+		panel.handleInput('?');
+		const body = stripTerminalSequences(panel.render(60).join('\n'));
+		expect(body).toContain('/demo <参数>');
+		expect(body).toContain('演示命令');
+		expect(body).not.toContain('面板内：');
+		expect(body).not.toContain('Tab 切标签');
+		expect(body).toContain('Esc 返回 · Enter 回填 · ↑↓ 选择');
+	});
+});

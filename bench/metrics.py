@@ -228,6 +228,55 @@ def scan_compaction_decisions(cell_dir, home_dir=None):
     return {"total": total, "compacts": compacts, "byInitiator": counts}
 
 
+
+def scan_router_decisions(cell_dir, home_dir=None):
+    """读本 cell 的路由决策记录（票 12 / ADR-0172），复算派发分布。
+
+    `/model-router` 的 `plugin_triggered` 在 print 模式下是 `not-triggered`（状态栏不渲染），
+    所以「这个臂到底有没有真的路由」不能用触发标记判断——必须看决策 jsonl：
+      · kind=dispatch        真派发过（带 tier / model）
+      · kind=paused-by-preset 被 preset 接管（未派发）
+    """
+    kinds = {}
+    dispatches_by_model = {}
+    dispatches_by_tier = {}
+    total = 0
+    dirs = []
+    for base in (home_dir, os.environ.get("BENCH_HOME"), os.environ.get("BENCH_HOME_ARM")):
+        if base:
+            dirs.append(
+                os.path.join(
+                    base, ".pi", "agent", "extensions-data", "pi-model-router", "runtime", "decisions"
+                )
+            )
+    seen = set()
+    for directory in dirs:
+        if directory in seen:
+            continue
+        seen.add(directory)
+        for path in glob.glob(os.path.join(directory, "*.jsonl")):
+            for line in _read_lines(path):
+                try:
+                    rec = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                total += 1
+                kind = str(rec.get("kind") or "unknown")
+                kinds[kind] = kinds.get(kind, 0) + 1
+                if kind == "dispatch":
+                    model = str(rec.get("model") or "unknown")
+                    tier = str(rec.get("tier") or "unknown")
+                    dispatches_by_model[model] = dispatches_by_model.get(model, 0) + 1
+                    dispatches_by_tier[tier] = dispatches_by_tier.get(tier, 0) + 1
+    return {
+        "total": total,
+        "dispatches": kinds.get("dispatch", 0),
+        "byKind": kinds,
+        "byModel": dispatches_by_model,
+        "byTier": dispatches_by_tier,
+    }
+
+
 def build_result(cell_dir, wall_s, model, thinking, trigger_tools, trigger_markers=(), trigger_compaction=False):
     """组装 result.json 的字典。成本口径 = provider 报告的 usage.cost.total 累加，不 hardcode 费率。"""
     extra = {}
@@ -273,6 +322,7 @@ def build_result(cell_dir, wall_s, model, thinking, trigger_tools, trigger_marke
         # 不能让「没跨过」与「没配置」在报告里长得一样。
         "peak_threshold_crossed": _peak_crossed(peak, window, os.environ.get("BENCH_PEAK_PERCENT")),
         "compaction_decisions": scan_compaction_decisions(cell_dir, home_dir=home_dir),
+        "router_decisions": scan_router_decisions(cell_dir, home_dir=home_dir),
     }
 
 

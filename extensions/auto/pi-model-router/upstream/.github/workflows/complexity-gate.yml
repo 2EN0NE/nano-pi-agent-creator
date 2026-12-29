@@ -1,0 +1,225 @@
+name: Complexity gate
+
+# This workflow is the trusted judge boundary. It is intentionally a
+# pull_request_target workflow: GitHub runs this file from the protected base
+# branch, not from the pull request. The candidate is fetched only as Git
+# objects and measured as data; no candidate script, dependency install, or
+# workflow is executed. The resolved revisions and policy digests are recorded
+# in the artifact so a verdict can be replayed after the refs move.
+#
+# Repository prerequisite: from December 2, 2026 GitHub blocks
+# pull_request_target by default in public repositories unless an Actions event
+# policy explicitly allows it. The owner must allow this workflow file only;
+# see docs/dev-tooling.md. Do not broaden the policy to other workflows.
+on:
+  # zizmor: ignore[dangerous-triggers] Line-scoped exception, not a safety
+  # claim: zizmor flags every pull_request_target trigger. This is the only
+  # automatic in-repo way to run the protected base judge without executing
+  # candidate code. The controls are the base-ref checkout, PR refs as data,
+  # base-only dependency install, and read-only token below. Remove this
+  # with an external trusted check or a redesign; do not widen the suppression.
+  pull_request_target:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review, edited]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: complexity-gate-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  complexity-trusted:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out the protected judge
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.ref }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Fetch the proposed head and merge result as data
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          MERGE_REF_RETRY_ATTEMPTS: "36"
+          MERGE_REF_RETRY_DELAY_SECONDS: "10"
+        run: |
+          set -euo pipefail
+          # The head ref is expected to exist. Fetch it once and fail fast so a
+          # missing head is never confused with a merge ref that is still
+          # being published.
+          if ! git fetch --no-tags origin \
+            "+refs/pull/${PR_NUMBER}/head:refs/remotes/pull/${PR_NUMBER}/head"; then
+            echo "The protected head fetch failed; not retrying." >&2
+            exit 1
+          fi
+          attempt=1
+          while :; do
+            # GitHub can publish the head before the merge ref. Retry only Git's
+            # exact missing-ref diagnostic; mixed or unrelated failures fail
+            # fast because no other output is accepted.
+            if fetch_output="$(git fetch --no-tags origin \
+              "+refs/pull/${PR_NUMBER}/merge:refs/remotes/pull/${PR_NUMBER}/merge" 2>&1)"; then
+              break
+            fi
+            printf '%s\n' "$fetch_output" >&2
+            case "$fetch_output" in
+              "fatal: couldn't find remote ref refs/pull/${PR_NUMBER}/merge"|"fatal: could not find remote ref refs/pull/${PR_NUMBER}/merge") ;;
+              *)
+                echo "The protected fetch failed for a reason other than a missing merge ref; not retrying." >&2
+                exit 1
+                ;;
+            esac
+            if (( attempt >= MERGE_REF_RETRY_ATTEMPTS )); then
+              echo "GitHub did not publish refs/pull/${PR_NUMBER}/merge within ${MERGE_REF_RETRY_ATTEMPTS} attempts" >&2
+              echo "A conflicted pull request may never get a merge ref; resolve the conflict and push again." >&2
+              exit 1
+            fi
+            echo "refs/pull/${PR_NUMBER}/merge is unavailable (attempt ${attempt}/${MERGE_REF_RETRY_ATTEMPTS}); retrying in ${MERGE_REF_RETRY_DELAY_SECONDS}s" >&2
+            attempt=$((attempt + 1))
+            sleep "$MERGE_REF_RETRY_DELAY_SECONDS"
+          done
+
+      - name: Resolve the revisions for this run
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          base_sha="$(git rev-parse HEAD)"
+          event_head_sha="$(git rev-parse "refs/remotes/pull/${PR_NUMBER}/head")"
+          merge_sha="$(git rev-parse "refs/remotes/pull/${PR_NUMBER}/merge")"
+          if [ "$event_head_sha" != "$HEAD_SHA" ]; then
+            echo "The fetched pull request head does not match the event head" >&2
+            echo "event: $HEAD_SHA" >&2
+            echo "fetched: $event_head_sha" >&2
+            exit 1
+          fi
+          # The merge ref can lag the event when base or head moves. Never
+          # measure a merge result that does not contain both current revisions.
+          if ! git merge-base --is-ancestor "$base_sha" "$merge_sha" \
+            || ! git merge-base --is-ancestor "$event_head_sha" "$merge_sha"; then
+            echo "The proposed merge result is stale for the current base and head" >&2
+            exit 1
+          fi
+          # Ancestry alone permits a commit with extra or reordered parents.
+          # GitHub's PR merge ref has exactly the base tip and PR head as parents.
+          merge_parents="$(git show -s --format=%P "$merge_sha")"
+          if [ "$merge_parents" != "$base_sha $event_head_sha" ]; then
+            echo "The proposed merge result does not have the intended parents" >&2
+            echo "expected: $base_sha $event_head_sha" >&2
+            echo "actual: $merge_parents" >&2
+            exit 1
+          fi
+          merge_base="$(git merge-base "$base_sha" "$event_head_sha")"
+          test -n "$merge_base"
+          {
+            echo "BASE_SHA=$base_sha"
+            echo "HEAD_SHA=$event_head_sha"
+            echo "MERGE_SHA=$merge_sha"
+            echo "MERGE_BASE=$merge_base"
+          } >> "$GITHUB_ENV"
+          {
+            echo "### Complexity judge inputs"
+            echo "- judge/base: \`$base_sha\`"
+            echo "- head: \`$event_head_sha\`"
+            echo "- merge result: \`$merge_sha\`"
+            echo "- merge-base: \`$merge_base\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # The judge dependencies come only from the protected checkout. The PR
+      # tree is not installed, run, or resolved as a module source.
+      # A required status context is matched by name, not by workflow. Reject a
+      # candidate that publishes the same literal context from another workflow;
+      # the external app/required-workflow control remains the complete fix.
+      - name: Reject candidate workflows that publish the protected context
+        env:
+          HEAD_SHA: ${{ env.HEAD_SHA }}
+        run: |
+          set -euo pipefail
+          if git grep -q -F 'complexity-trusted' "$HEAD_SHA" -- '.github/workflows/*.yml' '.github/workflows/*.yaml' ':!.github/workflows/complexity-gate.yml' 2>/dev/null; then
+            echo "A candidate workflow publishes the protected complexity-trusted context" >&2
+            exit 1
+          else
+            grep_status=$?
+            if [ "$grep_status" -ne 1 ]; then
+              echo "Unable to inspect candidate workflow context" >&2
+              exit 1
+            fi
+          fi
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+
+      # No policy override is accepted here. A candidate label or environment
+      # cannot authorize an analyzer, threshold, or workflow change; an owner
+      # policy migration must use the protected repository procedure.
+      - name: Measure the PR delta and the proposed merge result
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/complexity-evidence"
+          status=0
+          node scripts/check-verification-policy.mjs \
+            > "$RUNNER_TEMP/complexity-evidence/policy.json" 2>/dev/null || status=$?
+          node scripts/check-complexity.mjs --target "$MERGE_BASE" --candidate "$HEAD_SHA" \
+            --json > "$RUNNER_TEMP/complexity-evidence/delta.json" 2>/dev/null || status=$?
+          node scripts/check-complexity.mjs --target "$BASE_SHA" --candidate "$MERGE_SHA" \
+            --json > "$RUNNER_TEMP/complexity-evidence/merge.json" 2>/dev/null || status=$?
+          node --input-type=module <<'NODE'
+          import { readFileSync } from "node:fs";
+          const evidence = process.env.RUNNER_TEMP + "/complexity-evidence";
+          const read = (name) => {
+            try { return JSON.parse(readFileSync(`${evidence}/${name}.json`, "utf8")); }
+            catch { throw new Error(`Missing or invalid ${name} evidence`); }
+          };
+          const log = (value) => console.log(JSON.stringify(value)
+            .replaceAll("\u2028", "\\u2028").replaceAll("\u2029", "\\u2029"));
+          const policy = read("policy");
+          const env = process.env;
+          const binding = /^[^/\s]+\/[^/\s]+$/u.test(env.GITHUB_REPOSITORY ?? "")
+            && /^[1-9]\d*$/u.test(env.GITHUB_RUN_ID ?? "")
+            && /^[1-9]\d*$/u.test(env.GITHUB_RUN_ATTEMPT ?? "")
+            && policy.version === 1
+            && policy.base === env.BASE_SHA && policy.head === env.HEAD_SHA
+            && policy.mergeBase === env.MERGE_BASE && policy.merge === env.MERGE_SHA
+            && policy.repository === env.GITHUB_REPOSITORY
+            && policy.run === env.GITHUB_RUN_ID && policy.attempt === env.GITHUB_RUN_ATTEMPT;
+          const passed = (result, target, candidate) => result?.status === "passed"
+            && result.target === target && result.candidate === candidate
+            && /^[a-f0-9]{64}$/u.test(result.policyDigest)
+            && Array.isArray(result.findings) && result.findings.length === 0;
+          log({ scope: "verification-policy", ...policy });
+          if (!binding || policy.status !== "passed"
+            || !passed(policy.delta, env.MERGE_BASE, env.HEAD_SHA)
+            || !passed(policy.proposedMerge, env.BASE_SHA, env.MERGE_SHA)) process.exitCode = 1;
+          const complexityIdentities = {
+            delta: [env.MERGE_BASE, env.HEAD_SHA],
+            merge: [env.BASE_SHA, env.MERGE_SHA],
+          };
+          for (const name of ["delta", "merge"]) {
+            const data = read(name);
+            log({ scope: name, status: data.status, error: data.error, findings: data.findings });
+            const [expectedTarget, expectedCandidate] = complexityIdentities[name];
+            const identityOk = data.check === "complexity"
+              && data.target?.revision === expectedTarget
+              && data.candidate?.revision === expectedCandidate
+              && Array.isArray(data.findings) && data.findings.length === 0;
+            if (!identityOk || data.status !== "passed" || data.exitCode !== 0) process.exitCode = 1;
+          }
+          NODE
+          exit "$status"
+
+      - name: Upload complexity evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: complexity-evidence-${{ github.event.pull_request.head.sha }}-run-${{ github.run_id }}-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/complexity-evidence
+          if-no-files-found: warn
+          retention-days: 30

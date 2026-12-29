@@ -105,7 +105,10 @@ The following project instructions were loaded from directories accessed during 
 - `/subpath` —— TUI 下打开面板（四分区：状态 / 规则 / 已加载 / 跳过·落空），非 TUI 回退文本
 - `/subpath on` / `/subpath off` —— 写**用户级**配置的 `enabled`（跨项目偏好）
 - `/subpath reload` —— 清空祖先段的通配符列举缓存，下一次请求按磁盘现状重扫
-- 状态栏 `| subctx:N`：仅当已加载 N>0 个上下文文件时出现；祖先段变化时另有一次 `notify`
+- 状态栏 `| subctx:P↑/D`（ADR-0152「修订」）：`P` = 本轮 system prompt 里父级上下文的份数（pi 原生全局 +
+  各级祖先 + 本插件祖先段），`D` = 后代段已加载份数。`↑`/`↓` 表示相对上一轮读数的增减，**持续到下一轮请求
+  开始时回落**（不靠定时器）；两者皆 0 或 `/subpath off` 时不显示。首轮读数只是基线，不带箭头；
+  `/subpath on` 之后 `P` 要等下一轮请求才有真值（命令面拿不到 system prompt），其间显示 `0`
 
 面板键位：`↑↓` 选择 · `enter` 进入/编辑 · `esc` 返回 · `l` 切 `project`/`user` 层 ·
 `←→` 切子页（祖先/后代、文件/技能）· `a`/`d` 增删规则 · `p` 预览正文 · `r` 重扫 · `q` 关闭。

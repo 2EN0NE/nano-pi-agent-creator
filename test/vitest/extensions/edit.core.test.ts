@@ -296,7 +296,7 @@ describe('edit: matcher — deriveUpdatedContent', () => {
 // ── row-script ──
 
 import { createRowScriptEditor } from '../../../extensions/accuracy/edit/impl/row-script.js';
-import { writeFileSync, mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 
@@ -359,6 +359,17 @@ describe('edit: row-script — @REPLACE', () => {
 	it('handles errors gracefully', async () => {
 		const dir = mkdtempSync(join(tmpdir(), 'edit-test-'));
 		await expect(editor.execute('[nonexist.txt]\n@REPLACE\n-a\n+b', dir)).rejects.toThrow();
+		rmSync(dir, { recursive: true });
+	});
+
+	it('keeps a leading @ in the path (pi 1.11 no longer strips it)', async () => {
+		const dir = mkdtempSync(join(tmpdir(), 'edit-test-'));
+		mkdirSync(join(dir, '@types'), { recursive: true });
+		writeFileSync(join(dir, '@types', 'global.d.ts'), 'old\n');
+
+		const result = await editor.execute('[@types/global.d.ts]\n@REPLACE\n-old\n+new', dir);
+		expect(result.results[0].message).toContain('已编辑');
+		expect(readFileSync(join(dir, '@types', 'global.d.ts'), 'utf8')).toContain('new');
 		rmSync(dir, { recursive: true });
 	});
 });

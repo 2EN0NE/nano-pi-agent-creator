@@ -47,6 +47,7 @@ export async function pickCandidate(
 ): Promise<FileCandidate | null> {
 	const items = toItems(candidates);
 
+	// dialog-source: human 组件提供者：候选文件选择器，调用方为人类命令入口（ADR-0161 B 类）
 	return ctx.ui.custom<FileCandidate | null>((tui, theme, keybindings, done) => {
 		const container = new Container();
 		container.addChild(

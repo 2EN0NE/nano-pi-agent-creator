@@ -15,7 +15,6 @@
 		"noUnusedLocals": false,
 		"noUnusedParameters": false,
 		"noFallthroughCasesInSwitch": true,
-
 		"paths": {
 			"@zenone/pi-analytics-export": ["./extensions/meta/pi-analytics-export/index.ts"],
 			"@zenone/pi-logger": ["./extensions/meta/pi-logger/api.ts"],
@@ -29,7 +28,8 @@
 			"@zenone/pi-journal/types": ["./extensions/meta/pi-journal/types.ts"],
 			"@zenone/pi-tui-helpers": ["./extensions/meta/pi-tui-helpers/api.ts"],
 			"@zenone/pi-lab": ["./extensions/meta/pi-lab/api.ts"],
-			"@zenone/pi-session-tree/ui/panel": ["./extensions/meta/pi-session-tree/ui/panel.ts"]
+			"@zenone/pi-session-tree/ui/panel": ["./extensions/meta/pi-session-tree/ui/panel.ts"],
+			"@zenone/pi-schedule": ["./extensions/meta/pi-schedule/api.d.ts"]
 		}
 	},
 	"include": ["extensions/**/*.ts", "scripts/**/*.ts", "src/**/*.ts"],
@@ -43,6 +43,8 @@
 		"extensions/meta/_widget-wrangler",
 		"extensions/security/secret-firewall",
 		"extensions/verification/ci-watch",
-		"extensions/auto/cloud-sessions"
+		"extensions/auto/cloud-sessions",
+		"extensions/auto/pi-model-router/upstream/**/tests",
+		"extensions/auto/pi-model-router/upstream/scripts"
 	]
 }

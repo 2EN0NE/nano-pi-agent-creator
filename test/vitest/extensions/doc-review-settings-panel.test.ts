@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { buildSettingsItems } from '../../../extensions/verification/doc-review/settings-panel.js';
-import { CONFIG_DEFAULTS } from '../../../extensions/verification/doc-review/types.js';
+import { buildSettingsItems } from '../../../extensions/verification/review/doc/settings-panel.js';
+import { CONFIG_DEFAULTS } from '../../../extensions/verification/review/doc/types.js';
 
 describe('设置面板三行', () => {
 	const items = buildSettingsItems(CONFIG_DEFAULTS);

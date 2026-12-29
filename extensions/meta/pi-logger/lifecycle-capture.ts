@@ -16,6 +16,8 @@
 import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent';
 import { LOG_EVENT_CHANNEL, LIFECYCLE_SOURCE } from './types.js';
 import type { LogEvent, LogLevel } from './types.js';
+import { getRuntimeConfig } from './config.js';
+import { takeAttendedWait, clearAttendedWaits } from './api.js';
 
 // ============================================================================
 // Helpers
@@ -23,6 +25,11 @@ import type { LogEvent, LogLevel } from './types.js';
 
 function now(): number {
 	return Date.now();
+}
+
+/** 单调时钟（ms）：只用于算耗时，避免 NTP/改时让 wall 时长跳变 */
+function monotonicNow(): number {
+	return performance.now();
 }
 
 /** Abbreviate a value for log display. */
@@ -59,6 +66,10 @@ function summarizeArgs(args: unknown): string {
 
 const turnStartTimes = new Map<number, number>();
 const toolStartTimes = new Map<string, number>();
+/** 当前在飞的工具调用（用于标注是否并发批） */
+const activeToolCalls = new Set<string>();
+/** 与其它顶层调用重叠过的工具调用 id（并发批标记在 start 时确定） */
+const concurrentToolCalls = new Set<string>();
 
 // ============================================================================
 // Emit a log event to the EventBus
@@ -114,8 +125,23 @@ export function setupLifecycleCapture(
 
 	pi.on(
 		'tool_execution_start',
-		(event: { toolCallId: string; toolName: string; args: unknown }) => {
-			toolStartTimes.set(event.toolCallId, now());
+		(event: {
+			toolCallId: string;
+			toolName: string;
+			args: unknown;
+			parentToolCallId?: string;
+		}) => {
+			toolStartTimes.set(event.toolCallId, monotonicNow());
+			// 嵌套调用（codemode 等）挂在父工具执行内部，不计入并发批判定
+			if (!event.parentToolCallId) {
+				// 并发批在 start 阶段就确定：与已在飞的顶层调用重叠的双方都标记，
+				// 这样批内最后一个结束的调用不会被误判为独立调用。
+				if (activeToolCalls.size > 0) {
+					for (const id of activeToolCalls) concurrentToolCalls.add(id);
+					concurrentToolCalls.add(event.toolCallId);
+				}
+				activeToolCalls.add(event.toolCallId);
+			}
 			emit(pi, 'trace', `[tool] → ${event.toolName}`, {
 				toolCallId: event.toolCallId,
 				args: summarizeArgs(event.args),
@@ -125,10 +151,24 @@ export function setupLifecycleCapture(
 
 	pi.on(
 		'tool_execution_end',
-		(event: { toolCallId: string; toolName: string; result: unknown; isError: boolean }) => {
+		(event: {
+			toolCallId: string;
+			toolName: string;
+			result: unknown;
+			isError: boolean;
+			durationMs?: number;
+			parentToolCallId?: string;
+		}) => {
 			const startTime = toolStartTimes.get(event.toolCallId);
-			const duration = startTime ? now() - startTime : 0;
+			const duration = startTime ? monotonicNow() - startTime : 0;
 			toolStartTimes.delete(event.toolCallId);
+			const nested = Boolean(event.parentToolCallId);
+			const concurrent = !nested && concurrentToolCalls.has(event.toolCallId);
+			activeToolCalls.delete(event.toolCallId);
+			concurrentToolCalls.delete(event.toolCallId);
+			// 扩展在钩子里等待人/模型的时间（如 permission-gate 确认框、模型背书 LLM）：
+			// 它计入 wall 但不属于「钩子链自身开销」，必须从 hook overhead 中扣除。
+			const attendedMs = takeAttendedWait(event.toolCallId);
 
 			const level: LogLevel = event.isError ? 'warn' : 'info';
 			emit(
@@ -142,13 +182,39 @@ export function setupLifecycleCapture(
 					resultPreview: summarizeValue(event.result),
 				},
 			);
+
+			// 钩子链开销告警：端到端 wall − 纯执行 durationMs − 外部等待（attended）= 钩子自身耗时。
+			// attended 是扩展在 tool_call/tool_result 钩子里等人或等模型的时间（确认框、模型背书 LLM），
+			// 属于约定内的交互等待，不是「拖慢钩子链的扩展」，扣除后再与阈值比较。
+			// 嵌套调用的墙钟落在父工具 execute() 内部，只报顶层调用，避免同一段开销被重复归因。
+			if (!nested && typeof event.durationMs === 'number') {
+				const thresholdMs = getRuntimeConfig().lifecycle.hookOverheadWarnMs;
+				const hookOverheadMs = Math.max(0, duration - event.durationMs - attendedMs);
+				if (thresholdMs > 0 && hookOverheadMs > thresholdMs) {
+					emit(
+						pi,
+						'warn',
+						`[tool] hook overhead ${event.toolName} ${hookOverheadMs}ms (wall=${duration}ms exec=${event.durationMs}ms${attendedMs > 0 ? ` attended=${attendedMs}ms` : ''}) exceeds ${thresholdMs}ms`,
+						{
+							toolCallId: event.toolCallId,
+							toolName: event.toolName,
+							wallMs: duration,
+							execMs: event.durationMs,
+							attendedMs,
+							hookOverheadMs,
+							thresholdMs,
+							concurrent,
+						},
+					);
+				}
+			}
 		},
 	);
 
 	// ── Turns ────────────────────────────────────────────────────────────
 
 	pi.on('turn_start', (event: { turnIndex: number }) => {
-		turnStartTimes.set(event.turnIndex, now());
+		turnStartTimes.set(event.turnIndex, monotonicNow());
 		emit(pi, 'trace', `[turn] → #${event.turnIndex}`, {
 			turnIndex: event.turnIndex,
 		});
@@ -156,7 +222,7 @@ export function setupLifecycleCapture(
 
 	pi.on('turn_end', (event: { turnIndex: number; toolResults?: unknown[] }) => {
 		const startTime = turnStartTimes.get(event.turnIndex);
-		const duration = startTime ? now() - startTime : 0;
+		const duration = startTime ? monotonicNow() - startTime : 0;
 		turnStartTimes.delete(event.turnIndex);
 
 		emit(pi, 'info', `[turn] ← #${event.turnIndex}  ${duration}ms`, {
@@ -232,6 +298,13 @@ export function setupLifecycleCapture(
 	// ── Session ──────────────────────────────────────────────────────────
 
 	pi.on('session_shutdown', (event: { reason: string }) => {
+		// 清空跨会话残留：缺失 tool_execution_end 的 id 若不丢弃，会让后续会话的
+		// 每次工具调用都被标成 concurrent:true；attended 等待同理。
+		activeToolCalls.clear();
+		concurrentToolCalls.clear();
+		toolStartTimes.clear();
+		turnStartTimes.clear();
+		clearAttendedWaits();
 		emit(pi, 'info', `[session] ←  reason=${event.reason}`, {
 			reason: event.reason,
 		});

@@ -13,14 +13,13 @@
 import { describe, it, expect } from 'vitest';
 import {
 	buildReviewPrompt,
-	buildSelectorItems,
 	degradeLoopTarget,
 	isLoopCompatibleTarget,
 	isTargetSupportedByProfile,
-	loadProfiles,
-	type ReviewProfile,
-	type ReviewTarget,
-} from '../../../extensions/verification/review/index.js';
+	ReviewTarget,
+} from '../../../extensions/verification/review/targets.js';
+import { buildSelectorItems } from '../../../extensions/verification/review/selectors.js';
+import { loadProfiles, ReviewProfile } from '../../../extensions/verification/review/profiles.js';
 
 const profiles = loadProfiles();
 const codeReview = profiles.find((p) => p.id === 'code-review')!;

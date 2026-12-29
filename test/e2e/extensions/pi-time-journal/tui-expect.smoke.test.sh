@@ -25,7 +25,7 @@ test_it "expect: /time 显示今日活跃并把按键落成 raw 分片" <<'TEST'
     sleep 2
     drain_pty 60
     send "/time\r"
-    wait_for {单位：分钟}
+    wait_for {Esc 返回/关闭}
     sleep 1
     drain_pty 60
     send "v"
@@ -137,13 +137,13 @@ JSON
   # 第一次打开让回填跑完（异步、不阻塞会话），第二次打开读回收敛后的数据
   tui_expect_test "pi-logger,pi-time-journal" '
     send "/time\r"
-    wait_for {单位：分钟}
+    wait_for {Esc 返回/关闭}
     sleep 2
     send "q"
     sleep 1
     drain_pty 30
     send "/time\r"
-    wait_for {单位：分钟}
+    wait_for {Esc 返回/关闭}
     sleep 1
     drain_pty 40
     send "v"
@@ -193,7 +193,7 @@ test_it "expect: e 导出四件套（127 行 / 指纹同源 / 零外链）" <<'T
     drain_pty 40
     send "/time\r"
     # 面板就绪判据必须是面板自己的文本：`{pi-time-journal}` 会被启动横幅的 [Extensions] 行提前命中
-    wait_for {单位：分钟}
+    wait_for {Esc 返回/关闭}
     sleep 1
     drain_pty 40
     send "e"
@@ -373,7 +373,7 @@ JSON
 
   tui_expect_test "pi-logger,pi-time-journal" '
     send "/time\r"
-    wait_for {单位：分钟}
+    wait_for {Esc 返回/关闭}
     sleep 2
     send "q"
     sleep 1

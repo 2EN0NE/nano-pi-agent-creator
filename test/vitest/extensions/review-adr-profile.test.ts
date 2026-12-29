@@ -17,17 +17,19 @@ import { describe, it, expect } from 'vitest';
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { analyzeBlocking } from '../../../extensions/verification/review/blocking.js';
 import {
-	analyzeBlocking,
 	assertLoopRules,
-	buildSelectorItems,
-	composeFullPrompt,
 	loadProfiles,
 	resolveInitialProfileIndex,
+	ReviewProfile,
+} from '../../../extensions/verification/review/profiles.js';
+import { buildSelectorItems } from '../../../extensions/verification/review/selectors.js';
+import {
+	composeFullPrompt,
 	buildReviewPrompt,
-	type ReviewProfile,
-	type ReviewTarget,
-} from '../../../extensions/verification/review/index.js';
+	ReviewTarget,
+} from '../../../extensions/verification/review/targets.js';
 
 const REVIEW_DIR = join(
 	dirname(fileURLToPath(import.meta.url)),

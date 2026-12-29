@@ -321,21 +321,28 @@ describe('org TUI 任务看板', () => {
 				assignees: [{ agent: 'worker-a', status: 'delivered', delivered: true }],
 			});
 		});
-		board.handleInput('3'); // 等待验收 tab
-		board.handleInput('\r'); // 详情
-		expect(board.render(80).join('\n')).toContain('a 验收');
-		expect(board.render(80).join('\n')).not.toContain('(人类强制)');
-		board.handleInput('a');
-		board.handleInput('y');
-		// 异步执行 runAction → 轮询账本
-		for (let i = 0; i < 80; i++) {
+		// 「（我）」只认目录命中：站在 chief 自己的目录里，才不标「(人类强制)」
+		const prevCwd = process.cwd();
+		process.chdir(chiefDir);
+		try {
+			board.handleInput('3'); // 等待验收 tab
+			board.handleInput('\r'); // 详情
+			expect(board.render(80).join('\n')).toContain('a 验收');
+			expect(board.render(80).join('\n')).not.toContain('(人类强制)');
+			board.handleInput('a');
+			board.handleInput('y');
+			// 异步执行 runAction → 轮询账本
+			for (let i = 0; i < 80; i++) {
+				const t = await readTask('dev-team', (await listIds())[0]);
+				if (t && t.status === 'closed') break;
+				await sleep(20);
+			}
 			const t = await readTask('dev-team', (await listIds())[0]);
-			if (t && t.status === 'closed') break;
-			await sleep(20);
+			expect(t?.status).toBe('closed');
+			expect(t?.acceptance?.result).toBe('accepted');
+		} finally {
+			process.chdir(prevCwd);
 		}
-		const t = await readTask('dev-team', (await listIds())[0]);
-		expect(t?.status).toBe('closed');
-		expect(t?.acceptance?.result).toBe('accepted');
 
 		async function listIds() {
 			const dir = join(process.env.ORG_ROOT!, 'dev-team', 'tasks');
@@ -641,7 +648,7 @@ describe('org TUI 任务看板', () => {
 		expect(lines.length).toBeLessThanOrEqual(22);
 	});
 
-	it('成员视角：chief 名字后 [负责人]（无员工/label/任务计数），行尾显示工作目录', async () => {
+	it('成员视角：chief 名字后 [负责人]（无员工/label/任务计数），列表不再显示目录与简介外的旧信息', async () => {
 		const board = await makeBoard('chief', async (org) => {
 			await setupOrg(org); // chief + worker-a(阿A) + worker-b(阿B)
 			await seedTask(org, { title: 'T' });
@@ -652,8 +659,9 @@ describe('org TUI 任务看板', () => {
 		expect(j).not.toContain('员工');
 		expect(j).not.toContain('阿A');
 		expect(j).not.toContain('任务0');
-		expect(j).toContain('org-board-chief'); // 目录路径（tmp 绝对路径含固定段）
-		expect(j).toContain('org-board-worker');
+		// 目录列已从列表移除（目录/失效提示仍在详情与异常标记里）
+		expect(j).not.toContain('org-board-chief');
+		expect(j).not.toContain('org-board-worker');
 	});
 
 	it('成员注册目录已失效 → 列表标注「注册目录不存在」（与「睡眠可唤醒」区分）', async () => {
@@ -1575,14 +1583,14 @@ describe('org TUI 任务看板', () => {
 		});
 		await gotoSettingsRow(board, '自动唤醒');
 		const lines = () => board.render(100).map(stripAnsi).join('\n');
-		expect(lines()).toContain('[ ] 自动唤醒（本组织）'); // 缺省关（维持现状）
+		expect(lines()).toContain('[ ] 自动唤醒 [本组织]'); // 缺省关（维持现状）
 
 		board.handleInput(' '); // 切换（§3.6：状态切换只走 Space）
 		for (let i = 0; i < 80; i++) {
-			if (lines().includes('[x] 自动唤醒（本组织）')) break;
+			if (lines().includes('[x] 自动唤醒 [本组织]')) break;
 			await sleep(10);
 		}
-		expect(lines()).toContain('[x] 自动唤醒（本组织）');
+		expect(lines()).toContain('[x] 自动唤醒 [本组织]');
 		expect(lines()).toContain('已开启「自动唤醒」（本组织：负责人派活会拉起睡眠成员）');
 		// 落盘到**本组织** org.json（而非单机 .board.json）
 		const raw = JSON.parse(
@@ -1593,7 +1601,7 @@ describe('org TUI 任务看板', () => {
 		// 新开看板读同一组织 → 开关保持（持久化生效）
 		const board2 = await makeBoard('chief');
 		await gotoSettingsRow(board2, '自动唤醒');
-		expect(board2.render(100).map(stripAnsi).join('\n')).toContain('[x] 自动唤醒（本组织）');
+		expect(board2.render(100).map(stripAnsi).join('\n')).toContain('[x] 自动唤醒 [本组织]');
 	});
 
 	// ticket 02 / ADR-0158 D1：策略是 per-org 自由文本，入口 = 设置页（与「组织背景」同形）。

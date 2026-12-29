@@ -180,7 +180,7 @@ describe('endorsementEligibility 豁免类', () => {
 
 	it('用户自加的拦截模式：不背书（本机额外声明的确认意图）', () => {
 		// 内置 pattern（如 `rm -rf`）可被背书；用户自己写的（如 `kubectl delete`）不可——
-		// 与 unattended-exempt 的 `user-pattern` 拒绝同源（ADR-0068 D2 / ADR-0097 D4）。
+		// 与 no-agent-exempt 的 `user-pattern` 拒绝同源（ADR-0068 D2 / ADR-0097 D4）。
 		const userHit: TierHit = {
 			...boomHit,
 			tier: 'warning',

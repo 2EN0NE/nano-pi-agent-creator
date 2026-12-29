@@ -3,6 +3,7 @@
 	"models": {
 		"claude": "models/claude.md",
 		"deepseek": "models/deepseek.md",
+		"gemini": "models/gemini.md",
 		"gpt": "models/gpt.md"
 	},
 	"tasks": {},

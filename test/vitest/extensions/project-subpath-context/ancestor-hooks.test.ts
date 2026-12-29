@@ -160,11 +160,14 @@ describe('before_agent_start（祖先段）', () => {
 
 		await run();
 		expect(ctx.ui.notify).not.toHaveBeenCalled();
+		// 首轮只是基线：读数进状态栏但不带箭头（否则每次启动都误报一次「变了」）。
+		expect(ctx.ui.setStatus).toHaveBeenLastCalledWith('subpath', '| subctx:1/0');
 
 		await write(join(repo, 'README2.md'), 'readme2');
 		configState.current.ancestorFiles = ['README.md', 'README2.md'];
 		await run();
-		expect(ctx.ui.notify).toHaveBeenCalledTimes(1);
-		expect(ctx.ui.notify.mock.calls[0]![0]).toContain('祖先规则命中变化 +1 -0');
+		// 祖先段变化不再弹通知（ADR-0152「修订」）：同一件事只由状态栏的 `↑` 说一次。
+		expect(ctx.ui.notify).not.toHaveBeenCalled();
+		expect(ctx.ui.setStatus).toHaveBeenLastCalledWith('subpath', '| subctx:2↑/0');
 	});
 });

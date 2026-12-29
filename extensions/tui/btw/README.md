@@ -6,7 +6,7 @@
 
 ## 安装
 
-- 依赖（运行时）：`@zenone/pi-journal`、`@zenone/pi-tui-helpers`
+- 依赖（运行时）：`@zenone/pi-journal`、`@zenone/pi-logger`、`@zenone/pi-tui-helpers`
 - pi 版本下限：跟随本仓基线
 - 三种落点：
     - 用户级：先复制到 Pi 的 agent 目录，再在其 `settings.json` 的 `packages` 登记 `./nano-pi-agent-creator/btw`。
@@ -29,7 +29,7 @@
 
 | 想确认什么     | 看哪里                                                                                                                                                                                        |
 | -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 关键动作       | 本插件未使用统一 logger（无独立日志文件）                                                                                                                                                     |
+| 关键动作       | `~/.pi/logs/btw_<YYYYMMDD>.log`（记录会话创建、上下文 seed 统计、重建与请求结果/错误）                                                                                                        |
 | 它服务哪条会话 | btw 会话 system prompt 的 `<addendum>` 段带身份块（Session ID / 文件 / cwd / 会话名）；**不是**末尾——其后仍有 pi 渲染的 `<cwd>` 段                                                            |
 | 为什么会重建   | pi-journal 事实 `writer=btw` + `kind=rebuild` + `detail.route=btw-rebuild`，带前/后 `targetKey` 与变化字段名 `detail.changed`（`model`/`sessionId`/`sessionFile`/`cwd`/`sessionName` 的子集） |
 

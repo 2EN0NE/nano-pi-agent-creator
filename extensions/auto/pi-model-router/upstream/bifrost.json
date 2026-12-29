@@ -1,0 +1,44 @@
+{
+  "$schema": "./schema.json",
+  "enabled": true,
+  "default": "general",
+  "strategy": "first",
+
+  "categoryStrategies": {
+    "quick": "random",
+    "general": "first",
+    "frontier": "first"
+  },
+
+  "classifier": {
+    "enabled": true,
+    "method": "auto",
+    "maxTokens": 20,
+    "temperature": 0,
+    "fallbackToRegex": true
+  },
+
+  "cache": {
+    "enabled": true,
+    "maxEntries": 500,
+    "threshold": 1
+  },
+
+  "reliability": {
+    "enabled": true,
+    "cooldownOnAllowanceExhausted": true,
+    "failureThreshold": 3,
+    "windowMinutes": 5,
+    "cooldownMinutes": 60
+  },
+
+  "debug": {
+    "enabled": false
+  },
+
+  "models": {
+    "quick": [],
+    "general": [],
+    "frontier": []
+  }
+}

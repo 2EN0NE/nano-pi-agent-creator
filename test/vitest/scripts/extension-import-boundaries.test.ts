@@ -103,7 +103,12 @@ describe('相对 import 提取', () => {
 describe('扩展 import 边界（ADR-0074 D1）', () => {
 	it('extensions/ 下不存在越出自身目录的相对 import', () => {
 		const violations: string[] = [];
+		// 逐字节上游快照（extensions/auto/pi-model-router/upstream/**）不参与本仓的共享边界：
+		// 它是自包含仓库，自带跨层测试夹具（如 mutation-workflow.test.mjs 按需 import 上层源文件）。
+		// 判据只约束我们自己的代码，见 ADR-0170 D1/D3。
+		const VENDORED = join(EXT_ROOT, 'auto', 'pi-model-router', 'upstream') + sep;
 		for (const file of collectSources(EXT_ROOT)) {
+			if (file.startsWith(VENDORED)) continue;
 			const boundary = extensionBoundary(file);
 			for (const spec of relativeSpecifiers(readFileSync(file, 'utf8'))) {
 				const target = resolve(dirname(file), spec);

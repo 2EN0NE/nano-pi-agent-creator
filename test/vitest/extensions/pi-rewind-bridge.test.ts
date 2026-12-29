@@ -14,7 +14,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 const REWIND_INDEX = resolve(__dirname, '../../../extensions/auto/pi-rewind/index.ts');
-const REVIEW_INDEX = resolve(__dirname, '../../../extensions/verification/review/index.ts');
+const REVIEW_INDEX = resolve(__dirname, '../../../extensions/verification/review/rewind-bridge.ts');
 
 /** 提取 pi-rewind 声明给桥的对象字面量方法名（globalThis.__piRewind = { ... }）。 */
 function extractRewindBridgeMethods(source: string): string[] {

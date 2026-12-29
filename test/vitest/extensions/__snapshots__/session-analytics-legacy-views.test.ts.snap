@@ -4,7 +4,7 @@ exports[`session-analytics — 既有 4 视图渲染锁 > 逐步切换时视图�
 "### model / sess
 ── Session breakdown ───────────────────────────────────────────────────────────
    7d [30d] 90d   [sess] msg  tok   [model] cwd  dow  tod  tool  skill 
-←/→ range · ↑/↓ view · tab metric · q to close
+←/→ 窗口 · ↑/↓ 视图 · Tab 口径 · q 关闭
 
 Last 30 days: 2 sessions · $0.100 · avg $0.0500/session   (graph: sessions/day)
 
@@ -23,7 +23,7 @@ openai/gpt-4o                   1     $0.0500     50%
 ### model / msg
 ── Session breakdown ───────────────────────────────────────────────────────────
    7d [30d] 90d    sess [msg] tok   [model] cwd  dow  tod  tool  skill 
-←/→ range · ↑/↓ view · tab metric · q to close
+←/→ 窗口 · ↑/↓ 视图 · Tab 口径 · q 关闭
 
 Last 30 days: 2 sessions · 3 messages · $0.100 · avg $0.0500/session   (graph...
 
@@ -42,7 +42,7 @@ openai/gpt-4o                   1     $0.0500     33%
 ### model / tok
 ── Session breakdown ───────────────────────────────────────────────────────────
    7d [30d] 90d    sess  msg [tok]  [model] cwd  dow  tod  tool  skill 
-←/→ range · ↑/↓ view · tab metric · q to close
+←/→ 窗口 · ↑/↓ 视图 · Tab 口径 · q 关闭
 
 Last 30 days: 2 sessions · 1,050 tokens · $0.100 · avg $0.0500/session   (gra...
 
@@ -61,7 +61,7 @@ anthropic/claude-sonnet         450     $0.0500     43%
 ### cwd / sess
 ── Session breakdown ───────────────────────────────────────────────────────────
    7d [30d] 90d   [sess] msg  tok    model [cwd] dow  tod  tool  skill 
-←/→ range · ↑/↓ view · tab metric · q to close
+←/→ 窗口 · ↑/↓ 视图 · Tab 口径 · q 关闭
 
 Last 30 days: 2 sessions · $0.100 · avg $0.0500/session   (graph: sessions/day)
 
@@ -80,7 +80,7 @@ directory    sessions        cost   share
 ### cwd / msg
 ── Session breakdown ───────────────────────────────────────────────────────────
    7d [30d] 90d    sess [msg] tok    model [cwd] dow  tod  tool  skill 
-←/→ range · ↑/↓ view · tab metric · q to close
+←/→ 窗口 · ↑/↓ 视图 · Tab 口径 · q 关闭
 
 Last 30 days: 2 sessions · 3 messages · $0.100 · avg $0.0500/session   (graph...
 
@@ -99,7 +99,7 @@ directory    messages        cost   share
 ### cwd / tok
 ── Session breakdown ───────────────────────────────────────────────────────────
    7d [30d] 90d    sess  msg [tok]   model [cwd] dow  tod  tool  skill 
-←/→ range · ↑/↓ view · tab metric · q to close
+←/→ 窗口 · ↑/↓ 视图 · Tab 口径 · q 关闭
 
 Last 30 days: 2 sessions · 1,050 tokens · $0.100 · avg $0.0500/session   (gra...
 
@@ -118,7 +118,7 @@ directory        tokens        cost   share
 ### dow / sess
 ── Session breakdown ───────────────────────────────────────────────────────────
    7d [30d] 90d   [sess] msg  tok    model  cwd [dow] tod  tool  skill 
-←/→ range · ↑/↓ view · tab metric · q to close
+←/→ 窗口 · ↑/↓ 视图 · Tab 口径 · q 关闭
 
 Last 30 days: 2 sessions · $0.100 · avg $0.0500/session   (graph: share of se...
 
@@ -142,7 +142,7 @@ Sun           0     $0.0000      0%
 ### dow / msg
 ── Session breakdown ───────────────────────────────────────────────────────────
    7d [30d] 90d    sess [msg] tok    model  cwd [dow] tod  tool  skill 
-←/→ range · ↑/↓ view · tab metric · q to close
+←/→ 窗口 · ↑/↓ 视图 · Tab 口径 · q 关闭
 
 Last 30 days: 2 sessions · 3 messages · $0.100 · avg $0.0500/session   (graph...
 
@@ -166,7 +166,7 @@ Sun           0     $0.0000      0%
 ### dow / tok
 ── Session breakdown ───────────────────────────────────────────────────────────
    7d [30d] 90d    sess  msg [tok]   model  cwd [dow] tod  tool  skill 
-←/→ range · ↑/↓ view · tab metric · q to close
+←/→ 窗口 · ↑/↓ 视图 · Tab 口径 · q 关闭
 
 Last 30 days: 2 sessions · 1,050 tokens · $0.100 · avg $0.0500/session   (gra...
 
@@ -190,7 +190,7 @@ Sun             0     $0.0000      0%
 ### tod / sess
 ── Session breakdown ───────────────────────────────────────────────────────────
    7d [30d] 90d   [sess] msg  tok    model  cwd  dow [tod] tool  skill 
-←/→ range · ↑/↓ view · tab metric · q to close
+←/→ 窗口 · ↑/↓ 视图 · Tab 口径 · q 关闭
 
 Last 30 days: 2 sessions · $0.100 · avg $0.0500/session   (graph: sessions/day)
 
@@ -212,7 +212,7 @@ time of day             sessions        cost   share
 ### tod / msg
 ── Session breakdown ───────────────────────────────────────────────────────────
    7d [30d] 90d    sess [msg] tok    model  cwd  dow [tod] tool  skill 
-←/→ range · ↑/↓ view · tab metric · q to close
+←/→ 窗口 · ↑/↓ 视图 · Tab 口径 · q 关闭
 
 Last 30 days: 2 sessions · 3 messages · $0.100 · avg $0.0500/session   (graph...
 
@@ -234,7 +234,7 @@ time of day             messages        cost   share
 ### tod / tok
 ── Session breakdown ───────────────────────────────────────────────────────────
    7d [30d] 90d    sess  msg [tok]   model  cwd  dow [tod] tool  skill 
-←/→ range · ↑/↓ view · tab metric · q to close
+←/→ 窗口 · ↑/↓ 视图 · Tab 口径 · q 关闭
 
 Last 30 days: 2 sessions · 1,050 tokens · $0.100 · avg $0.0500/session   (gra...
 

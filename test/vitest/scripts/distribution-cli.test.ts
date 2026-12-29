@@ -13,6 +13,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import * as yaml from 'js-yaml';
 import { afterEach, expect, it } from 'vitest';
 import { dirSha256 } from '../../../scripts/lib/materialize.mjs';
 
@@ -159,21 +160,31 @@ it('旧包 manifest 的排除规则先于 settings 包级过滤', () => {
 	expect(sync(dir, ...args)).toMatchObject({ status: 1, output: expect.stringContaining(entry) });
 });
 
-it('ui-decision 不随 --all 取件或默认项目同步，点名仍可安装', () => {
+it('ui-decision 已归用户级：随 --all 取件，项目 profile 不再收它', () => {
 	const dir = fixture();
 	const exported = run('export-plugins.mjs', '--all', '--dry-run', '-o', dir);
 	expect(exported.status).toBe(0);
-	expect(exported.output).not.toContain('/ui-decision');
+	expect(exported.output).toContain('/ui-decision');
 	expect(
 		run('export-plugins.mjs', '--all', '--ext', 'ui-decision', '--dry-run', '-o', dir).output,
 	).toContain('/ui-decision');
 	// 该断言验的是「默认项目同步」的行为，默认布局已是 package，这里显式钉住 package。
 	const project = sync('', '--profile', 'project', '--layout', 'package', '--dry-run');
 	expect(project.status).toBe(0);
-	// A worktree can explicitly install the pilot for UAT; a dry-run may list it for removal.
-	expect(project.output).not.toMatch(
-		/(?:extensions\/ \(\d+\):|\[(?:NEW|UPDATE)\] extensions:)[^\n]*ui-decision/,
-	);
+	// 已归 user-install：project profile 必须排除它（否则两个 profile 重复注册）。
+	expect(project.output).not.toContain('ui-decision');
+	// user-install 一侧用配置断言：dry-run 输出只列「有变化」的单元，
+	// 本机已装时不会出现 ui-decision，无法据此判断归属。
+	const { profiles } = yaml.load(
+		readFileSync(join(root, 'scripts/sync-profiles.yaml'), 'utf8'),
+	) as {
+		profiles: {
+			'user-install': { extensions: string[] };
+			project: { exclude: { extensions: string[] } };
+		};
+	};
+	expect(profiles['user-install'].extensions).toContain('ui-decision');
+	expect(profiles.project.exclude.extensions).toContain('ui-decision');
 	expect(sync(dir, '--layout', 'package', '--ext', 'ui-decision').status).toBe(0);
 });
 

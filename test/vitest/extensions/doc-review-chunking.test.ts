@@ -13,7 +13,7 @@ import {
 	usableHeadings,
 	validateChunkBytes,
 	validateChunkPlan,
-} from '../../../extensions/verification/doc-review/chunking.js';
+} from '../../../extensions/verification/review/doc/chunking.js';
 
 const md = [
 	'# 标题',

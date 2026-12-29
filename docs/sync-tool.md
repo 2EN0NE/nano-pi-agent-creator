@@ -115,6 +115,21 @@ profiles:
 > uv 的 `intercepted-commands/` 已迁入扩展目录（`extensions/accuracy/uv/shims/`，ADR-0074），
 > 不再作为仓库根独立目录同步或独立用途。
 
+### 插件自带资源（内嵌 skills / prompts，ADR-0022 / ADR-0164）
+
+扩展目录可以自带技能与 prompt 模板，随扩展一起同步，**无需**在 `sync-profiles.yaml` 里再列一遍：
+
+| 类型   | 源位置                               | 声明字段（扩展根 `package.json`）  | 落盘位置（flat 布局）                        |
+| ------ | ------------------------------------ | ---------------------------------- | -------------------------------------------- |
+| skills | `extensions/<分类>/<扩展>/skills/*/` | `pi.skills`（如 `["./skills"]`）   | `<target>/skills/<name>/`                    |
+| prompt | `extensions/<分类>/<扩展>/prompts/`  | `pi.prompts`（如 `["./prompts"]`） | `<target>/prompts/<name>`（`name` 含 `.md`） |
+
+- **只认声明，不认目录约定**：有 `skills/` 或 `prompts/` 目录却没声明（`pi.skills` / `pi.prompts` 为 `undefined`），sync 不会装它们——否则运行期贡献式扩展（`org`，声明 `"skills": []` + `resources_discover`）本应只在岗可见的技能会被装到全局。
+- **包布局**（`--layout package`）：资源随单元目录原样落盘到 `<namespace>/<id>/`，`catalog.json` 条目的 `skills` 清单由同一份声明产出（`scripts/lib/bundled-resources.mjs`）。
+- **撞名 fail-fast**：内嵌技能名 = 目录名，内嵌 prompt 名 = 文件名（含 `.md`）；与顶层 `skills/`、`prompts/` 或另一扩展的内嵌资源同名时，sync 直接报错退出（退出码 1），不静默覆盖。
+- **受管资产**（ADR-0037）：内嵌资源名并入源清单，从目标移出后会按受管资产剪枝，而不是当第三方永久保留。
+- **门禁**：`npm run lint:plugin` 第 5 组「资源声明」校验声明缺失、空声明、frontmatter、prompt 文件名与撞名（判据见 ADR-0164 D4）。
+
 > **扩展分类说明**：`extensions/` 下现有 7 个分类子目录，同步脚本的 `--ext <name>` 模式会自动递归搜索，用户无需关心扩展在哪个子目录下。详情见 [AGENTS.md](../AGENTS.md#扩展分类体系)。
 
 ### 配置合并规则

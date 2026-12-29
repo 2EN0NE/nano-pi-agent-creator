@@ -1,6 +1,7 @@
 # ADR-0069: 离线包——以仓库源码为安装源、失败隔离、配置备份式升级
 
 - 状态：**accepted**（2026-10-27 grilling 收敛）
+- ⚠️ **部分被修订**（2026-12-18，[ADR-0174](0174-offline-bundle-package-layout.md)）：**D1（安装源 = 仓库源码）与 D8（配置备份后替换）的落地形态已被取代**（改为消费统一物化器产出的自包含包 + 配置合并）；失败隔离、运行时钉版本、模型占位与其余决策不变。
 - 相关组件：`scripts/offline.sh`（pack）、`scripts/offline/install.sh`（随包分发的独立安装器）、`scripts/offline/probe.mjs`（加载探针）
 - 术语：见 `GLOSSARY.md`「离线部署（offline bundle）」节
 

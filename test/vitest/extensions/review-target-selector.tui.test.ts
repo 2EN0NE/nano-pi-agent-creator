@@ -28,11 +28,11 @@ import {
 } from '../../../src/tui-testing/index.js';
 import {
 	buildSelectorItems,
-	loadProfiles,
 	createTargetSelectorComponent,
 	normalizeTargetSelectorView,
-	type TargetSelectorView,
-} from '../../../extensions/verification/review/index.js';
+	TargetSelectorView,
+} from '../../../extensions/verification/review/selectors.js';
+import { loadProfiles } from '../../../extensions/verification/review/profiles.js';
 
 /**
  * 条目直接取自生产代码（`buildSelectorItems`），不再手抄一份镜像——

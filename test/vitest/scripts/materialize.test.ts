@@ -64,7 +64,11 @@ function makeRepo(): string {
 		JSON.stringify({
 			name: '@zenone/pi-feat',
 			version: '2.0.0',
-			pi: { extensions: ['./index.ts'], requiresOptional: ['@zenone/pi-other'] },
+			pi: {
+				extensions: ['./index.ts'],
+				skills: ['./skills'],
+				requiresOptional: ['@zenone/pi-other'],
+			},
 		}),
 	);
 	write(

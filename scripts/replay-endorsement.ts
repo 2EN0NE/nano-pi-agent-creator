@@ -292,9 +292,7 @@ async function recordBaseline(
 	console.log(`→ ${BASELINE_FILE}`);
 }
 
-async function main(): Promise<void> {
-	const fixture = loadFixture();
-	const runtime = await ModelRuntime.create();
+async function play(fixture: ReturnType<typeof loadFixture>, runtime: ModelRuntime): Promise<void> {
 	const registry = new ModelRegistry(runtime);
 	await registry.refresh();
 	const available = await registry.getAvailableOfType('classifier');
@@ -369,6 +367,32 @@ async function main(): Promise<void> {
 	console.log(
 		`\n全部 assert 变体通过（${fixture.historyVariants.length} 个变体，model: ${label}）`,
 	);
+}
+
+async function main(): Promise<void> {
+	const fixture = loadFixture();
+	const runtime = await ModelRuntime.create();
+	let failure: unknown;
+	try {
+		await play(fixture, runtime);
+	} catch (err) {
+		failure = err;
+		throw err;
+	} finally {
+		// pi 1.11 起 ModelRuntime 必须显式释放：停掉后台刷新与认证解析，并等待在途凭据写入完成
+		// （OAuth 刷新令牌在退出时丢失会直接把登录态弄坏）。
+		try {
+			await runtime.dispose();
+		} catch (disposeErr) {
+			// 失败模式：dispose 自身抛错。回放已失败时不能让释放错误顶掉原始失败（CLI 只打印
+			// 被抛出的那个）；没有原始失败时释放错误照常上抛。
+			if (failure === undefined) throw disposeErr;
+			console.error(
+				'dispose failed:',
+				disposeErr instanceof Error ? disposeErr.message : disposeErr,
+			);
+		}
+	}
 }
 
 main().catch((err: unknown) => {

@@ -11,8 +11,8 @@ import {
 	type WizardConstraints,
 	type WizardHooks,
 	type WizardState,
-} from '../../../extensions/verification/doc-review/wizard.js';
-import type { DocType } from '../../../extensions/verification/doc-review/types.js';
+} from '../../../extensions/verification/review/doc/wizard.js';
+import type { DocType } from '../../../extensions/verification/review/doc/types.js';
 
 const article: DocType = {
 	id: 'technical-article',

@@ -46,7 +46,11 @@ async function checkDirtyRepo(
 			{ value: 'proceed', label: '是，仍然继续' },
 			{ value: 'cancel', label: '否，让我先提交' },
 		],
-		{ mode: 'warning', unattendedDefault: 'proceed' },
+		{
+			mode: 'warning',
+			// 放行理由：脏仓库只是「建议先提交」，不是不可逆破坏；远端模式下阻断 /new 会让风险更大
+			noAgentDefault: 'proceed',
+		},
 	);
 
 	if (choice?.value !== 'proceed') {

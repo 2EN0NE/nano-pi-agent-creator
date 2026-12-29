@@ -223,13 +223,75 @@ export function takeoverStatus(input: {
 	/** 已选模型是否真的可用（凭证/目录都在） */
 	modelAvailable: boolean;
 }): ModelTakeover {
-	if (!input.onDuty || input.memberRoute === 'off') return '本地关闭';
-	if (input.memberRoute === 'observe') return '仅记录';
-	if (!input.isChief) return '本地关闭';
+	return CAUSE_TO_TAKEOVER[takeoverCause(input)];
+}
+
+/**
+ * 「没生效」的原因分解 —— **判序唯一来源**。
+ *
+ * `takeoverStatus` 要给 `/ui-decision` 一个共享联合类型里的值（`ModelTakeover` 是跨插件契约，
+ * 不为 org 加变体），那里的「本地关闭」把未上岗 / 档位关 / 非负责人压成了一个词。
+ * 看板运行态要回答「为什么没生效」，所以原因在这一层拆开，`takeoverStatus` 由它映射得出，
+ * 两处不会长出两套判序。
+ */
+export type TakeoverCause =
+	| 'off-duty'
+	| 'route-off'
+	| 'not-chief'
+	| 'observe'
+	| 'route-disabled'
+	| 'missing-tools'
+	| 'no-model'
+	| 'model-unavailable'
+	| 'takeover';
+
+/**
+ * 原因的中文说法（看板运行态用；只说事实，不对别的 org/进程下结论）。
+ *
+ * `route-disabled` 不由 {@link takeoverCause} 返回：总控门是 `/ui-decision` 的事实，
+ * 由调用方在判定前短路（`routeToken() === null`）。它仍列在这里，好让文案与映射唯一。
+ */
+export const TAKEOVER_CAUSE_WORDS: Record<TakeoverCause, string> = {
+	'off-duty': '本会话未上岗（/org on 后生效）',
+	'route-off': '档位=关（本机偏好）',
+	'not-chief': '本目录非该组织负责人',
+	observe: '档位=仅记录（不提醒）',
+	'route-disabled': '总控 /ui-decision 禁用或不可读取',
+	'missing-tools': '降级：派活链路缺工具',
+	'no-model': '未选择判定模型',
+	'model-unavailable': '模型不可用',
+	takeover: '模型参与判定（仅本会话生效）',
+};
+
+const CAUSE_TO_TAKEOVER: Record<TakeoverCause, ModelTakeover> = {
+	'off-duty': '本地关闭',
+	'route-off': '本地关闭',
+	'not-chief': '本地关闭',
+	observe: '仅记录',
+	'route-disabled': '总控禁用或不可读取',
+	'missing-tools': '降级：派活链路缺工具',
+	'no-model': '未选择判定模型',
+	'model-unavailable': '模型不可用',
+	takeover: '模型接管',
+};
+
+export function takeoverCause(input: {
+	onDuty: boolean;
+	memberRoute: ReminderMode;
+	missingTools: readonly string[];
+	isChief: boolean;
+	modelConfigured: boolean;
+	modelAvailable: boolean;
+}): TakeoverCause {
+	if (!input.onDuty) return 'off-duty';
+	if (input.memberRoute === 'off') return 'route-off';
+	// 非负责人**先于**档位：非负责人会话根本不跑顾问，此时报「仅记录」会把人引去改本机档位
+	if (!input.isChief) return 'not-chief';
+	if (input.memberRoute === 'observe') return 'observe';
 	if (DISPATCH_CHAIN_TOOLS.some((tool) => input.missingTools.includes(tool)))
-		return '降级：派活链路缺工具';
-	if (!input.modelConfigured) return '未选择判定模型';
-	return input.modelAvailable ? '模型接管' : '模型不可用';
+		return 'missing-tools';
+	if (!input.modelConfigured) return 'no-model';
+	return input.modelAvailable ? 'takeover' : 'model-unavailable';
 }
 
 /** 门槛：返回 null = 该判；否则返回跳过原因（写进审计，便于回答"为什么没有记录/提醒"） */

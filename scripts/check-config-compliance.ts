@@ -31,6 +31,18 @@ const SCAN_DIRS = ['extensions'];
 const EXEMPT_FILES = new Set([
 	'extensions/meta/pi-config', // 自身
 	'extensions/meta/pi-logger', // AGENTS.md 例外：保留自身配置加载机制
+	// 逐字节外部快照（ADR-0170 D1）：上游不能 import `@zenone/pi-config`
+	// （`@zenone/*` 内部 `.js` 后缀导入在 `node --experimental-strip-types` 下解析不了，
+	// 而上游套件正是那个 loader 跑的），因此它必然手写路径与 raw JSON IO。
+	'extensions/auto/pi-model-router/upstream',
+	// pi-sleep-memory（ADR-0185 D10）：独立运维入口在原生 Node 下运行、不引 `@zenone/pi-config`；
+	// 配置层自实现仍保持用户级+项目级双层、原子写与 0600/0700 权限，例外已登记。
+	'extensions/context/pi-sleep-memory',
+	// pi-schedule（ADR-0187 D2）：独立运行时层是零外部依赖的 `.mjs` + `.d.ts`，不能 import
+	// `@zenone/pi-config`；总控门/登记表/私有 env 的路径与 raw JSON IO 自实现（保持 0600/0700
+	// 权限与原子写），例外已在 ADR-0187 D2 登记。Pi 扩展层（index.ts/ui.ts/commands.ts）无配置 IO，
+	// 但仍走门禁扫描，豁免只收窄到运行时层。
+	'extensions/meta/pi-schedule/src',
 ]);
 
 interface Finding {
@@ -46,11 +58,15 @@ function collectTsFiles(dir: string, out: string[] = []): string[] {
 		if (entry === 'node_modules' || entry === '.pi') continue;
 		const st = statSync(full);
 		if (st.isDirectory()) collectTsFiles(full, out);
-		// 测试文件不属于「扩展配置设计」范畴，跳过（测试写临时 fixture 非生产 config 违规）
+		// 测试文件不属于「扩展配置设计」范畴，跳过（测试写临时 fixture 非生产 config 违规）。
+		// `.mjs` 同样扫描：独立运行时层常以 `.mjs` 避开原生 Node 的 node_modules 类型剥离限制，
+		// 只扫 `.ts/.tsx` 会让这类手写配置路径静默逃过门禁。
 		else if (
-			(entry.endsWith('.ts') || entry.endsWith('.tsx')) &&
+			(entry.endsWith('.ts') || entry.endsWith('.tsx') || entry.endsWith('.mjs')) &&
 			!entry.endsWith('.test.ts') &&
-			!entry.endsWith('.spec.ts')
+			!entry.endsWith('.spec.ts') &&
+			!entry.endsWith('.test.mjs') &&
+			!entry.endsWith('.spec.mjs')
 		)
 			out.push(full);
 	}

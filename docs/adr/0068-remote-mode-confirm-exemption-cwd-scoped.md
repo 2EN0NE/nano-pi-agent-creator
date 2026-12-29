@@ -9,9 +9,13 @@
 - 延伸：**修订** ADR-0051 `D6`（其原结论为「不引入确认超时/无人值守降级」「不把无人值守抽象成通用机制」，
   且其残余风险 3 断言「死锁面只收敛在 permission-gate 一处」——本 ADR 实测证伪）；承接 ADR-0090（通道无关
   外部确认）、ADR-0085（危险分级）、ADR-0030（阻断确认树）、ADR-0094（pi-rewind 覆盖边界）
-- 术语：**远端豁免模式** / **可询问拦截** / **硬拦截** / **在场判定** / **声明式默认** / **豁免运维面** / **占用者显示名**（见 `GLOSSARY.md`）
+- 术语：**远端豁免模式**（现名 **Agent 免确认模式**，ADR-0161 D9） / **可询问拦截** / **硬拦截** / **在场判定** / **免确认默认值**（原声明式默认） / **免确认运维面**（原豁免运维面） / **占用者显示名**（历史术语，ADR-0161 D2 已退役；见 `GLOSSARY.md`）
 - 补充（2026-11-25，路径迁移）：D8 引用的主视图规范现见 [TUI 交互模式](../ui/template-ui/tui-interaction-patterns.md) §2，D8 的主视图决定不变。
 - ⚠️ **部分被修订**（2026-11-28，[ADR-0143](0143-unattended-rescue-entry-transition.md) D1）：替代入口验收前保留 D8 内嵌面板及 D4 用户运维指引；撤面板的同一批变更须在本条追加带日期的新入口路径，取代 D4「临时恢复确认」中的旧面板路径。`/unattended disarm`、远端授权、在场判定和救援语义不变。
+- ⚠️ **部分被修订**（2026-12-13，[ADR-0161](0161-no-agent-confirm-single-stage.md) D1/D3）：D4「静态许可 + 动态生效」改为**单段**（启动 flag 即生效，`arm()` 与占用计数退役）；D6「不纳入」第 2 条（否决就地改写 `ctx.ui`）被推翻，改为**一处收口**——收口对 `ctx.ui` 五个方法一律取消，经扩展命令 / 面板打开的对话框在 `on` 下同样立即返回，未声明 `noAgentDefault` 的命令表现为「跳过了但什么也没执行」，故 D6 里「B 类不纳入」的结论与末段「真正仍会挂起的只是 B 类不经 selector 的 `ctx.ui.*` 调用」一句一并作废；D7 的按调用点枚举由收口 + `lint:dialog` 门禁取代，其在场判定判据同步改为 `ctx.hasUI && !isEnabled()`（原 `!isArmed()`，见 ADR-0097 D6 注记与 `GLOSSARY.md`「在场判定」）。D1/D2/D3/D5 的语义不变；D8 的专用面板形态与上一条（ADR-0143）的过渡态一并由 ADR-0161 D8 退役，D8 的 `/unattended arm`（e2e / 脚本用）也一并退役——`/no-agent on` 只撤销 `suspended`，开启模式只由启动 flag 决定（ADR-0161 D2），相关脚本改为 launch 时带 `--no-agent-confirm`。标识符同步改名：`--unattended-confirm` → `--no-agent-confirm`、`unattendedDefault` → `noAgentDefault`、`__confirmGateApi` → `__noAgentConfirmApi`、`/unattended` → `/no-agent`、状态槽 `__piUnattendedState` → `__piNoAgentConfirmState`（ADR-0161 D9），本文正文旧名按此对读。
+  「验证」节引用的 e2e 通道辅助扩展 `test/e2e/extensions/permission-gate/helpers/arm-channel.ts` 已同批删除
+  （单段生效后无需任何 `arm()`），现行对抗用例见 `test/e2e/extensions/no-agent/` 与
+  `test/e2e/helpers/no-agent-rogue-dialog.ts`。
 
 ## 背景
 

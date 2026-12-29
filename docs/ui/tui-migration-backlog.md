@@ -27,9 +27,9 @@
 - 公开命令：`rg 'registerCommand\(' extensions/<group>/<unit>`
 - 判定模型：`rg 'classifier|classify\(|getAvailableOfType' extensions/<group>/<unit>`
 
-**账目**：已迁移 6 + A 类 21 + B 类 3 + C 类 18 + D 类 18 = 66（B 表另有两行指向已迁移插件内部「本次不动结构」的部分，不重复计数；原 B 类第 4 个单元 `auto/git-merge-and-resolve` 于 2026-12 退役，见下）。
+**账目**：已迁移 6 + A 类 21 + B 类 3 + C 类 18 + D 类 17 = 65（B 表另有两行指向已迁移插件内部「本次不动结构」的部分，不重复计数；原 B 类第 4 个单元 `auto/git-merge-and-resolve` 于 2026-12 退役、`context/demo-input-transform-streaming` 于 2026-12 退役，见下）。
 
-`extensions/` 现况（66 个单元）：**29** 个用 `ctx.ui.custom` 自绘面板，`tui/btw` 走自己的覆盖层挂载，合计 **30 个 TUI 面**；**19** 个只用 Pi 原语；**17** 个无 UI。30 个 TUI 面中，`meta/selector` 与 `meta/pi-tui-helpers` 是纯库，已迁移 6 个，剩下 **22 个待分类**（A 类 21 + B 类里的 1 个产品单元 `auto/loop`；B 类另 2 个是纯库）。
+`extensions/` 现况（65 个单元）：**29** 个用 `ctx.ui.custom` 自绘面板，`tui/btw` 走自己的覆盖层挂载，合计 **30 个 TUI 面**；**19** 个只用 Pi 原语；**16** 个无 UI。30 个 TUI 面中，`meta/selector` 与 `meta/pi-tui-helpers` 是纯库，已迁移 6 个，剩下 **22 个待分类**（A 类 21 + B 类里的 1 个产品单元 `auto/loop`；B 类另 2 个是纯库）。
 
 ---
 
@@ -134,11 +134,11 @@
     - 关键项：回滚是**破坏性**动作，`Confirm` 必须写明范围（会话 cwd 内、未被排除）与不可撤销；`restore-mode` 选择用 `List` 不新造交互
     - 专项：ADR-0094 的范围边界文案要在面板内可见（本次落到选择器头部说明与中文提示行）
     - 证据：`pi-rewind-panel-migration.test.ts` 6 项 + 既有 `pi-rewind-tui.test.ts` 同步中文化；两个回退选择器合并为一个构造器（原先逐字重复），顶框 `── pi-rewind · 回退检查点`、footer `Enter 选择` accent、`?` 帮助同源；存储选择器页脚位置由 `footerIndex` 暴露，避免提示注到边框
-- [x] **`verification/review`** — 入口 `/review`、`/end-review`；profile → target → 执行（5 处 `ui.custom`）
+- [x] **`verification/review`** — 入口 `/review`、`/review-end`；profile → target → 执行（5 处 `ui.custom`）
     - 组件：`List`（profile）+ `Form`（目标）+ `Result`（结论）+ `Empty`
     - 关键项：五处面板现在各写各的，迁移后要共用 `Panel`/`Result`；「结束评审」是命令等价动作
     - 证据：`review-panel-migration.test.ts` 5 项；五处面板统一 `withReviewHelp` 接线（`?`；基准分支/提交选择器搜索常驻 → `F1`）、顶框统一 `review · <上下文>`、footer 统一 `Enter 确认 · ↑↓ 选择 · Esc 返回`；提交选择器「回车选中」等旧文案改 `Enter 选中`；执行中 loader 文案中文化
-- [x] **`verification/doc-review`** — 入口 `/doc-review`、`/end-doc-review`；12 个模块（配置、抽取、评分、报告）
+- [x] **`verification/doc-review`**（已并入 `review/doc/`）— 入口 `/review doc`、`/review-end`；12 个模块（配置、抽取、评分、报告）
     - 组件：`List`（待评审文档）+ `Detail`（问题项）+ `Result`（通过/不通过）
     - 关键项：评分结果必须给「可操作原因」（哪条规则、哪一行），不能只给分数；分页沿用统计口径
     - 证据：`doc-review-panel-migration.test.ts` 3 项 + 既有 240 项；两处面板（向导选择器、分块设置）统一 `?` 帮助、顶框 `doc-review · <上下文>`、footer 动作 accent；非 TUI 回落文本帮助
@@ -254,19 +254,18 @@
 | `security/sandbox`                | `notify` + `setStatus`                          | 接管 operations 后只剩状态与拒绝原因                         |
 | `security/secret-firewall`        | `notify`                                        | 纯替换占位符，无交互                                         |
 | `tui/recap`                       | `notify`                                        | 摘要文本输出，无浏览需求                                     |
-| `tui/session-tree-label`          | `notify` + `setStatus`                          | 给会话打标签的副作用，结果在 `/tree` 里看                    |
 | `tui/split-fork`                  | `notify`                                        | 分叉动作由 Pi 会话树承担，插件只报告结果                     |
 
-## 五、D 类：不迁移（非产品代码，17 个）
+## 五、D 类：不迁移（非产品代码，16 个）
 
-| 单元                                                                                                             | 理由                                            |
-| ---------------------------------------------------------------------------------------------------------------- | ----------------------------------------------- |
-| `accuracy/bash-timeout`、`accuracy/edit`、`accuracy/structured-output`、`accuracy/truncated-tool`、`accuracy/uv` | 工具层/参数层，无自有交互                       |
-| `auto/notify`、`auto/pi-tmux-status`                                                                             | 定时/通知/状态栏，无面板                        |
-| `meta/pi-analytics-export`、`meta/pi-state`                                                                      | 纯库（无 `pi` 字段，被其它插件 import）         |
-| `meta/pi-config`                                                                                                 | 基础设施扩展：只提供 `/config` 文本检视，无面板 |
-| `security/trust-github-repos`、`tui/message-time`、`tui/quit`、`tui/whimsical`                                   | 极小工具或无面板扩展                            |
-| `context/demo-input-transform-streaming`、`context/demo-prompt-customizer`、`tui/demo-catch-the-fox`             | 演示                                            |
+| 单元                                                                                                             | 理由                                                       |
+| ---------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
+| `accuracy/bash-timeout`、`accuracy/edit`、`accuracy/structured-output`、`accuracy/truncated-tool`、`accuracy/uv` | 工具层/参数层，无自有交互                                  |
+| `auto/notify`、`auto/pi-tmux-status`                                                                             | 定时/通知/状态栏，无面板                                   |
+| `meta/pi-analytics-export`、`meta/pi-state`                                                                      | 纯库（无 `pi` 字段，被其它插件 import）                    |
+| `meta/pi-config`                                                                                                 | 基础设施扩展：只提供 `/config` 文本检视，无面板            |
+| `security/trust-github-repos`、`tui/message-time`、`tui/quit`、`tui/whimsical`                                   | 极小工具或无面板扩展                                       |
+| `context/demo-prompt-customizer`、`tui/demo-catch-the-fox`                                                       | 演示（`demo-input-transform-streaming` 已于 2026-12 退役） |
 
 ---
 
@@ -295,19 +294,20 @@
 
 本表是「盘点 + 排期」，具体实现仍走工单；已发布的小批不与本表重复排期：
 
-| 工单 | 范围                         | 与本表的关系                                |
-| ---- | ---------------------------- | ------------------------------------------- |
-| 07   | 发布设计语言与七组件画廊     | 本表批次开工的前置文档                      |
-| 08   | preset 会话级操作命令化      | 本表批次 4 的先行项（只做命令化，不改面板） |
-| 09   | session-analytics 导出命令化 | 已迁移插件的补强，不计入 21 项              |
-| 10   | org 看板专属入口             | 已迁移插件的例外守护                        |
-| 11   | unattended 替代救援入口      | ADR-0142 的专项，独立验收                   |
-| 12   | 盘点剩余插件并发布迁移批次   | 本表即该工单的产出                          |
+| 工单 | 范围                         | 与本表的关系                                                                                  |
+| ---- | ---------------------------- | --------------------------------------------------------------------------------------------- |
+| 07   | 发布设计语言与七组件画廊     | 本表批次开工的前置文档                                                                        |
+| 08   | preset 会话级操作命令化      | 本表批次 4 的先行项（只做命令化，不改面板）                                                   |
+| 09   | session-analytics 导出命令化 | 已迁移插件的补强，不计入 21 项                                                                |
+| 10   | org 看板专属入口             | 已迁移插件的例外守护                                                                          |
+| 11   | unattended 替代救援入口      | **已收口**：专用面板随 ADR-0161 D8 退役，入口改为 `/no-agent` 命令 + 状态栏（见下方修订记录） |
+| 12   | 盘点剩余插件并发布迁移批次   | 本表即该工单的产出                                                                            |
 
 ## 修订记录
 
 - 2026-12-04：建立全量迁移待办总表，覆盖 67 个分发单元；给出 A/B/C/D 分类、四批顺序、两个前置架构问题与固定动作清单。
 - 2026-12-04（审查后修）：`/tools` `/skills` `/commands` 三个列表本就没有搜索框，帮助从 `F1` 改回 `?`（原文声称的 `enableSearch` 不成立）；补记「与 SPEC-0003 C5 的偏差」；同步 `test/e2e/extensions/{tools,skills}` 的断言与沙箱扩展名（旧断言/片段拷贝已失效）。
+- 2026-12-13：工单 11 关闭——`/unattended` 专用面板由 [ADR-0161](../adr/0161-no-agent-confirm-single-stage.md) D8 退役，替代入口是 `/no-agent` 命令 + 状态栏徽标，不再作为独立专项排期。
 - 2026-12-04（三轮审查后修）：上一条的结论**错误**——`/tools`、`/commands` 的 `SettingsList` 自 v0.2.0 起就传了 `enableSearch: true`（`/skills` 没有）。二者按 ADR-0144 D3 改走 `F1` 帮助（`input: true` + `inputHelpAvailable: f1HelpAvailable(keybindings)`），`/skills` 保持 `?`；`preset-panel-migration.test.ts` 的壳拆成 `search: true/false` 两种形态并分别断言，`meta/pi-logger` 条目改为实际迁移范围（向导三步共用 `openListPanel`，无「配置项 / 重置」面板）。
 - 2026-12-04（二审后修）：把 ADR-0144 D2（只读「来源」行）从批次 4 的 `[x]` 里拆成独立 `[ ]` 项 —— 勾选状态不得覆盖未落地内容；preset 的 SPEC 非目标冲突已在 SPEC-0003 侧修订。
 - 2026-12-04（三轮审查后修）：批次 4 补「已知欠账」——字段编辑仍用面板挂载期间的叠加选择器（ADR-0144 D6 例外②），不属「零浏览浮层」；同步 ADR-0144 D6 与 `interaction-language-pilots.md`「挂载判定」的例外口径。

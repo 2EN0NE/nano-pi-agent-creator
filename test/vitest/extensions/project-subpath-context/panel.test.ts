@@ -3,6 +3,7 @@
  */
 import { describe, expect, it, vi } from 'vitest';
 import { visibleWidth } from '@earendil-works/pi-tui';
+import { withPluginHelp } from '@zenone/pi-tui-helpers';
 import {
 	PANEL_ROWS,
 	createSubpathPanel,
@@ -436,5 +437,48 @@ describe('面板层切换与关闭', () => {
 		const { panel, deps } = build();
 		panel.handleInput('r');
 		expect(deps.rescan).toHaveBeenCalled();
+	});
+});
+
+describe('? 帮助接线（票 10 / 票 04）', () => {
+	function wrap() {
+		const { panel } = build();
+		const closed = vi.fn();
+		const wrapped = withPluginHelp(panel, {
+			commands: [{ usage: '/subpath', description: '打开项目子路径上下文面板' }],
+			rows: () => 30,
+			refresh: () => {},
+			accent: (s) => s,
+			hintStyle: (s) => s,
+			ui: {
+				getEditorText: () => '',
+				setEditorText: () => {},
+				confirm: async () => true,
+			},
+			close: closed,
+			canOpenWhen: () => panel.canOpenHelp(),
+		});
+		return { wrapped, closed };
+	}
+
+	it('非过滤态 `?` 打开帮助并列出 /subpath，Esc 返回面板', () => {
+		const { wrapped, closed } = wrap();
+		wrapped.handleInput('?');
+		const help = wrapped.render(80).map(strip).join('\n');
+		expect(help).toContain('帮助');
+		expect(help).toContain('/subpath');
+		expect(closed).not.toHaveBeenCalled();
+		wrapped.handleInput('\u001b');
+		expect(wrapped.render(80).map(strip).join('\n')).toContain('project-subpath-context');
+		expect(closed).not.toHaveBeenCalled();
+	});
+
+	it('过滤输入态 `?` 让给过滤文字，不打开帮助', () => {
+		const { wrapped } = wrap();
+		wrapped.handleInput('/');
+		wrapped.handleInput('?');
+		const view = wrapped.render(80).map(strip).join('\n');
+		expect(view).not.toContain('帮助');
+		expect(view).toContain('/?');
 	});
 });

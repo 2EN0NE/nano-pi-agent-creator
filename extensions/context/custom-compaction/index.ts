@@ -22,17 +22,27 @@
  *   /custom-compact [method-id]        (手动触发，方法由用户指定)
  */
 
-import type { ExtensionAPI, ExtensionCommandContext } from '@earendil-works/pi-coding-agent';
+import type {
+	CompactionEntryDraft,
+	ExtensionAPI,
+	ExtensionCommandContext,
+	ExtensionContext,
+	SessionBoundaryDraft,
+} from '@earendil-works/pi-coding-agent';
 import { createLogger } from '@zenone/pi-logger';
 import { showSelect } from '@zenone/pi-selector';
 import { createSessionTreeWithPi } from '@zenone/pi-session-tree';
 import { loadConfig, reloadConfig, setSessionId } from './config.js';
 import {
 	buildCompactionHandler,
+	estimateSavedTokens,
 	setPendingSupplement,
 	setPendingProfile,
 	takeMethodFailure,
 	takePendingAftermath,
+	takeCompactionCancelled,
+	resetCompactionCancelled,
+	branchLeafRelation,
 	getAndClearCompactResult,
 } from './compactor.js';
 import {
@@ -44,6 +54,7 @@ import {
 import { createDeleteMethodMenu, parseDeleteMethodArgs } from './delete-method-menu.js';
 import { compactionCommands } from './commands.js';
 import { openGroupedPanel } from './model-policy-ui.js';
+import { openRulePromotion } from './rule-promotion-ui.js';
 import {
 	GrowthForecast,
 	historyEvidence,
@@ -51,9 +62,12 @@ import {
 	methodAvailability,
 	methodAvailable,
 	observeComposition,
+	prepareNativeCompaction,
 	previewModelPolicy,
+	type NativePreparation,
 	type ReadSettings,
 } from './model-policy-runtime.js';
+import { summarizeWithProfile } from './summarize.js';
 import { appendFact, factDetails, makeFact } from '@zenone/pi-journal';
 import { resolveContinueDecision, INVISIBLE_CONTINUE_CUSTOM_TYPE } from './continue.js';
 import {
@@ -83,6 +97,7 @@ import {
 	appendBaseline,
 	appendDecision,
 	buildDecisionRecord,
+	type DecisionBoundary,
 	type DecisionInitiator,
 } from './decisions.js';
 import { buildSnapshot, complexityOf, isEventAccelerated, type SnapshotEntry } from './snapshot.js';
@@ -121,6 +136,34 @@ function policyLegacyView(): CompactionConfig {
 
 /** Debounce flag: true while a compaction is in progress */
 let compactingInProgress = false;
+
+/** 本 run 已由 turn_end 边界处理过（agent_end 不再重复发起内置策略压缩） */
+let turnEndHandledThisRun = false;
+
+/** turn_end 判定需回退 agent_end 中断式执行的计划（外部适配器 / 切点不可用 / 计划剩余外部） */
+let pendingAgentEnd: { planned: PlannedCompaction; boundary: DecisionBoundary } | undefined;
+
+/**
+ * turn_end 无中断边界草稿由 pi 在 handler 返回后才提交（`_commitBoundaryDrafts`）：
+ * 此刻 getLeafId 仍是压缩前节点，压缩后 leafAfter 与状态栏刷新必须延后到下一个
+ * 事件（草稿已落盘）再取，否则 lab 回退锚点退化为 leafBefore、状态栏显示旧读数。
+ */
+let pendingBoundaryCommitFlush = false;
+
+/** 草稿提交后的第一个事件里补记 leafAfter 并刷新状态栏（仅 turn_end 成功路径需要） */
+function flushBoundaryCommit(ctx: CtxLike): void {
+	if (!pendingBoundaryCommitFlush) return;
+	pendingBoundaryCommitFlush = false;
+	markCompactEnd(ctx, getLeafId(ctx));
+	safeStatusRefresh(ctx);
+}
+
+/** 会话切换 / 分支跳转 / 关闭时复位跨事件边界状态，避免污染新会话或错误分支 */
+function resetBoundaryState(): void {
+	turnEndHandledThisRun = false;
+	pendingAgentEnd = undefined;
+	pendingBoundaryCommitFlush = false;
+}
 
 /** Track the current model spec (provider/id) to detect model changes */
 
@@ -184,8 +227,30 @@ function hostInitiator(reason: 'manual' | 'threshold' | 'overflow'): DecisionIni
 interface AttemptResult {
 	ok: boolean;
 	error?: string;
+	/** 压缩被取消/中止（分支切换或用户 abort）：不是失败，不记失败记录、不发失败通知 */
+	cancelled?: boolean;
 	/** 成功时的过程指标（G5「连续无效」的判据来源） */
 	metric?: { tokensBefore: number; savedTokens: number; summaryLength: number };
+	/** `turn_end` 无中断边界成功时返回的压缩草稿 */
+	draft?: CompactionEntryDraft;
+	/** 用户取消（Esc）→ 记为中止而非失败，不进入 60s 冷却 */
+	aborted?: boolean;
+	/** 该方法不能在当前边界执行（外部适配器）→ 剩余计划交回 agent_end */
+	defer?: boolean;
+}
+
+/** pi 侧稳定取消信号：`session_compact_failed.aborted`（该事件在 onError 之前发出） */
+let lastCompactAborted = false;
+
+/** 压缩取消/中止的判定：本扩展自己的取消信号 + pi 的 aborted 稳定字段（不依赖错误文案/名称） */
+function isCompactionCancelledError(): boolean {
+	if (takeCompactionCancelled()) {
+		lastCompactAborted = false;
+		return true;
+	}
+	const abortedByPi = lastCompactAborted;
+	lastCompactAborted = false;
+	return abortedByPi;
 }
 
 /**
@@ -364,6 +429,10 @@ function compactOnce(
 ): Promise<AttemptResult> {
 	const startTime = Date.now();
 	getAndClearCompactResult();
+	// 清掉上一次（尤其是宿主发起）压缩留下的取消标记：若本次在预检阶段就失败
+	// （session_before_compact 未运行），残留 true 会被 onError 误判成取消。
+	resetCompactionCancelled();
+	lastCompactAborted = false;
 	rememberModel(ctx.model);
 	markCompactStart(ctx, profile.id, getLeafId(ctx), source);
 	setPendingProfile(profile);
@@ -415,8 +484,11 @@ function compactOnce(
 					});
 				},
 				onError: (err: Error) => {
-					const message = takeMethodFailure() ?? err.message;
-					log.error('Compaction failed:', message);
+					// strict 模式下「方法失败」也会返回 {cancel:true} 挡掉 Pi 默认摘要，pi 因此把
+					// session_compact_failed.aborted 置 true；有 methodFailure 说明是真实失败，不能算取消。
+					const methodFailure = takeMethodFailure();
+					const message = methodFailure ?? err.message;
+					const cancelled = !methodFailure && isCompactionCancelledError();
 					compactingInProgress = false;
 					setPendingSupplement(undefined);
 					setPendingProfile(undefined);
@@ -424,8 +496,13 @@ function compactOnce(
 					takePendingAftermath();
 					clearRecentCompact();
 					safeStatusRefresh(ctx);
-					if (ctx.hasUI) ctx.ui.notify(`Compaction failed: ${message}`, 'error');
-					settle({ ok: false, error: message });
+					if (cancelled) {
+						log.info('Compaction cancelled; suppressing failure notice:', message);
+					} else {
+						log.error('Compaction failed:', message);
+						if (ctx.hasUI) ctx.ui.notify(`Compaction failed: ${message}`, 'error');
+					}
+					settle({ ok: false, error: message, cancelled });
 				},
 			});
 		} catch (e) {
@@ -486,6 +563,16 @@ function applyAftermath(
  * 按计划推进（静态冻结，ADR-0109 D8）：失败按序换下一个方法，不重新决策。
  * 计划耗尽 → 记一条失败决策（其时间戳即冷却起点）。
  */
+/** `runPlan` 的可选执行方式 */
+interface RunPlanOptions {
+	/** 发起边界（写进决策记录） */
+	boundary?: DecisionBoundary;
+	/** 边界无中断执行器；省略时用中断式 `compactOnce` */
+	attempt?: (methodId: string, profile: CompactionProfile) => Promise<AttemptResult>;
+	/** 计划剩余部分需交回 agent_end 中断式路径执行时调用 */
+	onDeferred?: (remainingPlan: string[]) => void;
+}
+
 async function runPlan(
 	pi: ExtensionAPI,
 	ctx: CtxLike,
@@ -496,12 +583,16 @@ async function runPlan(
 	sessionId: string | undefined,
 	candidates: string[],
 	matched?: ReturnType<typeof decide>,
-): Promise<void> {
+	options: RunPlanOptions = {},
+): Promise<CompactionEntryDraft | undefined> {
 	const legacy = policyLegacyView();
+	const { boundary } = options;
 	// lab 归因（`reportRecompact` 只在 source='auto' 时记不满信号）：手动压缩必须标 manual
 	const source: 'auto' | 'manual' = initiator === 'manual' ? 'manual' : 'auto';
+	const attemptFn = options.attempt ?? ((_, profile) => compactOnce(ctx, profile, source));
 	compactingInProgress = true;
 	safeStatusRefresh(ctx);
+	const startLeafId = getLeafId(ctx);
 	try {
 		for (let attempt = 0; attempt < plan.length; attempt++) {
 			const methodId = plan[attempt];
@@ -516,8 +607,100 @@ async function runPlan(
 				`(${attempt + 1}/${plan.length})`,
 				'initiator:',
 				initiator,
+				...(boundary ? ['boundary:', boundary] : []),
 			);
-			const result = await compactOnce(ctx, profile, source);
+			const result = await attemptFn(methodId, profile);
+			if (result.defer) {
+				// 外部适配器只能在 agent_end 中断式协作路径执行：把剩余计划（含当前方法）
+				// 交回 caller，由其写入 pendingAgentEnd 交出；不记失败（不是方法失败）。
+				options.onDeferred?.(plan.slice(attempt));
+				return undefined;
+			}
+			if (result.aborted) {
+				// 用户取消：记为中止而非方法失败（不写 failure，避免 60s 冷却）
+				appendDecision({
+					...buildDecisionRecord({
+						initiator,
+						...(boundary ? { boundary } : {}),
+						decision: {
+							...(matched ?? {}),
+							kind: 'wait',
+							plan: [],
+							reason: `aborted:${methodId}`,
+							maskedRows: matched?.maskedRows ?? [],
+						},
+						usage,
+						sessionId,
+						candidates,
+					}),
+					basePlan,
+					finalPlan: plan,
+				});
+				log.info(
+					'Compaction aborted:',
+					methodId,
+					...(boundary ? ['boundary:', boundary] : []),
+				);
+				appendFact(
+					pi,
+					makeFact({
+						kind: 'compact',
+						writer: 'custom-compaction',
+						channel: 'event:compact-plan',
+						mode: ctx.mode,
+						detail: {
+							methodId,
+							attempt: attempt + 1,
+							aborted: true,
+							...(boundary ? { boundary } : {}),
+						},
+					}),
+				);
+				return undefined;
+			}
+			if (result.cancelled) {
+				log.info(
+					'Compaction cancelled before completion; skipping failure record and aftermath',
+				);
+				// 取消不是失败（不写 failure/冷却），但决策 jsonl 必须有对应结局记录——
+				// 否则只有开头的进入评估记录，回检无法解释这次压缩为什么没发生。
+				appendDecision({
+					...buildDecisionRecord({
+						initiator,
+						...(boundary ? { boundary } : {}),
+						decision: {
+							...(matched ?? {}),
+							kind: 'wait',
+							plan: [],
+							reason: `cancelled:${methodId}`,
+							maskedRows: matched?.maskedRows ?? [],
+						},
+						usage,
+						sessionId,
+						candidates,
+					}),
+					basePlan,
+					finalPlan: plan,
+					attemptedMethod: methodId,
+				});
+				appendFact(
+					pi,
+					makeFact({
+						kind: 'compact',
+						writer: 'custom-compaction',
+						channel: 'event:compact-plan',
+						mode: ctx.mode,
+						detail: {
+							methodId,
+							attempt: attempt + 1,
+							cancelled: true,
+							reason: result.error ?? 'cancelled',
+							plan,
+						},
+					}),
+				);
+				return undefined;
+			}
 			if (result.ok) {
 				// 成功必留痕：adapter / pass-through 没有过程指标（`setCompactResult` 只在
 				// summarize 成功分支调用），不写记录就等于"这次压缩在 jsonl 里不存在"。
@@ -527,6 +710,7 @@ async function runPlan(
 				const record = {
 					...buildDecisionRecord({
 						initiator,
+						...(boundary ? { boundary } : {}),
 						decision: {
 							...matched,
 							kind: 'compact',
@@ -559,13 +743,36 @@ async function runPlan(
 					};
 				}
 				appendDecision(record);
+				// 边界无中断路径：返回草稿由 turn_end 提交，**不**触发善后续跑
+				// （工具链中间自然继续，纯文本末尾正常结束，交由 /goal、/loop 接管）。
+				if (result.draft) return result.draft;
 				// 善后：必须在压缩**完全结束**后（onComplete 之后）执行——
 				// `ctx.compact()` 的 `session_compact` 阶段压缩控制器尚未清除，
 				// `sendUserMessage` 会确定性抛错（见 AGENTS「compact 事件时序」）。
 				// 同时丢弃 compactor 为本次压缩登记的待办，保证只续跑一轮（ADR-0110 D6）。
 				takePendingAftermath();
+				// 压缩期间分支被切走（如 review 落点回主线）：摘要属于旧分支，不得再续跑。
+				// 只有「确实切走」才拦截；分支无法确认（getBranch 缺失/为空/抛错）时 fail-open
+				// 继续续跑，否则简化宿主/mock 上每次成功压缩都会静默丢掉 invisible-continue。
+				if (startLeafId) {
+					const relation = branchLeafRelation(ctx, startLeafId);
+					if (relation === 'changed') {
+						log.info(
+							'Auto-continue skipped: session branch changed during compaction (start=%s now=%s)',
+							startLeafId,
+							getLeafId(ctx) ?? '-',
+						);
+						return;
+					}
+					if (relation === 'unknown') {
+						log.warn(
+							'Auto-continue proceeding: session branch unconfirmable after compaction (start=%s)',
+							startLeafId,
+						);
+					}
+				}
 				applyAftermath(pi, ctx, profile, initiator);
-				return;
+				return undefined;
 			}
 			const error = result.error ?? 'unknown';
 			if (isNotApplicable(error)) {
@@ -573,6 +780,7 @@ async function runPlan(
 				appendDecision({
 					...buildDecisionRecord({
 						initiator,
+						...(boundary ? { boundary } : {}),
 						decision: {
 							...(matched ?? {}),
 							kind: 'wait',
@@ -588,11 +796,12 @@ async function runPlan(
 					finalPlan: plan,
 				});
 				log.info('Compaction not applicable yet:', error);
-				return;
+				return undefined;
 			}
 			appendDecision({
 				...buildDecisionRecord({
 					initiator,
+					...(boundary ? { boundary } : {}),
 					decision: {
 						// 失败记录也要带 `group`/`skipped`：否则历史页把同一次模型组决策的失败尝试
 						// 记成「模型组：不适用」，与成功记录自相矛盾（ADR-0133 后果）。
@@ -624,6 +833,7 @@ async function runPlan(
 						attempt: attempt + 1,
 						error,
 						willRetry: attempt + 1 < plan.length,
+						...(boundary ? { boundary } : {}),
 					},
 				}),
 			);
@@ -632,6 +842,7 @@ async function runPlan(
 		appendDecision({
 			...buildDecisionRecord({
 				initiator,
+				...(boundary ? { boundary } : {}),
 				decision: {
 					...(matched ?? {}),
 					kind: 'wait',
@@ -663,22 +874,61 @@ async function runPlan(
 				detail: { plan, error: 'plan-exhausted', exhausted: true, attempts: plan.length },
 			}),
 		);
+		return undefined;
 	} finally {
 		compactingInProgress = false;
 		safeStatusRefresh(ctx);
 	}
 }
 
+/** 一次方案评估产出的可执行计划（尚未写「进入评估」记录） */
+interface PlannedCompaction {
+	plan: string[];
+	basePlan: string[];
+	decision: ReturnType<typeof decide>;
+	advisorRecord: AdvisorRecord;
+	usage: DecideInput['usage'];
+	sessionId: string | undefined;
+	candidates: string[];
+	policyCfg: PolicyConfig;
+}
+
+/** 写「进入联合评估」记录（可执行计划；按发起边界标注 boundary） */
+function recordPlannedCompaction(
+	planned: PlannedCompaction,
+	initiator: DecisionInitiator,
+	boundary: DecisionBoundary,
+): void {
+	appendDecision({
+		...buildDecisionRecord({
+			initiator,
+			boundary,
+			decision: planned.decision,
+			gate: 'ok',
+			usage: planned.usage,
+			sessionId: planned.sessionId,
+			candidates: planned.candidates,
+		}),
+		// 原计划来自 `decide()`，**不能用** `finalDecision`（判定模型建议等待时它已被清空）；
+		// 否则历史里"原计划 A → 判定模型建议等待"只剩后半句（ADR-0134 D1/D4）。
+		basePlan: planned.basePlan,
+		finalPlan: planned.plan,
+		advisor: planned.advisorRecord,
+	});
+}
+
 /**
  * 决策链（ADR-0109 / ADR-0110 D4）：快照 → 门 → 决定器 → 判定模型 → 计划。
  *
- * 只在**发起点**调用（`agent_end` / 宿主发起时）。
+ * 只在**发起点**调用（`turn_end` / `agent_end` / 宿主发起时）。
+ * 返回可执行计划；无计划时已按既有约定写 wait 记录/刷新状态并返回 undefined。
  */
-async function dispatchPolicy(
+async function planCompaction(
 	pi: ExtensionAPI,
 	ctx: CtxLike,
-	initiator: DecisionInitiator = 'policy',
-): Promise<void> {
+	initiator: DecisionInitiator,
+	boundary: DecisionBoundary,
+): Promise<PlannedCompaction | undefined> {
 	const contextUsage = ctx.getContextUsage();
 	if (!contextUsage || contextUsage.tokens === null) return;
 
@@ -743,6 +993,7 @@ async function dispatchPolicy(
 		appendDecision({
 			...buildDecisionRecord({
 				initiator,
+				boundary,
 				decision: {
 					kind: 'wait',
 					plan: [],
@@ -757,7 +1008,7 @@ async function dispatchPolicy(
 			gate: gate.verdict,
 		});
 		safeStatusRefresh(ctx);
-		return;
+		return undefined;
 	}
 
 	const available = Object.keys(policyCfg.methods).filter((id) =>
@@ -847,41 +1098,64 @@ async function dispatchPolicy(
 		decision.reason === 'fallback:wait'
 	) {
 		safeStatusRefresh(ctx);
-		return;
+		return undefined;
 	}
-
-	appendDecision({
-		...buildDecisionRecord({
-			initiator,
-			decision: finalDecision,
-			gate: 'ok',
-			usage,
-			sessionId,
-			candidates: policy.candidates,
-		}),
-		// 原计划来自 `decide()`，**不能用** `finalDecision`（判定模型建议等待时它已被清空）；
-		// 否则历史里"原计划 A → 判定模型建议等待"只剩后半句（ADR-0134 D1/D4）。
-		basePlan: decision.plan,
-		finalPlan: plan,
-		advisor: advisorRecord,
-	});
 
 	if (plan.length === 0) {
+		appendDecision({
+			...buildDecisionRecord({
+				initiator,
+				boundary,
+				decision: finalDecision,
+				gate: 'ok',
+				usage,
+				sessionId,
+				candidates: policy.candidates,
+			}),
+			basePlan: decision.plan,
+			finalPlan: plan,
+			advisor: advisorRecord,
+		});
 		safeStatusRefresh(ctx);
-		return;
+		return undefined;
 	}
+
+	return {
+		plan,
+		basePlan: decision.plan,
+		decision: finalDecision,
+		advisorRecord,
+		usage,
+		sessionId,
+		candidates: policy.candidates,
+		policyCfg,
+	};
+}
+
+/**
+ * 策略评估 + 中断式执行（`agent_end` 回退路径 / 手动 `evaluateProactiveTrigger`）。
+ */
+async function dispatchPolicy(
+	pi: ExtensionAPI,
+	ctx: CtxLike,
+	initiator: DecisionInitiator = 'policy',
+): Promise<void> {
+	const planned = await planCompaction(pi, ctx, initiator, 'agent_end');
+	if (!planned) return;
+	recordPlannedCompaction(planned, initiator, 'agent_end');
 	// 发起即返回：runPlan 在后台按序推进（完成/失败经 compact 回调推进）。
 	// `void` 不代表可以不处理异常：fire-and-forget 的 rejection 会变成 unhandled rejection。
 	runPlan(
 		pi,
 		ctx,
-		plan,
+		planned.plan,
 		initiator,
-		usage,
-		decision.plan,
-		sessionId,
-		policy.candidates,
-		decision,
+		planned.usage,
+		planned.basePlan,
+		planned.sessionId,
+		planned.candidates,
+		planned.decision,
+		{ boundary: 'agent_end' },
 	).catch((e) => log.error('runPlan failed:', e instanceof Error ? e.message : String(e)));
 }
 
@@ -919,6 +1193,230 @@ export async function doCompact(
 /** 触发评估入口（保留旧名，语义 = 策略发起的决策链） */
 export async function evaluateProactiveTrigger(pi: ExtensionAPI, ctx: CtxLike): Promise<void> {
 	await dispatchPolicy(pi, ctx, 'policy');
+}
+
+// ── turn_end 无中断边界压缩 ─────────────────────────────────────
+
+/** 边界无中断执行的单方法尝试器（自建摘要 / Pi 原生模板 / passthrough） */
+function boundaryAttempt(
+	ctx: CtxLike,
+	preparation: NativePreparation,
+	policyCfg: PolicyConfig,
+): (methodId: string, profile: CompactionProfile) => Promise<AttemptResult> {
+	return async (methodId, profile) => {
+		const method = policyCfg.methods[methodId];
+		if (method?.executor.kind === 'external') {
+			// 外部适配器只能在 agent_end 中断式路径执行 → 交回剩余计划
+			return { ok: false, defer: true };
+		}
+		const signal = (ctx as { signal?: AbortSignal }).signal;
+		const startTime = Date.now();
+		const ui = ctx.hasUI ? ctx.ui : undefined;
+		// turn_end 是常规自动压缩路径：与中断式 compactOnce 一样登记留痕，否则 lab 的
+		// reportProcessMetrics / detectRollback / reportRecompact 归因全部落空。
+		rememberModel(ctx.model);
+		markCompactStart(ctx, profile.id, getLeafId(ctx), 'auto');
+		if (ui && typeof ui.setWorkingMessage === 'function') {
+			ui.setWorkingMessage(
+				`上下文压缩中：${profile.name}（${preparation.tokensBefore.toLocaleString()} tokens）`,
+			);
+		}
+		try {
+			// SAFETY: 事件处理器 ctx 与 ExtensionContext 同一对象；只用到共享字段（modelRegistry/model），
+			// 类型层面仅事件泛型不同，无法直接赋值。
+			const result = await summarizeWithProfile({
+				ctx: ctx as unknown as ExtensionContext,
+				profile,
+				preparation,
+				signal,
+			});
+			const tokensBefore = preparation.tokensBefore;
+			const summaryLength = result.summary.length;
+			const savedTokens = estimateSavedTokens(tokensBefore, summaryLength);
+			const metric = { tokensBefore, savedTokens, summaryLength };
+			const details: Record<string, unknown> = {
+				...(result.details ?? {}),
+				methodId: profile.id,
+				executor: profile.mechanism.type,
+				...(profile.mechanism.adapterId ? { adapterId: profile.mechanism.adapterId } : {}),
+			};
+			const draft: CompactionEntryDraft = {
+				type: 'compaction',
+				summary: result.summary,
+				firstKeptEntryId: preparation.firstKeptEntryId,
+				details,
+				usage: result.usage,
+			};
+			const after = Math.max(0, tokensBefore - savedTokens);
+			// leafAfter 由 handleTurnEndBoundary 在草稿提交后的第一个事件里补记
+			// （此刻 pi 还没 append compaction 条目，getLeafId 仍是压缩前节点）。
+			log.info(
+				'turn_end compaction completed:',
+				methodId,
+				`tokens=${tokensBefore.toLocaleString()}`,
+				`-> ~${after.toLocaleString()}`,
+				`latency=${Date.now() - startTime}ms`,
+			);
+			void reportProcessMetrics({
+				latencyMs: Date.now() - startTime,
+				savedTokens,
+				summaryLength,
+			});
+			if (ui) {
+				ui.notify(
+					`压缩完成（${profile.name}）：约 ${tokensBefore.toLocaleString()} → ${after.toLocaleString()} tokens`,
+					'info',
+				);
+			}
+			return { ok: true, metric, draft };
+		} catch (error) {
+			const message = error instanceof Error ? error.message : String(error);
+			if (signal?.aborted) {
+				// 用户取消不是压缩完成：清掉留痕，避免 detectRollback 把未推进的 leaf 误判为回退。
+				clearRecentCompact();
+				log.info('turn_end compaction aborted by user:', methodId);
+				return { ok: false, aborted: true, error: message };
+			}
+			clearRecentCompact();
+			log.error(
+				'turn_end compaction failed:',
+				methodId,
+				`latency=${Date.now() - startTime}ms`,
+				message,
+			);
+			return { ok: false, error: message };
+		} finally {
+			if (ui && typeof ui.setWorkingMessage === 'function') {
+				try {
+					ui.setWorkingMessage();
+				} catch (e) {
+					log.warn(
+						'setWorkingMessage restore failed:',
+						e instanceof Error ? e.message : String(e),
+					);
+				}
+			}
+		}
+	};
+}
+
+/**
+ * `turn_end` 无中断边界压缩入口。
+ *
+ * - 每轮正常完成（completed）时执行统一策略评估链；
+ * - 命中内置执行体（自建摘要 / Pi 原生模板 / passthrough）且切点准备可用 →
+ *   直接生成摘要并返回 `CompactionEntryDraft`，不 abort 当前 run；
+ * - 外部适配器或切点准备不可用 → 交回 `agent_end` 沿用中断式协作路径；
+ * - 无中断路径**不**触发 `aftermath.autoContinue`。
+ */
+async function handleTurnEndBoundary(
+	pi: ExtensionAPI,
+	ctx: CtxLike,
+	event: { outcome?: string; entries?: SessionBoundaryDraft[] },
+): Promise<SessionBoundaryDraft[] | undefined> {
+	// 只要本 run 走过 turn_end（含 aborted / error），就标记已由 turn_end 处理：
+	// 避免非 completed 轮次在随后的 agent_end 误走旧回退路径发起 ctx.compact()
+	// （ctx.compact 首句 abort() 会直接掐断宿主的自动重试与溢出恢复）。
+	turnEndHandledThisRun = true;
+	if (event.outcome !== 'completed') {
+		// 非正常结束的轮次可能紧跟在已缓存 pendingAgentEnd 的长工具链轮次之后：
+		// 必须作废该延迟计划，避免随后的 agent_end 发起 ctx.compact() 掐断宿主重试/溢出恢复。
+		pendingAgentEnd = undefined;
+		return undefined;
+	}
+	if (compactingInProgress) return undefined;
+	if (pendingAgentEnd) return undefined; // 已有交回 agent_end 的待执行计划
+
+	// v2 modelGroups：轮末采样净增量，让长工具链中途即可预测 projectedRemainingAtMost
+	if (policyOf().policy.modelGroups) {
+		const usage = ctx.getContextUsage();
+		growthForecast.observe(toModelSpec(ctx.model), usage?.tokens, ctx.model?.contextWindow);
+	}
+
+	const planned = await planCompaction(pi, ctx, 'policy', 'turn_end');
+	if (!planned) return undefined;
+
+	const firstMethod = planned.policyCfg.methods[planned.plan[0]];
+	if (firstMethod?.executor.kind === 'external') {
+		log.info('turn_end boundary: external adapter selected — deferring to agent_end');
+		recordPlannedCompaction(planned, 'policy', 'agent_end');
+		pendingAgentEnd = { planned, boundary: 'agent_end' };
+		return undefined;
+	}
+
+	// SAFETY: 事件处理器 ctx 与 ExtensionContext 同一对象；prepareNativeCompaction 只读
+	// sessionManager.getBranch 与 model，不依赖事件泛型。
+	const prepared = prepareNativeCompaction(ctx as unknown as ExtensionContext, getSettings);
+	if (!prepared.available) {
+		log.info('turn_end boundary: host cut-point unavailable — deferring to agent_end');
+		recordPlannedCompaction(planned, 'policy', 'agent_end');
+		pendingAgentEnd = { planned, boundary: 'agent_end' };
+		return undefined;
+	}
+
+	recordPlannedCompaction(planned, 'policy', 'turn_end');
+
+	if (!prepared.preparation) {
+		// 切点为空：not-applicable（session 过短 / 无可压历史）→ 不记 failure、不触发冷却
+		appendDecision({
+			...buildDecisionRecord({
+				initiator: 'policy',
+				boundary: 'turn_end',
+				decision: {
+					...planned.decision,
+					kind: 'wait',
+					plan: [],
+					reason: `not-applicable:${planned.plan[0]}`,
+					maskedRows: planned.decision.maskedRows ?? [],
+				},
+				usage: planned.usage,
+				sessionId: planned.sessionId,
+				candidates: planned.candidates,
+			}),
+			basePlan: planned.basePlan,
+			finalPlan: planned.plan,
+		});
+		log.info('turn_end compaction not applicable (empty cut point):', planned.plan[0]);
+		safeStatusRefresh(ctx);
+		return undefined;
+	}
+
+	const draft = await runPlan(
+		pi,
+		ctx,
+		planned.plan,
+		'policy',
+		planned.usage,
+		planned.basePlan,
+		planned.sessionId,
+		planned.candidates,
+		planned.decision,
+		{
+			boundary: 'turn_end',
+			attempt: boundaryAttempt(ctx, prepared.preparation, planned.policyCfg),
+			onDeferred: (remainingPlan) => {
+				// 该决策的「发起边界」是 turn_end（「进入评估」与已试记录均已按它写成）：
+				// 剩余计划虽在 agent_end 执行，仍沿用同一 boundary，避免一次决策被拆成两个边界。
+				pendingAgentEnd = {
+					planned: { ...planned, plan: remainingPlan },
+					boundary: 'turn_end',
+				};
+			},
+		},
+	);
+
+	if (draft) {
+		// 无中断边界提交后不会派发 session_compact：在这里自行刷新派生缓存；
+		// leafAfter 补记与状态栏刷新延后到草稿提交后的第一个事件（flushBoundaryCommit）。
+		composition = undefined;
+		growthForecast.reset();
+		historyCache = undefined;
+		hostResultNote = undefined;
+		pendingBoundaryCommitFlush = true;
+		return [...(event.entries ?? []), draft];
+	}
+	safeStatusRefresh(ctx);
+	return undefined;
 }
 
 // 方法可用性判据统一在 mechanisms/index.ts（两条发起路径共用同一实现）
@@ -963,14 +1461,14 @@ export default function (pi: ExtensionAPI) {
 
 	// ── On session start/reload: set session ID, track model, load session-specific config ──
 	pi.on('session_start', async (_event, ctx) => {
+		resetBoundaryState();
 		growthForecast.reset();
 		historyCache = undefined;
 		lastGateNote = undefined;
 		advisorFailure = undefined;
 		composition = undefined;
 		hostResultNote = undefined;
-		const grouping = Boolean(policyOf().policy.modelGroups);
-		if (grouping) await loadNativeCompaction();
+		await loadNativeCompaction();
 		const sid = ctx.sessionManager.getSessionId();
 		if (sid) {
 			setSessionId(sid);
@@ -1080,6 +1578,14 @@ export default function (pi: ExtensionAPI) {
 		},
 	});
 
+	pi.registerCommand('custom-compaction-rule', {
+		description: '为最近命中的自动规则提交明确方法反馈，或查看/采纳/撤销规则提升候选。',
+		handler: async (_args, ctx) => {
+			await openRulePromotion(ctx);
+			safeStatusRefresh(ctx);
+		},
+	});
+
 	// ── Register /custom-compact command ──────────────────────
 	// Usage:
 	//   /custom-compact                        — pick profile via selector (Tab to supplement)
@@ -1140,6 +1646,7 @@ export default function (pi: ExtensionAPI) {
 							: `不可用：${availability.reason}`,
 					};
 				});
+				// dialog-source: human 设置面板入口：仅人类主动打开（ADR-0161 B 类）
 				const result = await showSelect(
 					ctx,
 					'选择压缩方法  (Tab 可补充说明)',
@@ -1179,6 +1686,7 @@ export default function (pi: ExtensionAPI) {
 	// 但不触发 agent_end，widget 若不刷新会停留在旧分支的 percent/tokens。
 	// session_tree 在切换完成后 emit（带 newLeafId/oldLeafId），此处取实时 usage 刷新。
 	pi.on('session_tree', async (_event, ctx) => {
+		resetBoundaryState();
 		composition = undefined;
 		growthForecast.reset();
 		historyCache = undefined;
@@ -1194,12 +1702,32 @@ export default function (pi: ExtensionAPI) {
 		safeStatusRefresh(ctx);
 	});
 
-	// ── Proactive trigger: monitor context usage on agent_end ──
+	// ── turn_end 无中断边界压缩（唯一常规主动发起点）──
+	pi.on('agent_start', async () => {
+		turnEndHandledThisRun = false;
+		pendingAgentEnd = undefined;
+	});
+
+	pi.on('turn_end', async (event, ctx) => {
+		// 上一轮草稿提交后的第一个事件也可能是本轮的 turn_end
+		flushBoundaryCommit(ctx);
+		const entries = await handleTurnEndBoundary(pi, ctx, event);
+		return entries ? { entries } : undefined;
+	});
+
+	// 草稿提交后最早到达的事件（同一 run 继续下一轮时）；仅在有 pending 草稿时工作
+	pi.on('turn_start', async (_event, ctx) => {
+		flushBoundaryCommit(ctx);
+	});
+
+	// ── Proactive trigger: agent_end 仅作中断式回退（外部适配器 / 切点不可用）──
 	// agent_end fires when the agent has completed its processing loop.
 	// We do NOT check isIdle() here because pi's internal isStreaming
 	// flag is still true when agent_end fires (even though processing is done).
 	// The compactingInProgress flag prevents re-entry.
 	pi.on('agent_end', async (_event, ctx) => {
+		// turn_end 草稿已提交：先补记 leafAfter（在回退检测与刷新之前）
+		flushBoundaryCommit(ctx);
 		safeStatusRefresh(ctx);
 
 		// 回退信号检测：用户是否回到压缩之前的位置（对最近一次压缩不满）。
@@ -1213,17 +1741,49 @@ export default function (pi: ExtensionAPI) {
 
 		if (compactingInProgress) return;
 
-		// 发起点：agent_end 是"run 已结束"的安全点（ADR-0110 D4）
-		if (policyOf().policy.modelGroups) {
+		const deferred = pendingAgentEnd;
+		pendingAgentEnd = undefined;
+		const handledAtTurnEnd = turnEndHandledThisRun;
+		turnEndHandledThisRun = false;
+
+		if (!handledAtTurnEnd && policyOf().policy.modelGroups) {
 			const usage = ctx.getContextUsage();
 			growthForecast.observe(toModelSpec(ctx.model), usage?.tokens, ctx.model?.contextWindow);
 		}
+
+		if (deferred) {
+			// turn_end 已评估并写了「进入评估」记录，这里只执行剩余计划（中断式）
+			const { planned, boundary } = deferred;
+			log.info('agent_end: executing deferred compaction plan', planned.plan.join(','));
+			runPlan(
+				pi,
+				ctx,
+				planned.plan,
+				'policy',
+				planned.usage,
+				planned.basePlan,
+				planned.sessionId,
+				planned.candidates,
+				planned.decision,
+				{ boundary },
+			).catch((e) =>
+				log.error('runPlan failed:', e instanceof Error ? e.message : String(e)),
+			);
+			return;
+		}
+		// turn_end 已处理（含非 completed 轮次 / 内置策略已执行 / 判定等待 / 无计划）→ 不重复发起
+		if (handledAtTurnEnd) return;
+		// 无 turn_end 事件可用的路径（如单测直调 agent_end）保留旧中断式入口
 		await evaluateProactiveTrigger(pi, ctx);
 	});
 
 	// ── 评估点（便宜）：只刷新状态栏与 widget，不发起压缩，也不产证据（ADR-0110 D4）──
 	// tick 不派发：`ctx.compact()` 首句是 abort()，在评估点发起等于打断当前 run。
 	pi.on('message_end', async (_event, ctx) => {
+		if (pendingBoundaryCommitFlush) {
+			flushBoundaryCommit(ctx);
+			return;
+		}
 		safeStatusRefresh(ctx);
 	});
 
@@ -1231,14 +1791,21 @@ export default function (pi: ExtensionAPI) {
 	// 评估频率（evaluationFrequency）不再决定发起点：策略决策固定发生在 agent_end
 	// （唯一安全的"run 已结束"点），见 ADR-0110 D4。
 	pi.on('tool_execution_end', async (_event, ctx) => {
+		if (pendingBoundaryCommitFlush) {
+			flushBoundaryCommit(ctx);
+			return;
+		}
 		safeStatusRefresh(ctx);
 	});
 
 	// ── Intercept compaction: custom summarization ────────────
-	pi.on('session_before_compact', buildCompactionHandler());
+	pi.on('session_before_compact', buildCompactionHandler(pi));
 
 	// ── Cleanup after compaction (belt-and-suspenders) ────────
 	pi.on('session_compact', async (event, ctx) => {
+		// 宿主/手动压缩已发生：本 run 早先缓存的延迟计划与未冲刷边界标记作废，防重复压缩
+		pendingAgentEnd = undefined;
+		pendingBoundaryCommitFlush = false;
 		composition = undefined;
 		growthForecast.reset();
 		historyCache = undefined;
@@ -1263,6 +1830,8 @@ export default function (pi: ExtensionAPI) {
 	// 由 `runPlan` 记录（含 not-applicable 分类），这里只补**宿主发起**的那条——
 	// 否则宿主路径的失败在 jsonl 里没有任何痕迹，G5 冷却与回检的失败统计永远是 0。
 	pi.on('session_compact_failed', (event, ctx) => {
+		// 稳定取消信号：该字段在 onError 之前由 pi 发出，供 compactOnce.onError 判取消（不依赖错误文案）
+		lastCompactAborted = Boolean(event.aborted);
 		const pending = takePendingAftermath();
 		if (pending?.selfInitiated) return;
 		// 本插件自己的计划还在推进时，失败由 `runPlan` 记（避免两个写入方各记一条）；
@@ -1327,6 +1896,7 @@ export default function (pi: ExtensionAPI) {
 			rows: policyOf().policy.rows.length,
 		});
 		compactingInProgress = false;
+		resetBoundaryState();
 		setPendingSupplement(undefined);
 		setPendingProfile(undefined);
 		resetLabState();

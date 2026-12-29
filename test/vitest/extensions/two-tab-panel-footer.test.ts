@@ -122,3 +122,31 @@ describe('helpAvailable：文字输入态让出 `?`', () => {
 		expect(panel.helpAvailable()).toBe(true);
 	});
 });
+
+describe('一级页签方向（口径 C）', () => {
+	it('Tab 正向、Shift+Tab 反向并首尾循环', () => {
+		const panel = setup(40);
+		expect(lines(panel).join('\n')).toContain('[设置]');
+		panel.handleInput(TAB);
+		expect(lines(panel).join('\n')).toContain('[会话]');
+		panel.handleInput('\x1b[Z'); // Shift+Tab
+		expect(lines(panel).join('\n')).toContain('[设置]');
+		panel.handleInput('\x1b[Z'); // 从第一个反向回到最后一个（分析）
+		expect(lines(panel).join('\n')).toContain('[分析]');
+	});
+
+	it('过滤输入态 Tab/Shift+Tab 不切层，Esc 退出过滤后恢复', () => {
+		const panel = setup(24);
+		panel.handleInput(TAB); // → 会话层
+		panel.handleInput('/');
+		expect(panel.helpAvailable()).toBe(false);
+		panel.handleInput(TAB);
+		panel.handleInput('\x1b[Z');
+		expect(lines(panel).join('\n')).toContain('[会话]');
+		expect(panel.helpAvailable()).toBe(false);
+		panel.handleInput('\x1b');
+		expect(panel.helpAvailable()).toBe(true);
+		panel.handleInput('\x1b[Z');
+		expect(lines(panel).join('\n')).toContain('[设置]');
+	});
+});

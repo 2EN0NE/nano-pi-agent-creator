@@ -1,0 +1,3 @@
+A mixed-platform team gets different scc results when it writes the same include or exclude extension in a different case. For example, a folder contains app.go, other.GO and notes.py; one developer's `--include-ext GO` does not produce the same Go file set as another's `--include-ext go`.
+
+Investigate where those results diverge and fix the behavior. Extension filters should be case-insensitive for both inclusion and exclusion, including mixed-case filenames and when the two filters are supplied together. With neither filter, counts should remain unchanged. Keep the existing CLI and file-type detection behavior. Choose the implementation and regression coverage based on what you find.

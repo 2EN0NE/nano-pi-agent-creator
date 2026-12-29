@@ -1,6 +1,6 @@
 {
 	"name": "@zenone/pi-secret-firewall",
-	"version": "0.3.0",
+	"version": "0.1.0",
 	"description": "Redacts secrets (env vars, .env files, token patterns) from the model context and tool outputs, exposing them only as $SECRET_* shell env vars the model can reference but never read",
 	"type": "module",
 	"main": "./src/index.ts",

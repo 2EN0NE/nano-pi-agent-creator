@@ -38,7 +38,7 @@ export { deepMerge, readJsonFile, writeJsonAtomic };
  */
 export function resolveConfigPaths(
 	pluginName: string,
-	opts?: { cwd?: string; homeDir?: string },
+	opts?: { cwd?: string; homeDir?: string; agentDir?: string },
 ): ConfigPaths {
 	return resolvePaths(pluginName, opts) as ConfigPaths;
 }

@@ -27,41 +27,63 @@ export const MIN_WINNER_SAMPLES = 10;
 const MIN_EXPECTED = 5;
 
 /**
- * SRM 检查：各臂样本量是否偏离等权比例（1:1:...）。
- * 用卡方检验判断观测样本比例是否显著偏离均匀分布；
+ * SRM 检查：各臂样本量是否偏离声明权重比例（缺省等权 1:1:...）。
+ * 用卡方检验判断观测样本比例是否显著偏离期望分布；
  * 两臂（df=1）加 Yate's 连续性校正，期望频数 <5 时不判定。
+ *
+ * @param sampleCounts 各臂观测样本量（与 weights 同序）
+ * @param weights 各臂声明权重（缺省等权；`0` 与 `stableHashAssign` 同义：该臂零分配份额）
  */
-export function checkSRM(sampleCounts: number[]): SRMCheck {
+export function checkSRM(sampleCounts: number[], weights?: number[]): SRMCheck {
 	const total = sampleCounts.reduce((a, b) => a + b, 0);
 	if (total === 0) return { ok: true, detail: '暂无样本' };
 	if (sampleCounts.length < 2) return { ok: true, detail: '单臂实验无 SRM 意义' };
 
-	const expected = total / sampleCounts.length;
+	// 与 `stableHashAssign` 对齐：`weight: 0` 是真实的零份额，不能兜底成 1（会制造恒定的假阳性）。
+	const declared = sampleCounts.map((_, i) => {
+		const w = weights?.[i];
+		return typeof w === 'number' && Number.isFinite(w) && w >= 0 ? w : 1;
+	});
+	const totalWeight = declared.reduce((a, b) => a + b, 0);
+	const effectiveWeights = totalWeight > 0 ? declared : sampleCounts.map(() => 1);
+	const totalWeightPositive = effectiveWeights.reduce((a, b) => a + b, 0);
+	const expectedFrequencies = effectiveWeights.map((w) => (total * w) / totalWeightPositive);
+	// 零权重臂的期望频数为 0：既不参与小样本护栏，也不参与卡方累加。
+	const positiveExpected = expectedFrequencies.filter((value) => value > 0);
+	// 自由度与连续性校正按「有效臂数」（期望频数 > 0）计，零权重臂占位不得虚增 df。
+	const effectiveArmCount = positiveExpected.length;
+	const minExpected = Math.min(...positiveExpected);
+	const equalWeighted = effectiveWeights.every((w) => w === effectiveWeights[0]);
+
 	// 小样本护栏：期望频数 <5 时卡方检验不可靠（精确二项/Fisher 更合适），
 	// 直接判 ok 避免误报（如 [5,0] 卡方 > 阈值但精确二项 p≈0.0625 不显著）
-	if (expected < MIN_EXPECTED) {
+	if (minExpected < MIN_EXPECTED) {
 		return {
 			ok: true,
-			detail: `样本过少（期望频数 ${expected.toFixed(1)}<${MIN_EXPECTED}），SRM 暂不判定`,
+			detail: `样本过少（期望频数 ${minExpected.toFixed(1)}<${MIN_EXPECTED}），SRM 暂不判定`,
 		};
 	}
 
 	// df=1（两臂）加 Yate's 连续性校正，修正小样本下卡方偏大的问题
-	const useYates = sampleCounts.length === 2;
+	const useYates = effectiveArmCount === 2;
 	let chi2 = 0;
-	for (const c of sampleCounts) {
-		const diff = useYates ? Math.abs(c - expected) - 0.5 : c - expected;
+	for (let i = 0; i < sampleCounts.length; i++) {
+		const expected = expectedFrequencies[i]!;
+		if (expected <= 0) continue;
+		const diff = useYates
+			? Math.abs(sampleCounts[i]! - expected) - 0.5
+			: sampleCounts[i]! - expected;
 		chi2 += diff ** 2 / expected;
 	}
 	const threshold =
-		CHI2_THRESHOLDS[Math.min(sampleCounts.length - 2, CHI2_THRESHOLDS.length - 1)];
+		CHI2_THRESHOLDS[Math.max(0, Math.min(effectiveArmCount - 2, CHI2_THRESHOLDS.length - 1))];
 	const ok = chi2 < threshold;
 
 	return {
 		ok,
 		detail: ok
 			? `SRM 正常（χ²=${chi2.toFixed(2)}）`
-			: `SRM 偏离：样本比例偏离等权（χ²=${chi2.toFixed(2)}），检查分流/测量`,
+			: `SRM 偏离：样本比例偏离${equalWeighted ? '等权' : '声明权重'}（χ²=${chi2.toFixed(2)}），检查分流/测量`,
 	};
 }
 

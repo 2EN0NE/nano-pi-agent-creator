@@ -1,7 +1,7 @@
 import type { Theme } from '@earendil-works/pi-coding-agent';
 import { getConfig } from './config.js';
 import type { TodoFrontMatter, TodoPluginConfig } from './types.js';
-import { isTodoDone, isTodoClosed, todoStatusLabel } from './storage.js';
+import { isTodoDone, isTodoClosed, todoStatusLabel, resolvedSourceSuffix } from './storage.js';
 
 /**
  * Build widget content lines for a set of todos.
@@ -72,7 +72,7 @@ function buildSummaryLines(todos: TodoFrontMatter[], theme: Theme): string[] {
 		lines.push(
 			theme.fg(
 				isDone ? 'dim' : 'accent',
-				`${checkbox} ${t.id} ${todoStatusLabel(t.status)} ${t.title || '(无标题)'}${suffix}`,
+				`${checkbox} ${t.id} ${todoStatusLabel(t.status)}${resolvedSourceSuffix(t)} ${t.title || '(无标题)'}${suffix}`,
 			),
 		);
 	}
@@ -98,7 +98,11 @@ function buildDetailLines(todos: TodoFrontMatter[], theme: Theme): string[] {
 	for (const t of shown) {
 		const done = isTodoDone(t.status);
 		const checkbox = done ? '[x]' : '[ ]';
-		const suffix = done ? '（已完成）' : t.assigned_to_session ? '（进行中）' : '';
+		const suffix = done
+			? `（已完成${resolvedSourceSuffix(t)}）`
+			: t.assigned_to_session
+				? '（进行中）'
+				: '';
 		const text = `${checkbox} ${t.id} ${todoStatusLabel(t.status)} ${t.title || '(无标题)'}${suffix}`;
 		lines.push(theme.fg(done ? 'dim' : 'accent', text));
 	}

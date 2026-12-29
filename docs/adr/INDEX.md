@@ -2,7 +2,7 @@
 
 <!-- 自动生成，请勿手改：npm run adr:index（ADR-0117 D1） -->
 
-共 157 份。按编号升序；状态取自各 ADR 的状态行，标题取自 H1。检索示例：`grep -i '关键字' docs/adr/INDEX.md`。
+共 192 份。按编号升序；状态取自各 ADR 的状态行，标题取自 H1。检索示例：`grep -i '关键字' docs/adr/INDEX.md`。
 
 | 编号     | 标题                                                                                     | 状态                   | 日期       |
 | -------- | ---------------------------------------------------------------------------------------- | ---------------------- | ---------- |
@@ -19,7 +19,7 @@
 | ADR-0014 | pi-lab 面板定位：展示分析结论，不做切换推荐                                              | 未标注                 | —          |
 | ADR-0015 | 快捷键体系 — leader-key 前缀 + pi-shortcuts 中心                                         | accepted               | —          |
 | ADR-0016 | pi-lab 注册身份模型与三语义裁决                                                          | 未标注                 | —          |
-| ADR-0017 | custom-compaction 分层写入与压缩实验接入                                                 | 未标注                 | —          |
+| ADR-0017 | custom-compaction 分层写入与压缩实验接入                                                 | accepted               | 2026-08    |
 | ADR-0018 | worktree 变基的执行目录约束（Worktree-Local Rebase）                                     | accepted               | —          |
 | ADR-0019 | pi-worktree 职责边界——本地 git 操作，远端 push 归用户                                    | accepted               | —          |
 | ADR-0020 | TUI 交互模式三轴分类与规范落地三件套                                                     | accepted               | —          |
@@ -163,5 +163,40 @@
 | ADR-0158 | org 派活策略落在数据里，配置缺失只走一条通道                                             | accepted               | 2026-12-12 |
 | ADR-0159 | btw 面板的会话身份块与重建判据                                                           | accepted               | 2026-12-13 |
 | ADR-0160 | btw 面板键盘滚动：裸 PgUp/PgDn 为主键                                                    | accepted               | 2026-12-13 |
+| ADR-0161 | Agent 免确认模式：单段生效 + 询问收口                                                    | accepted               | 2026-12-13 |
+| ADR-0162 | 待办完成判定：判定模型可代写完成，但须留痕可撤销                                         | accepted               | 2026-12-14 |
+| ADR-0163 | 沙箱：sandbox-runtime 单后端 + cwd 锚定的分层单调策略                                    | accepted               | 2026-12-13 |
+| ADR-0164 | 插件自带 skills/prompts 的声明驱动与门禁                                                 | accepted               | 2026-12-14 |
+| ADR-0165 | 会话内版本快照与工具/技能版本维度                                                        | accepted               | 2026-12-17 |
+| ADR-0166 | pi-model-router 的评测形态：两段式、不预注册、预算按轮次                                 | accepted               | 2026-12-14 |
+| ADR-0167 | 可靠性只保留 v2（删除 v1 存储与判定分叉）                                                | accepted               | 2026-12-15 |
+| ADR-0168 | 离线模型评分档案、加权选模型与分类器 TUI 闭环                                            | accepted               | 2026-12-15 |
+| ADR-0169 | 模型路由的档位判定与池内选模分权                                                         | accepted               | 2026-12-17 |
+| ADR-0170 | 内化 pi-bifrost 为 pi-model-router：上游快照与增量改造                                   | accepted               | 2026-12-14 |
+| ADR-0171 | 模型路由的权威边界：preset 退避与三插件分工                                              | accepted               | 2026-12-14 |
+| ADR-0172 | pi-model-router 的能力边界：全量承接、v1/v2 收敛与运行态归属                             | accepted               | 2026-12-14 |
+| ADR-0173 | pi 基线抬到 1.10.0：类型基座与运行基座一起对齐                                           | accepted               | 2026-12-14 |
+| ADR-0174 | 离线包消费物化器产物：package 布局、迁移与配置合并                                       | accepted               | 2026-12-18 |
+| ADR-0175 | 插件级版本台账与 CHANGELOG 门禁                                                          | accepted               | 2026-12-19 |
+| ADR-0176 | review 的 ADR 评审：修复形态分档与已处置对账                                             | proposed               | 2026-12-14 |
+| ADR-0177 | 模型路由决策审计：状态转换去重、outcome 与 decisionId                                    | accepted               | 2026-12-20 |
+| ADR-0178 | 标签状态行与快速打标归 pi-session-tree（合并 session-tree-label）                        | proposed               | 2026-12-20 |
+| ADR-0179 | review 旁支标签打在本轮旁支节点，不再打在下标分叉点                                      | proposed               | 2026-12-20 |
+| ADR-0180 | 跨插件的人工确认规则提升：先试点，后抽取                                                 | accepted               | 2026-12-20 |
+| ADR-0181 | preset 人工确认的偏好沉淀与漂移治理                                                      | accepted               | 2026-12-20 |
+| ADR-0182 | pi-sleep-memory 采用全 TypeScript 与人工批准的记忆边界                                   | proposed               | 2026-12-20 |
+| ADR-0183 | pi-sleep-memory 由用户级调度独立运行夜间整理                                             | proposed               | 2026-12-20 |
+| ADR-0184 | pi-sleep-memory 判定模型只提供可独立停用的审阅建议                                       | proposed               | 2026-12-20 |
+| ADR-0185 | pi-sleep-memory 记忆生命周期闭环与 Linux 调度                                            | proposed               | 2026-12-21 |
+| ADR-0186 | 项目离线归档——源机打包自己的源码与 Linux 依赖，目标机用现有 sync                         | accepted               | 2026-12-25 |
+| ADR-0187 | 定时任务收拢到 meta 基础组件与用户级总控                                                 | proposed               | 2026-12-27 |
+| ADR-0188 | turn_end 无中断边界压缩与续跑边界收口                                                    | accepted               | 2026-12-27 |
+| ADR-0189 | 审查循环恢复点：显式恢复、分支作用域与不重放旧报告                                       | accepted               | 2026-12-27 |
+| ADR-0190 | review 吸收 doc-review：薄壳懒加载、统一入口与 /review-end 收口                          | accepted               | 2026-12-27 |
+| ADR-0191 | 插件多顶层命令共享主命令前缀（同前缀规范与 lint:plugin 门禁）                            | accepted               | 2026-12-27 |
+| ADR-0192 | pi-lab 加权 SRM、事件流留存归档与分桶时间窗查询                                          | proposed               | 2026-12-27 |
+| ADR-0193 | pi-model-router 日常运行态预算账本与软降级护栏                                           | proposed               | 2026-12-27 |
+| ADR-0194 | pi-model-router 双正交在线实验与人工确认调优闭环                                         | proposed               | 2026-12-27 |
+| ADR-0195 | pi-model-router 运行期 TUI 文案全中文化与上游豁免收口                                    | proposed               | 2026-12-27 |
 
-> 存量债：21 份未标注状态（最大编号 0092）、94 份未标注日期（最大编号 0097）；`lint:adr` 的骨架检查不覆盖它们，见 ADR-0117「后果」。
+> 存量债：20 份未标注状态（最大编号 0092）、93 份未标注日期（最大编号 0097）；`lint:adr` 的骨架检查不覆盖它们，见 ADR-0117「后果」。

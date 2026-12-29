@@ -56,6 +56,8 @@ export default function piLabExtension(pi: ExtensionAPI) {
 	// ── 生命周期 ──
 
 	pi.on('session_start', async (_event, ctx) => {
+		// 会话开始：清掉上一会话遗留的预登记臂与回合态（ADR-0192 权衡）。
+		attributor.reset();
 		// 初始化状态栏
 		updateStatusBar(ctx);
 
@@ -108,6 +110,11 @@ export default function piLabExtension(pi: ExtensionAPI) {
 	// turn 级归因：turn 开始时重置活跃臂与累积
 	pi.on('turn_start', (event: { turnIndex: number }) => {
 		attributor.startTurn(`turn-${event.turnIndex}`);
+	});
+
+	// 回合异常中断/会话结束时丢弃预登记臂与回合态，防止跨回合串味（ADR-0192 权衡）。
+	pi.on('agent_end', () => {
+		attributor.reset();
 	});
 
 	// 信号入口接线：turn_end 时 flush lifecycle 通用指标 + 从会话树采集 TAG 信号。

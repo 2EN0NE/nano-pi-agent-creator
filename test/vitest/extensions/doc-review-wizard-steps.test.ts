@@ -10,12 +10,12 @@ import {
 	askTargetStep,
 	askTypeStep,
 	createDocReader,
-} from '../../../extensions/verification/doc-review/index.js';
+} from '../../../extensions/verification/review/doc/pipeline.js';
 import type { PathHistory } from '../../../extensions/meta/pi-tui-helpers/path-input.js';
-import { READ_HARD_CAP_BYTES } from '../../../extensions/verification/doc-review/types.js';
-import type { DocType } from '../../../extensions/verification/doc-review/types.js';
-import type { ExtractDeps } from '../../../extensions/verification/doc-review/extract.js';
-import type { WizardState } from '../../../extensions/verification/doc-review/wizard.js';
+import { READ_HARD_CAP_BYTES } from '../../../extensions/verification/review/doc/types.js';
+import type { DocType } from '../../../extensions/verification/review/doc/types.js';
+import type { ExtractDeps } from '../../../extensions/verification/review/doc/extract.js';
+import type { WizardState } from '../../../extensions/verification/review/doc/wizard.js';
 
 /**
  * 六屏向导里「每屏怎么落地」的实现（`ask*Step`）——`wizard.ts` 的纯逻辑已有单测，

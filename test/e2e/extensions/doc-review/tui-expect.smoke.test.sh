@@ -2,7 +2,7 @@
 # ──────────────────────────────────────────────────────────────────────────────
 # doc-review — expect TUI 测试（真实 pi + 脚本化 mock-llm）
 #
-# 链路：`/doc-review --type technical-article --path <fixture>`
+# 链路：`/review doc --type technical-article --path <fixture>`
 #   → 单遍评审（第 1 次 LLM 请求：带 [P0] 的块评审；第 2 次：合成结论）
 #   → 代码解析条目、数 P0 → 报告作为 custom entry 渲染在会话里
 #
@@ -35,8 +35,8 @@ DOC
   # mock-llm 顺序脚本：第 1 步 = 块评审输出，第 2 步 = 合成结论
   export MOCK_LLM_TOOL_SCRIPT='[{"text":"### 块 1（L1-9）\n- [P0] L3 · 收益口径与数据矛盾：文中 120→24ms 是 80% 但结论写成所有场景 · 补基线限定\n- [P1] L9 · 结论缺前提：仅 3 台机器验证过\n跨块备注：无"},{"text":"全局裁决：单机验证被写成通用结论。\n结论：阻塞"}]'
 
-  tui_expect_test "pi-logger,doc-review" "
-    send \"/doc-review --type technical-article --path $fixture\r\"
+  tui_expect_test "pi-logger,review" "
+    send \"/review doc --type technical-article --path $fixture\r\"
     expect {
       -re {doc-review 报告} { }
       timeout { puts \"FAIL: 报告卡片未在超时内出现\"; exit 3 }
@@ -53,9 +53,9 @@ DOC
   tui_assert_contains "阻塞（P0 ×1，P1 ×1）" "代码统计的阻塞计数不对" || exit 1
   tui_assert_contains "L3" "发现条目没有行号" || exit 1
   # 评审结束后状态栏必须留着「停在评审分支（新会话）」的提示：否则用户看不出自己在分支上、
-  # 也不知道要 /end-doc-review 返回。分段断言：前半说明「在分支/新会话」，后半给出返回命令。
+  # 也不知道要 /review-end 返回。分段断言：前半说明「在分支/新会话」，后半给出返回命令。
   tui_assert_contains "评审分支（新会话）" "状态栏没有说明当前在评审分支（新会话）" || exit 1
-  tui_assert_contains "/end-doc-review 返回" "状态栏没有给出返回命令" || exit 1
+  tui_assert_contains "/review-end 返回" "状态栏没有给出返回命令" || exit 1
 
   sandbox=$(dirname "$TUI_OUTPUT_FILE")
   snaps=("$sandbox"/tmp/.doc-review/*/pass-0.md)
@@ -78,11 +78,11 @@ test_it "expect: 超出块数上限 → 只问一次确认，取消则一块都�
   mkdir -p "$(dirname "$fixture")"
   yes x | head -2100 >"$fixture"
   preset_home="$ROOT_DIR/tmp/e2e-doc-review/preset-home-$$"
-  mkdir -p "$preset_home/.pi/agent/extensions-data/doc-review"
-  printf '{"maxChunks": 1}\n' >"$preset_home/.pi/agent/extensions-data/doc-review/config.json"
+  mkdir -p "$preset_home/.pi/agent/extensions-data/review"
+  printf '{"doc":{"maxChunks":1}}\n' >"$preset_home/.pi/agent/extensions-data/review/config.json"
 
-  tui_expect_test "pi-logger,doc-review" "
-    send \"/doc-review --type technical-article --path $fixture\\r\"
+  tui_expect_test "pi-logger,review" "
+    send \"/review doc --type technical-article --path $fixture\\r\"
     expect {
       -re {默认上限 1 块} { }
       timeout { puts \"FAIL: 未出现大文稿确认\"; exit 3 }
@@ -116,8 +116,8 @@ test_it "expect: --path 不可读时明确报错，不再往下问后序屏" <<'
   missing="$ROOT_DIR/tmp/e2e-doc-review/definitely-missing-$$.md"
   rm -f "$missing"
 
-  tui_expect_test "pi-logger,doc-review" "
-    send \"/doc-review --type technical-article --path $missing\\r\"
+  tui_expect_test "pi-logger,review" "
+    send \"/review doc --type technical-article --path $missing\\r\"
     expect {
       -re {不是可读文件} { }
       timeout { puts \"FAIL: 未出现不可读提示\"; exit 3 }
@@ -148,8 +148,8 @@ test_it "expect: 无 CLI 参数的向导主路径（类型屏→目标屏→Path
     printf '第 %d 段：这是一段没有任何 markdown 标题的纯文本，用来验证策略屏按能力裁剪选项。\n\n' "$i"
   done >"$fixture"
 
-  tui_expect_test "pi-logger,doc-review" "
-    send \"/doc-review\r\"
+  tui_expect_test "pi-logger,review" "
+    send \"/review doc\r\"
     expect {
       -re {文稿评审类型} { }
       timeout { puts \"FAIL: 类型屏未出现\"; exit 3 }

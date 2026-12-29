@@ -53,7 +53,7 @@ function mount() {
 		autoMaxWaitMs: 900000,
 	};
 	makeCiWatchPanel(ctx, state, null, true, {} as never);
-	return { component, editorText: () => editor };
+	return { component, state, editorText: () => editor };
 }
 
 describe('ci-watch 面板', () => {
@@ -71,6 +71,17 @@ describe('ci-watch 面板', () => {
 		for (const command of ciWatchCommands) expect(help).toContain(command.usage);
 		component.handleInput('\r');
 		expect(editorText()).toBe('/ci-watch');
+	});
+
+	it('footer 提示与实际按键统一为 Ctrl+Shift+O，Kitty 序列可展开配置', () => {
+		const { component, state } = mount();
+		const footer = stripAnsi(component.render(80).at(-2) ?? '');
+		expect(footer).toContain('Ctrl+Shift+O');
+		expect(footer).not.toContain('Ctrl+O');
+		expect(renderCiWatchHelpText()).toContain('Ctrl+Shift+O');
+		expect(state.pollConfigExpanded).toBe(false);
+		component.handleInput('\x1b[111;6u');
+		expect(state.pollConfigExpanded).toBe(true);
 	});
 
 	it('帮助里没有「重跑」暗示（插件无此能力）', () => {

@@ -396,19 +396,19 @@ JSON
   exit $F
 TEST
 
-# ── Test 4: Invisible continue 完整链路（P0）──────────────────
-# 验证「压缩成功 → 发送隐形 marker → context hook 过滤 → LLM 零文本 → 新 turn 恢复」。
-#
-# 为什么用 TUI 模式（pi -a）而非 --no-session：
-#   ctx.compact() 是 fire-and-forget，--no-session 下 pi 处理完 prompt 立即退出，
-#   摘要→onComplete 异步链来不及完成（日志只见 "Proactive compaction triggered"，
-#   无 onComplete/onError）。TUI 交互模式 pi 不退出，压缩能完整跑完。
+# ── Test 4: turn_end 无中断边界压缩（不再发隐形续跑）───────────
+# 新语义（ADR-0188）：常规主动压缩发起点在 `turn_end`，直接提交压缩草稿，
+# **不**触发 `aftermath.autoContinue`（无隐形 marker）。此处验证：
+#   ① 无中断边界压缩确实发生（日志 `turn_end compaction completed`）；
+#   ② 不再发送 `Auto-continue: sending invisible marker`；
+#   ③ 决策记录带 `boundary:"turn_end"`；
+#   ④ 多轮用户 prompt 仍正常完成、无 marker 泄漏。
 #
 # 为什么发 12 个 prompt：Pi 的 prepareCompaction 用 keepRecentTokens=20000 从后往前
 # 累积找切分点。单条超长 user 消息会把切分点顶到第一条消息，messagesToSummarize 为空
 # （"Nothing to compact"）。多条 user 消息（每条 <20000 tokens）累积 >20000 后，
 # 切分点落在中间，才有可摘要的历史。
-test_it "expect: invisible continue full chain (marker filtered, zero text)" <<'TEST'
+test_it "expect: turn_end mid-run compaction without invisible continue" <<'TEST'
   export MOCK_LLM_RECORD_CONTEXT=1
   local TH=$(mktemp -d /tmp/cc-inv-XXXXXX)
 
@@ -418,10 +418,11 @@ test_it "expect: invisible continue full chain (marker filtered, zero text)" <<'
   mkdir -p "$TH/.pi/logs"
   tui_setup_sandbox_home "$TH"
 
-  # 配置：autoContinue + injectContinueText=false（隐形 continue）+ 1% 阈值
+  # 配置：v2 策略（minPercent 20，与默认阈值一致）——turn_end 无中断路径不触发 aftermath.autoContinue
   mkdir -p "$HOME/.pi/agent/extensions-data/custom-compaction"
-  printf '%s' '{"enabledProfileIds":["default"],"profiles":{"default":{"id":"default","name":"Default","model":"current","trigger":{"type":"context_percent","threshold":1},"mechanism":{"type":"summarize"},"prompt":"","autoContinue":true,"injectContinueText":false,"autoContinueMessage":"继续按目标完成任务，全部验证"}}}}' \
-    > "$HOME/.pi/agent/extensions-data/custom-compaction/config.json"
+  cat > "$HOME/.pi/agent/extensions-data/custom-compaction/config.json" <<'JSON'
+{"v":1,"methods":{"default":{"id":"default","label":"默认摘要","executor":{"kind":"llm","model":"current"},"profile":{"loss":"summarize","cost":"cheap"},"aftermath":{"autoContinue":true,"injectContinueText":false}},"passthrough":{"id":"passthrough","label":"直通（交给 pi 默认摘要）","executor":{"kind":"passthrough"},"profile":{"loss":"summarize","cost":"free"},"aftermath":{"autoContinue":true,"injectContinueText":false}}},"policy":{"id":"policy","label":"turn_end 边界压缩","gates":{"enabled":true,"minMessagesSinceCompact":2,"cooldownMs":60000,"maxConsecutiveIneffective":2},"rows":[{"when":{"minPercent":20},"use":"default"}],"fallback":"wait","candidates":["default","passthrough"],"advisor":{"enabled":false}}}
+JSON
 
   # 12 个 prompt（每个 ~2750 tokens），积累多轮消息供压缩切分
   local n
@@ -486,11 +487,135 @@ test_it "expect: invisible continue full chain (marker filtered, zero text)" <<'
   [ -n "$ext_log" ] && grep -E "Compaction completed|Auto-continue|invisible marker" "$ext_log" || echo "(no ext log)"
 
   local P=0 F=0
-  # 1. 压缩成功 + 隐形 marker 发送（确定性，非 REVIEW）
-  if [ -n "$ext_log" ] && grep -q "Auto-continue: sending invisible marker" "$ext_log" 2>/dev/null; then
-    P=$((P+1)); echo "[PASS] invisible marker sent after compaction"
+  # 1. 无中断边界压缩发生（确定性，非 REVIEW）
+  if [ -n "$ext_log" ] && grep -q "turn_end compaction completed" "$ext_log" 2>/dev/null; then
+    P=$((P+1)); echo "[PASS] turn_end boundary compaction completed"
   else
-    F=$((F+1)); echo "[FAIL] invisible marker not sent (compaction did not complete)"
+    F=$((F+1)); echo "[FAIL] turn_end boundary compaction did not run"
+  fi
+  # 2. 无中断路径不再发隐形续跑（新语义）
+  if [ -n "$ext_log" ] && grep -q "Auto-continue: sending invisible marker" "$ext_log" 2>/dev/null; then
+    F=$((F+1)); echo "[FAIL] auto-continue invisible marker sent on turn_end path (should be suppressed)"
+  else
+    P=$((P+1)); echo "[PASS] no invisible continue marker on turn_end path"
+  fi
+  # 2. LLM 零文本：全程无 marker 泄漏、无空 user 消息（context hook 过滤生效）
+  if grep -qE "\[mock-llm-context\].*(has-invisible-marker=true|empty-user=true)" "$TH/tui.log" 2>/dev/null; then
+    F=$((F+1)); echo "[FAIL] invisible marker leaked into LLM context"
+  else
+    P=$((P+1)); echo "[PASS] LLM context contains no invisible marker leak"
+  fi
+  # 3. 新 turn 恢复（mock-llm 被多次调用：用户 prompts + 压缩摘要 + 继续 turn）
+  local calls=$(grep -ac "mock-llm-context" "$TH/tui.log" 2>/dev/null || echo 0)
+  echo "[INFO] mock-llm call count=$calls"
+  if [ "$calls" -ge 5 ] 2>/dev/null; then
+    P=$((P+1)); echo "[PASS] multiple turns observed (>=5 calls)"
+  else
+    F=$((F+1)); echo "[FAIL] too few mock-llm calls (continue turn did not fire)"
+  fi
+
+  rm -rf "$TH"
+  exit $F
+TEST
+
+# ── Test 5: Invisible continue 完整链路（中断式路径，ADR-0188 D4 保留）──
+# turn_end 无中断路径不再触发 `aftermath.autoContinue`，但**中断式**压缩（宿主阈值、
+# 外部适配器、prepareCompaction 不可用）仍保留该语义。此处覆盖其完整链路：
+#   宿主阈值压缩 → 发隐形 marker → context hook 过滤 → LLM 零文本 → 新 turn 恢复。
+# 触发方式：关掉插件策略门（turn_end/agent_end 都不发起），调小模型 contextWindow
+# 与 reserveTokens，让 pi 自己的阈值压缩（reason=threshold）在 2~3 轮内触发。
+test_it "expect: invisible continue full chain on interruptive host compaction" <<'TEST'
+  export MOCK_LLM_RECORD_CONTEXT=1
+  local TH=$(mktemp -d /tmp/cc-inv-int-XXXXXX)
+  tui_copy_extensions "$TH/.pi/extensions" "custom-compaction,pi-journal,pi-logger,mock-llm"
+  mkdir -p "$TH/.pi/logs"
+  tui_setup_sandbox_home "$TH"
+
+  # 插件策略门关闭 → turn_end 无中断路径不发起；由宿主 pi 的阈值触发中断式压缩
+  mkdir -p "$HOME/.pi/agent/extensions-data/custom-compaction"
+  cat > "$HOME/.pi/agent/extensions-data/custom-compaction/config.json" <<'JSON'
+{"v":1,"methods":{"default":{"id":"default","label":"默认摘要","executor":{"kind":"llm","model":"current"},"profile":{"loss":"summarize","cost":"cheap"},"aftermath":{"autoContinue":true,"injectContinueText":false}}},"policy":{"id":"policy","label":"中断式隐形续跑","gates":{"enabled":false,"minMessagesSinceCompact":4,"cooldownMs":60000,"maxConsecutiveIneffective":2},"rows":[{"when":{"minPercent":1},"use":"default"}],"fallback":"wait","candidates":["default"],"advisor":{"enabled":false}}}
+JSON
+
+  # 宿主阈值 = contextWindow - reserveTokens：调小 window 让 pi 自己的 threshold 压缩快速触发
+  node -e '
+    const fs = require("node:fs");
+    const p = process.argv[1];
+    const j = JSON.parse(fs.readFileSync(p, "utf8"));
+    for (let i = 0; i < j.providers["mock-llm"].models.length; i++) {
+      j.providers["mock-llm"].models[i].contextWindow = 4000;
+      j.providers["mock-llm"].models[i].maxTokens = 1024;
+    }
+    fs.writeFileSync(p, JSON.stringify(j));
+  ' "$HOME/.pi/agent/models.json"
+  node -e '
+    const fs = require("node:fs");
+    const p = process.argv[1];
+    const j = JSON.parse(fs.readFileSync(p, "utf8"));
+    j.compaction = { enabled: true, reserveTokens: 1024, keepRecentTokens: 64 };
+    fs.writeFileSync(p, JSON.stringify(j));
+  ' "$HOME/.pi/agent/settings.json"
+
+  # 4 个 prompt（每个 ~1700 tokens），第 2 轮后越过阈值触发宿主压缩
+  local n
+  for n in $(seq 1 4); do
+    {
+      printf 'Prompt %s: ' "$n"
+      for _ in $(seq 1 60); do
+        printf 'The quick brown fox jumps over the lazy dog while the slow turtle reads ancient scrolls in the morning light. '
+      done
+    } > "$TH/prompt$n.txt"
+  done
+
+  export TH
+  {
+    echo '#!/usr/bin/env expect'
+    echo 'set timeout 120'
+    echo 'log_user 1'
+    echo 'set stty_init "cols 80 rows 24"'
+    echo 'cd $env(TH)'
+    echo 'spawn pi -a'
+    echo 'set __saw_alt 0'
+    echo 'set __deadline [expr {[clock seconds] + 30}]'
+    echo 'while {[clock seconds] < $__deadline} {'
+    echo '  set timeout 1'
+    echo '  expect {'
+    echo '    -re {\x1b\[\?1049h} { set __saw_alt 1; exp_continue }'
+    echo '    -re {.+} { exp_continue }'
+    echo '    timeout { if {$__saw_alt} { break } }'
+    echo '  }'
+    echo '}'
+    echo 'if {!$__saw_alt} { puts "\[tui-warn\] 就绪门超时：30s 内未见 alt-screen，后续 prompt 可能被丢弃"; flush stdout }'
+    echo 'set timeout 120'
+    echo 'sleep 1'
+    for n in $(seq 1 4); do
+      echo "send \"[exec cat \$env(TH)/prompt$n.txt]\\r\""
+      echo 'sleep 6'
+    done
+    echo 'sleep 20'
+    echo 'send "/quit\r"'
+    echo 'sleep 2'
+    echo 'expect {'
+    echo '  eof { }'
+    echo '  timeout { exit 124 }'
+    echo '}'
+  } > "$TH/test.exp"
+  chmod +x "$TH/test.exp"
+
+  set +e
+  expect "$TH/test.exp" > "$TH/tui.log" 2>&1
+  set -e
+
+  local ext_log=$(ls -t "$TH"/.pi/logs/custom-compaction_*.log "$HOME"/.pi/logs/custom-compaction_*.log 2>/dev/null | grep -vE '_lab_|_config_' | head -1)
+  echo "=== Log: $ext_log ==="
+  [ -n "$ext_log" ] && grep -E "Compaction completed|Auto-continue|invisible marker" "$ext_log" || echo "(no ext log)"
+
+  local P=0 F=0
+  # 1. 中断式压缩成功后发送隐形 marker（ADR-0188 D4 保留的语义）
+  if [ -n "$ext_log" ] && grep -q "Auto-continue: sending invisible marker" "$ext_log" 2>/dev/null; then
+    P=$((P+1)); echo "[PASS] invisible marker sent after interruptive compaction"
+  else
+    F=$((F+1)); echo "[FAIL] invisible marker not sent (interruptive compaction path regressed)"
   fi
   # 2. LLM 零文本：全程无 marker 泄漏、无空 user 消息（context hook 过滤生效）
   if grep -qE "\[mock-llm-context\].*(has-invisible-marker=true|empty-user=true)" "$TH/tui.log" 2>/dev/null; then

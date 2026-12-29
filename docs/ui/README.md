@@ -13,6 +13,11 @@
 ## 设计稿索引
 
 - [Pi TUI 交互语言：首批四个样板（设计已批准）](interaction-language-pilots.md)
-- [插件 TUI 迁移待办总表：66 个单元的分类、批次与关键项](tui-migration-backlog.md)
-- [custom-compaction：规则、方法库、设置与历史](custom-compaction.md)
+- [插件 TUI 迁移待办总表：65 个单元的分类、批次与关键项](tui-migration-backlog.md)
+- [TUI 交互一致性问题清单与改动计划（口径 A/B/C/D 与批次 0–4）](tui-interaction-audit-plan.md)
+- [preset：默认预设选择与治理页（v1 已实现）](preset.md)
+- [permission-gate：设置入口与规则提升（v1 已实现）](permission-gate.md)
+- [custom-compaction：规则、方法库、设置、历史与规则反馈草图](custom-compaction.md)
 - [review：方案与目标两屏的选项顺序、默认焦点与文案语义](review.md)
+- [pi-sleep-memory：夜间概览、记忆审阅与联动设置（讨论中）](pi-sleep-memory.md)
+- [pi-schedule：定时任务总控面板（已实现）](pi-schedule.md)

@@ -36,6 +36,22 @@ describe('parseToolScript', () => {
 		expect(() => parseToolScript('[{"args":{}}]')).toThrow(/tool|text/);
 		expect(() => parseToolScript('[{"tool":123}]')).toThrow(/tool/);
 	});
+
+	it('delayMs 原样保留（文本 / 工具 / 失败收尾都要带），供「请求仍在途」类用例使用', () => {
+		const script = parseToolScript(
+			JSON.stringify([
+				{ text: 'late', delayMs: 3500 },
+				{ tool: 'bash', args: { command: 'true' }, delayMs: 10 },
+				{ text: '', stopReason: 'aborted', delayMs: 0 },
+			]),
+		);
+		expect(script.map((s) => s.delayMs)).toEqual([3500, 10, 0]);
+	});
+
+	it('delayMs 非法（负数 / 非数字）→ 抛错并点名字段', () => {
+		expect(() => parseToolScript('[{"text":"x","delayMs":-1}]')).toThrow(/delayMs/);
+		expect(() => parseToolScript('[{"text":"x","delayMs":"slow"}]')).toThrow(/delayMs/);
+	});
 });
 
 describe('extractScriptVars', () => {

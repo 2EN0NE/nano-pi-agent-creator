@@ -16,6 +16,8 @@ import type { ModelThinkingLevel } from '@earendil-works/pi-ai';
 import { createLogger } from '@zenone/pi-logger';
 import {
 	Editor,
+	Key,
+	matchesKey,
 	SelectList,
 	SettingsList,
 	truncateToWidth,
@@ -319,7 +321,7 @@ export class RenameSettingsPanel implements Component {
 				editor.invalidate();
 			},
 			handleInput(data: string) {
-				if (data === '\x1b' || data === 'Escape') {
+				if (matchesKey(data, Key.escape) || matchesKey(data, Key.esc)) {
 					finish();
 					return;
 				}
@@ -407,6 +409,7 @@ function availableModelSpecs(ctx: ExtensionContext): string[] {
 
 /** 打开 TUI 配置面板（/auto-rename 无参数入口）。 */
 export function openRenameSettings(ctx: ExtensionContext): void {
+	// dialog-source: human 设置面板入口：仅人类主动打开（ADR-0161 B 类）
 	void ctx.ui.custom<boolean>((tui, theme, _kb, done) => {
 		const panel = new RenameSettingsPanel(tui, theme, {
 			getConfig: () => loadRenameConfig(),

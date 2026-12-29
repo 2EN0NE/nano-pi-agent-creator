@@ -36,6 +36,8 @@ import {
 } from './model-policy-runtime.js';
 import { takeGroupedFocus } from './panel-focus.js';
 import { toModelSpec } from './types.js';
+import { listRuleCandidates } from './rule-promotion.js';
+import { openRulePromotion } from './rule-promotion-ui.js';
 
 interface Sources {
 	getSettings: ReadSettings;
@@ -197,6 +199,7 @@ async function editRule(
 			if (raw === '不限') delete next.complexity;
 			else if (raw === 'low' || raw === 'medium' || raw === 'high') next.complexity = raw;
 		} else {
+			// dialog-source: human 设置面板入口：仅人类主动打开（ADR-0161 B 类）
 			const raw = await ctx.ui.input(
 				`${fields[key]}（留空清除）`,
 				String(row.when?.[key] ?? ''),
@@ -252,6 +255,7 @@ async function editRule(
 			}
 			if (id && id !== row.use && !ids.includes(id)) ids.push(id);
 		}
+		// dialog-source: human 设置面板入口：仅人类主动打开（ADR-0161 B 类）
 		if (!ids.length && !(await ctx.ui.confirm('清空替补？', '仅尝试主方法'))) return;
 		row.alternatives = ids;
 	} else if (action === '查看当前观测') {
@@ -265,6 +269,7 @@ async function editRule(
 		);
 		return;
 	} else if (action === '删除规则') {
+		// dialog-source: human 设置面板入口：仅人类主动打开（ADR-0161 B 类）
 		if (!(await ctx.ui.confirm('删除规则？', describeRow(row)))) return;
 		if (liveGroup.rows.length === 1 && liveGroup.model) {
 			// 没有任意模型组时，「改用任意模型」是空话：说清删除后的真实后果。
@@ -314,6 +319,7 @@ async function manage(ctx: ExtensionCommandContext, group: ModelRuleGroup | unde
 		return;
 	}
 	if (action === '新增模型专用组') {
+		// dialog-source: human 设置面板入口：仅人类主动打开（ADR-0161 B 类）
 		const model = (await ctx.ui.input('精确模型 ID：provider/id'))?.trim();
 		if (!model) return;
 		if (!/^[^/\s*?]+\/[^\s*?]+$/.test(model) || groups.some((g) => g.model === model)) {
@@ -337,6 +343,7 @@ async function manage(ctx: ExtensionCommandContext, group: ModelRuleGroup | unde
 	if (action === '添加规则到当前组') {
 		const use = await chooseMethod(ctx, cfg, '选择压缩动作');
 		if (!use) return;
+		// dialog-source: human 设置面板入口：仅人类主动打开（ADR-0161 B 类）
 		const value = await ctx.ui.input('已用比例下限 (0–100%)', '60');
 		if (value === undefined || !value.trim()) return;
 		const minPercent = Number(value);
@@ -351,6 +358,7 @@ async function manage(ctx: ExtensionCommandContext, group: ModelRuleGroup | unde
 		}
 		const hasCommonGroup = groups.some((g) => !g.model);
 		if (
+			// dialog-source: human 设置面板入口：仅人类主动打开（ADR-0161 B 类）
 			!(await ctx.ui.confirm(
 				'删除专用组？',
 				hasCommonGroup
@@ -394,6 +402,7 @@ export function buildGroupedLines(view: {
 	alternateGroup?: string;
 	hasCommonGroup: boolean;
 	hostLine: string;
+	promotionCount?: number;
 }): string[] {
 	const { cfg, group, preview, alternateGroup, hasCommonGroup } = view;
 	const rows = group?.rows ?? [];
@@ -413,6 +422,9 @@ export function buildGroupedLines(view: {
 				? ['查看任意模型（当前不参与匹配）']
 				: []),
 		'管理模型组与规则顺序',
+		...(view.promotionCount !== undefined
+			? [`规则反馈与提升 · 待看 ${view.promotionCount} 条`]
+			: []),
 	];
 }
 
@@ -521,6 +533,7 @@ export async function openGroupedPanel(ctx: ExtensionCommandContext, sources: So
 		const atLine = hostEnabled && input ? hostThreshold(input, sources.getSettings) : undefined;
 		const gate = simulated ? undefined : sources.gate();
 		const rows = group?.rows ?? [];
+		const promotionCount = listRuleCandidates(ctx.cwd, cfg).length;
 		const lines = buildGroupedLines({
 			cfg,
 			group,
@@ -528,6 +541,7 @@ export async function openGroupedPanel(ctx: ExtensionCommandContext, sources: So
 			alternateGroup,
 			hasCommonGroup: groups.some((g) => !g.model),
 			hostLine: hostLine(hostEnabled, atLine),
+			promotionCount,
 		});
 		let selected = Math.min(
 			cursor ??
@@ -608,6 +622,8 @@ export async function openGroupedPanel(ctx: ExtensionCommandContext, sources: So
 				composition: simulated ? undefined : sources.composition(),
 			});
 		} else if (picked === lines.length - 1) {
+			await openRulePromotion(ctx);
+		} else if (picked === lines.length - 2) {
 			if ((await manage(ctx, group)) === 'other')
 				await openPolicyPanel(ctx, sources.skillNames, 'methods');
 		} else if (picked > rows.length + 1) {

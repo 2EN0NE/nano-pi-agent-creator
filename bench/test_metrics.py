@@ -10,6 +10,7 @@
 
 import json
 import os
+import shutil
 import sys
 import tempfile
 import unittest
@@ -401,6 +402,46 @@ class ProcessMetricsTest(unittest.TestCase):
         with mock.patch.dict(os.environ, {"BENCH_CONTEXT_WINDOW": ""}):
             result = metrics.build_result(self.cell, 1.0, "m", "low", [], (), True)
         self.assertIsNone(result["peak_context_percent"])
+
+
+class RouterDecisionsTest(unittest.TestCase):
+    """票 12：bench 侧读路由决策 jsonl，复算派发分布（print 模式下状态栏不渲染，触发标记判不了）。"""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.cell = os.path.join(self.tmp, "cell")
+        self.home = os.path.join(self.tmp, "home")
+        os.makedirs(self.cell)
+        d = os.path.join(
+            self.home, ".pi", "agent", "extensions-data", "pi-model-router", "runtime", "decisions"
+        )
+        os.makedirs(d)
+        with open(os.path.join(d, "2026-01-01.jsonl"), "w") as fh:
+            fh.write(json.dumps({"kind": "dispatch", "tier": "general", "model": "p/m-a"}) + "\n")
+            fh.write(json.dumps({"kind": "dispatch", "tier": "cheap", "model": "p/m-b"}) + "\n")
+            fh.write(json.dumps({"kind": "paused-by-preset", "tier": "general"}) + "\n")
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_aggregates_dispatch_distribution(self):
+        out = metrics.scan_router_decisions(self.cell, home_dir=self.home)
+        self.assertEqual(out["total"], 3)
+        self.assertEqual(out["dispatches"], 2)
+        self.assertEqual(out["byKind"], {"dispatch": 2, "paused-by-preset": 1})
+        self.assertEqual(out["byModel"], {"p/m-a": 1, "p/m-b": 1})
+        self.assertEqual(out["byTier"], {"general": 1, "cheap": 1})
+
+    def test_no_decisions_is_zero_not_missing(self):
+        out = metrics.scan_router_decisions(self.cell, home_dir=os.path.join(self.tmp, "empty"))
+        self.assertEqual(out["total"], 0)
+        self.assertEqual(out["dispatches"], 0)
+        self.assertEqual(out["byKind"], {})
+
+    def test_result_carries_router_decisions(self):
+        with mock.patch.dict(os.environ, {"BENCH_HOME_ARM": self.home}):
+            result = metrics.build_result(self.cell, 1.0, "m", "low", [], (), False)
+        self.assertEqual(result["router_decisions"]["dispatches"], 2)
 
 
 if __name__ == "__main__":

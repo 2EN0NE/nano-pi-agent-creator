@@ -15,11 +15,13 @@ import { fileURLToPath } from 'node:url';
 
 const REPO_ROOT = fileURLToPath(new URL('../../../', import.meta.url));
 const SCRIPT = join(REPO_ROOT, 'scripts', 'check-tui-compliance.ts');
-const TSX = join(REPO_ROOT, 'node_modules', '.bin', 'tsx');
+const TSX = import.meta.resolve('tsx');
 
 function run(cwd: string, args: string[] = ['--error']): { code: number; out: string } {
 	try {
-		const out = execFileSync(TSX, [SCRIPT, ...args], {
+		// 直接走 Node loader 而非 tsx CLI：CLI 会建 Unix IPC 管道，部分沙箱对 /tmp 管道 EPERM。
+		// 对检查脚本行为无影响，也不依赖夹具目录下的 node_modules。
+		const out = execFileSync(process.execPath, ['--import', TSX, SCRIPT, ...args], {
 			cwd,
 			encoding: 'utf8',
 			stdio: ['ignore', 'pipe', 'pipe'],
@@ -86,6 +88,45 @@ describe('hardcoded-key-literal', () => {
 				'export function handleInput(input: string) {',
 				"\tif (matchesKey(input, Key.escape) || input === '\\x1b') return 'escape';",
 				"\tif (input === 'q') return 'quit';",
+				'}',
+				'',
+			].join('\n'),
+		);
+		try {
+			const { code, out } = run(dir);
+			expect(code).toBe(0);
+			expect(out).toContain('未发现违规');
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	it('双引号、命名按键大小写和 toLowerCase 都纳入检查', () => {
+		const dir = makeFixture(
+			[
+				'export function handleInput(data: string) {',
+				'\tif (data === "\\x1b") return;',
+				"\tif (data === 'escape') return;",
+				"\tif (data?.toLowerCase() === 'ArrowUp') return;",
+				'}',
+				'',
+			].join('\n'),
+		);
+		try {
+			const { code, out } = run(dir);
+			expect(code).toBe(1);
+			for (const line of [2, 3, 4]) expect(out).toContain(`extensions/fixture.ts:${line}`);
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	it('parseKey 归一化后的语义键比较放行', () => {
+		const dir = makeFixture(
+			[
+				'export function handleInput(input: string) {',
+				'\tconst key = parseKey(input) ?? input;',
+				"\tif (key === 'escape') return;",
 				'}',
 				'',
 			].join('\n'),
@@ -449,3 +490,215 @@ describe('panel-missing-top-border（注释剥离的引号感知）', () => {
 		}
 	});
 });
+
+/**
+ * 检测 8：`?` 帮助命令表。
+ * 帮助里只能列真实命令；面板私键（Enter/t/n/d）不能伪装成命令，命令描述不能写面板操作教程。
+ */
+describe('help-command-usage / help-description-key-hints', () => {
+	it('非斜杠 usage 与面板键教程描述会被抓', () => {
+		const dir = makeFixture(
+			[
+				'const commands = [',
+				"\t{ usage: 'Enter', description: '编辑选中规则' },",
+				"\t{ usage: 't', description: '启用 / 停用（按 Tab 切换）' },",
+				"\t{ usage: '/pricing', description: '打开面板；面板内按键见 footer' },",
+				'];',
+				'',
+			].join('\n'),
+		);
+		try {
+			const { code, out } = run(dir);
+			expect(code).toBe(1);
+			expect(out).toContain('[help-command-usage]');
+			expect(out).toContain('[help-description-key-hints]');
+			expect(out).toContain('extensions/fixture.ts:2');
+			expect(out).toContain('extensions/fixture.ts:3');
+			expect(out).toContain('extensions/fixture.ts:4');
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	it('多行块注释不改变报错行号（行号与源文件对齐）', () => {
+		const dir = makeFixture(
+			[
+				'/**',
+				' * 顶部 JSDoc',
+				' * 第二行',
+				' */',
+				'export const commands = [',
+				"\t{ usage: 'Enter', description: '编辑' },",
+				'];',
+				'',
+			].join('\n'),
+		);
+		try {
+			const { code, out } = run(dir);
+			expect(code).toBe(1);
+			expect(out).toContain('extensions/fixture.ts:6');
+			expect(out).not.toContain('extensions/fixture.ts:2');
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	it('合法命令模板与流程箭头放行', () => {
+		const dir = makeFixture(
+			[
+				'const commands = [',
+				"\t{ usage: '/review <路径>', description: '启动一次评审（方案 → 目标 → 执行）' },",
+				"\t{ usage: '/org status|fleet [org]', description: '状态 / 成员清单' },",
+				'];',
+				'',
+			].join('\n'),
+		);
+		try {
+			const { code, out } = run(dir);
+			expect(code).toBe(0);
+			expect(out).toContain('未发现违规');
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+});
+
+function makePluginFixture(name: string, source: string): string {
+	const dir = mkdtempSync(join(tmpdir(), 'tui-help-coverage-'));
+	const plugin = join(dir, 'extensions', 'demo', name);
+	mkdirSync(plugin, { recursive: true });
+	mkdirSync(join(dir, 'test', 'e2e', 'extensions'), { recursive: true });
+	writeFileSync(join(plugin, 'package.json'), JSON.stringify({ name: 'fixture' }));
+	writeFileSync(join(plugin, 'index.ts'), source);
+	return dir;
+}
+
+describe('panel-help-coverage', () => {
+	it('公开命令 + 自绘面板但没有 ? 帮助接线会被抓', () => {
+		const dir = makePluginFixture(
+			'no-help',
+			[
+				'export default (pi: any) => {',
+				"\tpi.registerCommand('demo', { handler: async (_a: string, ctx: any) => {",
+				'\t\tawait ctx.ui.custom(() => ({}));',
+				'\t} });',
+				'};',
+				'',
+			].join('\n'),
+		);
+		try {
+			const { code, out } = run(dir);
+			expect(code).toBe(1);
+			expect(out).toContain('[panel-help-coverage]');
+			expect(out).toContain('extensions/demo/no-help');
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	it('泛型调用 ctx.ui.custom<T>(...) 的自绘面板同样被识别', () => {
+		const dir = makePluginFixture(
+			'generic-panel',
+			[
+				'export default (pi: any) => {',
+				"\tpi.registerCommand('demo', { handler: async (_a: string, ctx: any) => {",
+				'\t\tawait ctx.ui.custom<string>(() => ({ render: () => [] }) as any);',
+				'\t} });',
+				'};',
+				'',
+			].join('\n'),
+		);
+		try {
+			const { code, out } = run(dir);
+			expect(code).toBe(1);
+			expect(out).toContain('[panel-help-coverage]');
+			expect(out).toContain('extensions/demo/generic-panel');
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	it('接入 withPluginHelp 后放行；纯文本命令 / 纯库不误报', () => {
+		const dir = makePluginFixture(
+			'with-help',
+			[
+				"import { withPluginHelp } from '@zenone/pi-tui-helpers';",
+				'export default (pi: any) => {',
+				"\tpi.registerCommand('demo', { handler: async (_a: string, ctx: any) => {",
+				'\t\tconst panel = withPluginHelp({} as any, {} as any);',
+				'\t\tawait ctx.ui.custom(() => panel);',
+				'\t} });',
+				'};',
+				'',
+			].join('\n'),
+		);
+		// 纯文本命令（无自绘面板）与纯库（无命令无面板）都不应触发覆盖检查
+		writePlugin(
+			dir,
+			'text-cmd',
+			[
+				'export default (pi: any) => {',
+				"\tpi.registerCommand('text', { handler: async () => {} });",
+				'};',
+				'',
+			].join('\n'),
+		);
+		writePlugin(dir, 'pure-lib', 'export const VERSION = 1;\n');
+		try {
+			const { code, out } = run(dir);
+			expect(code).toBe(0);
+			expect(out).toContain('未发现违规');
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	it('显式例外清单登记的插件放行', () => {
+		const dir = mkdtempSync(join(tmpdir(), 'tui-help-coverage-'));
+		mkdirSync(join(dir, 'test', 'e2e', 'extensions'), { recursive: true });
+		writePlugin(
+			dir,
+			'sandbox',
+			[
+				'export default (pi: any) => {',
+				"\tpi.registerCommand('demo', { handler: async (_a: string, ctx: any) => {",
+				'\t\tawait ctx.ui.custom(() => ({}));',
+				'\t} });',
+				'};',
+				'',
+			].join('\n'),
+			'security',
+		);
+		try {
+			const { code, out } = run(dir);
+			expect(code).toBe(0);
+			expect(out).toContain('未发现违规');
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	it('例外清单指向不存在的插件目录会报孤儿例外', () => {
+		const dir = mkdtempSync(join(tmpdir(), 'tui-help-coverage-'));
+		mkdirSync(join(dir, 'test', 'e2e', 'extensions'), { recursive: true });
+		// 父分类目录存在、但注册过的例外插件目录不在 → 例外条目已腐烂
+		mkdirSync(join(dir, 'extensions', 'security'), { recursive: true });
+		try {
+			const { code, out } = run(dir);
+			expect(code).toBe(1);
+			expect(out).toContain('[panel-help-coverage]');
+			expect(out).toContain('extensions/security/sandbox');
+			expect(out).toContain('帮助覆盖例外指向的插件不存在');
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+});
+
+/** 在夹具仓库里建一个带 package.json 的插件目录（category 可含子路径）。 */
+function writePlugin(dir: string, name: string, source: string, category = 'demo'): void {
+	const plugin = join(dir, 'extensions', category, name);
+	mkdirSync(plugin, { recursive: true });
+	writeFileSync(join(plugin, 'package.json'), JSON.stringify({ name: 'fixture' }));
+	writeFileSync(join(plugin, 'index.ts'), source);
+}

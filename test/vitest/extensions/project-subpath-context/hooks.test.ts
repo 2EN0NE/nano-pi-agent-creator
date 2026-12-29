@@ -16,6 +16,7 @@ const configState = {
 		enabled: true,
 		tools: ['read'] as string[],
 		maxFileSizeBytes: 65536,
+		ancestorFiles: [] as string[],
 	},
 	saved: undefined as unknown,
 };
@@ -98,7 +99,12 @@ afterAll(async () => {
 });
 
 beforeEach(() => {
-	configState.current = { enabled: true, tools: ['read'], maxFileSizeBytes: 65536 };
+	configState.current = {
+		enabled: true,
+		tools: ['read'],
+		maxFileSizeBytes: 65536,
+		ancestorFiles: [],
+	};
 	configState.saved = undefined;
 	delete (globalThis as Record<string, unknown>).__skillsApi;
 });
@@ -128,7 +134,7 @@ describe('read 触发面', () => {
 			'<instruction path="sub/AGENTS.md" scope="sub/**">',
 		);
 		expect(result?.content[1].text).toContain('sub rules');
-		expect(ctx.ui.setStatus).toHaveBeenCalledWith('subpath', '| subctx:1');
+		expect(ctx.ui.setStatus).toHaveBeenCalledWith('subpath', '| subctx:0/1');
 	});
 
 	it('读取失败不注入（成功才并入）', async () => {
@@ -162,6 +168,70 @@ describe('read 触发面', () => {
 		handlers.get('session_compact')!({}, ctx);
 		const again = await access(handlers, ctx, 'sub/a.ts');
 		expect(again?.content[1].text).toContain('sub rules');
+	});
+
+	it('turn_end 无中断边界压缩（不派发 session_compact）也重置并重发', async () => {
+		const { pi, handlers } = buildPi();
+		projectSubpathContext(pi as never);
+		let branch: Array<{ type: string; id: string }> = [];
+		const ctx = buildCtx(root, {
+			sessionManager: { getBranch: () => branch },
+		});
+
+		expect(await access(handlers, ctx, 'sub/a.ts')).toBeDefined();
+		expect(await access(handlers, ctx, 'sub/a.ts')).toBeUndefined();
+
+		// 模拟 turn_end 边界压缩提交：分支追加 compaction 条目，但不派发 session_compact
+		branch = [{ type: 'compaction', id: 'comp-1' }];
+		await handlers.get('before_agent_start')!(
+			{ systemPromptOptions: { contextFiles: [] } },
+			ctx,
+		);
+		const again = await access(handlers, ctx, 'sub/a.ts');
+		expect(again?.content[1].text).toContain('sub rules');
+	});
+
+	it('同 run 内 turn_end 压缩（不经 before_agent_start）在后续工具调用时重置并重发', async () => {
+		const { pi, handlers } = buildPi();
+		projectSubpathContext(pi as never);
+		let branch: Array<{ type: string; id: string }> = [];
+		const ctx = buildCtx(root, {
+			sessionManager: { getBranch: () => branch },
+		});
+
+		expect(await access(handlers, ctx, 'sub/a.ts')).toBeDefined();
+		expect(await access(handlers, ctx, 'sub/a.ts')).toBeUndefined();
+
+		// 模拟 run 中途 turn_end 边界压缩：分支追加 compaction，但不派发 session_compact、
+		// 也不触发 before_agent_start（pi 只在每次 _startRun 开头发一次）。
+		branch = [{ type: 'compaction', id: 'comp-mid' }];
+		const again = await access(handlers, ctx, 'sub/a.ts');
+		expect(again?.content[1].text).toContain('sub rules');
+	});
+
+	it('tool_call 与 tool_result 之间检测到新压缩条目时，不误清当前工具的 discovery', async () => {
+		const { pi, handlers } = buildPi();
+		projectSubpathContext(pi as never);
+		let branch: Array<{ type: string; id: string }> = [];
+		let leaf = 'leaf-1';
+		const ctx = buildCtx(root, {
+			sessionManager: {
+				getBranch: () => branch,
+				getLeafId: () => leaf,
+			},
+		});
+
+		// tool_call 阶段尚未发生压缩，发现 sub/AGENTS.md 并存入 pending
+		await handlers.get('tool_call')!({ ...readEvent('sub/a.ts', 'call-mid') }, ctx);
+
+		// tool_call 与 tool_result 之间分支新增了 compaction 条目
+		branch = [{ type: 'compaction', id: 'comp-between' }];
+		leaf = 'leaf-2';
+
+		// tool_result 先消费本次 discovery，再同步压缩状态：规范必须成功入表并注入
+		const res = handlers.get('tool_result')!({ ...resultEvent('call-mid') }, ctx) as
+			{ content: { type: string; text: string }[] } | undefined;
+		expect(res?.content[1]?.text).toContain('sub rules');
 	});
 
 	it('会话树导航后重发（session_tree 只发自己，不发 session_start）', async () => {
@@ -290,6 +360,102 @@ describe('/subpath 命令', () => {
 
 		await commands.get('subpath')!.handler('on', ctx);
 		expect(configState.current.enabled).toBe(true);
-		expect(ctx.ui.setStatus).toHaveBeenCalledWith('subpath', '| subctx:1');
+		expect(ctx.ui.setStatus).toHaveBeenCalledWith('subpath', '| subctx:0/1');
+	});
+});
+
+/**
+ * 状态栏 `| subctx:P↑/D`（ADR-0152「修订」）。
+ *
+ * 三条判据：① `P`/`D` 是两组独立读数；② 箭头只出现在**相对上一次渲染**变化的那一次，下一次自动回落；
+ * ③ 首次读数只是基线，不显箭头（否则每次启动都误报一次变化）。
+ */
+describe('状态栏读数与箭头', () => {
+	const runStart = async (
+		handlers: Map<string, Handler>,
+		ctx: unknown,
+		contextFiles: { path: string; content: string }[],
+	) => handlers.get('before_agent_start')!({ systemPromptOptions: { contextFiles } }, ctx);
+
+	const ancestors = (n: number) =>
+		Array.from({ length: n }, (_, i) => ({ path: `/anc/${i}/AGENTS.md`, content: 'x' }));
+
+	it('父级读数来自 system prompt 的 contextFiles，后代段加载后给出 ↑', async () => {
+		const { pi, handlers } = buildPi();
+		projectSubpathContext(pi as never);
+		const ctx = buildCtx(root) as ReturnType<typeof buildCtx>;
+
+		// 基线：只显示读数，不带箭头。
+		await runStart(handlers, ctx, ancestors(2));
+		expect(ctx.ui.setStatus).toHaveBeenLastCalledWith('subpath', '| subctx:2/0');
+
+		const setStatus = ctx.ui.setStatus as ReturnType<typeof vi.fn>;
+		setStatus.mockClear();
+		await access(handlers, ctx, 'sub/a.ts');
+		// D 增：箭头跟着后代段数字，父级数字不动。
+		expect(setStatus).toHaveBeenLastCalledWith('subpath', '| subctx:2/1↑');
+	});
+
+	it('启动后的首条真实请求不误报 ↑（session_start 不建立 P 基线）', async () => {
+		const { pi, handlers } = buildPi();
+		projectSubpathContext(pi as never);
+		const ctx = buildCtx(root) as ReturnType<typeof buildCtx>;
+		const setStatus = ctx.ui.setStatus as ReturnType<typeof vi.fn>;
+
+		// 真实时序：pi 先发 `session_start`（此刻还没有 system prompt，P 只能是占位 0），再发首条请求。
+		await handlers.get('session_start')!({}, ctx);
+		expect(setStatus).toHaveBeenLastCalledWith('subpath', undefined);
+
+		setStatus.mockClear();
+		await runStart(handlers, ctx, ancestors(2));
+		// 首条请求才是基线：读数进屏幕，不带箭头（ADR-0152「修订」判据 ①）。
+		expect(setStatus).toHaveBeenLastCalledWith('subpath', '| subctx:2/0');
+	});
+
+	it('箭头持续到下一轮请求开始，随后回落纯数字', async () => {
+		const { pi, handlers } = buildPi();
+		projectSubpathContext(pi as never);
+		const ctx = buildCtx(root) as ReturnType<typeof buildCtx>;
+		const setStatus = ctx.ui.setStatus as ReturnType<typeof vi.fn>;
+
+		await runStart(handlers, ctx, ancestors(2));
+		await access(handlers, ctx, 'sub/a.ts');
+		// 同一条 tool_result 里「加载」与「注入」各渲染一次，箭头必须撑到最后一次。
+		expect(setStatus).toHaveBeenLastCalledWith('subpath', '| subctx:2/1↑');
+
+		setStatus.mockClear();
+		// 下一轮请求开始 = 箭头回落点（唯一一次「读数没变但文本变了」的写入）。
+		await runStart(handlers, ctx, ancestors(2));
+		expect(setStatus).toHaveBeenLastCalledWith('subpath', '| subctx:2/1');
+
+		setStatus.mockClear();
+		// 读数与文本都没变 → 不写屏幕。
+		await runStart(handlers, ctx, ancestors(2));
+		expect(setStatus).not.toHaveBeenCalled();
+	});
+
+	it('父级减少时显示 ↓', async () => {
+		const { pi, handlers } = buildPi();
+		projectSubpathContext(pi as never);
+		const ctx = buildCtx(root) as ReturnType<typeof buildCtx>;
+
+		await runStart(handlers, ctx, ancestors(2));
+		await runStart(handlers, ctx, ancestors(1));
+		expect(ctx.ui.setStatus).toHaveBeenLastCalledWith('subpath', '| subctx:1↓/0');
+	});
+
+	it('关闭后清空状态栏，重新打开按读数重建', async () => {
+		const { pi, handlers, commands } = buildPi();
+		projectSubpathContext(pi as never);
+		const ctx = buildCtx(root) as ReturnType<typeof buildCtx>;
+
+		await runStart(handlers, ctx, ancestors(2));
+		await access(handlers, ctx, 'sub/a.ts');
+		await commands.get('subpath')!.handler('off', ctx);
+		expect(ctx.ui.setStatus).toHaveBeenLastCalledWith('subpath', undefined);
+
+		await commands.get('subpath')!.handler('on', ctx);
+		// P 在关闭时被丢弃（enabled=false 会清读数），重新打开需等下一轮 before_agent_start 才回来。
+		expect(ctx.ui.setStatus).toHaveBeenLastCalledWith('subpath', '| subctx:0/1');
 	});
 });

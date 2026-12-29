@@ -52,6 +52,7 @@ profiles:
             - secret-firewall # 密钥泄露防火墙（npm 包）
             - trust-github-repos # 自动信任受信 owner 的仓库
             - protected-paths # 阻止写入受保护路径
+            - sandbox # cwd 锚定的 OS 级沙箱（ADR-0163）：bash/write/edit/read 的内核边界
             # ── 更精准的工具 ──
             # ❌ multi-edit 需要 npm 包 diff（仅本项目 node_modules 有），不放 global
             - structured-output # terminate 工具  ⚠ tool: structured_output
@@ -65,7 +66,6 @@ profiles:
             - notify # agent 完成时桌面通知
             - no-sleep # macOS 防睡眠（caffeinate）
             - continue # /continue 续写快捷命令
-            - cloud-sessions # 云会话同步（npm 包）
             # ── agent 组织（目录绑定 agent 框架，ADR-0038） ──
             - control # 对等会话通信（org 依赖；仅 --session-control 时建 socket）
             - org # 目录绑定 agent 组织：join/派发/可指认/注意力/健康（多 agent 场景按需加载）
@@ -88,8 +88,6 @@ profiles:
             - whimsical # working 行俏皮话（事件驱动的当下相，ADR-0109）
             - custom-rename # 新 session 首轮自动命名（/auto-rename 开关）
             - message-time # user/assistant 消息顶部时间注记（三段式日期）
-            # /plannotator-tui 在 Herdr 面板里评审（依赖 herdr 的 annotate 插件）
-            - plannotator-tui
             # ── 上下文组装 ──
             - goal # 设立目标与时间、预算等限制
             - custom-compaction # 自定义压缩策略（配置在 ~/.pi/agent/extensions-data/）
@@ -97,7 +95,8 @@ profiles:
             - project-subpath-context # 子路径上下文（双段载体，ADR-0152）
             # ── 元管理 ──
             - preset # preset 管理（聚合 tools/skills 等 4 子模块）⚠ flag: --preset
-            - session-tree-label # 快捷键进行session-tree打标
+            - ui-decision # 判定模型能力总控（/ui-decision，ADR-0140）
+            - pi-schedule # 定时任务总控（/schedule，ADR-0187）：总控门/登记表/私有凭证与 OS 调度原语
             - ci-watch
             - worktree # /worktree git worktree 隔离开发管理 ⚠ flag: --worktree
         # ── 全局通用技能（research/ 和分析类 analyze/） ──
@@ -108,6 +107,7 @@ profiles:
         skills:
             # 基础
             - commit
+            - pi-extension-authoring # 跨项目 Pi 扩展开发指南，按任务加载
             - pi-classifier-doctor # 判定模型（决策模型）诊断：探针 + 判据表 + 双源 key 陷阱
             # research/ — 信息获取与研究
             - native-web-search
@@ -129,7 +129,7 @@ profiles:
     # smart-context 等）与演示插件（demo-*）。
     #
     # 技能按分类同步：
-    #   - development/ + tooling/ → project profile（开发流程 + 工具链）
+    #   - development/ + tooling/ → 主要在 project profile（全局通用技能例外）
     #   - research/ + analyze/   → user-install profile（信息获取 + 分析规划）
     #   - communication/         → 两个 profile 都不含（沟通文档类按需使用）
     project:
@@ -157,14 +157,13 @@ profiles:
                 # 纯库包（无 `pi` manifest，不被 pi 加载）：只作为 `@zenone/*` 依赖经
                 # 仓库根 node_modules 解析。当成扩展同步进 .pi/extensions/ 会被 pi 当扩展加载。
                 - pi-analytics-export
-                # 样板验收前仅允许内联点名同步；不随默认 profile 推广。
-                - ui-decision
                 # 不常用 / 需特殊 setup（两个 profile 都排除）
                 - pi-rate-limiter
-                - sandbox
                 - file-trigger
                 # 已放 user-install 的全局插件（避免冲突）
                 - _widget-wrangler
+                - ui-decision # 已提升为用户级（原「样板验收前点名安装」）
+                - sandbox
                 - selector
                 - pi-logger
                 - pi-journal # 已放 user-install（会话事实流水）：漏排除会重复注册
@@ -203,13 +202,13 @@ profiles:
                 - project-subpath-context # 已放 user-install（ADR-0152）：漏排除会重复注册
                 - preset
                 - quit
-                - session-tree-label
                 - ci-watch
                 - worktree
                 - goal
                 - custom-rename # 已放 user-install（会话自动命名）
                 - message-time # 已放 user-install（消息时间注记）
-                - plannotator-tui # 已放 user-install（Herdr 面板评审）
+                - pi-schedule # 已放 user-install（定时任务总控，ADR-0187）
+                - plannotator-tui # 已移出 user-install（30 天零使用，工单 01）；保留排除以防项目级误同步
                 # 以下插件为不常用或待观察
                 - control # 已放 user-install（agent 组织，ADR-0038）
                 - org # 已放 user-install（agent 组织，ADR-0038）
@@ -230,6 +229,9 @@ profiles:
 # 这是本清单的唯一真相；profile 段的注释只说明原因，不重复列名单。
 # 旧键 `retired: string[]` 仍可用，等价于 `retiredAssets.extensions`（读入时告警）。
 retiredAssets:
+    prompts:
+        - init-pi-extension-dev.md # 仅本地尝试过，曾同步的副本需剪枝
+        - init-pi-extension-guide.md
     extensions:
         - tools # 内嵌进 preset（preset/tools.ts 注册 /tools）
         - skills # 内嵌进 preset（preset/skills.ts 注册 /skills）
@@ -237,6 +239,7 @@ retiredAssets:
         - prompt-editor # 内嵌进 preset（preset/prompt-editor.ts 注册 /prompt）
         - mode-switcher # ADR-0093：preset 吸收，/mode 已并入 /preset
         - test-analysis # 并入 review（目录插件）
+        - doc-review # 并入 review：文稿管线按需加载（工单 03/04）
         - session-breakdown # 并入 session-analytics
         - git-checkpoint # ADR-0094：由 pi-rewind 取代
         - pi-eventlog # ADR-0116 改名 pi-journal（旧目录残留会双装）
@@ -246,6 +249,8 @@ retiredAssets:
         - git-merge-and-resolve
         # 2026-12 退役：凌晨 00:00-05:59 硬阻断全部工具，日常用不上（判定是否需要干活另有其道）
         - go-to-bed
+        # 2026-12 退役：演示插件，project '*' 误装泄漏到项目 profile
+        - demo-input-transform-streaming
         # 冒号改名退役（ADR-0151）：`DEMO:` 是 NTFS 保留字符，会让仓库在 Windows 上
         # 无法检出。源目录已统一为 `demo-*`；旧目标里的 `DEMO:*` 副本必须剪掉，否则与
         # 新副本双装（各自注册同名命令/工具）。
@@ -255,6 +260,8 @@ retiredAssets:
         # 最早的无前缀名（重命名为 `DEMO:input-transform-streaming` 之前的形态）：
         # 留在目标里会与改名后的新副本双装，故一并列入剪枝。
         - input-transform-streaming
+        # 2026-12 退役：/label 与 leader 快捷键并入 pi-session-tree（ADR-0178 D5）
+        - session-tree-label
     # 曾由本仓维护的中文翻译副本，2026-11 单源化改走 ~/.agents/skills（Matt Pocock 技能包，英文上游）。
     # 代价：新机器 / 未装上游技能包的环境没有这些技能；中文 reading 变为英文。
     skills:

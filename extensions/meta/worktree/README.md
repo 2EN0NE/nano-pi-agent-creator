@@ -137,6 +137,7 @@ Worktree 环境设置（symlink 与本地 exclude）
 
 - 删除前应用 `status --ignored` 列出会静默丢失的文件；本插件会提示但不做备份。
 - `reset --hard` / `clean -fd` 这类破坏性操作它自身遵守禁用约定。
+- **确认菜单例外（显式登记）**：确认/操作菜单允许 `Enter` 与 `Space` 都提交当前选中项（属于规范允许的纯确认菜单例外）；`Space` 不切换列表选中行、不改写操作目标。Esc 取消并返回上一层。多选面板（`MultiSelectPanel`）不属此例外：`Space` 只切勾选、`Enter` 才确认，footer 按实际键位写。
 
 ## 依赖与版本
 

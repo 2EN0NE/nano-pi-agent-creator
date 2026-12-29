@@ -65,8 +65,7 @@ const targetRoot = join(out, namespace);
 const units = discoverUnits(process.cwd());
 if (all) {
 	for (const { kind, id } of units) {
-		// The first TUI pilot is opt-in until user acceptance (SPEC-0003 C5).
-		if (kind !== 'extension' || id !== 'ui-decision') selectedIds.add(`${kind}:${id}`);
+		selectedIds.add(`${kind}:${id}`);
 	}
 }
 

@@ -135,11 +135,13 @@ pi-lab（`extensions/meta/pi-lab/`）是实验框架，不自带实验。消费�
 - **问题**：在扩展工厂函数里 `pi.getFlag('my-flag')` 读到的是**默认值**（`registerFlag` 声明的那个），不是用户命令行传的真值。
 - **根因**：argv 解析发生在**扩展加载之后**、`session_start` **之前**。所以「工厂期读一次 flag 缓存起来」不可靠；
   若另一个扩展在**更早注册的 `session_start` handler** 里依赖这份缓存（handler 按加载顺序执行、pi 不排序），
-  就会误判成「未授权/未启用」，且只留一条 warn（默认失效，静默）。实测复现：`permission-gate` e2e 首跑
-  `[arm-channel] arm() 被拒绝：启动命令未带 --unattended-confirm`。
-- **修复**：**不要在加载期把 flag 值当最终结论**。两种写法：① 真正使用点（命令/`arm()`/状态查询）**回读**
-  `pi.getFlag()`——需要把 `pi` 存进状态里（`selector/unattended.ts` 的
-  `arm()` / `hasLicense()` / `unattendedStatus()` 即此写法）；
+  就会误判成「未授权/未启用」，且只留一条 warn（默认失效，静默）。实测现象（ADR-0161 之前）：`permission-gate`
+  e2e 首跑时通道辅助扩展读到「未授权」，日志 `arm() 被拒绝：启动命令未带 --unattended-confirm`——该辅助扩展与
+  `arm()` 已随 ADR-0161 退役，但「出厂期读 flag」这个根因不变。
+- **修复**：**不要在加载期把 flag 值当最终结论**。两种写法：① 真正使用点**回读** `pi.getFlag()`——需要把 `pi`
+  存进状态里，由单点函数统一回读（`selector/no-agent.ts` 的 `refreshLicense()` 即此写法，
+  `isEnabled()` / `noAgentStatus()` 都经它取真值；该函数另有边界兜底（`getFlag` 在 runner
+  `invalidate()` 后会 `assertActive()` 抛错，失败时沿用上次回读值并留一条 `warn`））；
   ② 或把逻辑挪到 `session_start` 之后、且不依赖 handler 顺序的事件（如 `before_agent_start`）。
 - **触发条件**：用 flag 当**开关/许可**（尤其要和别处共享状态）时必踩；只做「有值就换默认行为」的一次性读取可不受影响。
   配套：`--flag` 必须由扩展 `registerFlag` 注册，否则 pi 直接以 `Unknown option` 退出（ADR-0051 `D8`）；

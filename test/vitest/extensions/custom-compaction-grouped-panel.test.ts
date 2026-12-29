@@ -210,6 +210,18 @@ describe('模型规则组首页', () => {
 		expect(groupedKeyAction('\x1b[B')).toEqual({ type: 'move', delta: 1 });
 		expect(groupedKeyAction('m')).toBeUndefined();
 	});
+
+	it('规则页有可进入的「规则反馈与提升 · 待看 N 条」入口', () => {
+		const lines = buildGroupedLines({
+			cfg: config(),
+			group: config().policy.modelGroups![0],
+			hasCommonGroup: true,
+			hostLine: hostLine(true, false),
+			promotionCount: 2,
+		});
+		expect(lines.at(-1)).toBe('规则反馈与提升 · 待看 2 条');
+		expect(lines.at(-2)).toBe('管理模型组与规则顺序');
+	});
 });
 
 describe('面板焦点交接', () => {

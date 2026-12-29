@@ -1,6 +1,6 @@
 {
 	"name": "@zenone/pi-org",
-	"version": "0.1.0",
+	"version": "0.2.1",
 	"type": "module",
 	"pi": {
 		"requires": [
@@ -8,7 +8,8 @@
 		],
 		"extensions": [
 			"./index.ts"
-		]
+		],
+		"skills": []
 	},
 	"scripts": {
 		"clean": "echo 'nothing to clean'",

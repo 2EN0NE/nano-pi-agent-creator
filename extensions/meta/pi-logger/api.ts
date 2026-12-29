@@ -335,6 +335,46 @@ export function createLogger(name: string): Logger {
 	return logger;
 }
 
+// ============================================================================
+// Attended wait accounting (shared via globalThis, like the EventBus)
+//
+// 有些扩展在 `tool_call` 钩子内**等待外部**（人工确认框 / 模型背书 LLM）——那段时间
+// 计入 tool_execution_start→end 的 wall，但不是「钩子链自身开销」。扩展用 noteAttendedWait
+// 报告这段耗时，lifecycle-capture 的 hook overhead 告警会把它从 wall 中扣除并单列 attendedMs。
+// ============================================================================
+
+const GLOBAL_ATTENDED_WAIT_KEY = '__pi_logger_attended_wait__';
+
+function attendedWaitMap(): Map<string, number> {
+	const g = globalThis as Record<string, unknown>;
+	let map = g[GLOBAL_ATTENDED_WAIT_KEY] as Map<string, number> | undefined;
+	if (!map) {
+		map = new Map<string, number>();
+		g[GLOBAL_ATTENDED_WAIT_KEY] = map;
+	}
+	return map;
+}
+
+/** 累加一次「非钩子自身开销」的等待（毫秒）：人工确认框等待、模型背书 LLM 调用等。 */
+export function noteAttendedWait(toolCallId: string, ms: number): void {
+	if (!toolCallId || !(ms > 0)) return;
+	const map = attendedWaitMap();
+	map.set(toolCallId, (map.get(toolCallId) ?? 0) + ms);
+}
+
+/** 取走并清空某次工具调用的 attended 等待累计（毫秒） */
+export function takeAttendedWait(toolCallId: string): number {
+	const map = attendedWaitMap();
+	const ms = map.get(toolCallId) ?? 0;
+	map.delete(toolCallId);
+	return ms;
+}
+
+/** 清空全部 attended 等待累计（session_shutdown 时调用，避免残留） */
+export function clearAttendedWaits(): void {
+	attendedWaitMap().clear();
+}
+
 /**
  * Create a child logger whose name inherits the parent's prefix.
  *

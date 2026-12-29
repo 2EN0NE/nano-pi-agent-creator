@@ -25,6 +25,7 @@ import {
 	withTodoLock,
 	clearAssignmentIfClosed,
 	appendTodoBody,
+	applyStatusChange,
 	releaseTodoAssignment,
 	claimTodoAssignment,
 	deleteTodo,
@@ -160,6 +161,8 @@ export function registerTool(pi: ExtensionAPI): void {
 						assigned_to_session: sessionId || undefined,
 						project_id: 'project',
 					};
+					// 创建即已完成时也要有来源（ADR-0162 D4）：走工具 = 会话标的
+					applyStatusChange(todo, todo.status, 'model');
 
 					const result = await withTodoLock(todosDir, id, ctx, async () => {
 						await writeTodoFile(filePath, todo);
@@ -221,7 +224,10 @@ export function registerTool(pi: ExtensionAPI): void {
 								error: `未找到待办 ${formatTodoId(validated.id)}`,
 							} as const;
 						if (params.title !== undefined) existing.title = params.title;
-						if (params.status !== undefined) existing.status = params.status;
+						// 走工具改状态 = 会话（大模型）标的；同名状态重复写入也保持原留痕
+						if (params.status !== undefined && params.status !== existing.status) {
+							applyStatusChange(existing, params.status, 'model');
+						}
 						if (params.tags !== undefined) existing.tags = params.tags;
 						if (params.body !== undefined) existing.body = params.body;
 						if (!existing.created_at) existing.created_at = new Date().toISOString();

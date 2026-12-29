@@ -11,6 +11,7 @@ async function openCheckpointSelector(ctx: ExtensionCommandContext): Promise<voi
 		// 非交互没有面板：回落到与面板 `?` 同源的文本帮助（ADR-0139 D6）
 		ctx.ui.notify(renderRewindHelpText(), 'info');
 		const sessions = await buildCheckpointSessions(ctx.cwd, 'current');
+		// dialog-source: human 命令入口：仅人类主动调用（ADR-0161 B 类）
 		await ctx.ui.select(
 			'检查点存储：',
 			sessions.map((session) => session.name ?? session.firstMessage),

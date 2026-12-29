@@ -1,6 +1,7 @@
 # ADR-0096: doc-review 从 review 派生，目标收敛为文稿路径，路径补全走共享本地包
 
 - 状态：accepted
+- ⚠️ **部分被修订**（2026-12-27，[ADR-0190](0190-review-absorb-doc-review.md)）：doc-review 已正式吸收进 `review`（`review/doc/` 按需加载），不再是独立插件；目标维度仍只有路径一档，路径补全仍走 `@zenone/pi-tui-helpers`。
 
 `/doc-review` 要评审的不是 `git diff` 语义的变更，而是**文稿本身**（成稿快照）：技术文章、全文提炼稿等。因此它从 `review` 派生（复用「方案 profile + 目标选择 + 循环修复 + 结束返回」的骨架），但把目标维度从 6 档 git 概念收敛为**路径一档**，并把「路径输入」抽成共享本地包里的补全组件。
 

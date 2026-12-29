@@ -75,6 +75,36 @@ export type ReadSettings = () =>
 	| { compaction?: Partial<Settings> & { modelOverrides?: Record<string, Partial<Settings>> } }
 	| undefined;
 
+/** 宿主 `prepareCompaction` 返回的切点准备（`SessionBeforeCompactEvent['preparation']`）。 */
+export type NativePreparation = SessionBeforeCompactEvent['preparation'];
+
+export type PrepareNativeResult =
+	{ available: false } | { available: true; preparation: NativePreparation | undefined };
+
+/**
+ * 用宿主的切点准备（`prepareCompaction`）为 `turn_end` 无中断压缩算一份 preparation。
+ *
+ * - `available: false` = 宿主 prepareCompaction 尚未加载/不可用 → 调用方回退 `agent_end` 中断式路径。
+ * - `available: true, preparation: undefined` = 切点为空（session 过短/已压过）→ 归类为
+ *   `not-applicable`，不得记失败冷却。
+ */
+export function prepareNativeCompaction(
+	ctx: ExtensionContext,
+	readSettings: ReadSettings,
+): PrepareNativeResult {
+	if (!nativePreparation) return { available: false };
+	try {
+		const preparation = nativePreparation(
+			ctx.sessionManager.getBranch(),
+			hostSettings(readSettings, toModelSpec(ctx.model)),
+		);
+		return { available: true, preparation };
+	} catch (error) {
+		log.warn('Compaction cut-point preparation unavailable:', error);
+		return { available: false };
+	}
+}
+
 function hostSettings(readSettings: ReadSettings, model?: string): Settings {
 	const base = readSettings()?.compaction;
 	const override = model ? base?.modelOverrides?.[model] : undefined;

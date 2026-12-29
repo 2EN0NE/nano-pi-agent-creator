@@ -53,7 +53,8 @@ const topSkills = walk(join(ROOT, 'skills'));
 for (const p of topSkills) {
 	const rel = relative(ROOT, p);
 	const version = skillMetadata(p, 'version');
-	if (version === undefined) fail(`${rel} 缺 frontmatter 的 version（顶层技能必须有版本）`);
+	if (version === undefined)
+		fail(`${rel} 缺 frontmatter 的 version（顶层技能必须有版本；内嵌技能相反：禁止 version）`);
 	else if (!isVersion(version)) fail(`${rel} 的 version 非 semver：${JSON.stringify(version)}`);
 }
 
@@ -63,7 +64,7 @@ for (const p of embedded) {
 	const rel = relative(ROOT, p);
 	const version = skillMetadata(p, 'version');
 	if (version !== undefined) {
-		fail(`${rel} 带 version（内嵌技能不得单独设版本，跟随宿主扩展）`);
+		fail(`${rel} 带 version（内嵌技能不得单独设版本，跟随宿主扩展；顶层技能才必须有 version）`);
 	}
 }
 

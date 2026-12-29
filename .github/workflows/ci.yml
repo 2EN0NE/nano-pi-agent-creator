@@ -82,6 +82,30 @@ jobs:
             - name: ci-watch type check
               run: cd extensions/verification/ci-watch && npx tsc --noEmit
 
+    # ── 上游套件的独立 job（ADR-0170 D5）──
+    # pi-model-router 的上游测试是 2000+ 用例的 node:test 套件，跑法与本仓 vitest 不同，
+    # 因此单列一个 job：既有独立的红/绿信号，也不拖慢主 vitest 矩阵。
+    # 跑的是上游 `.test.ts` 一支（2098 条）；65 个 `*.test.mjs`（上游自身的工程门禁/发布/验收
+    # 套件，依赖外部 CLI 与网络）不跑——口子登记在插件 UPSTREAM.md「门禁豁免」表。
+    # 4 个环境绑定用例在 `test:model-router` 里按名排除（`--test-skip-pattern` 是把用例移出运行集，
+    # 不是标 skipped）：3 个探测类只在 darwin 排除（spawnSync 500ms 预算）所以**本 job 照常跑**，
+    # 1 个 fault-control 需隔离源副本旁有 node_modules、全平台排除。名单见该脚本与插件 README。
+    upstream-tests:
+        name: Upstream Tests (pi-model-router)
+        runs-on: ubuntu-latest
+        timeout-minutes: 10
+        steps:
+            - uses: actions/checkout@v4
+              with:
+                  ref: ${{ env.CI_CHECKOUT_REF }}
+            - uses: actions/setup-node@v4
+              with:
+                  node-version: ${{ env.NODE_VERSION }}
+                  cache: npm
+            - run: npm ci
+            - name: Upstream node:test suite
+              run: npm run test:model-router
+
     # ── Linting ──
     lint:
         name: ESLint
@@ -113,6 +137,10 @@ jobs:
             - run: npm ci
             - name: Check TUI compliance (blocking)
               run: npm run lint:tui
+            # 弹框声明门禁（ADR-0161 D5）：ctx.ui.* 与 showSelect 的调用点
+            # 必须声明无人应答时怎么办（见 scripts/check-dialog-coverage.ts）。
+            - name: Check dialog coverage (blocking)
+              run: npm run lint:dialog
 
     # ── Config 合规门禁（pi-config 标准化，WARN 不阻塞）──
     # ── Config 合规门禁 + ADR 引用门禁 ──
@@ -137,6 +165,8 @@ jobs:
               run: npm run lint:specs
             - name: Plugin version sources (blocking)
               run: npm run lint:version-sources
+            - name: Plugin changelog ledger (blocking)
+              run: npm run lint:changelog
             - name: Plugin README contract (blocking)
               run: npm run lint:readme
             - name: Check config anchor rule (blocking)
@@ -527,6 +557,10 @@ jobs:
                   mkdir -p "$AGENT"/node_modules "$AGENT"/npm/node_modules "$AGENT"/git \
                     "$AGENT"/extensions-data "$AGENT"/skills "$AGENT"/themes "$AGENT"/prompts
                   printf '{"editorPaddingX":1}\n' >"$AGENT/settings.json"
+                  # 离线包配置种子夹具：真实源机通常有已发布的插件配置，e2e 用它验证
+                  # 「升级时 bundle 只补缺失种子、不覆盖目标机已有配置」
+                  mkdir -p "$AGENT/extensions-data/todos"
+                  printf '{}\n' >"$AGENT/extensions-data/todos/config.json"
                   for spec in typebox diff @anthropic-ai/sandbox-runtime; do
                     mkdir -p "$AGENT/node_modules/$(dirname "$spec")"
                     ln -sfn "$PWD/node_modules/$spec" "$AGENT/node_modules/$spec"

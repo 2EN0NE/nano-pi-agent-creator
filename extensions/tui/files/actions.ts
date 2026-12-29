@@ -136,6 +136,7 @@ export const editPath = async (
 		文件: target.displayPath,
 	});
 
+	// dialog-source: human 命令入口：/files 面板动作，仅人类主动调用（ADR-0161 B 类）
 	const updated = await ctx.ui.custom<string | null>((_tui, _theme, _kb, done) => {
 		toggleTuiOffline.set(true);
 		queueMicrotask(() => {

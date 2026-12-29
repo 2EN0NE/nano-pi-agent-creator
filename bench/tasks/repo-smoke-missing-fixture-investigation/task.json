@@ -1,0 +1,9 @@
+{
+	"slug": "repo-smoke-missing-fixture-investigation",
+	"repo": "self",
+	"base_ref": "d4400ca2fe4625d1dff8ea9dcf6f3f95dba4455d",
+	"language": "shell",
+	"agent_timeout_s": 900,
+	"verify_timeout_s": 240,
+	"split": "holdout"
+}

@@ -77,7 +77,8 @@ export interface ParsedPlan {
 function normalizePath(path: string): string {
 	const trimmed = path.trim();
 	if (!trimmed) throw new Error('文件路径不能为空。');
-	return trimmed.startsWith('@') ? trimmed.slice(1) : trimmed;
+	// pi 1.11 起文件工具按原样路径工作：前导 `@`（如 `@types/global.d.ts`）是路径的一部分，不再剥掉。
+	return trimmed;
 }
 
 function parseRowScript(text: string): RawFileScript[] {

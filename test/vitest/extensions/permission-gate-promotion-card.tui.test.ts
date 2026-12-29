@@ -6,12 +6,17 @@
 import { describe, it, expect } from 'vitest';
 import { assertWithinWidth, stripAnsi } from '../../../src/tui-testing/index.js';
 import { makeThemeColors } from '@zenone/pi-tui-helpers';
+
+const DOWN = '\x1b[B';
 import {
 	PromotionCard,
 	type PromotionCardResult,
 } from '../../../extensions/security/permission-gate/promotion-card';
 import type { PromotionCandidate } from '../../../extensions/security/permission-gate/promotion';
-import type { PromotionLevel } from '../../../extensions/security/permission-gate/promotion-adopt';
+import type {
+	PromotionLevel,
+	PromotionPlan,
+} from '../../../extensions/security/permission-gate/promotion-adopt';
 
 /** 与 answer.tui.test.ts 同款最小 theme（makeThemeColors 只需 fg/bold） */
 function mockTheme(): {
@@ -121,22 +126,34 @@ describe('PromotionCard 键盘交互', () => {
 		expect(card.render(80).map(stripAnsi).join('\n')).toContain('> 目标根');
 	});
 
-	it('Enter 采纳当前台阶 + 当前条件状态', () => {
+	it('Enter 进入预览确认（默认焦点返回修改），下移到确认采纳才写入', () => {
 		let got: PromotionCardResult | null = null;
 		const card = makeCard(threeLevels, (r) => {
 			got = r;
 		});
 		card.handleInput('j');
 		card.handleInput('\r');
+		expect(got).toBeNull();
+		const confirmText = card.render(80).map(stripAnsi).join('\n');
+		expect(confirmText).toContain('预览确认');
+		expect(confirmText).toContain('> 返回修改');
+		card.handleInput('\r');
+		expect(got).toBeNull();
+		card.handleInput('\r');
+		card.handleInput(DOWN);
+		expect(card.render(80).map(stripAnsi).join('\n')).toContain('> 确认采纳');
+		card.handleInput('\r');
 		expect(got).toEqual({ action: 'adopt', level: 'parent', requireProvenance: true });
 	});
 
-	it('Enter 在取消勾选后回传 requireProvenance=false', () => {
+	it('Enter 在取消勾选后经预览确认回传 requireProvenance=false', () => {
 		let got: PromotionCardResult | null = null;
 		const card = makeCard(threeLevels, (r) => {
 			got = r;
 		});
 		card.handleInput(' ');
+		card.handleInput('\n');
+		card.handleInput(DOWN);
 		card.handleInput('\n');
 		expect(got).toEqual({ action: 'adopt', level: 'leaf', requireProvenance: false });
 	});
@@ -154,5 +171,113 @@ describe('PromotionCard 键盘交互', () => {
 		});
 		b.handleInput('\x1b');
 		expect(got).toEqual({ action: 'cancel' });
+	});
+});
+
+describe('PromotionCard 提升预览', () => {
+	it('展示目标文件、最小改动、生效时机与撤销，并在确认时带回当次计划', () => {
+		const plan: PromotionPlan = {
+			targetPath: '/tmp/pg-user/config.json',
+			beforeContent: null,
+			summary: '提升 tool:rm',
+			details: [
+				'目标文件：/tmp/pg-user/config.json',
+				'计数层：project → user',
+				'生效时机：下次启动或 /reload',
+				'撤销：可在已提升列表撤回',
+			],
+			canApply: true,
+		};
+		let got: PromotionCardResult | null = null;
+		const card = new PromotionCard(
+			candidate,
+			threeLevels,
+			makeThemeColors(mockTheme() as never),
+			(r) => {
+				got = r;
+			},
+			() => plan,
+		);
+		for (const w of [80, 120]) assertWithinWidth(card.render(w), w);
+		const out = card.render(80).map(stripAnsi).join('\n');
+		expect(out).toContain('目标文件：/tmp/pg-user/config.json');
+		expect(out).toContain('生效时机');
+		expect(out).toContain('撤销');
+		card.handleInput('\r');
+		expect(got).toBeNull();
+		expect(card.render(80).map(stripAnsi).join('\n')).toContain(
+			'目标文件：/tmp/pg-user/config.json',
+		);
+		card.handleInput(DOWN);
+		card.handleInput('\r');
+		expect(got).toMatchObject({ action: 'adopt', plan });
+	});
+
+	it('详情在建卡后变长时用末行提示截断，保持行数恒定且不静默丢行', () => {
+		let grow = false;
+		const card = new PromotionCard(
+			candidate,
+			threeLevels,
+			makeThemeColors(mockTheme() as never),
+			() => {},
+			() => ({
+				targetPath: '/tmp/pg-user/config.json',
+				beforeContent: null,
+				summary: '提升',
+				details: grow
+					? Array.from({ length: 12 }, (_, i) => `第 ${i + 1} 行详情`)
+					: ['目标文件：x', '撤销：y'],
+				canApply: true,
+			}),
+		);
+		const baseSize = card.render(80).length;
+		grow = true;
+		card.handleInput(' '); // 切换条件 → 重新取预览（建卡行数已固定）
+		const out = card.render(80).map(stripAnsi).join('\n');
+		expect(card.render(120).length).toBe(baseSize);
+		expect(out).toContain('行详情未显示');
+		for (const w of [80, 120]) assertWithinWidth(card.render(w), w);
+	});
+
+	it('render 行数在不同台阶与条件勾选下保持恒定（TUI 三铁律①）', () => {
+		const card = new PromotionCard(
+			candidate,
+			threeLevels,
+			makeThemeColors(mockTheme() as never),
+			() => {},
+			(level, requireProvenance) => ({
+				targetPath: '/tmp/pg-user/config.json',
+				beforeContent: null,
+				summary: '提升',
+				details:
+					level === 'leaf'
+						? ['目标文件：x', '撤销：y']
+						: [
+								'目标文件：x',
+								'计数层：project → user',
+								`信任范围：${requireProvenance ? '仅限本会话创建的路径' : '未挂条件'}`,
+								'撤销：y',
+								'遮蔽：z',
+								'生效时机：/reload',
+							],
+				canApply: true,
+			}),
+		);
+		const sizes = new Set<number>();
+		sizes.add(card.render(80).length);
+		for (let i = 0; i < 3; i++) {
+			card.handleInput('j');
+			sizes.add(card.render(80).length);
+		}
+		card.handleInput(' ');
+		sizes.add(card.render(80).length);
+		card.handleInput('j');
+		sizes.add(card.render(80).length);
+		card.handleInput('\r');
+		sizes.add(card.render(80).length);
+		card.handleInput(DOWN);
+		sizes.add(card.render(80).length);
+		expect(sizes.size).toBe(1);
+		for (const w of [80, 120]) assertWithinWidth(card.render(w), w);
 	});
 });

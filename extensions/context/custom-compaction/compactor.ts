@@ -12,17 +12,23 @@
  *   in the options. Without this, the model call will fail with an auth error.
  */
 
-import { type Api, type Model, complete } from '@earendil-works/pi-ai/compat';
+import { complete } from '@earendil-works/pi-ai/compat';
 import {
-	convertToLlm,
 	compact as nativeCompact,
-	serializeConversation,
 	type ExtensionContext,
 	type SessionBeforeCompactEvent,
 } from '@earendil-works/pi-coding-agent';
 import { createLogger } from '@zenone/pi-logger';
 import type { CompactionProfile } from './types.js';
-import { DEFAULT_COMPACTION_PROMPT } from './types.js';
+import {
+	buildSummaryPromptText,
+	buildSummaryUserMessage,
+	extractSummaryText,
+	modelWithAuthOverrides,
+	resolveSummaryMaxTokens,
+	resolveSummaryModelOrNull,
+	stringHeaders,
+} from './summarize.js';
 import { getAdapter, isMethodAvailable } from './mechanisms/index.js';
 import { loadConfig } from './config.js';
 import { decide, deriveLegacyView, loadPolicy, type Decision } from './policy.js';
@@ -30,11 +36,6 @@ import { buildSnapshot, complexityOf, isEventAccelerated } from './snapshot.js';
 import { appendDecision, buildDecisionRecord, type DecisionInitiator } from './decisions.js';
 
 const log = createLogger('custom-compaction:compactor');
-
-/** 溢出恢复时的摘要预算：上下文已近满，用小预算尽快拿到可用摘要。 */
-const OVERFLOW_SUMMARY_MAX_TOKENS = 2048;
-/** 模型未暴露可用输出上限时的保守回退值。 */
-const FALLBACK_SUMMARY_MAX_TOKENS = 8192;
 
 // ── Pending supplement ──────────────────────────────────────────
 // Stored before compact() is called, consumed in session_before_compact.
@@ -143,34 +144,11 @@ export function getAndClearCompactResult(): CompactResult | null {
  * 2. profile.model is "provider/modelId" → look up in registry
  * 3. Fallback: ctx.model (whatever Pi is currently using)
  *
- * Returns the full Model object (needed by complete() for api resolution).
+ * 实现与 turn_end 边界路径共用（`summarize.ts`），仅降级形式不同：这里返回 null
+ * 让调用方走「通知 + 交回 Pi 默认」，不抛错。
  */
-function resolveModel(profile: CompactionProfile, ctx: ExtensionContext): Model<Api> | null {
-	if (profile.model === 'current') {
-		if (ctx.model) {
-			return ctx.model;
-		}
-		log.warn("profile.model is 'current' but ctx.model is undefined");
-		return null;
-	}
-
-	// profile.model is "provider/modelId"
-	const slashIdx = profile.model.indexOf('/');
-	if (slashIdx <= 0 || slashIdx >= profile.model.length - 1) {
-		log.warn('invalid model spec in profile:', profile.model);
-		return ctx.model ?? null;
-	}
-
-	const provider = profile.model.slice(0, slashIdx);
-	const modelId = profile.model.slice(slashIdx + 1);
-
-	const found = ctx.modelRegistry.find(provider, modelId);
-	if (found) {
-		return found;
-	}
-
-	log.warn('configured model not found in registry:', profile.model);
-	return ctx.model ?? null;
+function resolveModel(profile: CompactionProfile, ctx: ExtensionContext) {
+	return resolveSummaryModelOrNull(profile, ctx);
 }
 
 // ── 宿主发起：就地决策（ADR-0110 D2）────────────────────────────
@@ -303,20 +281,107 @@ export function takeMethodFailure(): string | undefined {
 	return error;
 }
 
-export function buildCompactionHandler() {
+/**
+ * 本扩展刚返回了 `{cancel:true}`（分支切换 / 用户中止）：供 index.ts 的 onError 按本扩展
+ * 自己的稳定信号判定「取消」，而不是靠 pi 的错误文案/名称。读取即清空（一次取消只消费一次）。
+ */
+let cancelledByExtension = false;
+
+export function takeCompactionCancelled(): boolean {
+	const cancelled = cancelledByExtension;
+	cancelledByExtension = false;
+	return cancelled;
+}
+
+/**
+ * 清空取消标记。由 index.ts 的 `compactOnce` 在发起新一轮压缩前调用——
+ * 宿主发起压缩的取消没有 `takeCompactionCancelled()` 消费方，标记会残留到下一次
+ * 本插件发起的压缩；若那次在预检阶段就失败（`session_before_compact` 未运行），
+ * 残留的 true 会被误判成「取消」。
+ */
+export function resetCompactionCancelled(): void {
+	cancelledByExtension = false;
+}
+
+/**
+ * 当前分支的祖先链是否仍包含指定 leaf（用于判定分支是否被切走）。
+ *
+ * 不能比较 leafId 是否相等：pi 的 `_appendEntry` 会把 leafId 推进到任何新追加条目上
+ * （其它扩展 appendEntry / setLabel 都会推进），那只是同分支长出新节点、不是分支切换。
+ * 三态返回值区分「确实切走」（changed）与「无法确认」（unknown），由调用点决定取向：
+ * 压缩守卫要 fail-closed（unknown 也取消），善后 auto-continue 门要 fail-open（unknown 不拦续跑）。
+ */
+export type BranchLeafRelation = 'contains' | 'changed' | 'unknown';
+
+export function branchLeafRelation(
+	ctx: { sessionManager?: { getBranch?: () => Array<{ id?: string }> } },
+	leafId: string,
+): BranchLeafRelation {
+	try {
+		const branch = ctx.sessionManager?.getBranch?.();
+		if (!Array.isArray(branch) || branch.length === 0) return 'unknown';
+		return branch.some((entry) => entry?.id === leafId) ? 'contains' : 'changed';
+	} catch (error) {
+		log.warn(
+			'Branch containment unknown: getBranch threw (%s)',
+			error instanceof Error ? error.message : String(error),
+		);
+		return 'unknown';
+	}
+}
+
+/** fail-closed 包装：分支无法确认视为已切换（用于压缩守卫的保守取消） */
+export function branchContainsLeaf(
+	ctx: { sessionManager?: { getBranch?: () => Array<{ id?: string }> } },
+	leafId: string,
+): boolean {
+	return branchLeafRelation(ctx, leafId) === 'contains';
+}
+
+/** 跨扩展压缩态信号通道（review 的压缩追踪器订阅它；跨包不共享 import，通道名两边各写一份） */
+export const COMPACTION_STATE_CHANNEL = 'custom-compaction:state';
+
+export interface CompactionStateBroadcaster {
+	events?: { emit?: (channel: string, data: unknown) => void };
+}
+
+export function buildCompactionHandler(pi?: CompactionStateBroadcaster) {
+	log.info('Compaction state broadcaster registered: channel=%s', COMPACTION_STATE_CHANNEL);
 	const handle = buildCompactionAttempt();
 	return async (event: SessionBeforeCompactEvent, ctx: ExtensionContext) => {
-		const strict =
-			event.reason === 'manual' &&
-			_pendingProfile !== undefined &&
-			Boolean(loadPolicy(loadConfig).policy.modelGroups);
+		// 摘要可能耗时数十秒，且 pi 按扩展加载顺序串行 await 各 session_before_compact handler：
+		// 排在本扩展之后的扩展要等本 handler 返回才会被调用，观测不到摘要期间的状态。
+		// 因此压缩态必须在阻塞前经事件总线广播，不能只靠其它扩展自己的 handler 追踪。
+		pi?.events?.emit?.(COMPACTION_STATE_CHANNEL, { active: true, reason: event.reason });
+		log.debug('Compaction state broadcast: active=true reason=%s', event.reason);
+		// 只有本扩展真正接管了本次压缩（返回 compaction 或 cancel）才广播 active:false。
+		// 提前返回（pass_through / 无可用方法 / 分组回落等）会把后续交给 Pi 默认摘要继续跑数十秒，
+		// 此时发 false 会把 review 的压缩态误清成「未压缩」；这些回退路径由 pi 自己的
+		// session_compact / session_compact_failed 收口。
+		let tookOver = false;
 		try {
-			return await handle(event, ctx);
-		} catch (error) {
-			if (!strict) throw error;
-			methodFailure = error instanceof Error ? error.message : String(error);
-			log.warn('Selected method failed; cancelling Pi fallback: %s', methodFailure);
-			return { cancel: true as const };
+			const strict =
+				event.reason === 'manual' &&
+				_pendingProfile !== undefined &&
+				Boolean(loadPolicy(loadConfig).policy.modelGroups);
+			try {
+				const result = await handle(event, ctx);
+				tookOver = Boolean(result && (result.compaction || result.cancel));
+				return result;
+			} catch (error) {
+				if (!strict) throw error;
+				methodFailure = error instanceof Error ? error.message : String(error);
+				log.warn('Selected method failed; cancelling Pi fallback: %s', methodFailure);
+				tookOver = true;
+				return { cancel: true as const };
+			}
+		} finally {
+			if (tookOver) {
+				pi?.events?.emit?.(COMPACTION_STATE_CHANNEL, {
+					active: false,
+					reason: event.reason,
+				});
+			}
 		}
 	};
 }
@@ -333,8 +398,49 @@ function buildCompactionAttempt() {
 			/** 方法身份（供回检按方法归因；pi 会把它持久化进 compaction 条目） */
 			details?: Record<string, unknown>;
 		};
+		/** 摘要生成期间会话分支被切换（如 review 落点回主线）：取消本次压缩，不落主干 */
+		cancel?: true;
 	} | void> => {
 		log.debug('session_before_compact fired');
+		// 每次进入新的压缩尝试先清掉上一次的取消标记，避免陈旧标记把后续真实失败误判成取消
+		cancelledByExtension = false;
+
+		// 记录摘要开始时的 leaf：摘要生成可能耗时数十秒，期间用户/扩展可能 navigateTree 切走分支。
+		// 若把旧分支的摘要写到新分支，会污染新分支上下文并被 auto-continue 把旧任务拉起来。
+		// 基线必须取自 preparation 快照 `event.branchEntries`：pi 在 await 各 handler 之前就捕获
+		// 了该分支，而 handler 入口时的 live leaf 可能已被并发的 navigateTree 切到主干（review
+		// 落点与压缩同刻触发），拿 live leaf 会把主干误当基线、放行旁支摘要写到主干。
+		const startLeafId = (() => {
+			const branch = (event as { branchEntries?: Array<{ id?: string }> }).branchEntries;
+			const last = Array.isArray(branch) ? branch[branch.length - 1]?.id : undefined;
+			if (typeof last === 'string' && last) return last;
+			try {
+				const id = ctx.sessionManager?.getLeafId?.();
+				if (typeof id === 'string' && id) return id;
+			} catch {
+				// fall through to null
+			}
+			return null;
+		})();
+		const cancelIfBranchChanged = (): { cancel: true } | undefined => {
+			if (!startLeafId) return undefined;
+			// 用祖先链包含判断分支是否切换：同分支追加条目只会推进 leafId，不是切换
+			const relation = branchLeafRelation(ctx, startLeafId);
+			if (relation === 'contains') return undefined;
+			if (relation === 'changed') {
+				log.warn(
+					'Compaction cancelled: session branch changed during summarization (start=%s)',
+					startLeafId,
+				);
+			} else {
+				log.warn(
+					'Compaction cancelled: session branch unconfirmable during summarization (start=%s)',
+					startLeafId,
+				);
+			}
+			cancelledByExtension = true;
+			return { cancel: true };
+		};
 
 		// 使用策略发起的 profile；为空 = 宿主（pi）发起 → 就地跑决定器（ADR-0110 D2）
 		const grouped = Boolean(loadPolicy(loadConfig).policy.modelGroups);
@@ -495,8 +601,24 @@ function buildCompactionAttempt() {
 				}
 				const details =
 					result.details && typeof result.details === 'object' ? result.details : {};
+				const branchChanged = cancelIfBranchChanged();
+				if (branchChanged) return branchChanged;
+				if (signal.aborted) {
+					log.info('Native-prompt compaction aborted during summarization');
+					cancelledByExtension = true;
+					return { cancel: true };
+				}
 				return { compaction: { ...result, details: { ...details, methodId: profile.id } } };
 			} catch (error) {
+				if (signal.aborted) {
+					log.info('Native-prompt compaction aborted during summarization');
+					// 已中止：返回 cancel 明确取消，不能让 pi 默认摘要接管（已 abort 的 signal 仍会尝试默认摘要并报错）
+					cancelledByExtension = true;
+					return { cancel: true };
+				}
+				// 分支已切换：不让 Pi 默认摘要把旧分支 preparation 落到新分支
+				const branchChangedOnError = cancelIfBranchChanged();
+				if (branchChangedOnError) return branchChangedOnError;
 				if (strictMethod) throw error;
 				const message = error instanceof Error ? error.message : String(error);
 				log.error('Native-prompt compaction failed:', message);
@@ -514,34 +636,14 @@ function buildCompactionAttempt() {
 			'info',
 		);
 
-		// Build the summarization prompt
-		const conversationText = serializeConversation(convertToLlm(allMessages));
-		const previousContext = previousSummary
-			? `\n\nPrevious session summary for context:\n${previousSummary}`
-			: '';
-
-		// Use the profile's custom prompt, or the default
-		const basePrompt = profile.prompt.trim() || DEFAULT_COMPACTION_PROMPT;
-
-		// Prepend any supplement from the manual trigger's Tab input
+		// Build the summarization prompt（拼装与 turn_end 边界路径共用 `summarize.ts`）
 		const supplement = getAndClearPendingSupplement();
-		const promptText = supplement ? `${supplement}\n\n---\n\n${basePrompt}` : basePrompt;
-
 		const summaryMessages = [
-			{
-				role: 'user' as const,
-				content: [
-					{
-						type: 'text' as const,
-						text: `${promptText}${previousContext}
-
-<conversation>
-${conversationText}
-</conversation>`,
-					},
-				],
-				timestamp: Date.now(),
-			},
+			buildSummaryUserMessage(
+				buildSummaryPromptText(profile, supplement),
+				previousSummary,
+				allMessages,
+			),
 		];
 
 		try {
@@ -555,21 +657,8 @@ ${conversationText}
 			// the model context is already near capacity, so a shorter summary
 			// gets the retry going sooner with less risk of a second overflow.
 			const overflowRecovery = event.reason === 'overflow' || event.willRetry;
-			// 非溢出恢复：取当前模型的上限（与 1.4.0 内置摘要口径一致——内置不再传固定值，
-			// 由模型输出上限决定；这里显式传同一个值，便于日志留痕）。
-			// 溢出恢复仍用 2048：上下文已近满，用小预算尽快拿到可用摘要，与上限无关。
-			const modelCeiling = modelInfo.maxTokens;
-			const ceilingUsable = Number.isFinite(modelCeiling) && modelCeiling > 0;
-			const summaryMaxTokens = overflowRecovery
-				? OVERFLOW_SUMMARY_MAX_TOKENS
-				: ceilingUsable
-					? modelCeiling
-					: FALLBACK_SUMMARY_MAX_TOKENS;
-			if (!ceilingUsable && !overflowRecovery) {
-				log.warn(
-					`Model reports no usable output limit (${String(modelCeiling)}); falling back to ${summaryMaxTokens} for summary`,
-				);
-			}
+			// 非溢出恢复：取当前模型的上限；溢出恢复用 2048（细节与告警见 `resolveSummaryMaxTokens`）。
+			const summaryMaxTokens = resolveSummaryMaxTokens(modelInfo, overflowRecovery);
 			log.info(
 				`Summary request | model=%s/%s maxTokens=%s overflowRecovery=%s`,
 				modelInfo.provider,
@@ -577,22 +666,28 @@ ${conversationText}
 				summaryMaxTokens,
 				overflowRecovery,
 			);
-			const completeOptions: Record<string, unknown> = {
-				maxTokens: summaryMaxTokens,
-				signal,
-			};
-			if (auth.ok) {
-				if (auth.apiKey) completeOptions.apiKey = auth.apiKey;
-				if (auth.headers) completeOptions.headers = auth.headers;
-			} else {
+			if (!auth.ok) {
 				if (strictMethod) throw new Error(auth.error);
 				log.error('Auth resolution failed:', auth.error);
 				ctx.ui.notify(`Compaction auth failed: ${auth.error}`, 'error');
 				return; // fall back to default compaction
 			}
+			// 请求参数必须与宿主一致：认证解析可能给出 baseUrl（请求级端点覆盖）与 env
+			// （自定义 provider）——与 turn_end 路径共用同一份覆盖（见 summarize.ts）。
+			const headers = stringHeaders(
+				auth.headers as Record<string, string | null> | undefined,
+			);
+			const requestModel = modelWithAuthOverrides(modelInfo, auth);
+			const completeOptions: Record<string, unknown> = {
+				maxTokens: summaryMaxTokens,
+				signal,
+			};
+			if (auth.apiKey) completeOptions.apiKey = auth.apiKey;
+			if (headers) completeOptions.headers = headers;
+			if (auth.env) completeOptions.env = auth.env;
 
 			const response = await complete(
-				modelInfo,
+				requestModel,
 				{ messages: summaryMessages },
 				completeOptions as any,
 			);
@@ -605,56 +700,41 @@ ${conversationText}
 
 			// Extract summary: prefer text content, fall back to thinking blocks,
 			// then fall back to raw serialization of all content.
-			let summary = response.content
-				.filter((c): c is { type: 'text'; text: string } => c.type === 'text')
-				.map((c) => c.text)
-				.join('\n');
+			const summary = extractSummaryText(response.content as ReadonlyArray<unknown>);
 
 			if (!summary.trim()) {
-				// Try thinking blocks (some reasoning models return thinking-only)
-				summary = response.content
-					.filter(
-						(c): c is { type: 'thinking'; thinking: string } => c.type === 'thinking',
-					)
-					.map((c) => c.thinking)
-					.join('\n');
-			}
-
-			if (!summary.trim()) {
-				// Last resort: serialize all content blocks as JSON
-				summary = response.content
-					.map((c) => {
-						if ('text' in c && typeof c.text === 'string') return c.text;
-						if ('thinking' in c && typeof c.thinking === 'string') return c.thinking;
-						try {
-							return JSON.stringify(c);
-						} catch {
-							return '';
-						}
-					})
-					.filter(Boolean)
-					.join('\n');
-			}
-
-			if (!summary.trim()) {
-				if (strictMethod) throw new Error('Summary returned no content');
-				if (!signal.aborted) {
-					const errorDetail = response.errorMessage ? `: ${response.errorMessage}` : '';
-					log.error('Empty compaction response', {
-						stopReason: response.stopReason,
-						errorMessage: response.errorMessage,
-					});
-					ctx.ui.notify(
-						`Compaction response had no content (stopReason: ${response.stopReason}${errorDetail}), using default`,
-						'warning',
-					);
+				if (signal.aborted) {
+					log.info('Compaction aborted during summarization (empty summary)');
+					cancelledByExtension = true;
+					return { cancel: true };
 				}
+				const branchChangedOnEmpty = cancelIfBranchChanged();
+				if (branchChangedOnEmpty) return branchChangedOnEmpty;
+				if (strictMethod) throw new Error('Summary returned no content');
+				const errorDetail = response.errorMessage ? `: ${response.errorMessage}` : '';
+				log.error('Empty compaction response', {
+					stopReason: response.stopReason,
+					errorMessage: response.errorMessage,
+				});
+				ctx.ui.notify(
+					`Compaction response had no content (stopReason: ${response.stopReason}${errorDetail}), using default`,
+					'warning',
+				);
 				return;
+			}
+
+			// 中止优先于一切回退：已 abort 的 signal 交给 pi 只能再跑一次必败的默认摘要
+			if (signal.aborted) {
+				log.info('Compaction aborted during summarization');
+				cancelledByExtension = true;
+				return { cancel: true };
 			}
 
 			// stopReason === 'error' 时，即便 summary 非空（流式输出中断的残缺内容），
 			// 也应回退默认压缩而非沿用不可靠的摘要。
-			if (response.stopReason === 'error' && !signal.aborted) {
+			if (response.stopReason === 'error') {
+				const branchChangedOnError = cancelIfBranchChanged();
+				if (branchChangedOnError) return branchChangedOnError;
 				const errorDetail = response.errorMessage ? `: ${response.errorMessage}` : '';
 				log.error('Compaction model call errored', {
 					stopReason: response.stopReason,
@@ -671,6 +751,10 @@ ${conversationText}
 				length: summary.length,
 				tokensBefore,
 			});
+
+			// 摘要生成期间分支已切换：丢弃本次摘要（落主干会污染新分支并 auto-continue 续跑旧任务）
+			const branchChanged = cancelIfBranchChanged();
+			if (branchChanged) return branchChanged;
 
 			// 记录过程指标（供 doCompact onComplete 上报实验）
 			setCompactResult({
@@ -695,6 +779,14 @@ ${conversationText}
 				},
 			};
 		} catch (error) {
+			if (signal.aborted) {
+				log.info('Compaction aborted during summarization');
+				// 已中止：返回 cancel 明确取消，不能让 pi 默认摘要接管（已 abort 的 signal 仍会尝试默认摘要并报错）
+				cancelledByExtension = true;
+				return { cancel: true };
+			}
+			const branchChangedOnCatch = cancelIfBranchChanged();
+			if (branchChangedOnCatch) return branchChangedOnCatch;
 			if (strictMethod) throw error;
 			const message = error instanceof Error ? error.message : String(error);
 			ctx.ui.notify(`Compaction failed: ${message}`, 'error');

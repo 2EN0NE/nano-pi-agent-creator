@@ -87,30 +87,58 @@ ${body}
 function viewTable(days: number, view: BreakdownView, rows: ExportSnapshot['breakdown']): string {
 	const metrics = EXPORT_METRICS[view];
 	const [primary] = metrics;
-	// 行的键序由快照给定（按主 metric 降序），这里只做去重保序，不重排
-	const keys = rows.filter((r) => r.metric === primary).map((r) => r.key);
+	// 能力视图带版本维度（ADR-0165 D6）：静态展开全部版本行；其他视图版本列恒为空串
+	const hasVersion = view === 'tool' || view === 'skill';
 
-	const byKey = new Map<string, Map<ExportMetric, number>>();
+	// 行的键序由快照给定（主 metric 降序、同 key 按版本名），这里只做去重保序，不重排
+	const keys: string[] = [];
 	for (const row of rows) {
-		const bucket = byKey.get(row.key) ?? new Map<ExportMetric, number>();
-		bucket.set(row.metric, row.value);
-		byKey.set(row.key, bucket);
+		if (row.metric === primary && !keys.includes(row.key)) keys.push(row.key);
 	}
 
-	const cellsFor = (key: string): string => {
-		const bucket = byKey.get(key);
-		return metrics
+	const byKeyVersion = new Map<string, Map<string, Map<ExportMetric, number>>>();
+	for (const row of rows) {
+		const versionKey = hasVersion ? row.version : '';
+		const byVersion = byKeyVersion.get(row.key) ?? new Map<string, Map<ExportMetric, number>>();
+		const bucket = byVersion.get(versionKey) ?? new Map<ExportMetric, number>();
+		bucket.set(row.metric, row.value);
+		byVersion.set(versionKey, bucket);
+		byKeyVersion.set(row.key, byVersion);
+	}
+
+	const cellsFor = (bucket: Map<ExportMetric, number> | undefined): string =>
+		metrics
 			.map((m) => `<td data-metric="${m}">${formatCsvNumber(m, bucket?.get(m) ?? 0)}</td>`)
 			.join('');
-	};
 
 	const head = metrics.map((m) => `<th>${m}</th>`).join('');
-	const body = keys
-		.map(
-			(key) =>
-				`<tr data-key="${escapeHtml(key)}"><th scope="row">${escapeHtml(key)}</th>${cellsFor(key)}</tr>`,
-		)
-		.join('\n');
+	const bodyLines: string[] = [];
+	for (const key of keys) {
+		const byVersion = byKeyVersion.get(key);
+		if (!hasVersion) {
+			bodyLines.push(
+				`<tr data-key="${escapeHtml(key)}"><th scope="row">${escapeHtml(key)}</th>${cellsFor(byVersion?.get(''))}</tr>`,
+			);
+			continue;
+		}
+		// 静态展开：父行合计 + 每个版本桶一行（TUI 用空格折叠，这里一次性全部展开）
+		const versions = [...(byVersion?.keys() ?? [])].sort((a, b) =>
+			a < b ? -1 : a > b ? 1 : 0,
+		);
+		const totals = new Map<ExportMetric, number>();
+		for (const bucket of byVersion?.values() ?? []) {
+			for (const [m, v] of bucket) totals.set(m, (totals.get(m) ?? 0) + v);
+		}
+		bodyLines.push(
+			`<tr data-key="${escapeHtml(key)}"><th scope="row">${escapeHtml(key)}</th>${cellsFor(totals)}</tr>`,
+		);
+		for (const version of versions) {
+			bodyLines.push(
+				`<tr data-key="${escapeHtml(key)}" data-version="${escapeHtml(version)}"><th scope="row">@${escapeHtml(version)}</th>${cellsFor(byVersion?.get(version))}</tr>`,
+			);
+		}
+	}
+	const body = bodyLines.join('\n');
 
 	return `<table data-window="${days}" data-view="${escapeHtml(view)}">
   <thead><tr><th>${escapeHtml(view)}</th>${head}</tr></thead>

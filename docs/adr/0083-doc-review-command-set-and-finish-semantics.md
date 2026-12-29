@@ -1,6 +1,7 @@
 # ADR-0083: doc-review 的命令集与收尾语义照抄 /doc-review 的两命令形态
 
 - 状态：accepted
+- ⚠️ **部分被修订**（2026-12-27，[ADR-0190](0190-review-absorb-doc-review.md)）：doc-review 已并入 review，命令面统一为 `/review`（第一屏「文稿评审」项或 `/review doc [...]`）与 `/review-end`。D1 的两命令名与「不复用 `/end-review` 以免跨插件抢注」的前提失效；D2–D5 的循环自动收尾、非循环停留、进度可观测与报告落点语义由 review 沿用。
 
 `/doc-review` 复用 `navigateTree` 把评审轮隔离到新分支，因此和 `/review` 一样存在"什么时候回到原位置"的问题。决定：**命令集与收尾语义与 `/review` 对齐**——`/doc-review` 发起、`/end-doc-review` 收尾；循环模式自动收尾，非循环模式停在评审分支等用户决定。
 

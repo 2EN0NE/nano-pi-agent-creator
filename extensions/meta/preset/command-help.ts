@@ -35,6 +35,10 @@ export const presetCommands: readonly HelpCommand[] = [
 		usage: '/preset',
 		description: '查看或切换预设（tools / skills / instructions / model / thinking）',
 	},
+	{
+		usage: '/preset governance',
+		description: '打开治理面板（偏好建议 / 漂移报告 / 可撤销写入）',
+	},
 ];
 
 export const promptCommands: readonly HelpCommand[] = [

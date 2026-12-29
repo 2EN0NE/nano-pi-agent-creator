@@ -11,7 +11,7 @@ import { csvField as sharedCsvField, formatCsvNumber } from '@zenone/pi-analytic
 import type { ExportSnapshot } from './snapshot.ts';
 
 export const DAILY_CSV_HEADER = 'window,date,sessions,messages,tokens,cost,tool_calls,skill_calls';
-export const BREAKDOWN_CSV_HEADER = 'window,view,key,metric,value';
+export const BREAKDOWN_CSV_HEADER = 'window,view,key,version,metric,value';
 
 /** RFC4180 引用与数值格式都来自共享包，避免两个 observability 成员各写一套。 */
 const csvEscape = sharedCsvField;
@@ -44,6 +44,7 @@ export function renderBreakdownCsv(snapshot: ExportSnapshot): string {
 				String(row.window),
 				row.view,
 				csvEscape(row.key),
+				csvEscape(row.version),
 				row.metric,
 				formatCsvNumber(row.metric, row.value),
 			].join(','),

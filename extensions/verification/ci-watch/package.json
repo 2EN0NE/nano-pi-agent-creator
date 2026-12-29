@@ -1,6 +1,6 @@
 {
 	"name": "@zenone/pi-ci-watch",
-	"version": "1.0.1",
+	"version": "0.1.0",
 	"description": "PI extension that monitors CI status on a PR and auto-fixes failures",
 	"type": "module",
 	"main": "./src/index.ts",

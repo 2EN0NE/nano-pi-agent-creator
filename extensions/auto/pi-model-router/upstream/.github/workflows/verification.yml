@@ -1,0 +1,900 @@
+name: Verification
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    # Applying or removing the policy label changes the override, so the
+    # required release-gates context must be re-evaluated.
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+  workflow_dispatch:
+    inputs:
+      campaign:
+        description: "Bounded expanded campaign: seeded property repeats"
+        required: false
+        default: default
+        type: choice
+        options:
+          - default
+          - expanded
+      campaign_repeats:
+        description: "Campaign attempts per target (1-5)"
+        required: false
+        default: "3"
+        type: string
+      campaign_seed:
+        description: "Signed 32-bit fast-check seed base; attempts derive distinct replayable seeds"
+        required: false
+        default: "1729"
+        type: string
+  schedule:
+    # Scheduled runs fire only from the default branch (GitHub Actions docs:
+    # "Scheduled workflows will only run on the default branch"). Dispatch runs
+    # still support --ref for any branch.
+    - cron: "23 4 * * *"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verification-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # Run the existing static checks once, before expensive verification.
+  # Scheduled verification retains its existing scope.
+  static-analysis:
+    if: ${{ !cancelled() && github.event_name != 'schedule' }}
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+      security-events: write
+    uses: ./.github/workflows/static-analysis.yml # zizmor: ignore[self-repository]
+
+  # Complexity and applicable static checks must pass before admission.
+  # Head acceptance runs the seven release gates against the PR head (or the
+  # pushed revision) and publishes its evidence. The proposed-merge acceptance
+  # and CRAP trend refresh run in parallel jobs; finalize-report joins them and
+  # renders the candidate report, and release-gates waits for every required
+  # stage.
+  # Distributed gate execution. One bounded matrix over the canonical scope
+  # plan: each worker runs only its assigned lane from a fresh pinned checkout
+  # and uploads a revision-bound receipt. fail-fast stays off so a failed lane
+  # cannot erase the receipts of its siblings; the collector fails closed on
+  # any missing, failed or foreign receipt.
+  head-gates:
+    needs: [complexity, static-analysis]
+    if: ${{ !cancelled() && needs.complexity.result == 'success' && (needs.static-analysis.result == 'success' || (github.event_name == 'schedule' && needs.static-analysis.result == 'skipped')) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      BIFROST_UI_SHARDS: "6"
+    strategy:
+      fail-fast: false
+      max-parallel: 5
+      matrix:
+        lane: [core, integration-a, integration-b, ui, reliability-ui]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+      # v7.1.0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 24.14.0
+          cache: npm
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - run: python -m pip install Pillow==12.3.0
+      - run: npm ci
+      - name: Run the assigned verification lane
+        env:
+          BIFROST_GATE_SCOPE: head
+          BIFROST_GATE_EVENT_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          BIFROST_GATE_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before || github.sha }}
+          BIFROST_GATE_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: node scripts/verification-worker.mjs --lane "${{ matrix.lane }}" --out "$RUNNER_TEMP/receipt"
+      - name: Upload worker receipt
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: head-receipt-${{ matrix.lane }}
+          path: ${{ runner.temp }}/receipt
+          if-no-files-found: error
+          retention-days: 7
+      - name: Upload lane UI captures
+        if: always() && (matrix.lane == 'ui' || matrix.lane == 'reliability-ui')
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: head-ui-captures-${{ matrix.lane }}
+          path: screenshots/ui-smoke/
+          if-no-files-found: ignore
+          retention-days: 14
+
+  # The scope collector validates every expected receipt against the plan, the
+  # GitHub job outcome and the exact file inventory, then renders the existing
+  # version-1 manifest. Acceptance journeys run only on that collected
+  # evidence, so reporting and gate case accounting stay unchanged.
+  head-acceptance:
+    needs: [head-gates, complexity, static-analysis]
+    if: ${{ !cancelled() && needs.complexity.result == 'success' && (needs.static-analysis.result == 'success' || (github.event_name == 'schedule' && needs.static-analysis.result == 'skipped')) }}
+    permissions:
+      contents: read
+      actions: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    # Six bounded journey workers; UI captures were produced by the ui lane.
+    env:
+      BIFROST_UI_SHARDS: "6"
+      BIFROST_ACCEPTANCE_JOURNEY_WORKERS: "6"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+      # v7.1.0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 24.14.0
+          cache: npm
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - run: python -m pip install Pillow==12.3.0
+      - run: npm ci
+      # Select each lane artifact by exact ID for this attempt, then download
+      # that ID: the collector validates the archive it actually reads.
+      - name: Find core receipt artifact
+        if: always()
+        continue-on-error: true
+        id: head-receipt-core
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/verification-artifact-id.mjs "head-receipt-core" "head-gates (core)" "$GITHUB_OUTPUT"
+      - name: Download core receipt
+        if: always() && steps.head-receipt-core.outputs.artifact-id != ''
+        continue-on-error: true
+        id: head-dl-core
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ steps.head-receipt-core.outputs.artifact-id }}
+          digest-mismatch: error
+          path: ${{ runner.temp }}/receipt-staging/head-receipt-core
+      - name: Find integration-a receipt artifact
+        if: always()
+        continue-on-error: true
+        id: head-receipt-integration-a
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/verification-artifact-id.mjs "head-receipt-integration-a" "head-gates (integration-a)" "$GITHUB_OUTPUT"
+      - name: Download integration-a receipt
+        if: always() && steps.head-receipt-integration-a.outputs.artifact-id != ''
+        continue-on-error: true
+        id: head-dl-integration-a
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ steps.head-receipt-integration-a.outputs.artifact-id }}
+          digest-mismatch: error
+          path: ${{ runner.temp }}/receipt-staging/head-receipt-integration-a
+      - name: Find integration-b receipt artifact
+        if: always()
+        continue-on-error: true
+        id: head-receipt-integration-b
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/verification-artifact-id.mjs "head-receipt-integration-b" "head-gates (integration-b)" "$GITHUB_OUTPUT"
+      - name: Download integration-b receipt
+        if: always() && steps.head-receipt-integration-b.outputs.artifact-id != ''
+        continue-on-error: true
+        id: head-dl-integration-b
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ steps.head-receipt-integration-b.outputs.artifact-id }}
+          digest-mismatch: error
+          path: ${{ runner.temp }}/receipt-staging/head-receipt-integration-b
+      - name: Find ui receipt artifact
+        if: always()
+        continue-on-error: true
+        id: head-receipt-ui
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/verification-artifact-id.mjs "head-receipt-ui" "head-gates (ui)" "$GITHUB_OUTPUT"
+      - name: Download ui receipt
+        if: always() && steps.head-receipt-ui.outputs.artifact-id != ''
+        continue-on-error: true
+        id: head-dl-ui
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ steps.head-receipt-ui.outputs.artifact-id }}
+          digest-mismatch: error
+          path: ${{ runner.temp }}/receipt-staging/head-receipt-ui
+      - name: Find reliability-ui receipt artifact
+        if: always()
+        continue-on-error: true
+        id: head-receipt-reliability-ui
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/verification-artifact-id.mjs "head-receipt-reliability-ui" "head-gates (reliability-ui)" "$GITHUB_OUTPUT"
+      - name: Download reliability-ui receipt
+        if: always() && steps.head-receipt-reliability-ui.outputs.artifact-id != ''
+        continue-on-error: true
+        id: head-dl-reliability-ui
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ steps.head-receipt-reliability-ui.outputs.artifact-id }}
+          digest-mismatch: error
+          path: ${{ runner.temp }}/receipt-staging/head-receipt-reliability-ui
+      - name: Publish verified head receipt downloads
+        if: always()
+        env:
+          DL_HEAD_CORE: ${{ steps.head-dl-core.outcome }}
+          DL_HEAD_INTEGRATION_A: ${{ steps.head-dl-integration-a.outcome }}
+          DL_HEAD_INTEGRATION_B: ${{ steps.head-dl-integration-b.outcome }}
+          DL_HEAD_UI: ${{ steps.head-dl-ui.outcome }}
+          DL_HEAD_RELIABILITY_UI: ${{ steps.head-dl-reliability-ui.outcome }}
+        run: |
+          mkdir -p "${{ runner.temp }}/bifrost-receipts"
+          publish() { if [[ "$2" == "success" && -d "$3" ]]; then mv "$3" "${{ runner.temp }}/bifrost-receipts/$1"; fi; }
+          publish head-receipt-core "$DL_HEAD_CORE" "${{ runner.temp }}/receipt-staging/head-receipt-core"
+          publish head-receipt-integration-a "$DL_HEAD_INTEGRATION_A" "${{ runner.temp }}/receipt-staging/head-receipt-integration-a"
+          publish head-receipt-integration-b "$DL_HEAD_INTEGRATION_B" "${{ runner.temp }}/receipt-staging/head-receipt-integration-b"
+          publish head-receipt-ui "$DL_HEAD_UI" "${{ runner.temp }}/receipt-staging/head-receipt-ui"
+          publish head-receipt-reliability-ui "$DL_HEAD_RELIABILITY_UI" "${{ runner.temp }}/receipt-staging/head-receipt-reliability-ui"
+      - name: Validate distributed gate evidence
+        id: collect
+        if: always()
+        env:
+          BIFROST_GATE_SCOPE: head
+          BIFROST_GATE_EVENT_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          BIFROST_GATE_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before || github.sha }}
+          BIFROST_GATE_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/verification-collect.mjs --scope head --receipts "${{ runner.temp }}/bifrost-receipts" --out "screenshots/verification/${GITHUB_RUN_ID}-a${GITHUB_RUN_ATTEMPT}" --outcomes "{\"head-gates\":\"${{ needs.head-gates.result }}\"}"
+      - name: Run acceptance journeys on collected evidence
+        id: acceptance
+        if: always()
+        env:
+          BIFROST_CI_REPORT: "1"
+          BIFROST_CI_REPORT_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          BIFROST_CI_REPORT_RUN_ID: ${{ github.run_id }}
+          BIFROST_CI_REPORT_RUN_ATTEMPT: ${{ github.run_attempt }}
+          BIFROST_CI_REPORT_REPOSITORY: ${{ github.repository }}
+          BIFROST_CI_REPORT_SERVER_URL: ${{ github.server_url }}
+        run: npm run acceptance -- --verification "screenshots/verification/${GITHUB_RUN_ID}-a${GITHUB_RUN_ATTEMPT}/result.json"
+      - name: Upload failure logs and UI screenshots
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: verification-failure-${{ github.event.pull_request.head.sha || github.sha }}
+          path: screenshots/
+          if-no-files-found: ignore
+      - name: Upload successful Pi UI smoke screenshots
+        if: steps.acceptance.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ui-smoke-screenshots-${{ github.event.pull_request.head.sha || github.sha }}-run-${{ github.run_id }}-attempt-${{ github.run_attempt }}
+          path: screenshots/verification/**/captures/*.png
+          if-no-files-found: error
+          retention-days: 14
+      - name: Upload candidate-bound manifest
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: verification-manifest-${{ github.event.pull_request.head.sha || github.sha }}
+          path: |
+            screenshots/verification/**/result.json
+            screenshots/verification/**/gates/**
+            screenshots/verification/**/cases/**
+            screenshots/verification/**/captures/**
+          if-no-files-found: ignore
+      - name: Upload acceptance evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: acceptance-evidence-${{ github.event.pull_request.head.sha || github.sha }}
+          path: screenshots/acceptance/**
+          if-no-files-found: ignore
+      - name: Upload candidate-bound Markdown report
+        if: always() && github.event_name == 'pull_request'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-report-${{ github.event.pull_request.head.sha }}-run-${{ github.run_id }}-attempt-${{ github.run_attempt }}
+          path: ${{ steps.acceptance.outputs.report-markdown }}
+          if-no-files-found: ignore
+          retention-days: 7
+      - name: Upload head report data
+        if: always() && github.event_name == 'pull_request'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: head-report-data-${{ github.event.pull_request.head.sha }}-run-${{ github.run_id }}-attempt-${{ github.run_attempt }}
+          path: ${{ steps.acceptance.outputs.report-data }}
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # The proposed-merge acceptance pins checkout to the event SHA and verifies
+  # its expected base/head parents before running release gates. Its manifest
+  # also records workflow run and attempt identity.
+  # The proposed-merge scope runs the same bounded plan against the exact
+  # event SHA and verifies both merge parents before accepting any receipt.
+  merge-gates:
+    needs: [complexity, static-analysis]
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && needs.complexity.result == 'success' && (needs.static-analysis.result == 'success' || (github.event_name == 'schedule' && needs.static-analysis.result == 'skipped')) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      BIFROST_UI_SHARDS: "6"
+    strategy:
+      fail-fast: false
+      max-parallel: 5
+      matrix:
+        lane: [core, integration-a, integration-b, ui, reliability-ui]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+      # v7.1.0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 24.14.0
+          cache: npm
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - run: python -m pip install Pillow==12.3.0
+      - run: npm ci
+      - name: Resolve proposed-merge base revision
+        run: printf 'BIFROST_GATE_BASE_SHA=%s\n' "$(git rev-parse HEAD^1)" >> "$GITHUB_ENV"
+      - name: Run the assigned proposed-merge lane
+        env:
+          BIFROST_GATE_SCOPE: merge
+          BIFROST_GATE_EVENT_SHA: ${{ github.sha }}
+          BIFROST_GATE_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: node scripts/verification-worker.mjs --lane "${{ matrix.lane }}" --out "$RUNNER_TEMP/receipt"
+      - name: Upload worker receipt
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: merge-receipt-${{ matrix.lane }}
+          path: ${{ runner.temp }}/receipt
+          if-no-files-found: error
+          retention-days: 7
+      - name: Upload lane UI captures
+        if: always() && matrix.lane == 'ui'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: merge-ui-captures-${{ matrix.lane }}
+          path: screenshots/ui-smoke/
+          if-no-files-found: ignore
+          retention-days: 14
+
+  acceptance-merge:
+    needs: [merge-gates, complexity, static-analysis]
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && needs.complexity.result == 'success' && (needs.static-analysis.result == 'success' || (github.event_name == 'schedule' && needs.static-analysis.result == 'skipped')) }}
+    permissions:
+      contents: read
+      actions: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    env:
+      BIFROST_UI_SHARDS: "6"
+      BIFROST_ACCEPTANCE_JOURNEY_WORKERS: "6"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+      # v7.1.0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 24.14.0
+          cache: npm
+      # test:ui preflight requires Pillow, exactly like the release-gates job.
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - run: python -m pip install Pillow==12.3.0
+      - run: npm ci
+      - name: Find core receipt artifact
+        if: always()
+        continue-on-error: true
+        id: merge-receipt-core
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/verification-artifact-id.mjs "merge-receipt-core" "merge-gates (core)" "$GITHUB_OUTPUT"
+      - name: Download core receipt
+        if: always() && steps.merge-receipt-core.outputs.artifact-id != ''
+        continue-on-error: true
+        id: merge-dl-core
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ steps.merge-receipt-core.outputs.artifact-id }}
+          digest-mismatch: error
+          path: ${{ runner.temp }}/receipt-staging/merge-receipt-core
+      - name: Find integration-a receipt artifact
+        if: always()
+        continue-on-error: true
+        id: merge-receipt-integration-a
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/verification-artifact-id.mjs "merge-receipt-integration-a" "merge-gates (integration-a)" "$GITHUB_OUTPUT"
+      - name: Download integration-a receipt
+        if: always() && steps.merge-receipt-integration-a.outputs.artifact-id != ''
+        continue-on-error: true
+        id: merge-dl-integration-a
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ steps.merge-receipt-integration-a.outputs.artifact-id }}
+          digest-mismatch: error
+          path: ${{ runner.temp }}/receipt-staging/merge-receipt-integration-a
+      - name: Find integration-b receipt artifact
+        if: always()
+        continue-on-error: true
+        id: merge-receipt-integration-b
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/verification-artifact-id.mjs "merge-receipt-integration-b" "merge-gates (integration-b)" "$GITHUB_OUTPUT"
+      - name: Download integration-b receipt
+        if: always() && steps.merge-receipt-integration-b.outputs.artifact-id != ''
+        continue-on-error: true
+        id: merge-dl-integration-b
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ steps.merge-receipt-integration-b.outputs.artifact-id }}
+          digest-mismatch: error
+          path: ${{ runner.temp }}/receipt-staging/merge-receipt-integration-b
+      - name: Find ui receipt artifact
+        if: always()
+        continue-on-error: true
+        id: merge-receipt-ui
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/verification-artifact-id.mjs "merge-receipt-ui" "merge-gates (ui)" "$GITHUB_OUTPUT"
+      - name: Download ui receipt
+        if: always() && steps.merge-receipt-ui.outputs.artifact-id != ''
+        continue-on-error: true
+        id: merge-dl-ui
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ steps.merge-receipt-ui.outputs.artifact-id }}
+          digest-mismatch: error
+          path: ${{ runner.temp }}/receipt-staging/merge-receipt-ui
+      - name: Find reliability-ui receipt artifact
+        if: always()
+        continue-on-error: true
+        id: merge-receipt-reliability-ui
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/verification-artifact-id.mjs "merge-receipt-reliability-ui" "merge-gates (reliability-ui)" "$GITHUB_OUTPUT"
+      - name: Download reliability-ui receipt
+        if: always() && steps.merge-receipt-reliability-ui.outputs.artifact-id != ''
+        continue-on-error: true
+        id: merge-dl-reliability-ui
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ steps.merge-receipt-reliability-ui.outputs.artifact-id }}
+          digest-mismatch: error
+          path: ${{ runner.temp }}/receipt-staging/merge-receipt-reliability-ui
+      - name: Resolve proposed-merge base revision
+        if: always()
+        run: |
+          printf 'BIFROST_GATE_BASE_SHA=%s\n' "$(git rev-parse HEAD^1)" >> "$GITHUB_ENV"
+          printf 'BIFROST_PROPOSED_BASE_SHA=%s\n' "$(git rev-parse HEAD^1)" >> "$GITHUB_ENV"
+      - name: Publish verified merge receipt downloads
+        if: always()
+        env:
+          DL_MERGE_CORE: ${{ steps.merge-dl-core.outcome }}
+          DL_MERGE_INTEGRATION_A: ${{ steps.merge-dl-integration-a.outcome }}
+          DL_MERGE_INTEGRATION_B: ${{ steps.merge-dl-integration-b.outcome }}
+          DL_MERGE_UI: ${{ steps.merge-dl-ui.outcome }}
+          DL_MERGE_RELIABILITY_UI: ${{ steps.merge-dl-reliability-ui.outcome }}
+        run: |
+          mkdir -p "${{ runner.temp }}/bifrost-receipts"
+          publish() { if [[ "$2" == "success" && -d "$3" ]]; then mv "$3" "${{ runner.temp }}/bifrost-receipts/$1"; fi; }
+          publish merge-receipt-core "$DL_MERGE_CORE" "${{ runner.temp }}/receipt-staging/merge-receipt-core"
+          publish merge-receipt-integration-a "$DL_MERGE_INTEGRATION_A" "${{ runner.temp }}/receipt-staging/merge-receipt-integration-a"
+          publish merge-receipt-integration-b "$DL_MERGE_INTEGRATION_B" "${{ runner.temp }}/receipt-staging/merge-receipt-integration-b"
+          publish merge-receipt-ui "$DL_MERGE_UI" "${{ runner.temp }}/receipt-staging/merge-receipt-ui"
+          publish merge-receipt-reliability-ui "$DL_MERGE_RELIABILITY_UI" "${{ runner.temp }}/receipt-staging/merge-receipt-reliability-ui"
+      - name: Validate distributed proposed-merge evidence
+        id: collect
+        if: always()
+        env:
+          BIFROST_GATE_SCOPE: merge
+          BIFROST_GATE_EVENT_SHA: ${{ github.sha }}
+          BIFROST_GATE_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/verification-collect.mjs --scope merge --receipts "${{ runner.temp }}/bifrost-receipts" --out "screenshots/verification/${GITHUB_RUN_ID}-merge-a${GITHUB_RUN_ATTEMPT}" --outcomes "{\"merge-gates\":\"${{ needs.merge-gates.result }}\"}"
+      - name: Run acceptance on the proposed merge
+        id: merge-acceptance
+        if: always()
+        env:
+          BIFROST_PROPOSED_MERGE_SHA: ${{ github.sha }}
+          BIFROST_PROPOSED_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: npm run acceptance:deterministic -- --proposed-merge --verification "screenshots/verification/${GITHUB_RUN_ID}-merge-a${GITHUB_RUN_ATTEMPT}/result.json"
+      - name: Upload merge failure logs
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: verification-failure-merge-${{ github.event.pull_request.head.sha }}
+          path: screenshots/
+          if-no-files-found: ignore
+      - name: Upload exact proposed-merge manifest
+        if: >-
+          always()
+          && (steps.merge-acceptance.outcome == 'success'
+          || steps.merge-acceptance.outcome == 'failure')
+        # actions/upload-artifact v7.0.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: merge-manifest-${{ github.run_id }}-a${{ github.run_attempt }}
+          path: ${{ steps.merge-acceptance.outputs.manifest }}
+          if-no-files-found: error
+          retention-days: 7
+      - name: Upload merge-result evidence
+        if: always() && (steps.merge-acceptance.outcome == 'success' || steps.merge-acceptance.outcome == 'failure')
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: merge-result-evidence-${{ github.sha }}
+          path: |
+            screenshots/verification/**/result.json
+            screenshots/verification/**/gates/**
+            screenshots/verification/**/cases/**
+            screenshots/verification/**/captures/**
+            screenshots/acceptance/**
+          if-no-files-found: error
+
+  # The CRAP trend refresh runs beside the acceptance jobs; finalize-report
+  # attaches the history to the report data before publishing it.
+  crap-trend:
+    needs: [complexity, static-analysis]
+    if: ${{ !cancelled() && needs.complexity.result == 'success' && (needs.static-analysis.result == 'success' || (github.event_name == 'schedule' && needs.static-analysis.result == 'skipped')) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+      # v7.1.0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 24.14.0
+          cache: npm
+      - run: npm ci
+      - name: Refresh CRAP trend history
+        if: always()
+        env:
+          CRAP_HISTORY: ${{ runner.temp }}/crap-history.jsonl
+          BIFROST_CRAP_RUN_ID: ${{ github.run_id }}
+          BIFROST_CRAP_ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          if [ -f docs/quality/crap-history.jsonl ]; then
+            cp docs/quality/crap-history.jsonl "$CRAP_HISTORY"
+          else
+            : > "$CRAP_HISTORY"
+          fi
+          npm run test:coverage
+          node scripts/crap-report.mjs --record --history "$CRAP_HISTORY"
+      - name: Upload CRAP trend history
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: crap-history-${{ github.event.pull_request.head.sha || github.sha }}-run-${{ github.run_id }}-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/crap-history.jsonl
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # The complexity ratchet is part of the required release-gates context, not a
+  # separate best-effort static-analysis job. Compare the PR's own changes
+  # against the point where it diverged; the live base tip can contain a policy
+  # move this branch never touched.
+  complexity:
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      # v7.1.0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 24.14.0
+          cache: npm
+      - run: npm ci
+      - name: Fetch the base revision
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BASE_REPO: ${{ github.event.pull_request.base.repo.clone_url }}
+        run: git fetch --no-tags "$BASE_REPO" "$BASE_SHA"
+      - name: Complexity against the comparison target
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          BEFORE_SHA: ${{ github.event.before }}
+          BIFROST_COMPLEXITY_ALLOW_POLICY_CHANGE: ${{ contains(github.event.pull_request.labels.*.name, 'quality-policy-change') && '1' || '' }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/complexity-evidence"
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            target="$(git merge-base "$BASE_SHA" "$HEAD_SHA")"
+            test -n "$target"
+            npm run --silent check:complexity:base -- "$target" --candidate "$HEAD_SHA" --json \
+              | tee "$RUNNER_TEMP/complexity-evidence/delta.json"
+          else
+            # Post-merge bookkeeping only: the policy decision was reviewed at
+            # the pull request boundary; this is not candidate authorization.
+            target="${BEFORE_SHA:-HEAD^}"
+            BIFROST_COMPLEXITY_BASE="$target" BIFROST_COMPLEXITY_ALLOW_POLICY_CHANGE=1 \
+              npm run --silent check:complexity -- --candidate "$HEAD_SHA" --json \
+              | tee "$RUNNER_TEMP/complexity-evidence/push.json"
+          fi
+
+      # This evidence is produced by the candidate checkout and is therefore a
+      # bootstrap/local record, not the trusted judge. The protected
+      # complexity-gate workflow records the authoritative artifact after merge.
+      - name: Upload complexity evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: complexity-evidence-${{ github.event.pull_request.head.sha || github.sha }}-run-${{ github.run_id }}-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/complexity-evidence
+          if-no-files-found: warn
+          retention-days: 30
+
+  # Final candidate report: joins the head acceptance data, the merge
+  # evidence, and the CRAP trend history, then renders and publishes the PR
+  # report. A failed acceptance job still renders a failure report.
+  finalize-report:
+    needs: [head-acceptance, acceptance-merge, crap-trend, complexity, static-analysis]
+    if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha }}
+      # ci-report.mjs and crap-history.mjs use only Node builtins.
+      # v7.1.0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 24.14.0
+      - name: Download head report data
+        if: always()
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: head-report-data-${{ github.event.pull_request.head.sha }}-run-${{ github.run_id }}-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/bifrost-report-input
+      - name: Download CRAP trend history
+        if: always()
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: crap-history-${{ github.event.pull_request.head.sha }}-run-${{ github.run_id }}-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/bifrost-crap-history
+      - name: Attach CRAP history to report data
+        if: always()
+        env:
+          REPORT_DATA: ${{ runner.temp }}/bifrost-report-input/report-data.json
+          CRAP_HISTORY: ${{ runner.temp }}/bifrost-crap-history/crap-history.jsonl
+          CRAP_RESULT: ${{ needs.crap-trend.result }}
+          REPORT_SHA: ${{ github.event.pull_request.head.sha }}
+          REPORT_RUN_ID: ${{ github.run_id }}
+          REPORT_ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          node scripts/ci-report-attach-crap.mjs \
+            "$REPORT_DATA" "$CRAP_HISTORY" "$CRAP_RESULT" \
+            "$REPORT_SHA" "$REPORT_RUN_ID" "$REPORT_ATTEMPT"
+
+      - name: Upload candidate-bound publisher data
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: acceptance-report-${{ github.event.pull_request.head.sha }}-run-${{ github.run_id }}-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/bifrost-report-input/report-data.json
+          if-no-files-found: ignore
+          retention-days: 7
+      - name: Render final candidate report
+        if: always()
+        env:
+          REPORT_INPUT: ${{ runner.temp }}/bifrost-report-input/report-data.json
+          REPORT_OUTPUT: ${{ runner.temp }}/bifrost-final-report/ci-report.md
+          REPORT_SHA: ${{ github.event.pull_request.head.sha }}
+          REPORT_RUN_ID: ${{ github.run_id }}
+          REPORT_ATTEMPT: ${{ github.run_attempt }}
+          REPORT_REPOSITORY: ${{ github.repository }}
+          REPORT_SERVER_URL: ${{ github.server_url }}
+          CRAP_HISTORY: ${{ runner.temp }}/bifrost-crap-history/crap-history.jsonl
+          CRAP_RESULT: ${{ needs.crap-trend.result }}
+          RELEASE_RESULT: ${{ needs.head-acceptance.result == 'success' && needs.acceptance-merge.result == 'success' && needs.crap-trend.result == 'success' && needs.complexity.result == 'success' && needs.static-analysis.result == 'success' && 'success' || 'failure' }}
+          COMPLEXITY_RESULT: ${{ needs.complexity.result }}
+          STATIC_RESULT: ${{ needs.static-analysis.result }}
+        run: |
+          node --input-type=module <<'NODE'
+          import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+          import { dirname } from 'node:path';
+          import { renderCiReport } from './scripts/ci-report.mjs';
+          let data = null;
+          try { data = JSON.parse(readFileSync(process.env.REPORT_INPUT, 'utf8')); } catch {}
+          const { markdown: report, confidence } = renderCiReport(data, {
+            trusted: true,
+            sha: process.env.REPORT_SHA,
+            runId: process.env.REPORT_RUN_ID,
+            attempt: process.env.REPORT_ATTEMPT,
+            repository: process.env.REPORT_REPOSITORY,
+            serverUrl: process.env.REPORT_SERVER_URL,
+            conclusion: process.env.RELEASE_RESULT,
+            crapHistoryPath: process.env.CRAP_HISTORY,
+            crapHistory: Array.isArray(data?.crapHistory)
+              ? data.crapHistory : undefined,
+            crapResult: process.env.CRAP_RESULT === 'success'
+              && data?.crapRefresh?.sha === process.env.REPORT_SHA
+              && data?.crapRefresh?.runId === process.env.REPORT_RUN_ID
+              && data?.crapRefresh?.attempt === process.env.REPORT_ATTEMPT
+              ? 'success' : process.env.CRAP_RESULT === 'failure'
+                ? 'failure' : process.env.CRAP_RESULT === 'skipped'
+                  ? 'skipped' : process.env.CRAP_RESULT === 'cancelled'
+                    ? 'cancelled' : 'unverified',
+            admissionResults: { complexity: process.env.COMPLEXITY_RESULT, staticAnalysis: process.env.STATIC_RESULT },
+          });
+          const markdown = report + `\n\n### Admission prerequisites\n\n- Complexity: ${process.env.COMPLEXITY_RESULT}\n- Static analysis: ${process.env.STATIC_RESULT}\n`;
+          mkdirSync(dirname(process.env.REPORT_OUTPUT), { recursive: true });
+          writeFileSync(process.env.REPORT_OUTPUT, markdown);
+          appendFileSync(process.env.GITHUB_STEP_SUMMARY, markdown);
+          if (process.env.RELEASE_RESULT === 'success' && confidence.state !== 'VERIFIED CHECKS') process.exitCode = 1;
+          NODE
+      - name: Upload final candidate report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: final-ci-report-${{ github.event.pull_request.head.sha }}-run-${{ github.run_id }}-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/bifrost-final-report/ci-report.md
+          if-no-files-found: error
+
+  # The required release-gates check covers every required stage: head
+  # acceptance, the proposed-merge acceptance, the CRAP trend refresh, the
+  # complexity ratchet, and the final report. The release ruleset requires this
+  # exact check context, so this job waits for all of them and fails closed when
+  # any stage fails or a required stage is skipped. Only non-applicable
+  # event-specific stages may be skipped on a successful run.
+  release-gates:
+    needs: [head-acceptance, acceptance-merge, crap-trend, complexity, static-analysis, finalize-report]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          path: verdict-head-checkout
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: always() && github.event_name == 'pull_request'
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          ref: ${{ github.sha }}
+          path: verdict-merge-checkout
+      # Dependency conclusions cannot distinguish this attempt from an earlier
+      # one. Download this attempt's own collected manifests; the verdict
+      # rejects a job-only or mixed-attempt rerun.
+      - name: Find this attempt's collected artifact
+        if: always()
+        id: head-artifact
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/verification-artifact-id.mjs "verification-manifest-${{ github.event.pull_request.head.sha || github.sha }}" head-acceptance "$GITHUB_OUTPUT"
+      - name: Download this attempt's collected evidence
+        if: always() && steps.head-artifact.outputs.artifact-id != ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ steps.head-artifact.outputs.artifact-id }}
+          digest-mismatch: error
+          path: ${{ runner.temp }}/verdict-head
+      - name: Find this attempt's proposed-merge artifact
+        if: always() && github.event_name == 'pull_request'
+        id: merge-artifact
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/verification-artifact-id.mjs "merge-result-evidence-${{ github.sha }}" acceptance-merge "$GITHUB_OUTPUT"
+      - name: Download this attempt's proposed-merge evidence
+        if: always() && github.event_name == 'pull_request' && steps.merge-artifact.outputs.artifact-id != ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ steps.merge-artifact.outputs.artifact-id }}
+          digest-mismatch: error
+          path: ${{ runner.temp }}/verdict-merge
+      - name: Require this attempt's collected evidence
+        if: always() && github.event_name == 'pull_request'
+        env:
+          BIFROST_GATE_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BIFROST_GATE_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BIFROST_GATE_EVENT_SHA: ${{ github.sha }}
+        run: |
+          mapfile -d '' -t matches < <(find "$RUNNER_TEMP/verdict-head" -name result.json -print0)
+          if (( ${#matches[@]} != 1 )); then printf 'expected one head result.json, found %s\n' "${#matches[@]}"; exit 1; fi
+          head="${matches[0]}"
+          mapfile -d '' -t merge_matches < <(find "$RUNNER_TEMP/verdict-merge" -name result.json -print0)
+          if (( ${#merge_matches[@]} != 1 )); then printf 'expected one merge result.json, found %s\n' "${#merge_matches[@]}"; exit 1; fi
+          merge="${merge_matches[0]}"
+          node scripts/verification-verdict.mjs --head "$head" --merge "$merge" --head-root "$GITHUB_WORKSPACE/verdict-head-checkout" --merge-root "$GITHUB_WORKSPACE/verdict-merge-checkout"
+      - name: Require this attempt's head evidence
+        if: always() && github.event_name != 'pull_request'
+        env:
+          BIFROST_GATE_HEAD_SHA: ${{ github.sha }}
+          BIFROST_GATE_EVENT_SHA: ${{ github.sha }}
+          BIFROST_GATE_BASE_SHA: ${{ github.event.before || github.sha }}
+        run: |
+          mapfile -d '' -t matches < <(find "$RUNNER_TEMP/verdict-head" -name result.json -print0)
+          if (( ${#matches[@]} != 1 )); then printf 'expected one head result.json, found %s\n' "${#matches[@]}"; exit 1; fi
+          head="${matches[0]}"
+          node scripts/verification-verdict.mjs --head "$head" --head-root "$GITHUB_WORKSPACE/verdict-head-checkout"
+      - name: Require release stages for this event to succeed
+        env:
+          HEAD_RESULT: ${{ needs.head-acceptance.result }}
+          MERGE_RESULT: ${{ needs.acceptance-merge.result }}
+          CRAP_RESULT: ${{ needs.crap-trend.result }}
+          COMPLEXITY_RESULT: ${{ needs.complexity.result }}
+          STATIC_RESULT: ${{ needs.static-analysis.result }}
+          REPORT_RESULT: ${{ needs.finalize-report.result }}
+        run: |
+          fail=0
+          require_success() {
+            name="$1"; result="$2"
+            if [ "$result" = success ]; then echo "$name: success"; else
+              echo "$name: $result (failing the required release-gates check)"; fail=1
+            fi
+          }
+          require_success head-acceptance "$HEAD_RESULT"
+          require_success crap-trend "$CRAP_RESULT"
+          require_success complexity "$COMPLEXITY_RESULT"
+          if [ "$GITHUB_EVENT_NAME" = schedule ] && [ "$STATIC_RESULT" = skipped ]; then
+            echo "static-analysis: skipped (not applicable)"
+          else
+            require_success static-analysis "$STATIC_RESULT"
+          fi
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            require_success acceptance-merge "$MERGE_RESULT"
+            require_success finalize-report "$REPORT_RESULT"
+          else
+            for stage in "acceptance-merge:$MERGE_RESULT" "finalize-report:$REPORT_RESULT"; do
+              name="${stage%%:*}"; result="${stage#*:}"
+              if [ "$result" = skipped ]; then echo "$name: skipped (not applicable)"; else require_success "$name" "$result"; fi
+            done
+          fi
+          exit "$fail"
+
+
+  # Expanded campaign jobs stay opt-in. They run only for a manual dispatch
+  # with campaign=expanded or for the bounded schedule above; ordinary PR,
+  # push, and default manual runs keep only release-gates, so the required
+  # checks never become permanently expensive. Their commands live in a
+  # reusable workflow shared with the PR-label router.
+  campaign:
+    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.campaign == 'expanded')
+    uses: ./.github/workflows/campaign.yml # zizmor: ignore[self-repository]
+    with:
+      campaign_repeats: ${{ inputs.campaign_repeats }}
+      campaign_seed: ${{ inputs.campaign_seed }}

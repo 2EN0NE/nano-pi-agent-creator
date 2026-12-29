@@ -15,34 +15,28 @@
 
 ## 接口
 
-| 类型     | 名称            | 说明                                                                                                                      |
-| -------- | --------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| 工作线   | working 行      | 由 `setWorkingMessage` 改写，显示「此刻在干什么」（相 + 命令对象 / 文件 basename / workflow 模式名 / 秒数）。             |
-| 状态栏   | key `whimsical` | 分支会话标签，形如 `\|label:重构阶段 +1`。无标签时**不占行**；开关交给 `/wrangle`（widget-wrangler 收编所有状态栏 key）。 |
-| 其它接口 | —               | 不注册工具 / 命令 / 快捷键 / flag。                                                                                       |
+| 类型     | 名称       | 说明                                                                                                          |
+| -------- | ---------- | ------------------------------------------------------------------------------------------------------------- |
+| 工作线   | working 行 | 由 `setWorkingMessage` 改写，显示「此刻在干什么」（相 + 命令对象 / 文件 basename / workflow 模式名 / 秒数）。 |
+| 其它接口 | —          | 不注册工具 / 命令 / 快捷键 / flag；不持有任何状态栏 key（标签状态行已归 `pi-session-tree`，ADR-0178 D1）。    |
 
 ## 配置
 
-本插件不读 `extensions-data` 配置（ADR-0155 D4）：标签个数与宽度都是源码常量，要关掉那条状态栏用 `/wrangle`。
+本插件不读 `extensions-data` 配置（ADR-0155 D4）：文案与宽度都是源码常量（该条随 ADR-0178 取代 ADR-0155 一并失效，此处按现状记录）。
 
 ## 可观测性
 
-| 想确认什么                     | 看哪里                                                                                                   |
-| ------------------------------ | -------------------------------------------------------------------------------------------------------- |
-| 关键动作（相变 / 文案）        | `~/.pi/logs/whimsical_<YYYYMMDD>.log` 的 `whimsical:phase`（字段 `phase` / `obj` / `rendered` / `turn`） |
-| 标签状态栏有没有重算、读到几个 | 同文件的 `whimsical:label-refresh`（字段 `trigger` / `labels` / `shown`）                                |
-
-`trigger` 只允许四个值：`session_start` / `turn_start` / `session_tree` / `agent_end`。出现其它值即违反 ADR-0155 D2。
+| 想确认什么              | 看哪里                                                                                                   |
+| ----------------------- | -------------------------------------------------------------------------------------------------------- |
+| 关键动作（相变 / 文案） | `~/.pi/logs/whimsical_<YYYYMMDD>.log` 的 `whimsical:phase`（字段 `phase` / `obj` / `rendered` / `turn`） |
 
 ## 已知边界
 
 - 纯展示，不影响任何行为。
 - 文案在源码里，改文案要改代码。
 - **命令只显示到「动词 + 子命令词」**：`cd /x && npm test` 显示 `npm test`，但 `npm test -- --grep x` 之后的参数不可见（bash 参数里可能有凭证，ADR-0154 D1）。两词拼起来超过对象宽度上限时只显示动词（`docker compose` → `docker`，不切成 `docker compo`）；包装器带绝对路径（`/usr/bin/env npm test`）与裸名同口径跳过。分子命令位的那个词是参数时不叫例外：`npm test` 的 `test` 本身就是参数，它只是因为形状合格（小写短标识符）才显示。
-- **`/label` 打标最迟下一轮可见**：pi 没有 label 变更事件，状态栏只在 `session_start` / `turn_start` / `session_tree` / `agent_end` 重算（ADR-0155 D2）。
-- 标签里的 `#` 片段是 `pi-session-tree` 的规则标签，不进本状态栏；规则命中由它自己的 `pi-session-tree-tag` 提示。
-- 标签里的双宽 emoji 会被剥除（ADR-0084 §1 的字符白名单，ADR-0155 裁决走剥除而非豁免），含国旗、肤色修饰符、键帽与子区旗（`\p{Extended_Pictographic}` 覆盖不到的形态一并剥）；C0/C1 控制字符（含 8-bit CSI/OSC）与方向覆写符（U+202A–U+202E / U+2066–U+2069）一并剥除。
-- 状态栏的**渲染**只有真 TUI 能看见：自动化覆盖的是「写什么」（单测断言 `setStatus` 的文本与 key）与「何时重算」（e2e 断言 `whimsical:label-refresh` 日志），渲染本身在 UAT 时肉眼确认（`-p` 下 `hasUI` 为假，状态栏不落屏）。
+- **本插件不再持有任何状态栏 key**：原「分支标签状态栏」（key `whimsical`）已随 ADR-0178 整体迁到 `pi-session-tree`（key `pi-session-tree-label`，见 ADR-0178 D1/D2）。旧 `/wrangle` 里对 `whimsical` 的隐藏偏好一次性失效。
+- 只放 working 行的当下相，不再承担「本分支已标注」这类跨轮常驻信息（ADR-0114 D4 原文恢复，ADR-0178 D1）。
 
 ## 依赖与版本
 
@@ -54,5 +48,6 @@
 
 - [ADR-0114 事件驱动的当下状态相](../../../docs/adr/0114-whimsical-event-driven-phases.md)
 - [ADR-0154 命令对象改为动词 + 形状受限的子命令词](../../../docs/adr/0154-whimsical-command-object-verb-and-subcommand.md)
-- [ADR-0155 分支标签状态栏](../../../docs/adr/0155-whimsical-branch-session-label-status-bar.md)
+- [ADR-0155 分支标签状态栏（已被 ADR-0178 取代）](../../../docs/adr/0155-whimsical-branch-session-label-status-bar.md)
+- [ADR-0178 标签状态行与快速打标归 pi-session-tree](../../../docs/adr/0178-label-status-line-and-quick-label-in-session-tree.md)
 - [ADR-0137 自包含插件包](../../../docs/adr/0137-self-contained-plugin-packages.md)

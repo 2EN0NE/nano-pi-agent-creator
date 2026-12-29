@@ -26,7 +26,8 @@ export default function (pi: ExtensionAPI) {
 				ctx,
 				'Clear session?',
 				'This will delete all messages in the current session.',
-				{ unattendedDefault: true },
+				// 放行理由：/new 是显式意图，会话内容可经 pi-rewind 找回；阻塞它等于远端永远换不了会话
+				{ noAgentDefault: true },
 			);
 
 			if (!confirmed) {
@@ -51,7 +52,8 @@ export default function (pi: ExtensionAPI) {
 				ctx,
 				'Switch session?',
 				'You have messages in the current session. Switch anyway?',
-				{ unattendedDefault: true },
+				// 放行理由：切换是可恢复操作（原会话仍在磁盘），阻塞会让远端卡死
+				{ noAgentDefault: true },
 			);
 
 			if (!confirmed) {
@@ -78,7 +80,11 @@ export default function (pi: ExtensionAPI) {
 				{ value: 'yes', label: '是，创建分叉' },
 				{ value: 'no', label: '否，留在当前会话' },
 			],
-			{ mode: 'danger', unattendedDefault: 'yes' },
+			{
+				mode: 'danger',
+				// 放行理由：分叉不改写任何既有会话，只是新建分支；阻塞则远端无法派生任务
+				noAgentDefault: 'yes',
+			},
 		);
 
 		if (choice?.value !== 'yes') {

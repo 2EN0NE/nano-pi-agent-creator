@@ -154,7 +154,7 @@ if [[ -n "$ARMS_LIST" ]]; then
 	else
 		# python3 输出「kind<TAB>payload」行：plug=待解析插件名 / err=臂层面的问题
 		if ! arm_report=$(python3 -c '
-import json, sys
+import json, os, sys
 doc = json.load(open(sys.argv[1]))
 registered = doc.get("arms") or {}
 for name in doc.get("baseline") or []:
@@ -173,11 +173,41 @@ for arm in [a for a in sys.argv[2].split(",") if a and a != "none"]:
                 "err\t臂 %s 没有触发口径（triggerTools / triggerMarker / triggerOnCompaction 均为空），"
                 "它的配对恒不可判定；请在 bench/arms.json 补一个" % arm
             )
+        # router 臂的 arm-data 写了 opt-in 标记且 enabled=false 时，整臂停在「关闭」——
+        # 静默测成「装了没动」（实测踩过：bench/NOTES.md B-001）。
+        # ADR-0166 D5 起是**默认开启（opt-out）**：无标记 = 派发，所以只有显式关闭才拦；
+        # 缺标记不是问题（e2e 用例明确断言「默认开启不应写 opt-in 标记文件」）。
+        ext_data = meta.get("extensionsData")
+        if ext_data:
+            base = os.path.join(sys.argv[3], ext_data)
+            cfg = os.path.join(base, ".pi", "agent", "extensions-data", "pi-model-router", "config.json")
+            marker = os.path.join(base, ".pi", "agent", "extensions-data", "pi-model-router", "runtime", "router-opted-in.json")
+            if os.path.exists(cfg) and os.path.exists(marker):
+                marker_doc = None
+                try:
+                    with open(marker) as fh:
+                        marker_doc = json.load(fh)
+                except (OSError, ValueError) as error:
+                    print("err\t臂 %s 的 %s 无法解析：%s" % (arm, marker, error))
+                # 合法 JSON 但不是对象（`[]` / `null` / 字符串）会让 `.get` 抛 AttributeError；
+                # 它不被上面的 except 捕获，异常又被外层 2>/dev/null 吞掉 → 整个臂报告中断，
+                # 而且误报成「臂注册表解析失败：arms.json」，指向错的文件。这里点名真实路径。
+                if marker_doc is not None and not isinstance(marker_doc, dict):
+                    print(
+                        "err\t臂 %s 的 %s 不是 JSON 对象（%s），无法判断 opt-in 状态"
+                        % (arm, marker, type(marker_doc).__name__)
+                    )
+                    marker_doc = None
+                if isinstance(marker_doc, dict) and marker_doc.get("enabled") is False:
+                    print(
+                        "err\t臂 %s 的 runtime/router-opted-in.json 写的是 enabled:false（该臂不会派发，等于没装）；"
+                        "默认开启下删掉该标记即可派发；见 bench/NOTES.md B-001" % arm
+                    )
         # `plugins` 显式声明优先（支持同插件多配置变体）；否则按臂名解析。
         plugins = meta.get("plugins") or arm[len("plugin-"):].split("+")
         for pname in [p for p in plugins if p]:
             print("plug\t%s" % pname)
-' "$ARMS_JSON" "$ARMS_LIST" 2>/dev/null); then
+' "$ARMS_JSON" "$ARMS_LIST" "$BENCH" 2>/dev/null); then
 			add_problem "臂注册表解析失败：$ARMS_JSON"
 			arm_report=""
 		fi

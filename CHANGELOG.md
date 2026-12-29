@@ -2,6 +2,166 @@
 
 All notable changes to nano-pi-agent-creator are documented here.
 
+## v0.5.0 (2026-12-30)
+
+### 破坏性变更与语义调整
+
+- **免确认模式改为单段生效，`/unattended` 退役为 `/no-agent`（ADR-0161）**：仅启动 flag 决定开启，任何插件都不能翻转；
+  生效期内就地改写共享 `ctx.ui` 的五个询问方法，放行只能由调用点声明的 `noAgentDefault` 给出（旧名
+  `unattendedDefault` 退役）。`/no-agent off|on|status` 取代专用面板；permission-gate 豁免仍限 `ctx.cwd` 内的文件系统
+  目标。新增 `lint:dialog` 对话框声明门禁与 `ui_prompt_start` 运行期报警，对价「隐式收口」。
+- **`subctx` 状态栏读数改为 `| subctx:P↑/D`（ADR-0152 修订）**：`P` = 本轮 `systemPromptOptions.contextFiles.length`
+  （pi 原生全局 + 各级祖先 + 本插件祖先段），`D` = 后代段已加载份数；箭头各自跟随读数，只在真变时设置并持续到下一轮
+  `before_agent_start` 回落（不用定时器，`/reload` 后必失效）。取消祖先段变化时的 `ui.notify`，并修 `/subpath off`
+  后再 `on` 状态栏空白的既有 bug。
+- **`sandbox` 收紧随项目、放宽随用户（ADR-0163 修订）**：项目/祖先层只接受收紧字段（`deny*`、网络收紧），放宽字段
+  （`enabled`、`network.mode` 放宽、`allowedDomains`、`allowRead`、跨锚点写）只在用户级配置与用户授权表生效，出现在项目层
+  即忽略并告警；`trust.json` 不再作为放宽授权。新增用户级 `cwdOverrides` 与绑定 cwd 的 `grants.json`
+  （`write` / `domain` / `read`），`/sandbox allow` 改为会话 / 用户授权 / 拒绝三选一，面板 `a` 写入授权表、`d` 可按原文删除。
+- **标签状态行与快速打标归 `pi-session-tree`（ADR-0178/0179）**：合并 `session-tree-label`，`/label` 与标签状态行由
+  `pi-session-tree` 接管，`whimsical` 摘除标签展示；`review` 旁支标签改为打在本轮旁支长出的第一个节点，并摘掉旧布局留在
+  分叉点的自身标签。
+- **`pi-model-router` 随包 skill 目录改名（`configure-bifrost` → `configure-router`）**：同步 `pi.skills` 声明、README、
+  `UPSTREAM.md` 补丁与测试断言；skill 正文其余 Bifrost 表述及 `bifrost_config` / `bifrost_diagnostics` 工具名暂按上游边界保留。
+- **`review` 命令面收口并吸收 `doc-review`（ADR-0190）**：命令面统一为 `/review` 与 `/review-end`，移除 `/end-review`、
+  `/doc-review`、`/end-doc-review`（不保留旧别名）；文稿评审成为 `/review` 第一屏第 4 项（`/review doc [...]` 直达），
+  非 git 目录可用；独立 `doc-review` 插件目录退役并登记同步退役清单。入口改「薄壳 + 按需懒加载」，启动期零提示词/规则读取。
+- **`custom-compaction` 常规主动压缩迁至 `turn_end` 无中断边界（ADR-0188）**：内置执行体直接提交压缩草稿落盘、不再中断运行中的
+  工具链，外部适配器与切点准备不可用时回退 `agent_end` 中断式路径；`loop` 移除 `session_before_compact` 自建摘要、改在
+  `before_agent_start` 注入循环状态，`goal` / `loop` 正常续跑迁至 `agent_before_settle`；`project-subpath-context` 兼容
+  `turn_end` 压缩后重置已发集合。
+- **`pi-schedule` 定时任务总控收口 `pi-sleep-memory` 调度（ADR-0187）**：记忆整理的定时调度统一迁入总控门（规则统一、存量迁移、
+  设置页与调度视图只读摘要、旧 OS 调度项清理），`pi-schedule` 登记进 `user-install` profile。
+
+### 新增
+
+- **插件级版本台账 + `lint:changelog` 门禁（ADR-0175）**：67 个扩展目录各自补 `CHANGELOG.md`（基线节指向根
+  `CHANGELOG.md`），格式固定为 `# Changelog` + 从新到旧 `## <x.y.z> (<YYYY-MM-DD>)`，最上一节必须等于该扩展
+  `package.json` 的 `version`（`scripts/check-plugin-changelog.mjs`，单测在
+  `test/vitest/scripts/plugin-changelog-gate.test.ts`）；全部扩展单元版本一次性统一为 `0.1.0`。升哪一段
+  （第三段修 bug / 第二段新能力 / 第一段不兼容）是语义判断，归技能 `update-changelog`（新增插件级模式）与
+  `AGENTS.md` 一句话：插件改动 commit 前写插件 `CHANGELOG.md` + 跑 `lint:changelog`，`dev`/`main` 推送前写根
+  `CHANGELOG.md`（可从各插件 changelog 汇总精简）。
+- **`lint:plugin` 新增 `manifest-host-dep`**：宿主提供的包（`typebox`、`@earendil-works/pi-*` 等）写进
+  `dependencies`/`optionalDependencies` 即判 error——pi 加载期会报 `[Extension issues]`，且物化器会把它拷成
+  单元内副本、造出重复运行时模块。`pi-model-router` 的 `typebox` 已改到 `peerDependencies: "*"`。
+- **`ui-decision` 提升为用户级**（ADR-0140 修订）：随 `user-install` 同步、离线整包与 `export:plugins --all` 分发；
+  `project` profile 保留排除以维持两个 profile 互斥。按用户裁定属对 SPEC-0003 C5「推广先于验收」偏差的逐条追认，
+  不构成其它样板或 21 个 A 类面板的推广授权。
+- **`pi-model-router` 独立路由插件（ADR-0166~0172、0177）**：内化 pi-bifrost 上游快照，接入两段式 Jev 池内选模、
+  离线模型评分档案与加权选模、判定提示词回放与冻结题集、分类器/路由配置 TUI 与 `bifrost_config` / `bifrost_diagnostics` 工具；
+  决策审计拆分为路由决策 / 状态转换 / outcome（带 `decisionId`），新增
+  `/model-router decisions [--days N] [--json] [--export <dir>]`、90 天归档、池健康分区与损坏 reliability sidecar 隔离；
+  `poolSelection.enabled` 开启时 `poolSelection.model` 缺省继承 classifier 判定模型。插件版本随后经历 `0.2.0`、`0.2.1`、`0.3.0`。
+- **OS 级 `sandbox` 重做（ADR-0163）**：sandbox-runtime 单后端（macOS Seatbelt / Linux bubblewrap）+ cwd 锚定分层单调策略，
+  统一控制 `bash` / `write` / `edit` / `read`；git worktree / `--separate-git-dir` 自动窄放行 git 元数据并拒绝 hooks/config
+  写入防提权。新增 `/sandbox` 子命令面（`on` / `off` / `allow` / `?`）、可编辑多级状态面板、拦截计数、读放行、edit 冲突处理。
+- **`todos` 判定模型代写完成（ADR-0162）**：完成判定支持 `off` / `remind` / `judge` 三态；`judge` 由判定模型带证据逐条判定并按
+  阈值直接写完成（走非交互路径，撞锁/无人值守跳过），写入 `resolved_by` / `resolved_at` / `resolved_note` 留痕并把 GC 判删改为
+  判完成时间；接入 `/ui-decision` 总控，故障退回提醒，e2e 用假判定模型覆盖命中/静默/总控停用。
+- **插件自带 skills/prompts 的声明驱动安装（ADR-0164）**：统一发现实现 `scripts/lib/bundled-resources.mjs`，只认
+  `pi.skills` / `pi.prompts` 声明而不回退目录约定；sync 支持内嵌 prompt 落盘与包布局，撞名 fail-fast 并并入受管资产清单，
+  物化器与离线清单使用同一发现；`lint:plugin` 扩至六组并校验命令面撞名，`org` 补显式 `"skills": []`。
+- **`pi-sleep-memory` 记忆整理插件与生命周期闭环（ADR-0182~0185）**：新增显式项目采集授权、手动/夜间整理、
+  候选与正式记忆审阅、判定模型只读审阅建议、中文 TUI 与设置向导、macOS LaunchAgent 与 Linux cron 标记块调度；
+  第二轮补齐 `doctor` 体检、`refuse` / `keep` / `demote` / `supersede` 四个显式动作、`served` 注入记账、
+  整理窗口与选择性归档、跳过留痕与紧急度豁免、隔离区、重复偏好线索与回放评测。
+- **三试点人工确认规则提升与统一面板（ADR-0180/0181）**：`preset` 新增偏好证据沉淀、项目级/用户级提升预览-确认-撤销、
+  策略漂移归因与默认预设/治理页签；`permission-gate` 提升建议拆为待看/已采纳页签并补预览确认、撤销与审计留痕；
+  `custom-compaction-rule` 支持明确人工反馈形成规则级替换候选、陈旧预览拒绝与安全撤销；三类面板统一底部主视图列表/详情/确认。
+- **`session-analytics` 工具/技能用量按版本归属（ADR-0165）**：会话内记录版本快照，工具/技能视图与导出按版本维度归属；
+  同时拒绝不合理的 `usage.cost` 并在面板标注对应会话 id。
+- **`org` 设置、CLI 与成员列表增强**：组织/成员支持 CLI CRUD 与设置命令，设置页标注作用域与运行态，真接管显示流动彩色；
+  成员列表改为「名字 + 擅长标签 + 简介」两段式可滚动布局，并补齐打标签入口提示与标签编辑 Esc 取消修复。
+- **TUI 交互审计 01-15 票改造**：新增帮助命令表 lint 与面板帮助覆盖检查，补齐真实 `/pricing` 参数化命令；统一
+  Enter/Space、Tab/Shift+Tab 与 `matchesKey` 键位语义，修复多处面板交互与帮助接线；退役
+  `demo-input-transform-streaming` 并登记墓碑。
+- **离线包消费物化器 package 布局（ADR-0174）**：`scripts/offline.sh` 改为消费物化器产物，支持旧布局迁移、配置合并、
+  pack gate 与离线探针复验；同步 `docs/offline-deployment.md` 与离线 e2e 断言。
+- **项目离线归档脚本（ADR-0186）**：新增 `scripts/project-sync-pack.mjs`（`pack` / `check`）。`pack` 在 Docker 或 Linux 主机按
+  目标架构、Node 精确版本、Pi 版本与 glibc 上限做前置检查，全部通过后须显式输入 `Y`，在容器内 `npm ci` 后产出
+  tar.gz + `.project-sync-manifest.json`；归档只带源码、受控 `.git` 与 Linux `node_modules`，无条件排除 `.env*`、
+  `auth.json`、`models.json`、`.npmrc`、`.netrc`，并清理 `.git/config` 中的 remote/凭据/代理项。目标机 `check` 实测复验并分层
+  输出 sync/开发验证/e2e 前提（退出码 `0`/`2`/`1`），随后复用现有 sync 与测试命令；操作手册见 `docs/offline-project-sync.md`。
+  新增 `project-sync:pack` / `project-sync:check` 脚本与平台支持登记。
+- **新增按需加载的 Pi 扩展开发指南与 `implement-to-uat` 提示词**：`skills/development/pi-extension-authoring` 随
+  `project` profile 按需加载；`prompts/implement-to-uat.md` 提供实现到 UAT 的目标提示词。
+- **`pi-model-router` 0.4.0 预算护栏、在线实验闭环与中文 TUI（ADR-0192~0195）**：用户级日常预算账本（本机时区自然日 +
+  单会话累计已知费用、未知费用单独计数、80% 预警 / 100% 软降级为最低成本档位与策略、pin/preset 权威优先、跨进程锁、
+  损坏账本隔离为 `.corrupt-<日期>`）；双正交在线实验 `router-strategy`（会话级稳定分流）与 `router-model-effectiveness`、
+  `/model-router ab` 候选建议及预览/apply/dismiss/undo 人工确认调优闭环（复用项目级遮蔽 → 原子写 → 校验 → reload 合同，失败回滚）；
+  运行期 TUI 可见文案全量中文化；接入 pi-lab 公共实验 API 与 `in-pool-explore` 按有效权重抽样臂；`general` 档位默认权重改偏
+  成本/速度（修复未配置 `tiers` 时与 `frontier` 生成的 classifier criteria 逐字相同的问题）。
+- **`pi-lab` 0.2.0 加权 SRM 与事件流留存（ADR-0192）**：`checkSRM` 支持不等权期望频数（`weight: 0` 零份额）；活跃事件文件有界
+  留存、超期惰性归档到 `archive/<name>.jsonl` 并以 `marker.json` 的 `skipLines` 判重；公共 `ExperimentAPI` 暴露
+  `getContextKeys()` / `queryByCtxKey()` 与 `query` 的 `since` 时间窗；`TurnAttributor` 区分预登记臂与活跃臂并新增 `reset()`。
+- **`pi-schedule` 0.2.0 定时任务总控 v2（ADR-0187）**：`config.json` 升 v2（读取兼容 v1）追加每任务持久化执行规则与单次跳过截止时刻
+  （到期自动恢复、改规则自动清跳过）；20 条运行历史（`history/<taskId>.jsonl`，0600、按任务独立锁）与健康诊断；周期原语模块
+  `period.mjs`（本机时区解释、跨午夜窗口、`calendar` 单次槽位跳过）；`/schedule` 升级 Master-Detail 两级面板（任务列表 → 概览与运维/
+  执行规则/运行记录三 Tab，恒定 20 行、`Space` 弹闹钟式单次跳过）；零依赖 cron 审计引擎 `src/audit.mjs` 与 `npm run lint:schedule`
+  门禁（挂入 `npm run check`）、`/schedule audit` 只读子命令；内嵌 `pi-schedule` 接入技能。
+- **`review` 审查循环恢复点与同分支报错退避重试（ADR-0189）**：`reviewing` / `fixing` 恢复语义与 `/review resume`
+  （恢复点带可选 `branchLeafId`，默认跳回原审查旁支，节点不可达降级新起旁支重审；不重放旧报告）；模型服务报错不再立刻弃枝回主线，
+  当前旁支冷却退避（30s → 60s，最多 2 次，`Esc` 可中止）后自动续跑提示原地重试；模型输出截断改为独立结局
+  `output-truncated` 并自动尝试一次续写恢复。
+
+### 修复
+
+- **`pi-model-router` working 行不再被永久隐藏**：`uiDone` 不再调用 `setWorkingVisible(false)`，只还原 working 文案，
+  显隐交给 pi 的 `turn_start` / `agent_settled` 生命周期（此前路由后整个进程的 working 行隐藏直到 `/reload`，
+  `whimsical` 等改写看不到）。
+- **`review` footer 帮助提示错行**：修复 footer 帮助提示错行，并按 ADR-0176 记录 ADR 评审的修复形态分档与已处置对账规则。
+- **`session-analytics` 成本异常提示**：拒绝不合理的 `usage.cost` 并在面板标注对应会话 id。
+- **`bench` 与 e2e 稳定性修复**：`bench/smoke-test.sh` 对夹具缺失的臂改为 warn+skip（真实 `run-matrix` 仍 fail-fast）；
+  `bench/run-cell.sh` 修复 Python 双引号内反引号被 shell 当命令替换；`bench-run` 臂夹具补触发口径与无口径断言；
+  btw/mock-llm 的 dump 目录自动创建并统一走 `appendDump` 错误上报；preset 旧 e2e 断言对齐新面板，e2e 单文件入口改为
+  递归复制传递依赖。
+- **`btw` 上下文注入改走 `SessionManager`**：修复 pi 1.x 下直接覆写 `agent.state.messages` 导致主会话上下文丢失、请求未带工具
+  定义（部分模型外泄原始工具调用标记）的问题；改为写入剥离主会话 `system` 消息后的种子上下文并新增 leading system 投影，
+  接入 pi-logger 记录会话创建/seed/重建/请求结果，`.semgrep.yml` 增加禁止直接赋值 `agent.state.messages` 的 ERROR 级门禁。
+- **`control` 控制 socket 缺 `error` 监听致 EPIPE 带走进程**：对端提前断开后写响应触发的异步 EPIPE 会冒成 uncaughtException，
+  触发源是 `org` 探活 ping 不被识别；补 `socket.on('error')` 与写前判 `destroyed`/`writable`，新增 `ping` 命令探活，并加 headless 回归用例。
+- **`sandbox` 兜底 pi 内置 `rg` 与失败态可读性**：`PATH` 未含 `~/.pi/agent/bin` 时不再误报缺少 `rg` 进入 fail-closed（遍历 `PATH`
+  并兜底 `bin/rg`）；初始化失败与关键状态日志落盘；状态栏失败态改用 `拒:N` 区分策略拦截 `拦:N`，状态页展示失败原因与依赖探测行，
+  拦截记录带 `failClosed` 标记并按本机时间显示。
+- **`review` 循环落点与发提示词竞态修复**：旁支压缩/自动续跑时确认忙因并取消旁支压缩后再重判落点（`waitLandingIdle`），发提示词前
+  等会话真正空闲并确认落盘（不再等 15s 误报未启动）；压缩态改由 `pi.events` 通道 `custom-compaction:state` 点亮，不依赖自身
+  `session_before_compact` handler 的执行顺序。
+- **`custom-compaction` 分支切换守卫与压缩态广播**：摘要生成期间分支被切换则取消本次压缩（`{cancel:true}`）并不再触发 auto-continue；
+  压缩取消/中止按非失败处理（不弹失败、不记冷却）；经事件总线 `custom-compaction:state` 在阻塞摘要前后广播压缩态。
+
+### 工程与用例
+
+- **`docs/extensions-reference.md` 刷新**：同步更新扩展参考文档与插件目录说明。
+- **CI 修复**：补齐 dev 流水线多处失败修复（bench 命令替换、缺失夹具降级、btw dump 目录、preset 面板断言、e2e
+  单文件依赖递归复制、org/edge 断言与 `no-agent` 弹框阻塞断言时序）。
+- **启动与工具热路径优化（工单 01-06）**：`pi-logger` 新增 `lifecycle.hookOverheadWarnMs`（默认 300ms，工具端到端与纯执行耗时差
+  超阈值打 warn，人工确认与模型背书等待经 `noteAttendedWait` 计为 `attendedMs` 扣除）；`pi-rewind` 首次 checkpoint 改为后台启动，
+  工具调用/回合结束/树导航/回滚前经队列屏障等快照就绪；`permission-gate` 启动只回放会话起始日以来的审计分片、全场证据懒加载；
+  `org` 看板与帮助壳改为打开时动态导入。
+- **插件多顶层命令同前缀规范与 `lint:plugin` 门禁（ADR-0191）**：多顶层命令的插件必须共用同一前缀，门禁校验命令面撞名与命名规范。
+
+### 基座与兼容（pi 1.12.0）
+
+- **基座提升 1.10.0 → 1.12.0**（ADR-0063）：家族四包 devDependency 与 `package-lock.json` 同批抬升；`tsc`（含测试
+  tsconfig）零错，全量单测 6766 通过，模型路由器上游套件 2103 通过；key e2e（`no-agent`/`session-analytics`/`preset`/
+  `sandbox`/`custom-compaction`/`org`）与离线演练（133 PASS / 0 FAIL）通过；1.11/1.12 无 Breaking Changes。
+- **适配 pi 1.11 文件工具路径语义**（保留前导 `@`、按 Unicode 空格与 macOS 变体回退）：`sandbox` 读守卫逐拼写判定变体
+  （含 `file://` URL 解码，堵住变体或 URL 绕过 `denyRead`；解不出路径的 URL 按 fail-closed 拒绝）；
+  `spin-guard` 文件身份按变体与 `file://` URL 解码识别（`write` 仍按原样路径）与 `edit` 行脚本按原样路径识别。
+- **适配 pi 1.11 `ModelRuntime.dispose()`**：`replay-endorsement` 标定回放在退出路径显式释放运行时。
+- **新增 `gemini` 家族指导包**：`smart-context` 对 `gemini-helium` 不再回落 `default`（`claude-opus-5-6` /
+  `gpt-6.3-astra` 走既有前缀家族）。
+- **判定模型技能文档更新**：`pi-classifier-doctor` 补充 pi 1.11 `models.json` 原生 `type: "classifier"` /
+  `classifierModelOverrides` 口径。
+
+- **基座提升 1.8.0 → 1.10.0**（ADR-0063）：家族四包 devDependency 与 `package-lock.json` 同批抬升；`tsc`
+  （含测试 tsconfig）零错，全量单测 384 文件 / 5781 例通过。
+- **1.10.0 的 Breaking Change 一条核查后零命中**：codemode 的 `reachesTools` 不再返回工具，晚注册的工具须改用
+  `pi.registerPendingNamespace()`——本仓零引用 codemode（`preset` 仅在注释中提及它由内置扩展注册且默认未激活）。
+- **离线包打包解锁**：仓库 devDependency 与源机 `pi` 运行时版本此前错位（声明 1.8.0，本机只有 1.9.1/1.10.0），
+  `scripts/offline.sh` 的「运行时版本必须等于仓库期望」硬校验会直接中止打包；抬到 1.10.0 后打包与载荷断言恢复。
+
 ## v0.4.2 (2026-12-14)
 
 ### 破坏性变更与语义调整

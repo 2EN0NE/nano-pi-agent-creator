@@ -245,6 +245,8 @@ npx tsx scripts/sync-to-local-pi.ts --ext sandbox --target ./.pi/test
 一条命令打包、一条命令安装；决策与取舍见 [ADR-0069](docs/adr/0069-offline-bundle-source-install-and-degradation.md)，
 完整操作手册（升级 / 迁移 / 排障 / 老 glibc 对照）见 [docs/offline-deployment.md](docs/offline-deployment.md)。
 
+只带本仓库源码、自己的插件和开发/验证能力的项目归档（不迁移第三方插件，使用目标机已有 Node/Pi）见 [docs/offline-project-sync.md](docs/offline-project-sync.md)。
+
 ```bash
 # ① 源机（macOS，有网）打包 → 产物在 tmp/offline/
 bash scripts/offline.sh pack --arch x64
@@ -350,19 +352,17 @@ flowchart LR
 | [`questionnaire.ts`](extensions/tui/questionnaire/index.ts) | 问卷工具，支持单选/多标签页                                        |                 |
 | [`split-fork.ts`](extensions/tui/split-fork/index.ts)       | `/split-fork` 命令，分叉到 Ghostty 分屏新 pi 进程                  |                 |
 | [`whimsical/`](extensions/tui/whimsical/)                   | working 行显示「Pi 此刻在干什么」的俏皮话（事件驱动，见 ADR-0114） |                 |
-| [`session-tree-label/`](extensions/tui/session-tree-label/) | 快捷键给会话树节点打标签（子键 `l` + g/b 标记）                    | `l`             |
 
 #### 🧩 [context/](extensions/context) — 上下文组装
 
-| 扩展                                                                                            | 说明                                                                                   | 快捷键 |
-| ----------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- | ------ |
-| [`claude-rules.ts`](extensions/context/claude-rules/index.ts)                                   | 扫描 `.claude/rules/` 注入 system prompt                                               |        |
-| [`custom-compaction/`](extensions/context/custom-compaction/)                                   | 自定义 compaction（触发时机 + 压缩机制双维度、adapter 插件体系、/custom-compact 命令） |        |
-| [`goal.ts`](extensions/context/goal/index.ts)                                                   | 可选的 `/goal` 模式，支持长期目标持久化、状态控制                                      |        |
-| [`demo-input-transform-streaming/`](extensions/context/demo-input-transform-streaming/index.ts) | 流式输入转换（演示：streamingBehavior）                                                |        |
-| [`demo-prompt-customizer/`](extensions/context/demo-prompt-customizer/index.ts)                 | 根据活跃工具和技能自定义 system prompt（演示）                                         |        |
-| [`prompt-editor.ts`](extensions/meta/prompt-editor.ts)                                          | 检查和控制 Pi 发送给模型的 prompt 组装过程，支持组件启用/禁用和内容编辑                | `e`    |
-| [`resources-tree/`](extensions/context/resources-tree/)                                         | 资源树扫描，在 system header 中展示可用资源                                            | `r`    |
+| 扩展                                                                            | 说明                                                                                   | 快捷键 |
+| ------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- | ------ |
+| [`claude-rules.ts`](extensions/context/claude-rules/index.ts)                   | 扫描 `.claude/rules/` 注入 system prompt                                               |        |
+| [`custom-compaction/`](extensions/context/custom-compaction/)                   | 自定义 compaction（触发时机 + 压缩机制双维度、adapter 插件体系、/custom-compact 命令） |        |
+| [`goal.ts`](extensions/context/goal/index.ts)                                   | 可选的 `/goal` 模式，支持长期目标持久化、状态控制                                      |        |
+| [`demo-prompt-customizer/`](extensions/context/demo-prompt-customizer/index.ts) | 根据活跃工具和技能自定义 system prompt（演示）                                         |        |
+| [`prompt-editor.ts`](extensions/meta/prompt-editor.ts)                          | 检查和控制 Pi 发送给模型的 prompt 组装过程，支持组件启用/禁用和内容编辑                | `e`    |
+| [`resources-tree/`](extensions/context/resources-tree/)                         | 资源树扫描，在 system header 中展示可用资源                                            | `r`    |
 
 #### 🔒 [security/](extensions/security) — 审计与安全
 

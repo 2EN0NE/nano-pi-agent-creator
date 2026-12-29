@@ -94,7 +94,7 @@ import 会把它变成硬依赖 + 加载顺序耦合；而「先写好等对方�
 | `__presetApi`         | `meta/preset`              | `meta/preset/prompt-editor`                                                       | 无预设策略                      |
 | `__modelApi`          | `meta/preset`              | `meta/preset/model`                                                               | 无模型锁定                      |
 | `__promptEditorApi`   | `meta/preset`              | `context/smart-context`                                                           | 不注入 guidance                 |
-| `__confirmGateApi`    | `meta/selector/unattended` | 外部仓库（如 wechatbot）等弱桥接消费方                                            | 消费方按「有人在」处理          |
+| `__noAgentConfirmApi` | `meta/selector/no-agent`   | 外部仓库（如 wechatbot）等弱桥接消费方（只读 `isEnabled()`，ADR-0161 D7）         | 消费方按「有人在」处理          |
 | `__permissionGateApi` | `security/permission-gate` | 程序化调用确认的外部消费方（`confirm-api.ts` 安装，`delete` 卸载）                | 无程序化确认入口，只能走 TUI    |
 
 ## 新代码放哪（速查）

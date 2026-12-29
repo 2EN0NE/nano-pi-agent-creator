@@ -39,6 +39,8 @@ export const DEFAULT_BLOCKING_LEVELS: readonly BlockingLevel[] = ['P0', 'P1'];
 
 export interface LoopPolicyConfig {
 	loopFixing?: { maxPasses?: number; blockingLevels?: string[] };
+	/** 文稿评审的分块配置段（工单 03：doc-review 并入 review 后的统一配置） */
+	doc?: unknown;
 }
 
 export interface LoopPolicy {
@@ -205,7 +207,7 @@ function cachedRepoRoot(cwd: string): string | undefined {
 	return root || undefined;
 }
 
-interface AnchorOptions {
+export interface AnchorOptions {
 	/** 显式 cwd（测试注入）；缺省取 process.cwd() 推导出的仓库根 */
 	cwd?: string;
 	homeDir?: string;
@@ -332,19 +334,20 @@ export function readLoopPolicy(opts?: AnchorOptions): LoopPolicy {
 type LoopFixingConfig = NonNullable<LoopPolicyConfig['loopFixing']>;
 
 /**
- * 读-改-写某一层的单个键：保留同层其他字段，只替换这一个键。
+ * 读-改-写某一层的顶层键：保留同层其他字段，只替换 `key`。
  *
- * 面板与 `/review setting` 的每个可落盘设置项都走这里（两个键分属不同设置项，但落盘语义必须一致：
- * 各写一份就会演成「改一个抹掉另一个」）。文件存在但读不出来时必须报错退出——`readJsonFile`
- * 只在日志里留一条 warn，继续写就会把整份文件覆盖成一个键，同层其它内容静默丢失。
+ * 所有可落盘的配置写入（`loopFixing` 两个键、`doc` 段）都走这里（否则各写一份必演成
+ * 「改一个抹掉另一个」）。文件存在但读不出来时必须报错退出——`readJsonFile` 只在日志里
+ * 留一条 warn，继续写就会把整份文件覆盖成一个键，同层其它内容静默丢失。
  *
  * @returns 是否真的写入磁盘（失败原因已进日志）
  */
-function writeLoopFixingKey(
-	patch: (current: LoopFixingConfig) => LoopFixingConfig,
+function writeTopLevelKey(
+	key: string,
+	nextValue: (current: unknown) => unknown,
 	scope: 'user' | 'project',
 	opts?: AnchorOptions,
-): { ok: true; file: string } | { ok: false } {
+): { ok: boolean; file: string } {
 	const anchor = anchorCwd(opts);
 	const paths = resolveConfigPaths(REVIEW_CONFIG_PLUGIN, {
 		cwd: anchor,
@@ -352,28 +355,45 @@ function writeLoopFixingKey(
 	});
 	const file = scope === 'user' ? paths.userFile : paths.projectFile;
 
-	const existing = readJsonFile(file) as LoopPolicyConfig | null;
+	const existing = readJsonFile(file) as Record<string, unknown> | null;
 	if (existing === null && existsSync(file)) {
 		log.error('Refusing to overwrite unreadable config file %s (invalid JSON?)', file);
-		return { ok: false };
+		return { ok: false, file };
 	}
 
 	try {
-		writeJsonAtomic(file, {
-			...existing,
-			loopFixing: patch({ ...existing?.loopFixing }),
-		});
+		writeJsonAtomic(file, { ...(existing ?? {}), [key]: nextValue(existing?.[key]) });
 	} catch (error) {
 		log.error(
-			'Failed to write config to %s: %s',
+			'Failed to write %s to %s: %s',
+			key,
 			file,
 			error instanceof Error ? error.message : String(error),
 		);
-		return { ok: false };
+		return { ok: false, file };
 	}
 	// store 是每锚点缓存的：不重载就会继续把旧值报给面板与循环
 	storeFor(anchor, opts?.homeDir).reload();
 	return { ok: true, file };
+}
+
+/**
+ * 写 `loopFixing` 段的单个键：保留同层其他字段，只替换这一个键。
+ *
+ * 面板与 `/review setting` 的每个可落盘设置项都走这里（两个键分属不同设置项，但落盘语义必须一致）。
+ */
+function writeLoopFixingKey(
+	patch: (current: LoopFixingConfig) => LoopFixingConfig,
+	scope: 'user' | 'project',
+	opts?: AnchorOptions,
+): { ok: true; file: string } | { ok: false } {
+	const written = writeTopLevelKey(
+		'loopFixing',
+		(current) => patch({ ...((current as LoopFixingConfig | undefined) ?? {}) }),
+		scope,
+		opts,
+	);
+	return written.ok ? { ok: true, file: written.file } : { ok: false };
 }
 
 /**
@@ -442,4 +462,23 @@ export function loopPolicyPaths(opts?: AnchorOptions): { userFile: string; proje
 		homeDir: opts?.homeDir,
 	});
 	return { userFile: paths.userFile, projectFile: paths.projectFile };
+}
+
+/** 文稿评审的配置段（review 统一配置的 `doc` 键）；undefined = 尚未配置（调用方回退旧 doc-review 配置） */
+export function readReviewDocSection(opts?: AnchorOptions): { doc: unknown; anchor: string } {
+	const anchor = anchorCwd(opts);
+	const merged = storeFor(anchor, opts?.homeDir).get() as LoopPolicyConfig & { doc?: unknown };
+	return { doc: merged.doc, anchor };
+}
+
+/**
+ * 写入 review 统一配置的 `doc` 段（只替换 doc 键，保留同层其他字段）。
+ * TUI 只写用户层（与 doc-review 原口径一致）。
+ */
+export function writeReviewDocSection(
+	doc: unknown,
+	scope: 'user' | 'project' = 'user',
+	opts?: AnchorOptions,
+): { ok: boolean; file: string } {
+	return writeTopLevelKey('doc', () => doc, scope, opts);
 }

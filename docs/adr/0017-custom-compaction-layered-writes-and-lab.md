@@ -1,7 +1,11 @@
 # ADR-0017: custom-compaction 分层写入与压缩实验接入
 
-**状态**: accepted
-**日期**: 2026-08
+- 状态：accepted
+- 日期：2026-08
+
+- ⚠️ **部分被取代**（2026-12-20，ADR-0178，ADR-0178 仍 proposed，采纳后生效）：决策 4 的 `pi-session-tree-tag` 瞬时提醒由常驻标签状态行（ADR-0178 D6）取代。
+- 格式注记（2026-12-20，值不变）：本轮状态区由 `**状态**: accepted` / `**日期**: 2026-08` 改为 `- 状态：accepted` / `- 日期：2026-08`，仅为让派生索引读得出状态与日期，值未变。
+
 **背景**: grilling-with-docs session 输出（UI 重构 + pi-lab 压缩实验 + 跨扩展打标提醒）
 
 ## 问题
@@ -48,7 +52,7 @@
 | 打标（辅） | 用户打 GOOD/BAD 标签                       | 复用 pi-session-tree 打标（本次不做，入口已存在）                              |
 | 过程指标   | latency_ms / saved_tokens / summary_length | compactor 生成摘要后 `setCompactResult` → onComplete `reportProcessMetrics`    |
 
-### 4. 自动打标 UI 提醒
+### D4 自动打标 UI 提醒
 
 pi-session-tree `turn_end` 增量打标循环：新命中标签时 `ctx.ui.setStatus('pi-session-tree-tag', '|打标:<label>')` + `log.info`。全量重扫（规则变更/启动）不提醒（避免刷屏）。tag-engine 本身已支持 `on:user_message` + `contentPattern` 正则规则，本次只补可见性。
 

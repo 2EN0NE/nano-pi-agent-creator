@@ -25,6 +25,7 @@ ZENONE_LOCAL_PACKAGES=(
 	"pi-config:pi-config"
 	"pi-journal:pi-journal"
 	"pi-logger:pi-logger"
+	"pi-schedule:pi-schedule"
 	"pi-session-tree:pi-session-tree"
 	"pi-state:pi-state"
 	"pi-tui-helpers:pi-tui-helpers"

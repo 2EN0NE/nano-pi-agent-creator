@@ -12,7 +12,7 @@
 
 import { describe, it, expect } from 'vitest';
 import { visibleWidth } from '@earendil-works/pi-tui';
-import { loopStatusText } from '../../../extensions/verification/review/index.js';
+import { loopStatusText } from '../../../extensions/verification/review/state.js';
 
 const STATE = {
 	pass: 2,

@@ -127,6 +127,7 @@ export class ResourceTreeSettingsPanel implements Component {
 /** Open the settings panel. */
 export function openSettings(ctx: ExtensionContext): void {
 	if (!ctx.hasUI) return;
+	// dialog-source: human 状态区入口：设置面板仅人类主动打开（ADR-0161 B 类）
 	void ctx.ui.custom<void>((tui, theme, _kb, done) => {
 		const settings = (): SettingsRow[] => [
 			{

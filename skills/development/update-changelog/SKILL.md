@@ -1,12 +1,41 @@
 ---
 name: update-changelog
-description: '在更新 changelog 前阅读此技能'
-version: 0.1.0
+description: '在更新 changelog 前阅读此技能（插件级：提交前写插件目录 CHANGELOG；仓库级：dev/main 推送前写根 CHANGELOG）'
+version: 0.2.0
 ---
 
-更新仓库的 changelog，内容应当包括从上一次发布到当前版本（`main`）之间尚未纳入的变更。如果 `CHANGELOG.md` 不存在，就使用 `CHANGELOG`。
+更新 changelog。本技能有两种用法，先认场景再动手：
 
-## 分步流程
+- **插件级**（插件目录有改动、commit 前必做）→ 见下「插件级 CHANGELOG」，只写
+  `extensions/<cat>/<name>/CHANGELOG.md`，不碰根 `CHANGELOG.md`。
+- **仓库级**（`dev`/`main` 推送前必做）→ 走下面的「分步流程」，写仓库根 `CHANGELOG.md` 的
+  `Unreleased`，可从各插件 `CHANGELOG.md` 汇总精简。
+
+## 插件级 CHANGELOG（插件目录）
+
+适用：一次性改动落在某个插件目录里，提交前抬版本号 + 记一笔。
+
+1. 确认改动面（含未提交）：`git status --short -- <插件目录>`、`git log --oneline -5 -- <插件目录>`；
+   需要细节时 `git diff -- <插件目录>`。
+2. 定版本号（**语义判断**，lint 管不了）：
+    - 不向后兼容（删/改既有命令、工具名、配置项、默认行为）→ 第一段 +1（`1.0.0` → `2.0.0`）；
+    - 新能力（新命令/工具/配置项/选项）→ 第二段 +1（`0.1.0` → `0.2.0`）；
+    - 只修 bug / 内部整理 → 第三段 +1（`0.1.0` → `0.1.1`）。
+3. 同步两处：插件 `package.json` 的 `version`，以及 `CHANGELOG.md` 最顶部插入/改写一节：
+    ```markdown
+    ## 0.2.0 (2026-12-19)
+
+    - 面向用户的一句话变更
+    ```
+    格式硬约束（`npm run lint:changelog` 强制）：单一级标题 `## <x.y.z> (<YYYY-MM-DD>)`、
+    从新到旧严格降序、**最上一节必须等于 `package.json` 的 `version`**、每节至少一条 `- ` 条目。
+4. 条目写法同下面「内容指南 / 风格指南」：写对用户有影响的，不写内部重构与笔误，
+   代码引用用反引号。
+5. 跑 `npm run lint:changelog`，必须绿后才能 commit。
+
+插件级不做「TODO 审查」（那是仓库级发版动作）。
+
+## 仓库级：分步流程
 
 ### 1. 确定基线版本
 
@@ -67,6 +96,8 @@ git diff --stat "$BASE"..HEAD     # 改动面（只含未发布提交）
 ### 3. 更新 changelog
 
 阅读现有的 changelog 文件（`CHANGELOG.md`，如果不存在则用 `CHANGELOG`），检查是否有尚未纳入的变更，然后把它们添加进去。始终只把内容添加到 "Unreleased" 部分。如果还没有这一节，就在顶部按照现有 changelog 的风格补一个（例如 `## Unreleased` 与 `## [Unreleased]`）。
+
+仓库级更新可以拿各插件的 `CHANGELOG.md` 当原料：`git diff "$BASE"..HEAD --stat -- 'extensions/**/CHANGELOG.md'` 找出本期动过的插件，读它们的新增节，按根 changelog 的分组（破坏性变更 / 新增 / 修复）**汇总、去重、精简**后写入 `Unreleased`；插件级的细节不重复搬，只留对整仓用户有意义的。
 
 ## 编写 changelog 时的基本规则
 

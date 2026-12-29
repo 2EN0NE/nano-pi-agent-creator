@@ -215,3 +215,49 @@ describe('injectLifecycleMetrics', () => {
 		]);
 	});
 });
+
+describe('TurnAttributor 输入期预登记（ADR-0192 D4）', () => {
+	it('startTurn 之前 noteSelect 的臂在随后的回合中保留（不被 startTurn 清空）', () => {
+		const a = new TurnAttributor();
+		// 模拟 pi-model-router 在 input 阶段（turn_start 之前）选臂
+		a.noteSelect('pi-model-router:router-strategy', 'in-pool-explore');
+		a.startTurn('turn-1');
+		a.noteLifecycle({ toolErrorCount: 0, toolCallCount: 2, toolLatencySum: 50, tokenSum: 400 });
+		const results = a.endTurn();
+		expect(results).toHaveLength(1);
+		expect(results[0].experimentName).toBe('pi-model-router:router-strategy');
+		expect(results[0].armId).toBe('in-pool-explore');
+		expect(results[0].metrics.turn_token_usage).toBe(400);
+	});
+
+	it('回合前预登记与回合内选择互不串味，且预登记只生效一次', () => {
+		const a = new TurnAttributor();
+		a.noteSelect('exp-pre', 'arm-a');
+		a.startTurn('t1');
+		a.noteSelect('exp-in', 'arm-b');
+		const r1 = a.endTurn();
+		expect(r1.map((r: { experimentName: string }) => r.experimentName).sort()).toEqual([
+			'exp-in',
+			'exp-pre',
+		]);
+
+		// 下一回合：预登记臂已消费，不应重复出现在下一回合
+		a.startTurn('t2');
+		a.noteSelect('exp-in2', 'arm-c');
+		const r2 = a.endTurn();
+		expect(r2.map((r: { experimentName: string }) => r.experimentName)).toEqual(['exp-in2']);
+	});
+
+	it('reset 复位回合态：异常中断（无 endTurn）后预登记仍可正常晋升，不被活跃集合吞掉', () => {
+		const a = new TurnAttributor();
+		// 回合 1 进入 turn_start 后异常中断（未走到 endTurn），_inTurn 遗留为 true
+		a.startTurn('t1');
+		a.noteSelect('exp-in', 'arm-a');
+		a.reset();
+		// 回合 2 的 input 阶段预登记 → 必须进入待生效集合，而不是写进活跃集合被 startTurn 抹掉
+		a.noteSelect('exp-pre', 'arm-b');
+		a.startTurn('t2');
+		const results = a.endTurn();
+		expect(results.map((r: { armId: string }) => r.armId)).toEqual(['arm-b']);
+	});
+});

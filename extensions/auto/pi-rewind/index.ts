@@ -1,7 +1,7 @@
 import type { ExtensionAPI, ExtensionContext, SessionEntry } from '@earendil-works/pi-coding-agent';
 import path from 'node:path';
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
-import { createLogger } from '@zenone/pi-logger';
+import { createLogger, noteAttendedWait } from '@zenone/pi-logger';
 import { isAttended } from '@zenone/pi-selector';
 import {
 	createDefaultRepoProvider,
@@ -443,6 +443,27 @@ export default function (pi: ExtensionAPI, provider?: RepoProvider) {
 		});
 	}
 
+	/** 后台 checkpoint 任务失败：记 warn，有 UI 时同时提示用户（避免快照丢失静默） */
+	function reportBackgroundFailure(ctx: ExtensionContext, label: string, err: unknown): void {
+		const reason = errorMessage(err);
+		log.warn('%s failed: %s', label, reason);
+		if (ctx.hasUI) {
+			ctx.ui.notify(`pi-rewind: ${label} failed: ${reason}`, 'warning');
+		}
+	}
+
+	/** 入队一个会话任务并在成功/失败时消化错误（不阻塞调用方） */
+	function enqueueSessionTask(
+		sessionId: string,
+		label: string,
+		ctx: ExtensionContext,
+		task: () => Promise<void>,
+	): void {
+		runtime.sessionTasks.run(sessionId, task).catch((err) => {
+			reportBackgroundFailure(ctx, label, err);
+		});
+	}
+
 	async function startCheckpointForLatestUser(
 		sessionId: string,
 		ctx: ExtensionContext,
@@ -529,29 +550,35 @@ export default function (pi: ExtensionAPI, provider?: RepoProvider) {
 		);
 	});
 
-	pi.on('message_start', async (event, ctx) => {
+	pi.on('message_start', (event, ctx) => {
 		if (event.message.role !== 'assistant') return;
 
 		const sessionId = ctx.sessionManager.getSessionId();
-		await startCheckpointForLatestUser(sessionId, ctx);
+		// 后台启动（不阻塞首字流式输出）：首次 git init + 基线 commit 耗时与模型思考并行。
+		// startCheckpointForLatestUser 自身会同步入队（sessionTasks.run），这里只吞掉错误。
+		// tool_call / agent_end / tree / fork / rewind 都经同一队列做屏障。
+		void startCheckpointForLatestUser(sessionId, ctx).catch((err) => {
+			reportBackgroundFailure(ctx, 'start checkpoint', err);
+		});
 	});
 
-	pi.on('message_end', async (event, ctx) => {
+	pi.on('message_end', (event, ctx) => {
 		if (event.message.role !== 'assistant') return;
 		const stopReason = 'stopReason' in event.message ? event.message.stopReason : undefined;
 		if (!isAssistantStopReason(stopReason)) return;
 
 		const sessionId = ctx.sessionManager.getSessionId();
-		await runtime.sessionTasks.run(sessionId, async () => {
+		// 只入队不等待：排在后台 checkpoint 之后，保证顺序，但不阻塞消息落盘。
+		enqueueSessionTask(sessionId, 'record stop reason', ctx, async () => {
 			const producer = runtime.producers.getOrUndefined(sessionId);
 			if (!producer) return;
 			producer.recordAssistantStopReason(stopReason);
 		});
 	});
 
-	pi.on('turn_end', async (_event, ctx) => {
+	pi.on('turn_end', (_event, ctx) => {
 		const sessionId = ctx.sessionManager.getSessionId();
-		await runtime.sessionTasks.run(sessionId, async () => {
+		enqueueSessionTask(sessionId, 'turn end', ctx, async () => {
 			const producer = runtime.producers.getOrUndefined(sessionId);
 			if (!producer) return;
 
@@ -563,6 +590,18 @@ export default function (pi: ExtensionAPI, provider?: RepoProvider) {
 				prompt: extractPrompt(leaf),
 			});
 		});
+	});
+
+	// 写前屏障：任何工具调用前先等前面已入队的 checkpoint 任务完成，
+	// 保证「file-modifying tool 执行前 before 快照已就绪」。
+	pi.on('tool_call', async (event, ctx) => {
+		const sessionId = ctx.sessionManager.getSessionId();
+		const startedAt = Date.now();
+		await runtime.sessionTasks.run(sessionId, async () => {});
+		// 等后台 checkpoint 属于约定内的交互等待（不是钩子自身开销）：
+		// 上报给 pi-logger 从 hook overhead 中扣除，避免首轮工具调用误报慢钩子。
+		const waitedMs = Date.now() - startedAt;
+		if (waitedMs > 0) noteAttendedWait(event.toolCallId, waitedMs);
 	});
 
 	pi.on('agent_end', async (_event, ctx) => {

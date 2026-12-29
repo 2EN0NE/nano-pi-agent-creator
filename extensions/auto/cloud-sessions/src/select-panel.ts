@@ -51,6 +51,7 @@ export async function selectPanel(
 ): Promise<string | undefined> {
 	const items: SelectItem[] = options.map((option) => ({ value: option, label: option }));
 
+	// dialog-source: human 命令/向导入口：配置面板的选择器，仅人类主动调用（ADR-0161 B 类）
 	return ctx.ui.custom<string | undefined>((tui, theme, _keybindings, done) => {
 		let closed = false;
 		let timer: ReturnType<typeof setTimeout> | undefined;

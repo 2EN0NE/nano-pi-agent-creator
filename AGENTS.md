@@ -24,6 +24,13 @@
 就不要顺手提交。每次改变 git 状态前先与该轮请求对齐要 add 哪些文件（剔除不相干文件与
 临时产物），再按技能 `commit` 提交。
 
+### 4. 规范沉淀：能 lint/测试保障的优先写成门禁，只写文档不算保障
+
+收尾把经验沉淀回 `AGENTS.md`/`README.md` 时，先问一句「这条约束能不能机械判定」：
+能 → 写成 lint（`npm run lint:*`）或单测，让 `npm run check` / `npm test` 拦住违规；
+只有判断标准模糊、必须靠语义理解/大模型智能的（如「这次该抬版本号哪一段」），
+才例外地只写进文档靠自觉。文档约束不构成保障，有可机械测的路径就不要停在文档。
+
 ### 临时产物与 pi-rewind 可记录性
 
 pi-rewind 只 checkpoint **会话 cwd 内、未被排除**的文件；cwd 外（`/tmp`、`~`、其它 worktree）
@@ -37,32 +44,33 @@ pi-rewind 只 checkpoint **会话 cwd 内、未被排除**的文件；cwd 外（
 
 常驻只保留四类：一票否决项 / 验证命令 / 本表 / skill 指针（ADR-0119 D2）；找不到的按本表去读，不要在这里堆细节。
 
-| 你在找什么                                        | 去哪读                                                                                                                               |
-| ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| 加/改一个扩展；8 个分类怎么分                     | 本文件「扩展分类体系」；参考实现见 `docs/extensions-reference.md`                                                                    |
-| 插件体系架构 / 依赖方向 / 运行期桥 / profile 互斥 | `docs/plugin-architecture.md`（图版见 `README.md`）；单包 API 见 `extensions/meta/pi-config/README.md`、`extensions/meta/pi-logger/` |
-| 写单元/组件测试（headless）                       | `docs/ui/template-ui/tui-headless-testing.md`、`test/README.md`                                                                      |
-| 写 e2e（真实 Pi、只 mock LLM）                    | 技能 `e2e-test`、`test/README.md`、`docs/e2e-performance.md`                                                                         |
-| TUI 视觉规范（字符/边框/对齐）+ 设计稿归档        | `docs/ui/template-ui/tui-compliance-checklist.md`、`docs/ui/README.md`                                                               |
-| TUI 交互模式（入口 / 导航 / 表单 / 键位）         | `docs/ui/template-ui/tui-interaction-patterns.md`                                                                                    |
-| 哪些插件还没迁移、迁移要做什么                    | `docs/ui/tui-migration-backlog.md`                                                                                                   |
-| 弹框 A-B 类与远端豁免                             | `docs/adr/0068-*.md`                                                                                                                 |
-| 观察分析类插件的导出四件套                        | `extensions/observability/AGENTS.md`                                                                                                 |
-| 日志（禁止裸 console）                            | 技能 `pi-logger`                                                                                                                     |
-| 会话事实流水（自动推进必须埋点）                  | `docs/adr/0107-*.md`、`extensions/meta/pi-journal/`                                                                                  |
-| 配置读取（用户级/项目级、锚点）                   | `extensions/meta/pi-config/README.md`                                                                                                |
-| 离线打包与离线机安装                              | `docs/offline-deployment.md`                                                                                                         |
-| 本地同步 / profile / 退役清单                     | `docs/sync-tool.md`                                                                                                                  |
-| Windows 能不能跑、哪些用例要特权 / POSIX shell    | `docs/platform-support.md`（边界表 + 例外清单；决策见 `docs/adr/0151-*.md` `D6`）                                                    |
-| 这个决定以前做过吗                                | `docs/adr/INDEX.md`（一次 grep 拿编号+状态）                                                                                         |
-| 现在必须为真的验收标准                            | `docs/specs/`（`governed-by` 指回 ADR）                                                                                              |
-| 写 ADR（编号、模板、墓碑）                        | `docs/adr/TEMPLATE.md`、`npm run adr:new`                                                                                            |
-| worktree 隔离开发 / 合并 / 重建                   | 技能 `worktree`                                                                                                                      |
-| 发版与 changelog 基线                             | 技能 `update-changelog`                                                                                                              |
-| 提交规范                                          | 技能 `commit`                                                                                                                        |
-| Pi 源码里读不到的坑（事件时序、`getFlag` 时机等） | `docs/pi-ext-knowledge/`                                                                                                             |
+| 你在找什么                                        | 去哪读                                                                                                                                                                                     |
+| ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 加/改一个扩展；8 个分类怎么分                     | 本文件「扩展分类体系」；参考实现见 `docs/extensions-reference.md`                                                                                                                          |
+| 插件命令命名（多顶层命令同前缀与门禁）            | [docs/extension-authoring.md](docs/extension-authoring.md)「扩展的命令命名规范（同前缀）」；门禁 `npm run lint:plugin`；决策 [ADR-0191](docs/adr/0191-plugin-command-prefix-convention.md) |
+| 插件体系架构 / 依赖方向 / 运行期桥 / profile 互斥 | `docs/plugin-architecture.md`（图版见 `README.md`）；单包 API 见 `extensions/meta/pi-config/README.md`、`extensions/meta/pi-logger/`                                                       |
+| 写单元/组件测试（headless）                       | `docs/ui/template-ui/tui-headless-testing.md`、`test/README.md`                                                                                                                            |
+| 写 e2e（真实 Pi、只 mock LLM）                    | 技能 `e2e-test`、`test/README.md`、`docs/e2e-performance.md`                                                                                                                               |
+| TUI 视觉规范（字符/边框/对齐）+ 设计稿归档        | `docs/ui/template-ui/tui-compliance-checklist.md`、`docs/ui/README.md`                                                                                                                     |
+| TUI 交互模式（含人工反馈 → 规则提升建议）         | [交互模式](docs/ui/template-ui/tui-interaction-patterns.md)；[规则提升范式](docs/ui/template-ui/tui-interaction-patterns.md#310-人工确认的规则提升推荐范式)                                |
+| 哪些插件还没迁移、迁移要做什么                    | `docs/ui/tui-migration-backlog.md`                                                                                                                                                         |
+| 弹框 A-B 类与远端豁免                             | `docs/adr/0068-*.md`                                                                                                                                                                       |
+| 观察分析类插件的导出四件套                        | `extensions/observability/AGENTS.md`                                                                                                                                                       |
+| 日志（禁止裸 console）                            | 技能 `pi-logger`                                                                                                                                                                           |
+| 会话事实流水（自动推进必须埋点）                  | `docs/adr/0107-*.md`、`extensions/meta/pi-journal/`                                                                                                                                        |
+| 配置读取（用户级/项目级、锚点）                   | `extensions/meta/pi-config/README.md`                                                                                                                                                      |
+| 离线打包与离线机安装                              | `docs/offline-deployment.md`                                                                                                                                                               |
+| 本地同步 / profile / 退役清单                     | `docs/sync-tool.md`                                                                                                                                                                        |
+| Windows 能不能跑、哪些用例要特权 / POSIX shell    | `docs/platform-support.md`（边界表 + 例外清单；决策见 `docs/adr/0151-*.md` `D6`）                                                                                                          |
+| 这个决定以前做过吗                                | `docs/adr/INDEX.md`（一次 grep 拿编号+状态）                                                                                                                                               |
+| 现在必须为真的验收标准                            | `docs/specs/`（`governed-by` 指回 ADR）                                                                                                                                                    |
+| 写 ADR（编号、模板、墓碑）                        | `docs/adr/TEMPLATE.md`、`npm run adr:new`                                                                                                                                                  |
+| worktree 隔离开发 / 合并 / 重建                   | 技能 `worktree`                                                                                                                                                                            |
+| 发版与 changelog 基线                             | 技能 `update-changelog`                                                                                                                                                                    |
+| 提交规范                                          | 技能 `commit`                                                                                                                                                                              |
+| Pi 源码里读不到的坑（事件时序、`getFlag` 时机等） | `docs/pi-ext-knowledge/`                                                                                                                                                                   |
 
-验证：逻辑 `npm test`｜交互/e2e `CI=true bash test/e2e/scripts/run-e2e.sh --ext <n>`｜文档 `lint:adr`+`lint:specs`｜TUI `lint:tui`｜配置 `lint:config:anchor`｜健康度 `node scripts/health.mjs`。
+验证：逻辑 `npm test`｜交互/e2e `CI=true bash test/e2e/scripts/run-e2e.sh --ext <n>`｜弹框声明 `lint:dialog`｜文档 `lint:adr`+`lint:specs`｜TUI `lint:tui`｜配置 `lint:config:anchor`｜插件包 `lint:plugin`｜版本台账 `lint:changelog`｜健康度 `node scripts/health.mjs`。
 
 ## 扩展开发
 
@@ -120,7 +128,10 @@ touch extensions/auto/my-watcher/index.ts
 所有扩展必须用 `@zenone/pi-config` 的 `createConfigStore<T>()`（双层合并 + 缓存 + 原子写），禁止手写路径拼接与自造 deepMerge。
 完整 API 表见 [`extensions/meta/pi-config/README.md`](extensions/meta/pi-config/README.md)。
 
-扩展自带技能放 `skills/<name>/SKILL.md` 并在 `package.json` 的 `pi.skills` 声明（安装式）；运行期贡献（`resources_discover`）是例外。
+扩展自带资源：技能放 `skills/<name>/SKILL.md`、prompt 模板放 `prompts/<命令>.md`，并在 `package.json` 的 `pi.skills` / `pi.prompts` 声明（安装式，`npm run lint:plugin` 强制）；运行期贡献（`resources_discover`）是例外，须写 `"skills": []` 关闭目录约定回退。见 ADR-0164 / `docs/extension-authoring.md`。
+包依赖标准：宿主已提供的包（`typebox`、`@earendil-works/pi-*` 等）只写 `peerDependencies`（不写死具体版本，`"*"` 或 `>=x.y.z` 均可；要类型就放 `devDependencies`），写进 `dependencies`/`optionalDependencies` 会被 `npm run lint:plugin` 的 `manifest-host-dep` 拦下。
+插件版本台账：每个扩展目录自带 `CHANGELOG.md`（`# Changelog` + 从新到旧 `## <x.y.z> (<YYYY-MM-DD>)`，最上一节须等于 `package.json` 的 `version`）；抬版本号时同步写一节——不向后兼容升第一段、新能力升第二段、修 bug 升第三段。格式由 `npm run lint:changelog` 强制，选哪一段靠判断。
+**插件有改动、commit 前先调技能 `update-changelog`（插件级）写本插件目录的 `CHANGELOG.md` 并抬版本号，再跑 `npm run lint:changelog`；`dev`/`main` 推送前再写仓库根 `CHANGELOG.md`（可从各插件 changelog 汇总精简）。**
 见 [`docs/extension-authoring.md`](docs/extension-authoring.md)。
 
 快捷键用 `alt` + 插件英文首字母/关联字母；功能多时用二级组合键，一个插件不占太多键。
@@ -166,6 +177,7 @@ TUI 用例的写法（`tui_expect_test` / 就绪门 / 收尾两段式）见 [`te
 - **`render()` 返回的每一行都必须 `truncateToWidth(line, width)` 兜底**；对齐/截断只用 `visibleWidth`，禁止混用 `.length`。
 - **`ctx.ui.setStatus(key, text)` 的文本必须以半角 `|` 开头**（`| prefix:text`）。widget-wrangler 会自动补前缀并 `log.warn`——那是兜底不是许可。
 - **禁双宽 emoji / Unicode 图标**（宽度不确定会撑爆行宽），单宽箭头 `↑↓←→` 例外。纯横线范式（顶框带插件名、内容行缩进、底框纯横线）见 [ADR-0084](docs/adr/0084-tui-visual-spec-completion.md)。
+- **时间显示与调度统一用本机时区**：持久化/日志用 UTC ISO，面向用户展示必须转本地时间，禁止直接打印带 Z 的 ISO 串。调度窗口与系统定时器按本机时间解释，跨进程比较避免用 UTC 日期直接判断“今天/窗口”。
 
 ### TUI 测试强制要求 【强制】
 
@@ -176,7 +188,7 @@ TUI 用例的写法（`tui_expect_test` / 就绪门 / 收尾两段式）见 [`te
 
 ### 确认对话框与远端豁免（ADR-0068）【强制】
 
-**新增弹框先分 A/B 类**：A 类（无人也会自动出现）用 `isAttended(ctx)` 或 selector 的 `unattendedDefault`；B 类（命令/面板主动打开）用 `ctx.hasUI`，要开 `ctx.ui.custom` 终端组件时判据是 `ctx.mode === 'tui'`（ADR-0068 D8）。硬拦截（protected-paths / secret-firewall）不加豁免，cwd 边界见 [ADR-0068](docs/adr/0068-remote-mode-confirm-exemption-cwd-scoped.md)。
+**新增弹框先分 A/B 类**：A 类（无人也会自动出现）用 `isAttended(ctx)` 或 selector 的 `noAgentDefault`；B 类（命令/面板主动打开）用 `ctx.hasUI`，且**必须**声明 `noAgentDefault`——免确认期收口对 `ctx.ui` 五方法一律取消，未声明的 B 类命令表现为「跳过了但什么也没执行」（[ADR-0161](docs/adr/0161-no-agent-confirm-single-stage.md) D1/D3/D4）；要开 `ctx.ui.custom` 终端组件时判据是 `ctx.mode === 'tui'`（ADR-0068 D8）。硬拦截（protected-paths / secret-firewall）不加豁免，cwd 边界见 [ADR-0068](docs/adr/0068-remote-mode-confirm-exemption-cwd-scoped.md)。
 
 ## 开发Pi插件一些补充信息
 

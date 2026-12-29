@@ -13,6 +13,7 @@ import {
 	type LockInfo,
 	type TodoFrontMatter,
 	type TodoRecord,
+	type TodoResolvedBy,
 	type TodoSettings,
 } from './types.js';
 
@@ -137,7 +138,10 @@ export async function garbageCollectTodos(todosDir: string, settings: TodoSettin
 				const { frontMatter } = splitFrontMatter(content);
 				const parsed = parseFrontMatter(frontMatter, id);
 				if (!isTodoResolved(parsed.status)) return 'skipped';
-				const createdAt = Date.parse(parsed.created_at);
+				// ADR-0162 D4：优先用完成时间。用 created_at 会让「刚被自动完成的老条目」
+				// 在下一次 session_start 被直接删掉（.pi/todos 不进版本库）。
+				const anchorRaw = parsed.resolved_at ?? parsed.created_at;
+				const createdAt = Date.parse(anchorRaw);
 				if (!Number.isFinite(createdAt)) return 'invalid-date';
 				if (createdAt < cutoff) {
 					await fs.unlink(filePath);
@@ -215,6 +219,50 @@ export function getTodoStatus(todo: TodoFrontMatter): string {
 	return todo.status || 'open';
 }
 
+// ── 完成留痕（ADR-0162 D4）──────────────────────────
+
+const RESOLVED_BY_VALUES: readonly TodoResolvedBy[] = ['human', 'model', 'policy'];
+
+export function isResolvedBy(value: unknown): value is TodoResolvedBy {
+	return typeof value === 'string' && (RESOLVED_BY_VALUES as readonly string[]).includes(value);
+}
+
+/** 切换状态时同步维护完成留痕：解决则记来源与时间，回到未解决则全部清空。 */
+export function applyStatusChange(
+	todo: TodoFrontMatter,
+	status: string,
+	by: TodoResolvedBy,
+	note?: string,
+	at: string = new Date().toISOString(),
+): void {
+	todo.status = status;
+	if (isTodoResolved(status)) {
+		todo.resolved_by = by;
+		todo.resolved_at = at;
+		todo.resolved_note = note;
+	} else {
+		todo.resolved_by = undefined;
+		todo.resolved_at = undefined;
+		todo.resolved_note = undefined;
+	}
+}
+
+/** 完成来源的展示名：判定模型（带概率）/ 会话 / 手动。未解决或无记录时为 null。 */
+export function resolvedSourceLabel(todo: TodoFrontMatter): string | null {
+	if (!todo.resolved_by) return null;
+	if (todo.resolved_by === 'policy') {
+		const probability = /p=([0-9.]+)/.exec(todo.resolved_note ?? '')?.[1];
+		return probability ? `判定模型 ${probability}` : '判定模型';
+	}
+	return todo.resolved_by === 'model' ? '会话' : '手动';
+}
+
+/** 列表/详情里的状态后缀：`已完成 · 判定模型 0.93`（未解决时为空串）。 */
+export function resolvedSourceSuffix(todo: TodoFrontMatter): string {
+	const source = resolvedSourceLabel(todo);
+	return source ? ` · ${source}` : '';
+}
+
 // ── 术语中文化映射（统一词汇，见 GLOSSARY.md「todos 待办插件」节）──
 
 /** 状态显示名：open→待办、done→已完成、close→已关闭（未知回退为待办）。 */
@@ -259,6 +307,13 @@ export function tabLabel(tab: string): string {
 /** 组件显示样式：summary→摘要、details→详情。 */
 export function widgetDisplayLabel(display: string): string {
 	return display === 'details' ? '详情' : '摘要';
+}
+
+/** 完成判定模式显示名：off→关闭、remind→提醒、judge→判定模型。 */
+export function judgeModeLabel(mode: string): string {
+	if (mode === 'off') return '关闭';
+	if (mode === 'judge') return '判定模型';
+	return '提醒';
 }
 
 function findJsonObjectEnd(content: string): number {
@@ -335,6 +390,13 @@ export function parseFrontMatter(text: string, idFallback: string): TodoFrontMat
 		if (typeof parsed.project_id === 'string' && parsed.project_id) {
 			data.project_id = parsed.project_id;
 		}
+		if (isResolvedBy(parsed.resolved_by)) data.resolved_by = parsed.resolved_by;
+		if (typeof parsed.resolved_at === 'string' && parsed.resolved_at.trim()) {
+			data.resolved_at = parsed.resolved_at;
+		}
+		if (typeof parsed.resolved_note === 'string' && parsed.resolved_note.trim()) {
+			data.resolved_note = parsed.resolved_note;
+		}
 		if (Array.isArray(parsed.tags)) {
 			data.tags = parsed.tags.filter((tag): tag is string => typeof tag === 'string');
 		}
@@ -354,6 +416,10 @@ export function parseTodoContent(content: string, idFallback: string): TodoRecor
 		status: parsed.status,
 		created_at: parsed.created_at,
 		assigned_to_session: parsed.assigned_to_session,
+		project_id: parsed.project_id,
+		resolved_by: parsed.resolved_by,
+		resolved_at: parsed.resolved_at,
+		resolved_note: parsed.resolved_note,
 		body: body ?? '',
 	};
 }
@@ -368,6 +434,9 @@ export function serializeTodo(todo: TodoRecord): string {
 			created_at: todo.created_at,
 			assigned_to_session: todo.assigned_to_session || undefined,
 			project_id: todo.project_id || 'project',
+			resolved_by: todo.resolved_by || undefined,
+			resolved_at: todo.resolved_at || undefined,
+			resolved_note: todo.resolved_note || undefined,
 		},
 		null,
 		2,
@@ -663,6 +732,123 @@ export async function withTodoLock<T>(
 	}
 }
 
+/** 失败原因：`lock-held` = 别人占着；其余 = 自己写锁失败（含原始错误，便于区分） */
+interface SilentLockFailure {
+	reason: string;
+}
+
+/**
+ * 非交互抢占锁（ADR-0162 D3）：**永不弹框**。
+ *
+ * 为什么不能复用 `acquireLock`：它在过期锁 + 有人值守时会 `ctx.ui.confirm`，
+ * 而自动完成发生在 `agent_settled`（agent 已经停下、人类可能正在打字），
+ * 那个时刻弹「是否抢占锁」既莫名又违反 ADR-0161 的免确认收口。
+ * 拿不到锁就返回失败原因，由调用方跳过并留痕。
+ */
+async function acquireLockSilently(
+	todosDir: string,
+	id: string,
+): Promise<(() => Promise<void>) | SilentLockFailure> {
+	const lockPath = getLockPath(todosDir, id);
+	let handle: Awaited<ReturnType<typeof fs.open>> | null = null;
+	try {
+		handle = await fs.open(lockPath, 'wx');
+	} catch (err) {
+		// 「锁已存在」有两种：有人正在写（跳过）与崩溃残留（必须能自愈）。
+		// 静默路径没有人工确认窗口，若不回收过期锁，这条待办会永久无法自动完成，
+		// 而唯一痕迹只是一条 info 日志——所以按 LOCK_TTL_MS 判过期后直接抢占（仍不弹框）。
+		if ((err as NodeJS.ErrnoException).code !== 'EEXIST') {
+			return {
+				reason: `lock-unavailable: ${err instanceof Error ? err.message : String(err)}`,
+			};
+		}
+		const stats = await fs.stat(lockPath).catch(() => null);
+		// stat 失败（ENOENT 竞态 / 无权限）无法证明锁已过期 → 一律当占用处理，不冒险抢
+		if (!stats || Date.now() - stats.mtimeMs <= LOCK_TTL_MS) return { reason: 'lock-held' };
+		log.warn(
+			'silent lock takeover: %s 的锁已过期 %ds，按静默路径抢占',
+			displayTodoId(id),
+			Math.round((Date.now() - stats.mtimeMs) / 1000),
+		);
+		await fs.unlink(lockPath).catch(() => undefined);
+		try {
+			handle = await fs.open(lockPath, 'wx');
+		} catch {
+			// 抢占期间被别人抢到 = 仍属正常占用
+			return { reason: 'lock-held' };
+		}
+	}
+	if (!handle) return { reason: 'lock-held' };
+	try {
+		const info: LockInfo = {
+			id,
+			pid: process.pid,
+			session: null,
+			created_at: new Date().toISOString(),
+		};
+		await handle.writeFile(JSON.stringify(info, null, 2), 'utf8');
+		await handle.close();
+	} catch (err) {
+		// 锁文件已创建但内容没写成：必须自己撤掉，否则这个空锁会永久挡住后续自动完成
+		await handle.close().catch(() => undefined);
+		await fs.unlink(lockPath).catch(() => undefined);
+		return { reason: `lock-unavailable: ${err instanceof Error ? err.message : String(err)}` };
+	}
+	return async () => {
+		await fs.unlink(lockPath).catch(() => undefined);
+	};
+}
+
+export interface SilentResolveResult {
+	ok: boolean;
+	todo?: TodoRecord;
+	reason?: string;
+}
+
+/**
+ * 判定模型直接完成待办（非交互写路径，ADR-0162 D3/D4）。
+ *
+ * 与 `updateTodoStatus` 的差别只有两点，且都是刻意的：
+ *   1. 不碰 `ctx.ui`（抢不到锁直接跳过）；
+ *   2. 顺带把来源注释写进正文，人类翻文件时能看到「这条是谁标的」。
+ */
+export async function resolveTodoSilently(
+	todosDir: string,
+	id: string,
+	opts: { note: string; bodyNote?: string; at?: string },
+): Promise<SilentResolveResult> {
+	const validated = validateTodoId(id);
+	if ('error' in validated) return { ok: false, reason: validated.error };
+	const normalizedId = validated.id;
+	const filePath = getTodoPath(todosDir, normalizedId);
+	if (!existsSync(filePath)) return { ok: false, reason: `未找到待办 ${displayTodoId(id)}` };
+
+	const lock = await acquireLockSilently(todosDir, normalizedId);
+	if (typeof lock !== 'function') return { ok: false, reason: lock.reason };
+
+	try {
+		const existing = await readTodoFile(filePath, normalizedId);
+		if (isTodoResolved(existing.status)) {
+			return { ok: false, reason: 'already-resolved' };
+		}
+		applyStatusChange(existing, 'done', 'policy', opts.note, opts.at);
+		clearAssignmentIfClosed(existing);
+		if (opts.bodyNote) {
+			const comment = `<!-- auto-done: ${opts.bodyNote} at ${existing.resolved_at} -->`;
+			existing.body = existing.body.trim().length
+				? `${existing.body.replace(/\s+$/, '')}\n\n${comment}\n`
+				: `${comment}\n`;
+		}
+		await writeTodoFile(filePath, existing);
+		return { ok: true, todo: existing };
+	} catch (err) {
+		const message = err instanceof Error ? err.message : String(err);
+		return { ok: false, reason: message };
+	} finally {
+		await lock();
+	}
+}
+
 // ── Business operations ───────────────────────────────
 
 export function clearAssignmentIfClosed(todo: TodoFrontMatter): void {
@@ -787,6 +973,7 @@ export async function updateTodoStatus(
 	id: string,
 	status: string,
 	ctx: ExtensionContext,
+	by: TodoResolvedBy,
 ): Promise<TodoRecord | { error: string }> {
 	const validated = validateTodoId(id);
 	if ('error' in validated) return { error: validated.error };
@@ -799,7 +986,7 @@ export async function updateTodoStatus(
 		if (!existing) return { error: `未找到待办 ${displayTodoId(id)}` } as const;
 		const statusValidation = validateTodoStatus(status);
 		if ('error' in statusValidation) return statusValidation;
-		existing.status = statusValidation.status;
+		applyStatusChange(existing, statusValidation.status, by);
 		clearAssignmentIfClosed(existing);
 		await writeTodoFile(filePath, existing);
 		return existing;

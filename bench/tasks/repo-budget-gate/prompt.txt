@@ -2,10 +2,15 @@
 
 请给编排器加上**累计预算门禁**：
 
-- 两个可选上限：累计 token 与累计金额（美元）。
+- 两个可选上限（CLI 旗标）：`--max-tokens N`（累计 token，正整数）与 `--max-cost-usd X`（累计金额，美元，正数）。两个都可选、可单独给。
 - 每开始一个 cell 之前检查：已完成 cell 的累计用量加上「下一整对」的保守预估，若会超出任一上限，就停止新增配对。
-- 停止时写一份结构化文件到本次 run 目录，记录停因、已用 token/金额、上限与说明；剩余 cell 标为 skipped；退出码用 3，区别于普通失败。
-- 两个上限必须写进 manifest，并且续跑时要求与原始 run 完全相等；不一致就拒绝续跑。
-- 触顶时不要运行 analyze（半量数据上的结论会误导）。
+- 停止时在本次 run 目录写 `budget-stop.json`，字段固定：
+  - `reason`: 字面量 `"budget-exhausted"`
+  - `spent_tokens`: 已完成 cell 的累计 token（整数）、`spent_cost_usd`: 累计金额（数字）
+  - `max_tokens` / `max_cost_usd`: 本次上限（未给的那个为 `null`）
+  - 另可带 `message` 等说明字段
+- 停止时把剩余（未启动的）cell 在 `progress.json` 里标 `status: "skipped"`（`config` / `task` / `rep` 三元组保持原样），退出码用 **3**（区别于普通失败）。
+- 两个上限必须写进 `manifest.json`（未给的那个写空串或 `null`，与实现一致即可），并且续跑（`--resume`）时要求与原始 run 完全相等；不一致就以退出码 **2** 拒绝续跑。
+- 触顶时不要运行 `analyze.py`（半量数据上的结论会误导）。
 
-验收方式：用 stub 的 run-cell 产出固定用量的已完成结果，检查停止时机、`budget-stop.json` 内容、退出码，以及剩余 cell 未被启动。
+验收方式：用 stub 的 run-cell 产出固定用量的已完成结果，检查停止时机、`budget-stop.json` 内容、退出码，以及剩余 cell 未被启动。注意验收环境的 stub root 里只有 `run-matrix.sh` 与 `bench/*.py`（不含其它新文件之外的东西）——预算逻辑可以写在 `run-matrix.sh` 里，也可以拆成 `bench/` 下的新 `.py`（会被一并带上）。

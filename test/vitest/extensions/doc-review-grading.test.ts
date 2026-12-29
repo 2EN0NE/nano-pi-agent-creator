@@ -6,8 +6,8 @@ import {
 	mergeReviews,
 	parseReview,
 	verdictSaysBlocking,
-} from '../../../extensions/verification/doc-review/grading.js';
-import { BLOCKING_LEVELS } from '../../../extensions/verification/doc-review/types.js';
+} from '../../../extensions/verification/review/doc/grading.js';
+import { BLOCKING_LEVELS } from '../../../extensions/verification/review/doc/types.js';
 
 describe('parseReview', () => {
 	it('解析带位置的发现、加分项、维度评级与跨块备注', () => {

@@ -1,6 +1,16 @@
 import { createConfigStore, loadLayeredConfig } from '@zenone/pi-config';
 import type { ConfigStore } from '@zenone/pi-config';
-import { DEFAULT_PLUGIN_CONFIG, PLUGIN_NAME, type TodoPluginConfig } from './types.js';
+import {
+	COMPLETION_JUDGE_MODES,
+	DEFAULT_PLUGIN_CONFIG,
+	JUDGE_THRESHOLD_DEFAULT,
+	JUDGE_THRESHOLD_MAX,
+	JUDGE_THRESHOLD_MIN,
+	JUDGE_THRESHOLD_STEP,
+	PLUGIN_NAME,
+	type CompletionJudgeMode,
+	type TodoPluginConfig,
+} from './types.js';
 
 let store: ConfigStore<TodoPluginConfig> | null = null;
 
@@ -45,4 +55,38 @@ export function updateConfig(key: keyof TodoPluginConfig, value: unknown): void 
 
 export function reloadConfig(): void {
 	getConfigStore().reload();
+}
+
+// ── 完成判定（ADR-0162 D1）──────────────────────────
+
+/** 归一化后的判定配置（读侧统一夹取，避免旧配置值越界） */
+export interface JudgeConfig {
+	mode: CompletionJudgeMode;
+	threshold: number;
+	provider?: string;
+	id?: string;
+}
+
+export function normalizeJudgeMode(value: unknown): CompletionJudgeMode {
+	return (COMPLETION_JUDGE_MODES as readonly string[]).includes(value as string)
+		? (value as CompletionJudgeMode)
+		: 'remind';
+}
+
+/** 夹回 `[0.70, 1.00]` 并对齐到 0.05 步进（ADR-0162 D3 的地板不得被配置绕过） */
+export function normalizeJudgeThreshold(value: unknown): number {
+	const raw =
+		typeof value === 'number' && Number.isFinite(value) ? value : JUDGE_THRESHOLD_DEFAULT;
+	const clamped = Math.min(JUDGE_THRESHOLD_MAX, Math.max(JUDGE_THRESHOLD_MIN, raw));
+	// 对齐到 0.05 步进后再收掉浮点尾差（0.7 / 0.05 = 13.999… 会得到 0.7000000000000001）
+	return Number((Math.round(clamped / JUDGE_THRESHOLD_STEP) * JUDGE_THRESHOLD_STEP).toFixed(2));
+}
+
+export function getJudgeConfig(config: TodoPluginConfig = getConfig()): JudgeConfig {
+	return {
+		mode: normalizeJudgeMode(config.completionJudge),
+		threshold: normalizeJudgeThreshold(config.completionJudgeThreshold),
+		provider: config.completionJudgeProvider || undefined,
+		id: config.completionJudgeId || undefined,
+	};
 }

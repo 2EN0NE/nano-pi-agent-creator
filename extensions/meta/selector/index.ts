@@ -54,44 +54,48 @@ import {
 	wrapTextWithAnsi,
 } from '@earendil-works/pi-tui';
 import { topBorder } from '@zenone/pi-tui-helpers';
-import { initUnattended, isArmed, logSkipNoDefault, logSkipWithDefault } from './unattended.js';
+import { initNoAgent, isEnabled, logSkipNoDefault, logSkipWithDefault } from './no-agent.js';
 import { createLogger } from '@zenone/pi-logger';
 
-// 远端豁免模式（ADR-0068）公共接口，供其它扩展从 @zenone/pi-selector 直接使用
+// Agent 免确认模式（ADR-0161）公共接口，供其它扩展从 @zenone/pi-selector 直接使用。
+// 只导出消费方用得上的判据（ADR-0161 D7：控制权在 pi 侧，本包不开、不关、也不向外报许可证）；
+// 收口内部的交接物（`noteSkip`）与常量表（`FUNNEL_KINDS` / `FUNNEL_RESULT`）不经包入口暴露。
 export {
-	arm,
-	initUnattended,
-	disarm,
-	hasLicense,
-	isArmed,
+	initNoAgent,
 	isAttended,
+	isEnabled,
 	logSkipNoDefault,
 	logSkipWithDefault,
-	unattendedStatus,
-	UNATTENDED_FLAG,
-	UNATTENDED_STATUS_KEY,
-} from './unattended.js';
-export type { ConfirmGateApi, ConfirmGateStatus, UnattendedMode } from './unattended.js';
+	noAgentStatus,
+	noteEscape,
+	resume,
+	suspend,
+	NO_AGENT_FLAG,
+	NO_AGENT_STATUS_KEY,
+	NO_AGENT_ACTIONS,
+	statusDetailLines,
+	statusHeadline,
+} from './no-agent.js';
+export type { NoAgentConfirmApi, NoAgentMode, NoAgentStatus } from './no-agent.js';
+// UI 收口（ADR-0161 D3）：测试与其它诊断方需要判断某对象是否已被收口
+export { installUiFunnel, isFunnelInstalled, uninstallUiFunnel } from './ui-funnel.js';
+export type { FunnelDeps, FunnelKind } from './ui-funnel.js';
 
 const log = createLogger('selector');
 
-type UnattendedSkip<T> =
+type NoAgentSkip<T> =
 	| { skip: false }
 	| { skip: true; action: 'cancel' }
 	| { skip: true; action: 'default'; value: T };
 
 /**
- * 远端豁免模式下「这次要不要跳过对话框、跳过时用什么答案」。
+ * 免确认模式下「这次要不要跳过对话框、跳过时用什么答案」。
  *
- * 跳过逻辑只实现这一处：未 armed 不跳过；armed 且声明了默认值 → 用默认值；
- * armed 但未声明 → 按取消（fail-closed）。
+ * 跳过逻辑只实现这一处（ADR-0161 D4）：未生效不跳过；生效且声明了默认值 → 用默认值；
+ * 生效但未声明 → 按取消（fail-closed）。**不得按 kind 猜默认值**。
  */
-function decideUnattended<T>(
-	kind: string,
-	title: string,
-	declared: T | undefined,
-): UnattendedSkip<T> {
-	if (!isArmed()) return { skip: false };
+function decideNoAgent<T>(kind: string, title: string, declared: T | undefined): NoAgentSkip<T> {
+	if (!isEnabled()) return { skip: false };
 	if (declared === undefined) {
 		logSkipNoDefault(kind, title);
 		return { skip: true, action: 'cancel' };
@@ -128,12 +132,13 @@ export interface SelectOptions<T = string> {
 	/** 外部取消信号：abort 时关闭对话框（等效于 Esc，返回 null） */
 	signal?: AbortSignal;
 	/**
-	 * 远端豁免模式生效（armed）时采用的答案（ADR-0068）。
+	 * 免确认模式生效时采用的答案（ADR-0161 D4）。
 	 *
-	 * 声明 = 允许「无人在场时自动放行」；不声明 = fail-closed（按取消处理）。
+	 * 声明 = 允许「无人应答时自动放行」；不声明 = fail-closed（按取消处理）。
 	 * 值必须是 options 里真实存在的 `value`，否则按取消处理。
+	 * **新增一处声明等于扩大免确认范围**：必须同时写理由并过 `lint:dialog`。
 	 */
-	unattendedDefault?: T;
+	noAgentDefault?: T;
 }
 
 // ============================================================
@@ -164,13 +169,13 @@ export async function showSelect<T = string>(
 	if (!ctx.hasUI) return null;
 	if (options.length === 0) return null;
 
-	// 远端豁免模式生效 → 不弹框（ADR-0068 D5）
-	const skip = decideUnattended('showSelect', title, opts?.unattendedDefault);
+	// 免确认模式生效 → 不弹框（ADR-0161 D4）
+	const skip = decideNoAgent('showSelect', title, opts?.noAgentDefault);
 	if (skip.skip) {
 		if (skip.action === 'cancel') return null;
 		const hit = options.find((o) => o.value === skip.value);
 		if (!hit) {
-			log.warn('unattendedDefault 不在选项内，按取消处理：title=%s', title);
+			log.warn('noAgentDefault 不在选项内，按取消处理：title=%s', title);
 			return null;
 		}
 		return { value: hit.value, label: hit.label };
@@ -485,12 +490,12 @@ export async function showConfirm(
 	title: string,
 	message: string,
 	mode?: 'default' | 'warning' | 'danger',
-	opts?: { signal?: AbortSignal; unattendedDefault?: boolean },
+	opts?: { signal?: AbortSignal; noAgentDefault?: boolean },
 ): Promise<boolean> {
 	if (!ctx.hasUI) return false;
 
-	// 远端豁免模式生效 → 不弹框（ADR-0068 D5）
-	const skip = decideUnattended('showConfirm', title, opts?.unattendedDefault);
+	// 免确认模式生效 → 不弹框（ADR-0161 D4）
+	const skip = decideNoAgent('showConfirm', title, opts?.noAgentDefault);
 	if (skip.skip) return skip.action === 'default' ? skip.value : false;
 	const result = await showSelect(
 		ctx,
@@ -513,7 +518,7 @@ export async function showConfirmDestructive(
 	ctx: ExtensionContext,
 	title: string,
 	message: string,
-	opts?: { signal?: AbortSignal; unattendedDefault?: boolean },
+	opts?: { signal?: AbortSignal; noAgentDefault?: boolean },
 ): Promise<boolean> {
 	return showConfirm(ctx, title, message, 'danger', opts);
 }
@@ -525,6 +530,6 @@ import type { ExtensionAPI } from '@earendil-works/pi-coding-agent';
 
 export default function (pi: ExtensionAPI) {
 	// 本扩展作为 Pi 的自动发现入口：功能通过 @zenone/pi-selector 的 import 提供，
-	// 同时承载「远端豁免模式」的 flag 注册与状态机（ADR-0068，唯一注册者）。
-	initUnattended(pi);
+	// 同时承载免确认模式的 flag 注册、状态机与 UI 收口（ADR-0161，唯一注册者）。
+	initNoAgent(pi);
 }

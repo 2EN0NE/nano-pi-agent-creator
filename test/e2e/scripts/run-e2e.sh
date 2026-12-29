@@ -20,7 +20,7 @@ set -euo pipefail
 
 # ── 外部网络不进入 e2e 的确定性 ──
 # pi 启动后会联网查 npm 上的最新版，并在 TUI 里插一块 `New version X is available`
-# 面板。它改变帧序列与输入时序，实测让 unattended 的 expect 用例偶发红
+# 面板。它改变帧序列与输入时序，实测让 no-agent 的 expect 用例偶发红
 # （失败那轮该横幅出现 2 次，重跑 2 次全绿）。e2e 只该 mock 外部依赖，不依赖发布状态。
 export PI_SKIP_VERSION_CHECK=1
 
@@ -544,6 +544,7 @@ run_pi_and_check() {
 	local extensions=""
 	local prompt=""
 	local expect_no_error=false
+	local keep_session=false # 可选：保留会话文件（不加 --no-session），供验证会话持久化产物
 	local run_cwd="" # 可选：指定 pi 的运行 cwd（如多仓库用例需要在特定目录下加载）
 
 	while [[ $# -gt 0 ]]; do
@@ -558,6 +559,10 @@ run_pi_and_check() {
 			;;
 		--expect-no-error)
 			expect_no_error=true
+			shift
+			;;
+		--keep-session)
+			keep_session=true
 			shift
 			;;
 		--cwd)
@@ -600,9 +605,15 @@ run_pi_and_check() {
 			elif [[ -f "$ROOT_DIR/extensions/$dn.ts" ]]; then
 				copy_extension_entry_with_siblings "$ROOT_DIR/extensions/$dn.ts" "$test_home/.pi/extensions" "$dn"
 			elif [[ -f "$ROOT_DIR/test/e2e/helpers/$dn.ts" ]]; then
-				# test/e2e/helpers/ 扩展：如 mock-llm，拷贝为目录扩展
+				# test/e2e/helpers/ 扩展：如 mock-llm，拷贝为目录扩展（全局 helper 必须先于
+				# test/e2e/extensions/*/helpers/ 的同名专用副本匹配）
 				mkdir -p "$test_home/.pi/extensions/$dn"
 				cp "$ROOT_DIR/test/e2e/helpers/$dn.ts" "$test_home/.pi/extensions/$dn/index.ts"
+			elif compgen -G "$ROOT_DIR/test/e2e/extensions/*/helpers/$dn.ts" >/dev/null; then
+				# 按插件的测试辅助扩展（AGENTS.md 约定：test/e2e/extensions/<target>/helpers/）
+				local per_target=("$ROOT_DIR/test/e2e/extensions/"*/"helpers/$dn.ts")
+				mkdir -p "$test_home/.pi/extensions/$dn"
+				cp "${per_target[0]}" "$test_home/.pi/extensions/$dn/index.ts"
 			else
 				# 分类目录下一层的精确位置优先于深层递归匹配：递归 find 会先撞到内部辅助模块
 				# （如 custom-compaction/continue.ts 与 auto/continue.ts 同名），把辅助模块当扩展拷贝后
@@ -702,7 +713,9 @@ run_pi_and_check() {
 	# 表现为 "No API key found for the selected model"。
 	cd "${run_cwd:-$test_home}"
 	set +e
-	HOME="$isolated_home" pi -a --no-session -p "$prompt" 2>&1 >"$pi_stdout_file"
+	local session_flag="--no-session"
+	[[ "$keep_session" == true ]] && session_flag=""
+	HOME="$isolated_home" pi -a $session_flag -p "$prompt" 2>&1 >"$pi_stdout_file"
 	local pi_exit=$?
 	set -e
 	cd "$ROOT_DIR"
@@ -712,6 +725,11 @@ run_pi_and_check() {
 	fi
 	if [[ -d "$pi_logs_dir_legacy" ]]; then
 		cp -r "$pi_logs_dir_legacy"/. "$CASE_DIR/${padded}-logs" 2>/dev/null || true
+	fi
+	# 保留会话持久化产物（--keep-session 时）：拷出沙箱再删 test_home，供用例断言会话 jsonl
+	if [[ "$keep_session" == true && -d "$isolated_home/.pi/agent/sessions" ]]; then
+		rm -rf "$CASE_DIR/${padded}-sessions"
+		cp -r "$isolated_home/.pi/agent/sessions" "$CASE_DIR/${padded}-sessions"
 	fi
 	rm -rf "$test_home"
 
@@ -731,6 +749,8 @@ run_pi_and_check() {
 	PI_STDOUT_FILE=$pi_stdout_file
 	# shellcheck disable=SC2034
 	PI_LOG_DIR="$CASE_DIR/${padded}-logs"
+	# shellcheck disable=SC2034
+	PI_SESSIONS_DIR="$CASE_DIR/${padded}-sessions"
 	$pi_exit_ok && ! $log_has_error && return 0 || return 1
 }
 
@@ -1112,8 +1132,14 @@ run_exp_file() {
 			elif [[ -f "$ROOT_DIR/extensions/$dn.ts" ]]; then
 				cp "$ROOT_DIR/extensions/$dn.ts" "$ext_dir/$dn.ts"
 			elif [[ -f "$ROOT_DIR/test/e2e/helpers/$dn.ts" ]]; then
+				# 全局 helper 先于按插件 helpers 匹配，避免同名专用副本（mock-llm 等）顶替
 				mkdir -p "$ext_dir/$dn"
 				cp "$ROOT_DIR/test/e2e/helpers/$dn.ts" "$ext_dir/$dn/index.ts"
+			elif compgen -G "$ROOT_DIR/test/e2e/extensions/*/helpers/$dn.ts" >/dev/null; then
+				# 按插件的测试辅助扩展（AGENTS.md 约定：test/e2e/extensions/<target>/helpers/）
+				local per_target=("$ROOT_DIR/test/e2e/extensions/"*/"helpers/$dn.ts")
+				mkdir -p "$ext_dir/$dn"
+				cp "${per_target[0]}" "$ext_dir/$dn/index.ts"
 			else
 				local found=""
 				while IFS= read -r -d '' match; do

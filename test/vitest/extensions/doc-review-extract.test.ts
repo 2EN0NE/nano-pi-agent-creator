@@ -8,8 +8,8 @@ import {
 	isPdf,
 	resolveDocFile,
 	type ExtractDeps,
-} from '../../../extensions/verification/doc-review/extract.js';
-import { createDocReader } from '../../../extensions/verification/doc-review/index.js';
+} from '../../../extensions/verification/review/doc/extract.js';
+import { createDocReader } from '../../../extensions/verification/review/doc/pipeline.js';
 
 /**
  * PDF 提取层：**保护性判断必须作用在提取后的内容上**。

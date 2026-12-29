@@ -123,6 +123,12 @@ export interface QueryResult {
  */
 export type ContextKeyFn<TCtx> = (ctx: TCtx) => string;
 
+/** 贝叶斯查询的可选参数：按 ISO 时间窗过滤，只看某时刻之后的新样本 */
+export interface QueryOptions {
+	/** 仅统计 ts 大于等于该值的样本（ISO 时间戳字符串） */
+	since?: string;
+}
+
 // ============================================================================
 // Experiment — 实验定义与运行时
 // ============================================================================
@@ -233,7 +239,15 @@ export interface ExperimentAPI {
 	/** 获取聚合统计（从事件流投影）。context 可选，缺省为全部事件。 */
 	stats: (context?: unknown) => Promise<Record<string, ArmAggregate>>;
 	/** 获取某 metric 的贝叶斯后验分析结论。context 可选，缺省为全部事件。 */
-	query: (metricId: string, context?: unknown) => Promise<QueryResult>;
+	query: (metricId: string, context?: unknown, options?: QueryOptions) => Promise<QueryResult>;
+	/** 枚举已解析的上下文分桶键（面板按分桶展示/查询用） */
+	getContextKeys: () => Promise<string[]>;
+	/** 按已解析的 ctxKey 字符串查询后验（不经 contextKey fn 二次解析），支持时间窗过滤 */
+	queryByCtxKey: (
+		metricId: string,
+		ctxKey: string,
+		options?: QueryOptions,
+	) => Promise<QueryResult>;
 	/** 强制固定臂（禁用自动切换，调试用） */
 	forceArm: (armId: string | null) => void;
 	/** 获取实验信息 */

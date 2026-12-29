@@ -190,7 +190,15 @@ CLI 桥接（用于 shell 脚本/后台任务）：
 
 **命令**
 
-- `/pricing` — 查看动态定价规则与当前判定（TUI 面板内可编辑）
+- `/pricing` — 查看动态定价规则与当前判定（/pricing help 查看带参命令）
+
+### pi-model-router
+
+路径: `extensions/auto/pi-model-router/index.ts`
+
+**命令**
+
+- `/model-router` — 模型路由器（面板与子命令）
 
 ### pi-rate-limiter
 
@@ -226,6 +234,7 @@ CLI 桥接（用于 shell 脚本/后台任务）：
 **命令**
 
 - `/custom-compaction-setting` — 打开压缩策略设置。
+- `/custom-compaction-rule` — 为最近命中的自动规则提交明确方法反馈，或查看/采纳/撤销规则提升候选。
 - `/custom-compact` — 手动触发压缩；不指定方法时打开选择器。
 
 ### goal
@@ -241,6 +250,14 @@ CLI 桥接（用于 shell 脚本/后台任务）：
 - `get_goal` — 获取当前线程的目标，包括状态、预算、token 与已用时间，以及剩余 token 预算。
 - `create_goal` — 仅当用户或系统/开发者指令明确要求时才创建目标；不要从普通任务推断目标。仅当明确请求 token 预算时才设置 token_budget。若存在未完成目标则失败；若前一个目标已完成则被替换。
 - `update_goal` — 更新现有目标。仅用此工具将目标标记为已达成或确实被阻塞。仅当目标真正达成且没有剩余必需工作时，才将 status 设为 complete。仅当相同的阻塞条件已连续重复至少三个目标轮次且 agent 陷入僵局时，才将 status 设为 blocked。不要仅仅因为预算即将耗尽或你正在停止工作就将目标标记为完成。
+
+### pi-sleep-memory
+
+路径: `extensions/context/pi-sleep-memory/index.ts`
+
+**命令**
+
+- `/sleep` — Nightly memory review: /sleep [status|doctor|review|memories|settings|schedule|run|help]
 
 ### project-subpath-context
 
@@ -305,6 +322,18 @@ CLI 桥接（用于 shell 脚本/后台任务）：
 
 - `/commands` — 列出可用的斜杠命令
 
+### no-agent
+
+路径: `extensions/meta/selector/no-agent.ts`
+
+**命令**
+
+- `/no-agent` — Agent 免确认模式：status | off（临时恢复确认）| on
+
+**Flags**
+
+- `no-agent-confirm` — Agent 免确认模式：任何扩展的询问类对话框都不弹（ADR-0161）
+
 ### pi-config
 
 路径: `extensions/meta/pi-config/index.ts`
@@ -341,14 +370,27 @@ CLI 桥接（用于 shell 脚本/后台任务）：
 
 - `log-level` — 设置默认日志级别（trace、debug、info、warn、error、off）
 
+### pi-schedule
+
+路径: `extensions/meta/pi-schedule/index.ts`
+
+**命令**
+
+- `/schedule` — 定时任务总控：查看/暂停/注册/注销各插件接入的系统定时任务
+
 ### pi-session-tree
 
 路径: `extensions/meta/pi-session-tree/index.ts`
+
+**快捷键**
+
+- `l` （子键） — 标签模式: …
 
 **命令**
 
 - `/tree-stats` — 显示会话树结构指标
 - `/custom-session-tree` — 打开会话树检查器 TUI 面板
+- `/label` — 标记节点: /label <…|status|reload>
 
 **工具**
 
@@ -420,19 +462,7 @@ CLI 桥接（用于 shell 脚本/后台任务）：
 
 **命令**
 
-- `/ui-decision` — 管理各插件的决策模型能力开关。Space 切换；总控允许不等于模型接管。
-
-### unattended
-
-路径: `extensions/meta/selector/unattended.ts`
-
-**命令**
-
-- `/unattended` — 远端豁免模式：无参打开运维面板；status | arm | disarm
-
-**Flags**
-
-- `unattended-confirm` — 允许远端通道在无人值守时豁免确认（ADR-0068）
+- `/ui-decision` — 管理各插件的决策模型能力开关；总控允许不等于模型接管
 
 ### worktree
 
@@ -478,17 +508,23 @@ CLI 桥接（用于 shell 脚本/后台任务）：
 
 路径: `extensions/security/sandbox/index.ts`
 
+**快捷键**
+
+- `alt+s` （降级键） — 沙箱：启用态下按一次禁用（启用请走 /sandbox on）
+
 **命令**
 
-- `/sandbox` — 显示沙箱配置
+- `/sandbox` — 沙箱：状态面板 / on / off / allow（`?` 看全部子命令）
 
 **工具**
 
 - `bash` — —
+- `write` — —
+- `edit` — —
 
 **Flags**
 
-- `no-sandbox` — 禁用 bash 命令的 OS 级沙箱
+- `no-sandbox` — 本次启动禁用 OS 级沙箱（调试用）
 
 ### secret-firewall
 
@@ -587,18 +623,6 @@ CLI 桥接（用于 shell 脚本/后台任务）：
 
 - `/recap` — 总结你本次会话进行到哪了
 
-### session-tree-label
-
-路径: `extensions/tui/session-tree-label/index.ts`
-
-**快捷键**
-
-- `l` （子键） — 标签模式: …
-
-**命令**
-
-- `/label` — 标记节点: /label <…|status|reload>
-
 ### split-fork
 
 路径: `extensions/tui/split-fork/index.ts`
@@ -621,20 +645,11 @@ CLI 桥接（用于 shell 脚本/后台任务）：
 
 - `ci_watch` — 监控 GitHub PR 或分支的 CI 状态，等待完成并报告结果。如果 CI 失败，返回失败日志供修复。支持 PR 编号（如 12）或分支名（如 main）。
 
-### doc-review
-
-路径: `extensions/verification/doc-review/index.ts`
-
-**命令**
-
-- `/doc-review` — 评审文稿（技术文章 / 全文提炼）：大文档分块 + 可选循环修复
-- `/end-doc-review` — 结束文稿评审并返回原位置
-
 ### review
 
 路径: `extensions/verification/review/index.ts`
 
 **命令**
 
-- `/review` — 审查代码变更 / 分析测试覆盖 / 评审 ADR（PR、未提交、分支、提交、某提交之后或文件夹）
-- `/end-review` — 完成审查并返回原位置
+- `/review` — 审查代码变更 / 分析测试覆盖 / 评审 ADR / 文稿评审（PR、未提交、分支、提交、某提交之后或文件夹）
+- `/review-end` — 完成评审并返回原位置（代码 / ADR / 测试 / 文稿统一收尾）

@@ -298,3 +298,178 @@ whimsical 与 project-subpath-context 的 vitest / e2e 共 12 个测试文件。
 | 0151   | 0155   | whimsical 分支标签状态栏              | `0155-whimsical-branch-session-label-status-bar.md`    |
 
 合并完成后 `0150` / `0151` 由 `dev` 侧现有 ADR 占用，编号无空洞，故 `RETIRED.md` 不登记墓碑。
+
+## 第四批（2026-12-14，`wt/security` → `dev` 合并前）
+
+`wt/security` 取号 `0150`（Agent 免确认模式：单段生效 + 询问收口），与 `dev` 上并行的 `0150`
+（dynamic-pricing 计价规则）撞号。按「后合入侧让号」，分支侧顺延到当时最大号（`dev` 的 `0160`）之后：
+`0150` → `0161`，同步替换全仓 `ADR-01XX` 文本引用、markdown 链接与文件名（85 个文件）。
+本批只改 `wt/security` 侧文件，**不碰** dynamic-pricing 的 `ADR-0150` 引用（`GLOSSARY.md`、
+`scripts/sync-profiles.yaml`、`.gitattributes` 等）。
+
+| 旧编号 | 新编号 | 主题                                  | 文件                                    |
+| ------ | ------ | ------------------------------------- | --------------------------------------- |
+| 0150   | 0161   | Agent 免确认模式：单段生效 + 询问收口 | `0161-no-agent-confirm-single-stage.md` |
+
+合并完成后 `0150` 由 `dev` 侧 dynamic-pricing ADR 占用，编号无空洞，故 `RETIRED.md` 不登记墓碑。
+
+## 第五批（2026-12-15，`wt/security` → `dev` 合并前）
+
+`wt/security` 取号 `0162`（dev 侧）（沙箱：sandbox-runtime 单后端 + cwd 锚定的分层单调策略），与 `dev` 上并行的
+`0162`（dev 侧）（todos 完成判定，`0162-todos-completion-judge.md`）撞号。按「后合入侧让号」顺延：`0162`（dev 侧） → `0163`，
+同步替换全仓 `0162 号 ADR` 文本引用、markdown 链接与文件名（27 个文件）。本批只改 `wt/security` 侧文件，
+**不碰** todos 的 `0162 号 ADR` 引用。
+
+| 旧编号 | 新编号 | 主题                                                  | 文件                                              |
+| ------ | ------ | ----------------------------------------------------- | ------------------------------------------------- |
+| 0162   | 0163   | 沙箱：sandbox-runtime 单后端 + cwd 锚定的分层单调策略 | `0163-sandbox-backend-and-cwd-anchored-policy.md` |
+
+合并完成后 `0162`（dev 侧） 由 `dev` 侧 todos ADR 占用，编号无空洞，故 `RETIRED.md` 不登记墓碑。
+
+## 第六批（2026-12-17，`wt/observability` → `dev` 合并前）
+
+`wt/observability` 取号 `0162`（会话内版本快照与工具/技能版本维度），与 `dev` 上并行的 `0162`
+（todos 完成判定，`0162-todos-completion-judge.md`）撞号。按「后合入侧让号」顺延：`0162` → `0165`，
+同步替换 `wt/observability` 侧文件的 `ADR-0162` 文本引用与文件名。本批只改 `wt/observability` 侧文件，
+**不碰** todos 的 `0162` 引用。
+
+| 旧编号 | 新编号 | 主题                              | 文件                               |
+| ------ | ------ | --------------------------------- | ---------------------------------- |
+| 0162   | 0165   | 会话内版本快照与工具/技能版本维度 | `0165-session-version-snapshot.md` |
+
+合并完成后 `0162`（dev 侧）由 `dev` 侧 todos ADR 占用，编号无空洞，故 `RETIRED.md` 不登记墓碑。
+
+## 第七批（2026-12-19，`wt/verification` → `dev` 合并前）
+
+`wt/verification` 取号 `0162`（review 的 ADR 评审：修复形态分档与已处置对账），与 `dev` 上并行的 `0162`
+（todos 完成判定，`0162-todos-completion-judge.md`）撞号。按「后合入侧让号」顺延到当前最大号（`dev` 的 `0175`）之后：
+`0162` → `0176`，同步替换 `wt/verification` 侧文件的 `ADR-0162` 文本引用与文件名。本批只改 `wt/verification` 侧文件，
+**不碰** todos 的 `0162` 引用。
+
+| 旧编号 | 新编号 | 主题                                         | 文件                                           |
+| ------ | ------ | -------------------------------------------- | ---------------------------------------------- |
+| 0162   | 0176   | review 的 ADR 评审：修复形态分档与已处置对账 | `0176-review-adr-fix-forms-and-disposition.md` |
+
+合并完成后 `0162`（dev 侧）由 `dev` 侧 todos ADR 占用，编号无空洞，故 `RETIRED.md` 不登记墓碑。
+
+## 第八批（2026-12-20，`wt/observability` → `dev` 合并前）
+
+`wt/observability` 先取号 `0177`（标签状态行归 pi-session-tree）与 `0178`（review 旁支标签落点），与 `dev`
+上并行的 `0177`（`0177-router-decision-audit-record.md`，先进入 dev）撞号。按「进入 dev 的先后」
+`wt/observability` 一侧让号，整体顺延到 `dev` 当时最大号（`0177`）之后：`0177` → `0178`、`0178` → `0179`，
+同步替换 `wt/observability` 侧文件里这两号的 `ADR-####` 形式文本引用与文件名。本批只改
+`wt/observability` 侧文件，**不碰** router 的 `0177`。
+
+| 旧编号 | 新编号 | 主题                                   | 文件                                                        |
+| ------ | ------ | -------------------------------------- | ----------------------------------------------------------- |
+| 0177   | 0178   | 标签状态行与快速打标归 pi-session-tree | `0178-label-status-line-and-quick-label-in-session-tree.md` |
+| 0178   | 0179   | review 旁支标签打在本轮旁支节点        | `0179-review-branch-label-on-branch-node.md`                |
+
+合并完成后 `0177`（dev 侧）由 router 的决策审计记录占用，编号无空洞，故 `RETIRED.md` 不登记墓碑。
+
+## 第九批（2026-12-20，`wt/tool` → `dev` 合并前）
+
+`wt/tool` 新增两份 ADR 时基线停在 `790c5664`，而 `dev` 之后已合并三份 ADR：
+`0177-router-decision-audit-record.md`、`0178-label-status-line-and-quick-label-in-session-tree.md`、
+`0179-review-branch-label-on-branch-node.md`（`dfb51776` / `2cd50aab`，已入 `dev`）。因此本分支：
+
+- **本分支内**两份 ADR 取 `0177` 与 `0178`（连续，无空洞——`lint:adr` 的 `adr-number-retired`
+  要求「墓碑 ∪ 现存编号」在 `[最小号, 最大号]` 内无空洞，曾经写成 `0177` + `0180` 留出
+  `0178`/`0179` 空洞，已把 0180 那份改回 `0178`）；
+- **合入 `dev` 时两支都撞号**，按「后合入侧让号」顺延到 `dev` 当前最大号 `0179` 之后 →
+  `0178` 那份变 `0180`，`0177` 那份变 `0181`（正好是两个连续号）。
+
+**不要补墓碑、也不要复用编号**——空洞由 `dev` 合入来填（登记「已删除」反而会禁止 `dev` 的
+`0177`–`0179` 被文件占用，与合并后的现状冲突）。
+
+| 旧编号（本分支） | 新编号（`dev` 上） | 主题                                     | 文件                                                             |
+| ---------------- | ------------------ | ---------------------------------------- | ---------------------------------------------------------------- |
+| 0178             | 0180               | 跨插件的人工确认规则提升：先试点，后抽取 | `0180-human-confirmed-rule-promotion.md`                         |
+| 0177             | 0181               | preset 人工确认的偏好沉淀与漂移治理      | `0181-preset-human-confirmed-preference-and-drift-governance.md` |
+
+合入 `dev`（`0177`–`0179` 已就位）时已一次完成：两份都改文件名 + H1，再全仓替换 `ADR-0177` 与
+`ADR-0178` 引用（`0049`、`0144` 的修订注记、`INDEX.md`、`GLOSSARY.md`、`docs/specs/0007`、
+`docs/specs/0008`、`docs/ui/template-ui/tui-interaction-patterns.md`、
+`extensions/meta/preset/{index,governance,locked-toggle}.ts` 与 `README.md`/`CHANGELOG.md`、
+`extensions/context/custom-compaction/rule-promotion.ts`、
+`extensions/security/permission-gate/{promotion-card.ts,README.md}`、
+两份 `preset-governance*.test.ts`、`test/e2e/extensions/tools/tui-expect.smoke.test.sh`），
+然后 `npm run adr:index`。
+
+改号时还要顺手改掉**相对文件链接**（`adr-ref-dangling` 只认 `ADR-\d{4}` 记号，查不到这种死链）：
+`0178-human-confirmed-rule-promotion.md` 头部 `关系` 行的
+`[preset 偏好治理](0177-preset-human-confirmed-preference-and-drift-governance.md)`，
+以及 `docs/ui/template-ui/tui-interaction-patterns.md` §3.10 的
+`[preset](../../adr/0177-preset-human-confirmed-preference-and-drift-governance.md)`。
+
+> 注：`rule-promotion.ts` 头部注释按归口 ADR 现为 `ADR-0180 / SPEC-0008`；`preset` 侧引用统一为 `ADR-0181`。
+
+## 第十批（2026-12-29，`wt/bugfix` → `dev` 合并前）
+
+`wt/bugfix` 取号 `0187`（turn_end 无中断边界压缩与续跑边界收口），与 `dev` 上并行的 `0187`
+（`0187-pi-schedule-control-and-primitives.md`，定时任务收拢到 meta 基础组件与用户级总控）撞号。
+按「进入 dev 的先后」`dev` 那份保留原号，`wt/bugfix` 侧让号顺延到 `dev` 当时最大号 `0187` 之后：
+`0187` → `0188`，同步替换分支侧 compaction 相关文件的 `ADR-0187` 文本引用与文件名。本批只改
+compaction 侧文件，**不碰** pi-schedule 的 `0187`。
+
+| 旧编号 | 新编号 | 主题                                  | 文件                                   |
+| ------ | ------ | ------------------------------------- | -------------------------------------- |
+| 0187   | 0188   | turn_end 无中断边界压缩与续跑边界收口 | `0188-turn-end-compaction-boundary.md` |
+
+已改位置：ADR 自身 H1、`GLOSSARY.md`（轮末边界压缩 / 中断式压缩 2 行）、
+`docs/adr/0110-compaction-host-layer-coordination.md`（2 处修订注记）、
+`test/e2e/extensions/custom-compaction/tui-expect.smoke.test.sh`（3 处注释），然后 `npm run adr:index`。
+
+合并完成后 `0187`（dev 侧）由 pi-schedule ADR 占用，编号无空洞，故 `RETIRED.md` 不登记墓碑。
+
+## 第十一批（2026-12-29，`wt/verification` → `dev` 合并前）
+
+`wt/verification` 侧三份 ADR 与 `dev` 上已合入的编号撞号：分支 `0187`（审查循环恢复点）撞
+`dev` 的 `0187`（`0187-pi-schedule-control-and-primitives.md`，pi-schedule 总控）、分支 `0188`
+（review 吸收 doc-review）撞 `dev` 的 `0188`（`0188-turn-end-compaction-boundary.md`，turn_end
+边界压缩），分支原有的 `0189`（插件同前缀规范）也需一并顺延以保持连续。按「进入 dev 的先后」，
+`dev` 侧两份保留原号，`wt/verification` 侧三份整体顺延到 `dev` 当时最大号 `0188` 之后：
+`0187` → `0189`、`0188` → `0190`、`0189` → `0191`。本批只改 `wt/verification` 侧文件，
+**不碰** pi-schedule 的 `0187` 与 turn_end 压缩的 `0188`。
+
+| 旧编号 | 新编号 | 主题                                               | 文件                                       |
+| ------ | ------ | -------------------------------------------------- | ------------------------------------------ |
+| 0187   | 0189   | 审查循环恢复点：显式恢复、分支作用域与不重放旧报告 | `0189-review-loop-recovery.md`             |
+| 0188   | 0190   | review 吸收 doc-review：薄壳懒加载、统一入口与收口 | `0190-review-absorb-doc-review.md`         |
+| 0189   | 0191   | 插件多顶层命令共享主命令前缀（同前缀规范与门禁）   | `0191-plugin-command-prefix-convention.md` |
+
+已改位置：三份 ADR 的 H1 与相对链接、`GLOSSARY.md`（薄入口壳 / doc-review 并入 review 3 行）、
+`docs/adr/0083` 与 `docs/adr/0096` 修订注记链接、`docs/adr/0147`（3 处修订注记）、
+`docs/extension-authoring.md`（2 处）、`docs/ui/review.md`（2 处）、
+`docs/ui/template-ui/tui-interaction-patterns.md`、`AGENTS.md`、
+`extensions/verification/review/{README.md,runtime.ts,recovery.ts,doc/config.ts,doc/pipeline.ts}`、
+`extensions/verification/review/CHANGELOG.md`、`scripts/check-plugin-design.mjs`（2 处）、
+`test/e2e/extensions/review/tui-expect.smoke.test.sh`、
+`test/vitest/extensions/review-loop-recovery*.test.ts`、`test/vitest/scripts/plugin-design-gate.test.ts`，
+然后 `npm run adr:index`。
+
+合并完成后 `0187`/`0188`（dev 侧）由 pi-schedule 与 turn_end 压缩占用，`0189`–`0191` 为本次顺延号，
+编号无空洞，故 `RETIRED.md` 不登记墓碑。
+
+## 第十二批（2026-12-29，`wt/tool` → `dev` 合并前）
+
+`wt/tool` 侧四份 ADR 与 `dev` 上已合入的编号撞号：分支 `0187`–`0190` 分别撞 `dev` 的
+`0187`（pi-schedule 总控）、`0188`（turn_end 压缩边界）、`0189`（审查循环恢复点）、
+`0190`（review 吸收 doc-review）；`dev` 侧另有 `0191`（插件同前缀规范）。按「进入 dev 的先后」，
+`dev` 侧保留 `0187`–`0191`，`wt/tool` 侧四份整体顺延到 `0191` 之后：
+`0187` → `0192`、`0188` → `0193`、`0189` → `0194`、`0190` → `0195`。本批只改 `wt/tool` 侧文件
+（changeset 内）的引用，**不碰** dev 侧的 `0187`–`0191`。
+
+| 旧编号 | 新编号 | 主题                                                  | 文件                                                  |
+| ------ | ------ | ----------------------------------------------------- | ----------------------------------------------------- |
+| 0187   | 0192   | pi-lab 加权 SRM、事件流留存归档与分桶时间窗查询       | `0192-pi-lab-weighted-srm-retention-and-query-api.md` |
+| 0188   | 0193   | pi-model-router 日常运行态预算账本与软降级护栏        | `0193-model-router-runtime-budget-guardrail.md`       |
+| 0189   | 0194   | pi-model-router 双正交在线实验与人工确认调优闭环      | `0194-model-router-online-ab-and-human-tuning.md`     |
+| 0190   | 0195   | pi-model-router 运行期 TUI 文案全中文化与上游豁免收口 | `0195-model-router-runtime-tui-chinese-l10n.md`       |
+
+已改位置：四份 ADR 的 H1 与相对链接、`docs/adr/{0011,0023,0170}` 修订注记、`docs/specs/0006-pi-model-router.md`、
+`extensions/auto/pi-model-router/**`（README/CHANGELOG/UPSTREAM/源码注释与测试）、
+`extensions/meta/pi-lab/{CHANGELOG.md,index.ts}`、`test/vitest/extensions/{pi-lab*,pi-model-router*}.test.ts`、
+`bench/reports/2026-12-27-router-pool-judgment-tuning.md`，然后 `npm run adr:index`。
+
+合并完成后 `0187`–`0191`（dev 侧）与 `0192`–`0195`（本次顺延号）编号无空洞，故 `RETIRED.md` 不登记墓碑。

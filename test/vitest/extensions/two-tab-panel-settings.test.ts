@@ -277,12 +277,12 @@ describe('新增清单页（危险命令 / 权限命令 / 路径空间）', () =
 });
 
 describe('提升建议入口（ADR-0058：设置里的按钮，不再是独立命令）', () => {
-	it('设置列表渲染「提升建议」按钮行，含待处理/已提升条数', () => {
+	it('设置列表渲染「提升建议」按钮行，含待看条数', () => {
 		const { panel } = setup({ pending: 2, promoted: 1 });
 		gotoLayer(panel, 'settings');
 		const out = panel.render(100).map(stripAnsi).join('\n');
 		expect(out).toContain('提升建议');
-		expect(out).toContain('待处理 2 条 / 已提升 1 条');
+		expect(out).toContain('待看 2 条');
 	});
 
 	it('按 p 打开提升建议（回调被调用一次）', () => {

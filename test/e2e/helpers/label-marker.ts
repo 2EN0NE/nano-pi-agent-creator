@@ -1,6 +1,6 @@
 /**
  * label-marker — e2e 测试辅助：给当前分支的叶子节点打一个**会话标签**
- * （等价于用户在 `/tree` 里标注，或 `session-tree-label` 的 GOOD/BAD）。
+ * （等价于用户在 `/tree` 里标注，或 `pi-session-tree` 的 `/label` / 快捷键）。
  *
  * 仅用于验证「分支会话标签 → whimsical 状态栏」（ADR-0151），不做其它事。
  * 标签由环境变量 `E2E_SESSION_LABEL` 显式给出：缺省即记 error，**不设回落值**——

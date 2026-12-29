@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
-import { normalizeConfig } from '../../../extensions/verification/doc-review/config.js';
-import { CONFIG_DEFAULTS } from '../../../extensions/verification/doc-review/types.js';
-import { planChunks } from '../../../extensions/verification/doc-review/chunking.js';
+import { normalizeConfig } from '../../../extensions/verification/review/doc/config.js';
+import { CONFIG_DEFAULTS } from '../../../extensions/verification/review/doc/types.js';
+import { planChunks } from '../../../extensions/verification/review/doc/chunking.js';
 
 /**
  * 畸形配置不得让插件不可用（ADR-0078 决策 4）：

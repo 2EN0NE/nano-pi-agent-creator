@@ -242,3 +242,16 @@ describe('footer 只列当前真能按的键', () => {
 		expect(lines.join('\n')).not.toContain('回车/空格 修改');
 	});
 });
+
+describe('Kitty Esc 兼容（票 06）', () => {
+	it('长度输入子菜单按 Kitty Esc 序列取消并回列表，不关闭面板', () => {
+		const { panel, deps } = mountWithEditorTerminal();
+		panel.handleInput('\x1b[B');
+		panel.handleInput('\x1b[B');
+		panel.handleInput('\r'); // 进入标题最大长度子菜单
+		panel.handleInput('\x1b[27u'); // Kitty Esc
+		const view = stripAnsi(panel.render(80).join('\n'));
+		expect(view).toContain('自动重命名');
+		expect(deps.onClose).not.toHaveBeenCalled();
+	});
+});

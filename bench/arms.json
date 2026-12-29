@@ -44,6 +44,29 @@
 			"plugins": ["custom-compaction"],
 			"extensionsData": "arm-data/cc-preserve-20",
 			"note": "T18-A/B 交叉点：结构化保留 @20%"
+		},
+		"plugin-pi-model-router": {
+			"triggerTools": [],
+			"triggerMarker": "| router:",
+			"note": "内化后的 model router（ADR-0170）：tier 判定 + 池内挑模型 + 决策记录",
+			"extensionsData": "arm-data/router-pool",
+			"model": "cli-proxy-api/gemini-4-hydrogen"
+		},
+		"plugin-pi-bifrost-upstream": {
+			"triggerTools": [],
+			"triggerMarker": "Bifrost",
+			"plugins": ["~/.cache/checkouts/github.com/iamaamir/pi-bifrost"],
+			"note": "上游未内化版本（绝对路径臂），第一段对照",
+			"extensionsData": "arm-data/bifrost-upstream",
+			"model": "cli-proxy-api/gemini-4-hydrogen"
+		},
+		"plugin-router-pin": {
+			"triggerTools": [],
+			"triggerMarker": "| router:",
+			"plugins": ["pi-model-router"],
+			"model": "cli-proxy-api/gpt-6.2-sol",
+			"extensionsData": "arm-data/router-pin",
+			"note": "第二段 pin 臂：池里只有强模型 → 等价钉死强模型（ADR-0166 D1）"
 		}
 	}
 }

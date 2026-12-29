@@ -816,7 +816,7 @@ export class ConfirmTree {
 
 		// 添加策略页（两栏：层级 / 覆盖范围）：↑↓ 栏内选、Tab 切栏、enter 确认、esc 取消
 		if (this.scopeSelect) {
-			if (key === 'tab') {
+			if (key === 'tab' || key === 'shift+tab') {
 				this.widthFocus = this.widthFocus === 'scope' ? 'width' : 'scope';
 				this.tui.requestRender();
 				return;
@@ -1117,6 +1117,7 @@ export async function showConfirmTree(
 ): Promise<ConfirmTreeDecision | null> {
 	if (!ctx.hasUI) return null;
 
+	// dialog-source: agent 工具拦截链路：是否询问由同扩展 index.ts 的 isEnabled()/isAttended() 分支决定（ADR-0161 A 类）
 	return ctx.ui.custom<ConfirmTreeDecision | null>((tui, theme, _kb, done) => {
 		let settled = false;
 		const finish = (r: ConfirmTreeDecision | null) => {

@@ -454,34 +454,15 @@ describe('状态机：相变化才换句', () => {
 		expect(messages().at(-1)).toContain('code-review');
 	});
 
-	it('四个触发点各重算一次标签，相事件不再读树（ADR-0155 D2）', () => {
+	it('不再持有任何状态栏 key（标签状态行已归 pi-session-tree，ADR-0178 D1）', () => {
 		const { fire, ctx } = makeHarness();
 		fire('session_start');
 		fire('turn_start', { turnIndex: 0 });
 		fire('session_tree');
 		fire('agent_end');
+		fire('turn_end', {});
 
-		// 无标签 → 每次都是「删除条目」（undefined），绝不写空串
-		expect(ctx.ui.setStatus).toHaveBeenCalledTimes(4);
-		for (const call of ctx.ui.setStatus.mock.calls) {
-			expect(call[0]).toBe('whimsical');
-			expect(call[1]).toBeUndefined();
-		}
-
-		fire('tool_execution_start', { toolName: 'bash', args: { command: 'npm test' } });
-		fire('tool_execution_end', { toolName: 'bash', isError: false });
-		expect(ctx.ui.setStatus).toHaveBeenCalledTimes(4);
-	});
-
-	it('分支上有会话标签时写进状态栏（离叶子最近的在前）', () => {
-		const { fire, ctx } = makeHarness();
-		ctx.sessionManager.getBranch = () => [{ id: 'a' }, { id: 'b' }];
-		ctx.sessionManager.getLabel = (id: string) =>
-			({ a: '阶段一', b: 'GOOD' })[id] as string | undefined;
-
-		fire('turn_start', { turnIndex: 0 });
-
-		expect(ctx.ui.setStatus).toHaveBeenCalledWith('whimsical', '|label:GOOD 阶段一');
+		expect(ctx.ui.setStatus).not.toHaveBeenCalled();
 	});
 
 	it('turn_end 交还默认文案并清空定时器', () => {

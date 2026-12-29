@@ -10,11 +10,24 @@ import type {
 	MetricAggregate,
 	MetricDef,
 	Outcome,
+	QueryOptions,
 	QueryResult,
 } from '../types.js';
 import { stableHashAssign } from './allocation.js';
 import { analyzeMetric, projectMetricValue } from './analysis.js';
 import { ExperimentStorage } from './storage.js';
+
+/** 按时间窗过滤事件（since 为空时原样返回；用毫秒数值比较，兼容无毫秒/带时区偏移的合法 ISO） */
+function filterSince<T extends { ts?: string }>(events: T[], since: string | undefined): T[] {
+	if (typeof since !== 'string' || since.length === 0) return events;
+	const cutoff = Date.parse(since);
+	if (!Number.isFinite(cutoff)) throw new Error(`无效的 since 时间戳: ${since}`);
+	return events.filter((e) => {
+		if (typeof e.ts !== 'string') return false;
+		const at = Date.parse(e.ts);
+		return Number.isFinite(at) && at >= cutoff;
+	});
+}
 
 export class Experiment {
 	private _name: string;
@@ -76,7 +89,8 @@ export class Experiment {
 			metrics: outcome.metrics,
 			metadata: outcome.metadata,
 		});
-		this._queryCache.clear();
+		// 只失效与该分桶相关的缓存（该 ctxKey 与全局汇总），不触发其它分桶的雪崩重算
+		this._invalidateQueryCache(ctxKey);
 	}
 
 	/**
@@ -104,7 +118,7 @@ export class Experiment {
 			metadata: event.metadata,
 			dedupKey: event.dedupKey,
 		});
-		this._queryCache.clear();
+		this._invalidateQueryCache(event.ctxKey);
 		return true;
 	}
 
@@ -145,17 +159,20 @@ export class Experiment {
 	}
 
 	/** 对单个 metric 做贝叶斯后验分析（结果缓存，事件流变化时失效） */
-	query(metricId: string, context?: unknown): QueryResult {
+	query(metricId: string, context?: unknown, options?: QueryOptions): QueryResult {
 		const metricDef = this._metrics.find((m) => m.id === metricId);
 		if (!metricDef) throw new Error(`未知指标: ${metricId}`);
 		const ctxKey = context === undefined ? '__all__' : this._resolveContextKey(context);
-		const cacheKey = `${metricId}\u0000${ctxKey}`;
+		const since = options?.since;
+		const cacheKey = `${metricId}\u0000${ctxKey}\u0000${since ?? ''}`;
 		const cached = this._queryCache.get(cacheKey);
 		if (cached) return cached;
-		const events =
+		const events = filterSince(
 			ctxKey === '__all__'
 				? this._storage.getEvents()
-				: this._storage.getEventsByContext(ctxKey);
+				: this._storage.getEventsByContext(ctxKey),
+			since,
+		);
 		const result = analyzeMetric(metricId, metricDef, events, this._armIds());
 		this._queryCache.set(cacheKey, result);
 		return result;
@@ -166,16 +183,25 @@ export class Experiment {
 	 * 供面板按上下文分桶时用——getContextKeys() 返回的是已解析字符串，
 	 * 若走 query(metricId, ctxKey) 会被函数型 contextKey 二次解析破坏。
 	 */
-	queryByCtxKey(metricId: string, ctxKey: string): QueryResult {
+	queryByCtxKey(metricId: string, ctxKey: string, options?: QueryOptions): QueryResult {
 		const metricDef = this._metrics.find((m) => m.id === metricId);
 		if (!metricDef) throw new Error(`未知指标: ${metricId}`);
-		const cacheKey = `${metricId}\u0000${ctxKey}`;
+		const since = options?.since;
+		const cacheKey = `${metricId}\u0000${ctxKey}\u0000${since ?? ''}`;
 		const cached = this._queryCache.get(cacheKey);
 		if (cached) return cached;
-		const events = this._storage.getEventsByContext(ctxKey);
+		const events = filterSince(this._storage.getEventsByContext(ctxKey), since);
 		const result = analyzeMetric(metricId, metricDef, events, this._armIds());
 		this._queryCache.set(cacheKey, result);
 		return result;
+	}
+
+	/** 只失效受影响分桶的缓存条目（该 ctxKey 与跨桶汇总），避免无关分桶全部重算 */
+	private _invalidateQueryCache(ctxKey: string): void {
+		for (const key of this._queryCache.keys()) {
+			const parts = key.split('\u0000');
+			if (parts[1] === ctxKey || parts[1] === '__all__') this._queryCache.delete(key);
+		}
 	}
 
 	getContextKeys(): string[] {

@@ -214,7 +214,8 @@ function classifySentence(sentence: string): SentenceEvent {
 
 // ── Scoring ──────────────────────────────────────────
 
-const SCORE_THRESHOLD = 2;
+/** 完成声明的触发门槛（`judge` 模式把它当前置过滤，见 ADR-0162 D2） */
+export const SCORE_THRESHOLD = 2;
 
 /**
  * Calculate completion confidence score from classified sentences.

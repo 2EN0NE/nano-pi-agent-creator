@@ -47,6 +47,11 @@ export interface ExportBreakdownRow {
 	window: number;
 	view: BreakdownView;
 	key: string;
+	/**
+	 * 版本桶的版本值（ADR-0165 D6）：tool/skill 行显式填版本（`unknown` / `builtin` 也写出），
+	 * 其他视图为空串。
+	 */
+	version: string;
 	metric: ExportMetric;
 	value: number;
 }
@@ -110,6 +115,30 @@ export function metricValueMaps(
 }
 
 /**
+ * 能力视图（tool / skill）的版本桶聚合：metric → (key → version → value)。
+ * 非能力视图没有版本维度，返回 null（版本列留空）。
+ */
+function versionedMetricMaps(
+	view: BreakdownView,
+	range: RangeAgg,
+): Map<ExportMetric, Map<string, Map<string, number>>> | null {
+	if (view === 'tool') {
+		return new Map<ExportMetric, Map<string, Map<string, number>>>([
+			['calls', range.toolVersionCalls],
+			['sessions', range.toolVersionSessions],
+			['errors', range.toolVersionErrors],
+		]);
+	}
+	if (view === 'skill') {
+		return new Map<ExportMetric, Map<string, Map<string, number>>>([
+			['calls', range.skillVersionCalls],
+			['sessions', range.skillVersionSessions],
+		]);
+	}
+	return null;
+}
+
+/**
  * 该视图的行键顺序。
  *
  * - `dow` / `tod` 是**固定维度**：桶全在（含 0 值），读者可以依赖行数；
@@ -154,16 +183,43 @@ export function buildExportSnapshot(data: BreakdownData): ExportSnapshot {
 		for (const view of EXPORT_VIEW_ORDER) {
 			const maps = metricValueMaps(view, range);
 			const keys = orderedKeys(view, maps);
+			const versioned = versionedMetricMaps(view, range);
+			/** 该能力的版本桶集合（跨 metric 取并集、按版本名排序 → 导出确定性） */
+			const versionsFor = (key: string): string[] => {
+				const all = new Set<string>();
+				if (versioned) {
+					for (const metricMap of versioned.values()) {
+						for (const version of metricMap.get(key)?.keys() ?? []) all.add(version);
+					}
+				}
+				return [...all].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+			};
 			for (const metric of EXPORT_METRICS[view]) {
 				const values = maps.get(metric)!;
+				const bucketValues = versioned?.get(metric);
 				for (const key of keys) {
-					breakdown.push({
-						window: days,
-						view,
-						key,
-						metric,
-						value: values.get(key) ?? 0,
-					});
+					if (!versioned) {
+						breakdown.push({
+							window: days,
+							view,
+							key,
+							version: '',
+							metric,
+							value: values.get(key) ?? 0,
+						});
+						continue;
+					}
+					// 能力视图：每个（能力, 版本桶）一行；同能力各桶之和 = 折叠父行合计
+					for (const version of versionsFor(key)) {
+						breakdown.push({
+							window: days,
+							view,
+							key,
+							version,
+							metric,
+							value: bucketValues?.get(key)?.get(version) ?? 0,
+						});
+					}
 				}
 			}
 		}

@@ -1,0 +1,8 @@
+{
+	"ignore": [
+		"extensions/auto/pi-model-router/upstream/scripts/**",
+		"extensions/auto/pi-model-router/upstream/docs/**",
+		"extensions/auto/pi-model-router/upstream/rules/**",
+		"extensions/auto/pi-model-router/upstream/rule-tests/**"
+	]
+}

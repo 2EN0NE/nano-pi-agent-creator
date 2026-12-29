@@ -27,10 +27,10 @@ import {
 	commitSelectorKeyHint,
 	createCommitSelectorComponent,
 	formatCommitLabel,
-	getRecentCommits,
-	type CommitItem,
-	type CommitSelectorMode,
-} from '../../../extensions/verification/review/index.js';
+	CommitItem,
+	CommitSelectorMode,
+} from '../../../extensions/verification/review/selectors.js';
+import { getRecentCommits } from '../../../extensions/verification/review/git.js';
 
 /** 前 7 位互不相同：行首 sha 前缀可用来标识具体某一行。 */
 const COMMITS: CommitItem[] = Array.from({ length: 30 }, (_, i) => ({

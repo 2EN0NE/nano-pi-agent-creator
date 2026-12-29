@@ -1427,3 +1427,79 @@ describe('preset 非 TUI 文本帮助', () => {
 		cleanupDirs();
 	});
 });
+
+// ──────────────────────────────────────────────────────────────────────────────
+// 场景 X：只读桥 `__presetApi.getState()`（ADR-0171 D4 / 票 13）
+// ──────────────────────────────────────────────────────────────────────────────
+
+describe('preset 只读桥 getState', () => {
+	interface TestPresetApi {
+		getState?: () => {
+			name: string;
+			label?: string;
+			source?: string;
+			dimensions: Record<string, boolean>;
+		} | null;
+		[key: string]: unknown;
+	}
+	const api = (): TestPresetApi | undefined =>
+		(globalThis as { __presetApi?: TestPresetApi }).__presetApi;
+
+	it('激活声明了 model 的 preset 后暴露激活名与声明维度', async () => {
+		setupDirs({ plan: { provider: 'anthropic', model: 'claude-x', thinkingLevel: 'high' } });
+		const model = { provider: 'anthropic', id: 'claude-x' };
+		const { pi, commands, handlers } = makeFakePi();
+		presetExtension(pi as never);
+		const { ctx } = makeCtx({ findModel: () => model });
+		await fireEvent(handlers, 'session_start', null, ctx);
+
+		await commands['preset']('plan', ctx);
+
+		const state = api()?.getState?.() as
+			{ name: string; dimensions: Record<string, boolean> } | null | undefined;
+		expect(state?.name).toBe('plan');
+		expect(state?.dimensions).toMatchObject({ model: true, thinking: true });
+		cleanupDirs();
+	});
+
+	it('只有读方法：没有 set/apply/clear/setState/activate', async () => {
+		setupDirs({ plan: { tools: ['read'] } });
+		const { pi, handlers } = makeFakePi();
+		presetExtension(pi as never);
+		const { ctx } = makeCtx();
+		await fireEvent(handlers, 'session_start', null, ctx);
+
+		for (const name of ['set', 'apply', 'clear', 'setState', 'activate']) {
+			expect(typeof api()?.[name]).toBe('undefined');
+		}
+		expect(typeof api()?.getState).toBe('function');
+		cleanupDirs();
+	});
+
+	it('未声明 model 时 dimensions.model 为 false（router 不退避）', async () => {
+		setupDirs({ plan: { tools: ['read'] } });
+		const { pi, commands, handlers } = makeFakePi();
+		presetExtension(pi as never);
+		const { ctx } = makeCtx();
+		await fireEvent(handlers, 'session_start', null, ctx);
+
+		await commands['preset']('plan', ctx);
+
+		const state = api()?.getState?.() as
+			{ dimensions: Record<string, boolean> } | null | undefined;
+		expect(state?.dimensions.model).toBe(false);
+		expect(state?.dimensions.tools).toBe(true);
+		cleanupDirs();
+	});
+
+	it('无激活 preset 时返回 null', async () => {
+		setupDirs({ plan: { tools: ['read'] } });
+		const { pi, handlers } = makeFakePi();
+		presetExtension(pi as never);
+		const { ctx } = makeCtx();
+		await fireEvent(handlers, 'session_start', null, ctx);
+
+		expect(api()?.getState?.()).toBeNull();
+		cleanupDirs();
+	});
+});

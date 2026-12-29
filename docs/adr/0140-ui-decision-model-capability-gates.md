@@ -3,6 +3,7 @@
 - 状态：accepted（首批样板设计已批准）
 - 日期：2026-11-28
 - 关系：延伸 [ADR-0139](0139-pi-extension-design-language.md) 的交互设计；D4 部分修订 ADR-0139 D2 的主题色规则，仅为模型状态标签增加流动色例外；D2 部分修订 [ADR-0132](0132-org-dispatch-advisor-reminder.md) D2/D3/D5，为成员路由及其冲烟增加总控前置条件，区分路由受限与「无匹配」；为 [ADR-0100](0100-model-adjudication-two-sided.md) D2/D3 的分侧裁决增加总控前置条件，部分修订 [ADR-0098](0098-permission-gate-endorsement-modes-and-history.md) D4 的倒计时到期条件，并部分修订 [ADR-0097](0097-permission-gate-model-endorsement.md) D8 的本地开启验证。
+- ⚠️ **部分被修订**（2026-12-15，ADR-0168）：D1/D4 的接入能力新增 `pi-model-router:classifier`（本地确定性加权不纳入总控）。
 
 ## 背景
 
@@ -55,3 +56,4 @@ org 的成员路由总控也约束 ADR-0132 D3 的真实冲烟。总控停用时
 ## 修订记录
 
 - 2026-12-01：追加 D4，记录按生效档位展示模型状态，以及模型状态标签的限定视觉例外。样板验收见 [SPEC-0003](../specs/0003-tui-interaction-language-pilots.md) C7。
+- 2026-12-14：经用户裁定，`ui-decision` 追认推广到 `user-install`（随默认用户同步与 `--all` 分发，`project` profile 排除以保持互斥）。这是分发范围变更：D1–D4 的开关语义、用户级配置唯一来源与「允许≠接管」边界均未改变，SPEC-0003 C1–C4/C6–C7 的首批验收仍待完成。

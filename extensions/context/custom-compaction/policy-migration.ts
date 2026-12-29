@@ -68,7 +68,8 @@ export async function migrateToModelGroups(
 			if (choice === '停用这条规则') continue;
 			model =
 				choice === '输入精确 provider/id'
-					? (await ctx.ui.input('精确会话模型（不再做前缀或子串匹配）'))?.trim()
+					? // dialog-source: human 设置面板入口：仅人类主动打开（ADR-0161 B 类）
+						(await ctx.ui.input('精确会话模型（不再做前缀或子串匹配）'))?.trim()
 					: choice;
 			// 非法输入不能静默终止整轮迁移：此前逐条确认的选择会凭空丢失。
 			if (!model || !/^[^/\s*?]+\/[^\s*?]+$/.test(model)) {
@@ -112,7 +113,9 @@ export async function migrateToModelGroups(
 			`旧兜底 ${old.policy.fallback} 将停用；新策略若无命中只等待 Pi 或本轮不主动压缩。`,
 		]);
 	for (const [title, detail] of changes)
+		// dialog-source: human 设置面板入口：仅人类主动打开（ADR-0161 B 类）
 		if (!(await ctx.ui.confirm(`确认迁移：${title}`, detail))) return false;
+	// dialog-source: human 设置面板入口：仅人类主动打开（ADR-0161 B 类）
 	if (!(await ctx.ui.confirm('启用模型规则组？', '此前的选择尚未写入；确认后备份原文件并切换。')))
 		return false;
 	next.v = 2;

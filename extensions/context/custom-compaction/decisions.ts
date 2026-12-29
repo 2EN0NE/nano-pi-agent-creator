@@ -15,6 +15,9 @@ const log = createLogger('custom-compaction:decisions');
 /** 发起方（ADR-0110 D7） */
 export type DecisionInitiator = 'policy' | 'pi-threshold' | 'pi-overflow' | 'manual';
 
+/** 发起边界：`turn_end` 无中断边界压缩 / `agent_end` 中断式回退压缩 */
+export type DecisionBoundary = 'turn_end' | 'agent_end';
+
 export type GateVerdict = 'ok' | 'disabled' | 'interval' | 'cooldown' | 'reentrant' | 'no-model';
 
 export interface DecisionRecord {
@@ -22,6 +25,8 @@ export interface DecisionRecord {
 	ts: string;
 	sessionId?: string;
 	initiator: DecisionInitiator;
+	/** 发起边界（可选；手动/宿主发起不写） */
+	boundary?: DecisionBoundary;
 	/**
 	 * 只有两种取值：被门抑制的决策写成 `wait` + `gate` 字段（不是第三种取值），
 	 * 这样 `audit.py` 按 decision 统计时不会漏掉"被门挡住"这一类——
@@ -32,8 +37,16 @@ export interface DecisionRecord {
 	usage: { tokens: number; percent: number | null; window?: number };
 	/** 参与评估的方法（策略候选集） */
 	enabled: string[];
-	/** 命中行（索引从 0 计）与其文本；无命中时为空数组 */
-	rows: Array<{ index?: number; text?: string }>;
+	/** 命中行（索引从 0 计）、文本与规则身份；无命中时为空数组 */
+	rows: Array<{
+		index?: number;
+		text?: string;
+		id?: string;
+		fingerprint?: string;
+		use?: string;
+		/** 命中所在 modelGroup 的 `model`（兜底分组记 `*`）；顶层 rows 无此字段 */
+		group?: string;
+	}>;
 	basePlan: string[];
 	finalPlan: string[];
 	maskedRows: number[];
@@ -154,6 +167,8 @@ export function buildDecisionRecord(input: {
 	sessionId?: string;
 	/** 策略候选集（`enabled` 字段；省略时写空数组，不要用计划顶替） */
 	candidates?: string[];
+	/** 发起边界（可选） */
+	boundary?: DecisionBoundary;
 }): DecisionRecord {
 	const { decision } = input;
 	const isCompact = decision.kind === 'compact';
@@ -162,13 +177,25 @@ export function buildDecisionRecord(input: {
 		ts: new Date().toISOString(),
 		sessionId: input.sessionId,
 		initiator: input.initiator,
+		...(input.boundary ? { boundary: input.boundary } : {}),
 		decision: isCompact ? 'compact' : 'wait',
 		gate: input.gate ?? 'ok',
 		usage: input.usage,
 		// 候选集而非计划：`enabled` 与 `basePlan` 必须是两个可区分的字段
 		enabled: input.candidates ?? [],
-		rows:
-			decision.rowIndex === undefined && decision.rowText === undefined
+		rows: decision.matchedRule
+			? [
+					{
+						index: decision.matchedRule.index,
+						text: decision.rowText,
+						id: decision.matchedRule.id,
+						fingerprint: decision.matchedRule.fingerprint,
+						use: decision.matchedRule.use,
+						// 命中分组：modelGroups 存在时顶层 rows 不参与评估，定位必须靠它区分
+						group: decision.matchedRule.group,
+					},
+				]
+			: decision.rowIndex === undefined && decision.rowText === undefined
 				? []
 				: [{ index: decision.rowIndex, text: decision.rowText }],
 		basePlan: decision.plan,

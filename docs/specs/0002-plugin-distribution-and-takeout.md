@@ -43,13 +43,13 @@ spec 落地前如实记录（落地过程中逐条划掉）：
 - C3、C5、C11、C12：`scripts/check-distribution.mjs` 已落地（`--verify` / `--verify-catalog` / `--verify-deps` / `--verify-legacy`），**尚未在真实目标机上跑过**（迁移脚本 `scripts/migrate-to-package-layout.mjs` 默认只报告；显式 `--yes` 才移走已确认归属的旧扩展，完整副本保留在目标下的 `.package-layout-backup-*`，具体路径由脚本输出）。
 - C4：`sync --layout package` 已不再调 npm install。按 2026-12 修订，C4 不再要求断网实验，改为四条结构性断言，**尚缺 ② 的代码级回归用例与 ④ 的 pi 版本升级核对项**（工单 09）。
 - C14：已达成（2026-12-09）。三源合并（目录 ∪ `packages[]` 本地路径 ∪ `packages[]` `npm:`）、同 id 去重、相对路径按 settings 文件目录解析、`file://` 与 scoped `npm:@scope/pkg@v` 形态、同一命名空间共用一个来源标签（启动头按来源分组而非按单元膨胀）。用例：`test/vitest/extensions/resources-tree-scanner.test.ts`（10 例，含两布局渲染比对）。
-- C15：已达成（2026-12-09）。`npm run lint:plugin`（`scripts/check-plugin-design.mjs`）覆盖身份/边界/闭包/可副本化四组；88 单元 0 违规，并已接入 CI 的 `config-compliance` job 与本地 `npm run check`。门禁自测：`test/vitest/scripts/plugin-design-gate.test.ts`（5 例，四类违规各命中）。
+- C15：已达成（2026-12-09；2026-12-14 扩至六组，见 ADR-0164）。`npm run lint:plugin`（`scripts/check-plugin-design.mjs`）覆盖身份/边界/闭包/可副本化/资源声明/命令面撞名六组；89 单元 0 违规，并已接入 CI 的 `config-compliance` job 与本地 `npm run check`。门禁自测：`test/vitest/scripts/plugin-design-gate.test.ts`（5 例初始四类违规 + 「资源声明门禁 / 命令面撞名门禁」用例，各类违规各命中）。
 - C6：`org` 已声明 `pi.requires` 指向 `control`，导出缺失硬依赖会失败。README 中的运行时依赖说明仍未纳入机器校验。
 - C7：已达成（`scripts/check-version-sources.mjs` + 22 个顶层技能 `version`）。
 - C9：门禁与公式已落地（`lint:readme` + 基线棘轮），**基线已清零**（`scripts/plugin-readme-baseline.json` 的 `missing: []`，66 个单元全部通过 `npm run lint:readme`）；后续只剩「新增单元必须自带合规 README」的日常维护，基线不再提供缓冲。
 - C13：`npm test` 全量通过（新增 materialize 单测 8 条），受影响项 e2e 未复跑。
 - C10：已完成 —— 根 `package.json` 的 `name` 与 `piBundle.namespace` 已同值；子包锁文件的根身份随 manifest 更新。迁移识别旧包名的映射及其测试不作为当前分发身份。
-- 工单 10 尚未完成：单独取件使用 `scripts/export-plugins.mjs`；`offline.sh` 的导出入口、`pack` 消费 catalog、移除旧闭包实现、离线校验接入均待迁移。
+- 工单 10：`offline.sh` 已消费 `catalog`（ADR-0174）：`pack` 用统一物化器产出 `<namespace>/` + `catalog.json`，安装器按 catalog 重建 `packages[]` 声明，旧平铺布局只做迁移接管；离线校验（探针/完整性/打包门禁）已接入物化包树。
 
 ## 非目标
 
@@ -65,4 +65,4 @@ spec 落地前如实记录（落地过程中逐条划掉）：
 - 分发体检接受 `--target DIR` 或单个位置参数 `DIR`；有发现时默认失败，`--report-only` 仅报告。独立导出不覆盖已有取件目录；重新导出使用新目录。使用前先复制到稳定的 agent 或项目目录，再登记相对路径，避免 Pi 引用仍在取件区的目录。导出前验证扩展 README。
 - 双加载预检覆盖目标、与该目标相关的当前用户级 / 项目级目录及本地显式入口，包括本地包里实际启用的技能。诊断输出列出实际检查的目录；不会访问注册表，也不声称核对了其他项目或远程包。
 - 包布局仅剪枝命名空间内的受管包；命名空间外的平铺主题和提示词不剪枝。
-- 尚待用户验收的 `ui-decision` 样板仍可用 `--ext ui-decision` 单独取件，但不进入默认 profile、离线整包或 `export:plugins --all`（SPEC-0003 C5）。
+- `ui-decision` 已按用户裁定（2026-12-14）追认推广为 `user-install`：随默认 profile、离线整包与 `export:plugins --all` 分发；`project` profile 排除以保持互斥。SPEC-0003 C1–C4/C6–C7 的首批验收状态不受此变更影响。

@@ -1,0 +1,36 @@
+{
+	"name": "@zenone/pi-schedule",
+	"version": "0.2.0",
+	"description": "定时任务基础组件：用户级总控（执行规则/三态开关/单次跳过/0600 私有调度环境/任务登记表/20 条运行历史）、macOS LaunchAgent / Linux crontab 原语与自定义 cron 审计引擎",
+	"type": "module",
+	"main": "./api.js",
+	"types": "./api.d.ts",
+	"exports": {
+		".": {
+			"types": "./api.d.ts",
+			"import": "./api.js",
+			"default": "./api.js"
+		}
+	},
+	"pi": {
+		"extensions": [
+			"./index.ts"
+		],
+		"skills": [
+			"./skills"
+		],
+		"prompts": []
+	},
+	"repository": {
+		"type": "git",
+		"url": "https://github.com/2EN0NE/nano-pi-agent-creator.git",
+		"directory": "extensions/meta/pi-schedule"
+	},
+	"keywords": [
+		"pi-extension",
+		"schedule",
+		"cron",
+		"launchd"
+	],
+	"piCopySafe": true
+}

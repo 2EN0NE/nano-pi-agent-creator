@@ -10,7 +10,7 @@
  *   3. judgeCommandWithModel —— 一道 bool 题、3s 超时、**永不 throw**
  *
  * 调用点（只在这里被用）：`index.ts` 的「静态判危 → 既有机制都没放行 → 即将弹确认树」那一步，
- * 且仅在 `ctx.hasUI && !isArmed()` 时（armed 的「可证明才豁免」语义不被概率替代）。
+ * 且仅在 `ctx.hasUI && !isEnabled()` 时（armed 的「可证明才豁免」语义不被概率替代）。
  */
 
 import type {
@@ -723,7 +723,7 @@ export async function decideEndorsement(opts: {
 	registry: ModelRegistry;
 	cfg: ModelEndorsementConfig;
 	input: EndorsementInput;
-	/** 在场 = ctx.hasUI && !isArmed()（ADR-0068 的在场判定语义） */
+	/** 在场 = ctx.hasUI && !isEnabled()（ADR-0068 的在场判定语义） */
 	attended: boolean;
 	/** 历史形状（送模型的 userHistory） */
 	history?: readonly HistoryPayloadEntry[];

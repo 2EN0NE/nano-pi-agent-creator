@@ -15,6 +15,10 @@ NAME="${1:-}"
 	echo "用法: find-extension.sh <name>" >&2
 	exit 1
 }
+# `~` 展开：arms.json 里不写死某个用户的绝对路径（换机/换 HOME 就断链）。
+case "$NAME" in
+'~/'*) NAME="$HOME/${NAME#'~/'}" ;;
+esac
 
 # 读取包清单里的 pi.extensions[0] 入口（相对包目录解析）；未声明时输出空串。
 # 第 1 级（仓库内源码包）与第 5 级（npm 包）同一条规则，只换搜索根。
