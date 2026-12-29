@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.1 (2026-12-29)
+
+- 摘要生成期间若会话分支被切换（如 review 循环收尾落点回主线），取消本次压缩（`{cancel:true}`），不再把旧分支摘要写到新分支——成功与所有回退路径（空摘要/模型报错/异常）都做分支守卫；分支无法确认（`getBranch` 为空或抛错）时保守取消
+- 分支守卫基线取 preparation 快照 `event.branchEntries` 末条 entry 为起始 leaf（live `getLeafId()` 仅 fallback），避免入口 leaf 已切到主干时把主干误当基线
+- 压缩取消/中止按非失败处理（不弹「Compaction failed」、不记失败记录、不触发冷却）；判定只用扩展自身取消标志与 `session_compact_failed.aborted` 稳定字段，不看错误文案/名称；strict 模式下方法失败（有 `methodFailure`）即使被 pi 标成 aborted 仍按失败处理
+- 压缩完成时若分支已变则跳过 auto-continue（避免 `invisible-continue` 在新分支续跑旧任务）
+- 经事件总线（`pi.events` 通道 `custom-compaction:state`）在 `session_before_compact` 阻塞摘要前/后广播压缩态：pi 按扩展加载顺序串行 await 各 handler，排在本扩展之后的扩展（如 review 的压缩追踪器）在摘要期间不会被调用，需靠该信号观测压缩中
+- 补充可观测日志与回归用例（分支切换取消、基线取值、事件广播）
+
 ## 0.3.0 (2026-12-28)
 
 - 常规主动压缩迁至 `turn_end` 无中断边界：内置执行体（自建摘要 / Pi 原生模板 / `passthrough`）直接提交压缩草稿落盘，不再中断运行中的工具链；外部适配器与切点准备不可用时回退 `agent_end` 中断式路径

@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { tmpdir } from 'node:os';
 import type { ExtensionAPI, ExtensionCommandContext } from '@earendil-works/pi-coding-agent';
-import { buildPlan } from '../../../extensions/verification/doc-review/index.js';
-import type { ChunkPlan, DocType } from '../../../extensions/verification/doc-review/types.js';
+import { buildPlan } from '../../../extensions/verification/review/doc/pipeline.js';
+import type { ChunkPlan, DocType } from '../../../extensions/verification/review/doc/types.js';
 
 /**
  * 「要不要真的分块」必须用**本次运行锁定的阈值**（向导决定要不要问策略屏时用的那一份），

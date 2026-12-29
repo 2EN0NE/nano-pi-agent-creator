@@ -147,7 +147,7 @@ describe('命令声明表', () => {
 		const names = REVIEW_COMMANDS.map((c) => c.name);
 		for (const required of [
 			'/review',
-			'/end-review',
+			'/review-end',
 			'/review setting',
 			'/review setting max-passes',
 			'/review setting blocking-levels',
@@ -163,7 +163,7 @@ describe('命令声明表', () => {
 	});
 
 	it('「仅返回」在声明里标注不需要模型（故障时的唯一可用路径）', () => {
-		const endReview = REVIEW_COMMANDS.find((c) => c.name === '/end-review');
+		const endReview = REVIEW_COMMANDS.find((c) => c.name === '/review-end');
 		expect(endReview?.description).toContain('不需要模型');
 	});
 });

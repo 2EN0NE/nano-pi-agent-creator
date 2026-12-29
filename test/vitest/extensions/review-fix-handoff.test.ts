@@ -23,7 +23,7 @@
  */
 
 import { describe, it, expect } from 'vitest';
-import { buildFixHandoffMessage } from '../../../extensions/verification/review/index.js';
+import { buildFixHandoffMessage } from '../../../extensions/verification/review/targets.js';
 
 /** pi 分支总结的前导语（出现即代表走了 summarize 路径） */
 const BRANCH_SUMMARY_PREAMBLE =

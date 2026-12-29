@@ -29,7 +29,7 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { getLatestReviewSettings } from '../../../extensions/verification/review/index.js';
+import { getLatestReviewSettings } from '../../../extensions/verification/review/state.js';
 import type { CustomEntry } from '@earendil-works/pi-coding-agent';
 
 // ============================================================================
@@ -37,7 +37,7 @@ import type { CustomEntry } from '@earendil-works/pi-coding-agent';
 // ============================================================================
 
 const SOURCE_DIR = resolve(__dirname, '../../../extensions/verification/review');
-const SOURCE_FILE = resolve(SOURCE_DIR, 'index.ts');
+const SOURCE_FILE = resolve(SOURCE_DIR, 'runtime.ts');
 
 function readSource(): string {
 	return readFileSync(SOURCE_FILE, 'utf-8');

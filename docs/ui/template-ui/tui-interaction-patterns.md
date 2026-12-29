@@ -128,13 +128,13 @@ ctx.ui.setFooter((tui, theme, footerData) => new MyFooter(/* ... */));
 
 ### 3.5 多屏向导（`Esc` = 返回上一级）
 
-由多个屏串起来的命令（如 `/doc-review`：类型 → 目标 → 参照源 → 策略 → 段数 → 模式）统一按这套约定：
+由多个屏串起来的命令（如 `/review doc`：类型 → 目标 → 参照源 → 策略 → 段数 → 模式）统一按这套约定：
 
 - `Esc` **返回上一屏**，不是取消命令；只有**第一屏**的 `Esc` 才是取消（提示 `已取消`）。子输入面板（路径输入等）里的 `Esc` 与所在屏的 `Esc` 同义：都退一屏。
 - 回退只退到**实际访问过**的屏：被命令行参数跳过的屏不参与回退。
 - 上一屏确定的状态要带到下一屏并展示（如路径面板顶部的 `类型：… · 文稿：…`）。
 - 回到某屏时清掉**它之后**各屏的状态（该屏自己的值保留用于预填）；被清掉的命令行参数（如 `--path`）必须重新提问，不能继续沿用。
-- 推进/回退是纯逻辑，必须能脱离 UI 单测（参考 `extensions/verification/doc-review/wizard.ts` 的 `runWizard` + `WizardHooks`）。
+- 推进/回退是纯逻辑，必须能脱离 UI 单测（参考 `extensions/verification/review/doc/wizard.ts` 的 `runWizard` + `WizardHooks`）。
 
 #### 3.5.1 `Esc` 的作用域边界【强制】
 
@@ -276,6 +276,8 @@ ctx.ui.setFooter((tui, theme, footerData) => new MyFooter(/* ... */));
 
 **⑧ 验收：一条"从零到能用"的路径，全程不打开配置文件。**
 打开面板 → 改一维条件 → 新建方法并加入候选 → 修复一条失效引用 → 看历史 → 保存后看到落盘路径。这条路径既写进 e2e，也是人工 UAT 的脚本。
+
+> **命令面约定**：面板能力对应的命令入口命名遵循「同前缀」规范（多顶层命令共享主命令前缀，如 `/review` 与 `/review-end`），详见 [扩展编写约定](../../extension-authoring.md)「扩展的命令命名规范（同前缀）」与 [ADR-0191](../../adr/0191-plugin-command-prefix-convention.md)；`npm run lint:plugin`（`command-prefix-mismatch`）提供门禁。
 
 ---
 

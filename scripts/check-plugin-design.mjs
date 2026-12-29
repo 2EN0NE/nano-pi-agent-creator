@@ -19,6 +19,9 @@
  *   6. 命令面撞名 — prompt 模板（`/<stem>`）与扩展 `registerCommand`、内建 `/` 命令
  *              共用同一个命名面（pi 不互检，同名时展开顺序决定生效者）；动态拼接
  *              的命令名静态判不了，只 warn。
+ *   7. 多命令同前缀 — 同一扩展注册 ≥2 条顶层命令时，须存在主命令 P（P 本身是该扩展注册
+ *              的命令之一），其余命令必须是 P 或 P-*（ADR-0191）；存量异前缀扩展按
+ *              `(扩展标识, 命令名)` 逐条精确登记白名单，新增未登记异前缀命令仍报 error。
  *
  * 单元发现与闭包计算复用物化器（D11：闭包只有一份实现），本文件不另写扫描。
  *
@@ -318,12 +321,13 @@ function commandNameAt(text, start) {
 	if (depth !== 0) return undefined; // 对象字面量没闭合：交给 unresolved
 	return /(?:^|[,{\s])name\s*:\s*['"]([^'"]+)['"]/.exec(flat)?.[1];
 }
+const unitCommands = new Map();
 for (const unit of units) {
 	if (unit.kind !== 'extension') continue;
 	for (const file of walk(unit.dir)) {
-		// 测试里的 registerCommand 是夹具/桩，不算真实命令面
+		// 测试/fixtures 里的 registerCommand 是夹具/桩，不算真实命令面
 		const rel = relative(unit.dir, file).split(sep).join('/');
-		if (/(^|\/)test\//.test(rel) || /\.test\./.test(rel)) continue;
+		if (/(^|\/)(test|tests|fixtures)\//.test(rel) || /\.test\./.test(rel)) continue;
 		const text = readFileSync(file, 'utf8');
 		let unresolved = 0;
 		for (const call of text.matchAll(COMMAND_CALL_RE)) {
@@ -332,6 +336,9 @@ for (const unit of units) {
 				unresolved++;
 				continue;
 			}
+			const commandsOfUnit = unitCommands.get(unit.id) ?? new Set();
+			commandsOfUnit.add(name);
+			unitCommands.set(unit.id, commandsOfUnit);
 			const previous = commandOwners.get(name);
 			if (previous === undefined) commandOwners.set(name, unit.id);
 			else if (previous !== unit.id)
@@ -349,6 +356,55 @@ for (const unit of units) {
 				'command-name-unresolved',
 				`${relative(REPO_ROOT, file)} 有 ${unresolved} 个动态命令名，静态判定跳过`,
 			);
+	}
+}
+
+// ── 7. 多顶层命令同前缀（ADR-0191）：≥2 条命令须共享主命令 P（P 或 P-*） ──
+// 存量异前缀扩展按 (扩展标识, 命令名) 逐条精确登记；白名单只豁免已登记命名的存量条目，
+// 向存量扩展新增未登记异前缀命令仍被 error 拦住（只允许挂到已登记主命令的 'P-*' 下）。
+const MULTI_COMMAND_PREFIX_LEGACY = {
+	files: new Set(['changes', 'diff', 'files']),
+	'custom-compaction': new Set([
+		'custom-compact',
+		'custom-compaction-rule',
+		'custom-compaction-setting',
+	]),
+	'pi-rewind': new Set(['checkpoint', 'rewind']),
+	preset: new Set(['commands', 'mode', 'preset', 'prompt', 'skills', 'tools']),
+	'pi-session-tree': new Set(['custom-session-tree', 'label', 'tree-stats']),
+};
+const sharesMainPrefix = (name, prefix) => name === prefix || name.startsWith(`${prefix}-`);
+
+for (const [unitId, names] of unitCommands) {
+	const list = [...names].sort();
+	if (list.length < 2) continue;
+	const legacy = MULTI_COMMAND_PREFIX_LEGACY[unitId];
+	if (legacy) {
+		const allowedPrefixes = list.filter((name) => legacy.has(name));
+		for (const name of list) {
+			if (legacy.has(name)) continue;
+			const extendsLegacy = allowedPrefixes.some((prefix) => name.startsWith(`${prefix}-`));
+			if (!extendsLegacy) {
+				add(
+					'error',
+					unitId,
+					'command-prefix-mismatch',
+					`命令 '${name}' 未登记在存量白名单，且不以任何已登记命令的 '<主命令>-' 前缀开头（新增命令须共享同前缀，或另立 ADR 修订白名单）`,
+				);
+			}
+		}
+		continue;
+	}
+	const hasValidMain = list.some((prefix) =>
+		list.every((name) => sharesMainPrefix(name, prefix)),
+	);
+	if (!hasValidMain) {
+		add(
+			'error',
+			unitId,
+			'command-prefix-mismatch',
+			`多顶层命令须共享同一主命令前缀（形如 /main 与 /main-end）：当前命令 [${list.join(', ')}] 找不到满足全部命令的主命令 P（c === P 或 c 以 'P-' 开头）；合并为 /main <子命令> 或统一改名为同前缀`,
+		);
 	}
 }
 

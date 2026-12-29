@@ -56,3 +56,10 @@ ADR-0137 D5 定死三种分发单元的版本来源，**不得有第二处真相
 ## 扩展的快捷键设计
 
 建议以alt（option)+插件英文首字母或关联字母为插件相关快捷键，一个插件不应占用太多快捷键，建议一个插件有众多功能都需要分配快捷键时，采用二级组合按键的形式进行设计。
+
+## 扩展的命令命名规范（同前缀，ADR-0191）
+
+- **默认形态**：单插件优先用 `/<主命令> <子命令>`（如 `/review setting`、`/review doc`）。
+- **多个顶层命令必须共享主命令前缀**：若确需拆多个顶层 `/` 命令，必须存在一个主命令 `P`（`P` 本身是该扩展注册的命令），所有命令 `c` 均满足 `c === P` 或 `c` 以 `P-` 开头（如 `/review` 与 `/review-end`）。
+- **门禁**：`npm run lint:plugin`（`scripts/check-plugin-design.mjs` 第 7 组，规则 `command-prefix-mismatch`）拦住新增的异前缀多命令；`test/`、`tests/`、`fixtures/` 目录与 `*.test.*` 跳过扫描。
+- **存量白名单**：5 个存量异前缀扩展（`files`、`custom-compaction`、`pi-rewind`、`preset`、`pi-session-tree`）按 `(扩展标识, 命令名)` 精确登记在脚本的 `MULTI_COMMAND_PREFIX_LEGACY`；向存量扩展新增命令须挂在该扩展已登记主命令的 `P-*` 下，否则同样报错；新增白名单条目须修订 [ADR-0191](adr/0191-plugin-command-prefix-convention.md)。

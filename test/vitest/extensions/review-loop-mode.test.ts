@@ -23,13 +23,15 @@ import {
 	LOOP_FIXING_MODE_HINTS,
 	LOOP_FIXING_MODE_LABELS,
 	LOOP_FIXING_MODES,
+	migrateLoopFixingMode,
+} from '../../../extensions/verification/review/state.js';
+import {
 	buildSelectorItems,
 	createTargetSelectorComponent,
 	describeSettingsEntry,
-	migrateLoopFixingMode,
-	planInstructionsEdit,
-	type ReviewProfile,
-} from '../../../extensions/verification/review/index.js';
+} from '../../../extensions/verification/review/selectors.js';
+import { planInstructionsEdit } from '../../../extensions/verification/review/landing.js';
+import { ReviewProfile } from '../../../extensions/verification/review/profiles.js';
 import {
 	nextBlockingLevels,
 	nextLoopMode,

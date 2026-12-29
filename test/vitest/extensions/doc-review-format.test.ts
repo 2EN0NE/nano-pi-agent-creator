@@ -9,7 +9,7 @@ import {
 	preferredStrategy,
 	strategiesFor,
 	strategyNotice,
-} from '../../../extensions/verification/doc-review/format.js';
+} from '../../../extensions/verification/review/doc/format.js';
 
 /**
  * 能力探测：分块策略是**能力受限**的选项。

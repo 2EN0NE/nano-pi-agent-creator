@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ExtensionCommandContext } from '@earendil-works/pi-coding-agent';
-import { askParts } from '../../../extensions/verification/doc-review/index.js';
+import { askParts } from '../../../extensions/verification/review/doc/pipeline.js';
 
 /**
  * 段数屏（`askParts`）的两条交互约定：

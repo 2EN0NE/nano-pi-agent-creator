@@ -226,6 +226,22 @@ describe('明细', () => {
 		).toContain('原因：model 503');
 	});
 
+	it('恢复相关字段：resumedCount / resumable 只在展开态有提示，摘要不变', () => {
+		expect(reportDetailLines(sample()).join('\n')).not.toContain('已恢复');
+		expect(reportDetailLines(sample()).join('\n')).not.toContain('可恢复');
+
+		const resumed = sample({
+			runId: 'run-1',
+			resumedCount: 2,
+			resumable: true,
+			outcome: 'aborted',
+		});
+		const detail = reportDetailLines(resumed).join('\n');
+		expect(detail).toContain('已恢复：2 次');
+		expect(detail).toContain('可恢复：输入 /review resume 继续');
+		expect(summaryVariants(resumed)).toEqual(summaryVariants(sample({ outcome: 'aborted' })));
+	});
+
 	it('明细行数有上限，超出时标注另有', () => {
 		const many = Array.from({ length: 40 }, (_, i) => ({
 			pass: i + 1,

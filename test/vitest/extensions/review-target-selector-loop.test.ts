@@ -21,11 +21,10 @@ import {
 	dispatchInput,
 	assertWithinWidth,
 } from '../../../src/tui-testing/index.js';
-import reviewExtension, {
-	isLoopModeExplicit,
-	showTargetSelector,
-	type ReviewProfile,
-} from '../../../extensions/verification/review/index.js';
+import reviewExtension from '../../../extensions/verification/review/index.js';
+import { isLoopModeExplicit } from '../../../extensions/verification/review/state.js';
+import { showTargetSelector } from '../../../extensions/verification/review/selectors.js';
+import type { ReviewProfile } from '../../../extensions/verification/review/profiles.js';
 
 const PROFILE: ReviewProfile = {
 	id: 'code-review',

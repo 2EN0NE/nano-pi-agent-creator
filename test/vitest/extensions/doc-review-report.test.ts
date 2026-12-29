@@ -4,8 +4,8 @@ import {
 	countSourceRefs,
 	reportLines,
 	type ReportData,
-} from '../../../extensions/verification/doc-review/report.js';
-import { parseReview } from '../../../extensions/verification/doc-review/grading.js';
+} from '../../../extensions/verification/review/doc/report.js';
+import { parseReview } from '../../../extensions/verification/review/doc/grading.js';
 import {
 	MockTerminal,
 	TuiMainScreen,

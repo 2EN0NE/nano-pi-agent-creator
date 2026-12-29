@@ -348,8 +348,8 @@ docker run --rm -it -v "$PWD/tmp/offline:/bundle:ro" -v "$PWD/tmp/home:/home/u" 
   Safari ≥16.4、Firefox ≥128。内网/离线机器的老浏览器会让「页面能打开、JS 正常、整片没样式」——
   先用 `verify-offline.mjs` 排除截断，再去升浏览器。
 - **`--arch local`** 是给源机自测用的，不是交付物。
-- **PDF 评审（`doc-review`）另需系统 poppler**：`pdftotext` 不在 bundle 里；注意 `doc-review` 属 project-only，
-  默认不进离线包。
+- **PDF 评审（`review` 的文稿管线）另需系统 poppler**：`pdftotext` 不在 bundle 里；文稿评审已并入
+  `review` 并随 `user-install` 进离线包，因此离线包内的 `review` 要支持 PDF 文稿评审时需在目标机预装 poppler。
 
 ## 10. 脚本职责与改动要点（改脚本前必读）
 

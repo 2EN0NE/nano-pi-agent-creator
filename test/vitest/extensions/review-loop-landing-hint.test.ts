@@ -4,7 +4,7 @@
  * ## 为什么单独测这层
  *
  * 提示文案是用户唯一的出路指示。最容易犯的错不是「没提示」，而是**指错路**：
- * `main` 模式在修复轮失败时审查状态已被交接清掉，此时 `/end-review` 会回答
+ * `main` 模式在修复轮失败时审查状态已被交接清掉，此时 `/review-end` 会回答
  * 「当前没有活跃的审查会话」——照提示做只会再撞一次空。
  *
  * 落点决策（`decideLoopLanding`）另有一层理由：它是「要不要把用户从旁支挪到主线」的
@@ -21,8 +21,8 @@ import { describe, it, expect } from 'vitest';
 import {
 	decideLoopLanding,
 	returnedHint,
-	type LoopLandingInput,
-} from '../../../extensions/verification/review/index.js';
+	LoopLandingInput,
+} from '../../../extensions/verification/review/landing.js';
 import type { LoopOutcome } from '../../../extensions/verification/review/report.js';
 
 /** 默认探针：有起点、无草稿、空闲 —— 即「可以安全导航」 */
@@ -107,13 +107,13 @@ describe('returnedHint', () => {
 			shouldReturn: true,
 		});
 		expect(text).toBe('已返回主分支。');
-		expect(text).not.toContain('/end-review');
+		expect(text).not.toContain('/review-end');
 	});
 
-	it('未要求返回但状态仍 active（中止 / 分支模式未收敛）：给出 /end-review', () => {
+	it('未要求返回但状态仍 active（中止 / 分支模式未收敛）：给出 /review-end', () => {
 		expect(
 			returnedHint({ returned: false, onReviewBranch: true, shouldReturn: false }),
-		).toContain('/end-review');
+		).toContain('/review-end');
 	});
 
 	/**
@@ -123,7 +123,7 @@ describe('returnedHint', () => {
 	it('main 模式中止：人也在审查旁支上，不能吞掉出路提示', () => {
 		const text = returnedHint({ returned: false, onReviewBranch: true, shouldReturn: false });
 		expect(text).toContain('你仍在分支上');
-		expect(text).toContain('/end-review');
+		expect(text).toContain('/review-end');
 	});
 
 	it('main 模式未收敛：状态已由交接清掉，人就在主线，不产生提示', () => {
@@ -132,7 +132,7 @@ describe('returnedHint', () => {
 		);
 	});
 
-	it('有草稿 / 忙 / 导航失败且状态仍在：给 /end-review（此时它真的可用）', () => {
+	it('有草稿 / 忙 / 导航失败且状态仍在：给 /review-end（此时它真的可用）', () => {
 		for (const reason of ['draft', 'busy', 'nav-cancelled', 'nav-failed'] as const) {
 			const text = returnedHint({
 				returned: false,
@@ -140,7 +140,7 @@ describe('returnedHint', () => {
 				shouldReturn: true,
 				notReturnedBecause: reason,
 			});
-			expect(text, reason).toContain('/end-review');
+			expect(text, reason).toContain('/review-end');
 		}
 		expect(
 			returnedHint({
@@ -160,8 +160,8 @@ describe('returnedHint', () => {
 		).toContain('导航失败');
 	});
 
-	it('审查起点未知（状态已清）：不指 /end-review，也不谎称「未自动返回」', () => {
-		// 两种修复模式都必须走 /tree：判据是状态，不是模式（branch + 无起点时 /end-review 也是空转）。
+	it('审查起点未知（状态已清）：不指 /review-end，也不谎称「未自动返回」', () => {
+		// 两种修复模式都必须走 /tree：判据是状态，不是模式（branch + 无起点时 /review-end 也是空转）。
 		for (const onReviewBranch of [false, true]) {
 			const text = returnedHint({
 				returned: false,
@@ -173,7 +173,7 @@ describe('returnedHint', () => {
 			expect(text).not.toContain('未自动返回');
 			expect(text).toContain('审查状态已清空');
 			expect(text).toContain('/tree');
-			expect(text).not.toContain('/end-review');
+			expect(text).not.toContain('/review-end');
 		}
 	});
 });

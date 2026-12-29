@@ -7,11 +7,11 @@
  * ③ `?` 打开帮助并列出命令；Enter 只回填
  */
 import { describe, it, expect } from 'vitest';
-import { openSettingsPanel } from '../../../extensions/verification/doc-review/settings-panel.js';
+import { openSettingsPanel } from '../../../extensions/verification/review/doc/settings-panel.js';
 import {
 	docReviewCommands,
 	renderDocReviewHelpText,
-} from '../../../extensions/verification/doc-review/command-help.js';
+} from '../../../extensions/verification/review/doc/command-help.js';
 import { stripAnsi, assertWithinWidth } from '../../../src/tui-testing/index.js';
 
 const ACCENT = '\x1b[35m';

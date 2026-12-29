@@ -134,11 +134,11 @@
     - 关键项：回滚是**破坏性**动作，`Confirm` 必须写明范围（会话 cwd 内、未被排除）与不可撤销；`restore-mode` 选择用 `List` 不新造交互
     - 专项：ADR-0094 的范围边界文案要在面板内可见（本次落到选择器头部说明与中文提示行）
     - 证据：`pi-rewind-panel-migration.test.ts` 6 项 + 既有 `pi-rewind-tui.test.ts` 同步中文化；两个回退选择器合并为一个构造器（原先逐字重复），顶框 `── pi-rewind · 回退检查点`、footer `Enter 选择` accent、`?` 帮助同源；存储选择器页脚位置由 `footerIndex` 暴露，避免提示注到边框
-- [x] **`verification/review`** — 入口 `/review`、`/end-review`；profile → target → 执行（5 处 `ui.custom`）
+- [x] **`verification/review`** — 入口 `/review`、`/review-end`；profile → target → 执行（5 处 `ui.custom`）
     - 组件：`List`（profile）+ `Form`（目标）+ `Result`（结论）+ `Empty`
     - 关键项：五处面板现在各写各的，迁移后要共用 `Panel`/`Result`；「结束评审」是命令等价动作
     - 证据：`review-panel-migration.test.ts` 5 项；五处面板统一 `withReviewHelp` 接线（`?`；基准分支/提交选择器搜索常驻 → `F1`）、顶框统一 `review · <上下文>`、footer 统一 `Enter 确认 · ↑↓ 选择 · Esc 返回`；提交选择器「回车选中」等旧文案改 `Enter 选中`；执行中 loader 文案中文化
-- [x] **`verification/doc-review`** — 入口 `/doc-review`、`/end-doc-review`；12 个模块（配置、抽取、评分、报告）
+- [x] **`verification/doc-review`**（已并入 `review/doc/`）— 入口 `/review doc`、`/review-end`；12 个模块（配置、抽取、评分、报告）
     - 组件：`List`（待评审文档）+ `Detail`（问题项）+ `Result`（通过/不通过）
     - 关键项：评分结果必须给「可操作原因」（哪条规则、哪一行），不能只给分数；分页沿用统计口径
     - 证据：`doc-review-panel-migration.test.ts` 3 项 + 既有 240 项；两处面板（向导选择器、分块设置）统一 `?` 帮助、顶框 `doc-review · <上下文>`、footer 动作 accent；非 TUI 回落文本帮助

@@ -14,7 +14,7 @@ import {
 	findNewUserMessageId,
 	labelReviewBranch,
 	stripLegacyReviewLabels,
-} from '../../../extensions/verification/review/index.js';
+} from '../../../extensions/verification/review/branch-label.js';
 
 describe('findNewUserMessageId', () => {
 	it('只认新增的 user 消息：journal 的 custom 条目（appendFact）不算', () => {

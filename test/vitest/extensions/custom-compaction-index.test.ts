@@ -26,6 +26,7 @@ import {
 	normalizePolicy,
 	reloadPolicy,
 } from '../../../extensions/context/custom-compaction/policy.js';
+import { buildCompactionHandler } from '../../../extensions/context/custom-compaction/compactor.js';
 import type { CompactionProfile } from '../../../extensions/context/custom-compaction/types.js';
 import type { ExtensionAPI } from '@earendil-works/pi-coding-agent';
 
@@ -84,7 +85,7 @@ function writeConfig(): void {
 }
 
 /** stub pi：收集 on() 注册的 handler，其余 API 空桩 */
-function stubPi(): { handlers: Map<string, AnyHandler[]> } {
+function stubPi(): { handlers: Map<string, AnyHandler[]>; pi: ExtensionAPI } {
 	const handlers = new Map<string, AnyHandler[]>();
 	const pi = {
 		on: (ev: string, h: AnyHandler) => {
@@ -98,7 +99,7 @@ function stubPi(): { handlers: Map<string, AnyHandler[]> } {
 		sendUserMessage: vi.fn(),
 	} as unknown as Parameters<typeof ext>[0];
 	ext(pi);
-	return { handlers };
+	return { handlers, pi };
 }
 
 /** 构造事件 ctx：theme.fg 透传，setStatus 记录调用 */
@@ -227,6 +228,90 @@ describe('doCompact 状态刷新（压缩开始/完成/失败）', () => {
 		);
 	});
 
+	it('压缩被中止（session_compact_failed.aborted 稳定信号）时不发失败通知', async () => {
+		writeConfig();
+		const { handlers, pi } = stubPi();
+		const { ctx, compactOpts } = makeCompactCtx({ tokens: 12_000, percent: 12 });
+		const notify = (ctx.ui as unknown as { notify: ReturnType<typeof vi.fn> }).notify;
+
+		await doCompact(pi, ctx, profile, 'manual');
+		// 复现 pi 时序：abort 时先发 session_compact_failed(aborted:true)，再回调 onError
+		await handlers.get('session_compact_failed')![0]!(
+			{ type: 'session_compact_failed', reason: 'manual', aborted: true },
+			ctx,
+		);
+		compactOpts.onError!(new Error('Compaction cancelled'));
+		await new Promise((r) => setTimeout(r, 0));
+
+		expect(notify).not.toHaveBeenCalledWith(
+			expect.stringContaining('Compaction failed'),
+			'error',
+		);
+		// 取消不是失败（无 failure/冷却），但决策 jsonl 必须有对应结局记录
+		const cancelled = readDecisions().find(
+			(r) => typeof r.reason === 'string' && r.reason.startsWith('cancelled:'),
+		);
+		expect(cancelled).toBeDefined();
+		expect(cancelled?.reason).toBe('cancelled:default');
+		expect(cancelled?.failure).toBeUndefined();
+	});
+
+	it('grouped 策略下方法失败（methodFailure 已置）即使 pi 标 aborted 仍按失败处理', async () => {
+		// strict 模式（policy.modelGroups）故意返回 {cancel:true} 挡掉 Pi 默认摘要，
+		// pi 会把它当作 aborted=true 上报；真实失败不能被误判成「取消」。
+		const cfg = createDefaultPolicyConfig();
+		cfg.policy.modelGroups = [{ rows: [{ use: 'default' }] }] as never;
+		writeFileSync(userFile, JSON.stringify(cfg));
+		reloadPolicy();
+
+		const { handlers, pi } = stubPi();
+		const { ctx, compactOpts } = makeCompactCtx({ tokens: 12_000, percent: 12 });
+		const notify = (ctx.ui as unknown as { notify: ReturnType<typeof vi.fn> }).notify;
+		// strict 失败路径：summarize 认证失败 → 抛给上层 → methodFailure + {cancel:true}
+		(ctx as unknown as { modelRegistry: unknown }).modelRegistry = {
+			getApiKeyAndHeaders: async () => ({ ok: false, error: 'no credentials' }),
+		};
+
+		await doCompact(pi, ctx, profile, 'manual');
+		// 复现 strict 失败：handler 捕获 throw → methodFailure + {cancel:true}
+		const result = await buildCompactionHandler()(
+			{
+				reason: 'manual',
+				willRetry: false,
+				preparation: {
+					messagesToSummarize: [],
+					turnPrefixMessages: [],
+					tokensBefore: 1000,
+					firstKeptEntryId: 'first',
+				},
+				signal: { aborted: false },
+				branchEntries: [],
+			} as never,
+			ctx as never,
+		);
+		expect(result).toEqual({ cancel: true });
+		await handlers.get('session_compact_failed')![0]!(
+			{ type: 'session_compact_failed', reason: 'manual', aborted: true },
+			ctx,
+		);
+		compactOpts.onError!(new Error('Compaction cancelled'));
+		await new Promise((r) => setTimeout(r, 0));
+
+		expect(notify).toHaveBeenCalledWith(expect.stringContaining('no credentials'), 'error');
+	});
+
+	it('仅错误文案为 Compaction cancelled（无稳定信号）时仍按失败处理', async () => {
+		writeConfig();
+		const { ctx, compactOpts } = makeCompactCtx({ tokens: 12_000, percent: 12 });
+		const notify = (ctx.ui as unknown as { notify: ReturnType<typeof vi.fn> }).notify;
+
+		await doCompact(piStub, ctx, profile, 'manual');
+		compactOpts.onError!(new Error('Compaction cancelled'));
+		await new Promise((r) => setTimeout(r, 0));
+
+		expect(notify).toHaveBeenCalledWith(expect.stringContaining('Compaction failed'), 'error');
+	});
+
 	it('善后在 onComplete 之后执行，且 session_compact 不重复续跑（一次压缩一轮）', async () => {
 		writeConfig();
 		const { handlers } = stubPi();
@@ -252,7 +337,7 @@ describe('doCompact 状态刷新（压缩开始/完成/失败）', () => {
 			sessionManager: {
 				getLeafId: () => 'leaf',
 				getSessionId: () => 's1',
-				getBranch: () => [],
+				getBranch: () => [{ id: 'leaf' }],
 			},
 			compact: (opts: { onComplete?: () => void }) => compact(opts),
 		} as unknown as Parameters<typeof doCompact>[1];

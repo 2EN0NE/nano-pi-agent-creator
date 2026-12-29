@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { parseArgs } from '../../../extensions/verification/doc-review/index.js';
+import { parseArgs } from '../../../extensions/verification/review/doc/pipeline.js';
 
 describe('parseArgs', () => {
 	it('无参数 → 全空（走交互）', () => {

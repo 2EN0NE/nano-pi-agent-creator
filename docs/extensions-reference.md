@@ -637,20 +637,11 @@ CLI 桥接（用于 shell 脚本/后台任务）：
 
 - `ci_watch` — 监控 GitHub PR 或分支的 CI 状态，等待完成并报告结果。如果 CI 失败，返回失败日志供修复。支持 PR 编号（如 12）或分支名（如 main）。
 
-### doc-review
-
-路径: `extensions/verification/doc-review/index.ts`
-
-**命令**
-
-- `/doc-review` — 评审文稿（技术文章 / 全文提炼）：大文档分块 + 可选循环修复
-- `/end-doc-review` — 结束文稿评审并返回原位置
-
 ### review
 
 路径: `extensions/verification/review/index.ts`
 
 **命令**
 
-- `/review` — 审查代码变更 / 分析测试覆盖 / 评审 ADR（PR、未提交、分支、提交、某提交之后或文件夹）
-- `/end-review` — 完成审查并返回原位置
+- `/review` — 审查代码变更 / 分析测试覆盖 / 评审 ADR / 文稿评审（PR、未提交、分支、提交、某提交之后或文件夹）
+- `/review-end` — 完成评审并返回原位置（代码 / ADR / 测试 / 文稿统一收尾）

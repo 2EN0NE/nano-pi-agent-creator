@@ -12,18 +12,21 @@
 import type { EntryRenderer, ExtensionAPI } from '@earendil-works/pi-coding-agent';
 import { truncateToWidth, visibleWidth, type Component } from '@earendil-works/pi-tui';
 import { bottomBorder, topBorder } from '@zenone/pi-tui-helpers';
-import type { BlockingBasis, LoopFixingMode, PriorityCounts } from './index.js';
+import type { BlockingBasis, PriorityCounts } from './blocking.js';
+import type { LoopFixingMode } from './state.js';
 import { DEFAULT_BLOCKING_LEVELS, tallyBlocking } from './config.js';
 
 export const LOOP_REPORT_ENTRY_TYPE = 'review-loop-report';
 
-/** 循环的四种结局（ADR-0146 D7）。文案只从这里派生，通知/日志/报告不各写一套。 */
-export type LoopOutcome = 'converged' | 'not-converged' | 'infra-error' | 'aborted';
+/** 循环的五种结局（ADR-0146 D7；`output-truncated` 为模型输出超限的独立失败类） */
+export type LoopOutcome =
+	'converged' | 'not-converged' | 'infra-error' | 'output-truncated' | 'aborted';
 
 export const OUTCOME_LABELS: Record<LoopOutcome, string> = {
 	converged: '收敛',
 	'not-converged': '未收敛',
 	'infra-error': '失败',
+	'output-truncated': '输出截断',
 	aborted: '已中止',
 };
 
@@ -57,6 +60,12 @@ export interface LoopReportData {
 	 */
 	blockingLevels?: string[];
 	failureDetail?: string;
+	/** 同一次循环（含恢复）的标识；旧报告缺省 */
+	runId?: string;
+	/** 成功恢复进入循环的次数；旧报告缺省视为 0 */
+	resumedCount?: number;
+	/** 该次收尾时是否留下了有效恢复点（旧报告缺省视为否） */
+	resumable?: boolean;
 }
 
 /** 展开态最多渲染多少行（超出折叠，避免长报告淹没会话） */
@@ -166,6 +175,14 @@ export function reportDetailLines(data: LoopReportData): string[] {
 	}
 
 	if (data.failureDetail) lines.push(`原因：${data.failureDetail}`);
+
+	if (data.resumedCount && data.resumedCount > 0) {
+		lines.push(`已恢复：${data.resumedCount} 次`);
+	}
+
+	if (data.resumable) {
+		lines.push('可恢复：输入 /review resume 继续');
+	}
 
 	if (lines.length > MAX_DETAIL_LINES) {
 		const kept = lines.slice(0, MAX_DETAIL_LINES - 1);

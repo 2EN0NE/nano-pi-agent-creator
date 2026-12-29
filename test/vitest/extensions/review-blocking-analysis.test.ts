@@ -21,11 +21,8 @@
  */
 
 import { describe, it, expect } from 'vitest';
-import {
-	analyzeBlocking,
-	loadProfiles,
-	type ReviewProfile,
-} from '../../../extensions/verification/review/index.js';
+import { analyzeBlocking } from '../../../extensions/verification/review/blocking.js';
+import { loadProfiles, ReviewProfile } from '../../../extensions/verification/review/profiles.js';
 
 const PROFILES = loadProfiles();
 const CODE = PROFILES.find((p) => p.id === 'code-review') as ReviewProfile;

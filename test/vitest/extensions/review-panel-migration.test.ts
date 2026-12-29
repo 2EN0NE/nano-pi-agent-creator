@@ -12,7 +12,7 @@ import {
 	withReviewHelp,
 	commitSelectorKeyHint,
 	commitSelectorHint,
-} from '../../../extensions/verification/review/index';
+} from '../../../extensions/verification/review/selectors.js';
 import {
 	reviewCommands,
 	renderReviewHelpText,

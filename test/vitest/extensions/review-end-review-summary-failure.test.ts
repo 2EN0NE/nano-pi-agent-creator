@@ -1,14 +1,14 @@
 /**
- * review — `/end-review` 总结失败后的降级计划（ADR-0147 D3 修订）
+ * review — `/review-end` 总结失败后的降级计划（ADR-0147 D3 修订）
  *
  * ## 为什么单独测这一层
  *
  * D3 说「总结失败不再把人留在分支上」，降级成免模型的「仅返回」——但降级只约束**落点**，
  * 不表示要丢掉该选项的第二个动作。旧实现把「返回并修复」静默降成「仅返回」：用户点的
- * 那个动作没发生，通知里也没说，于是复跑一次 `/end-review` 才发现发现项一条都没修。
+ * 那个动作没发生，通知里也没说，于是复跑一次 `/review-end` 才发现发现项一条都没修。
  *
  * 这类失败模式（动作被静默丢弃）只能靠断言「有第二个动作 + 通知说清未生成总结」拦住，
- * 而 `/end-review` 的 handler 在扩展工厂闭包里，vitest 里没有可用的 `ExtensionContext`
+ * 而 `/review-end` 的 handler 在扩展工厂闭包里，vitest 里没有可用的 `ExtensionContext`
  * （真实导航、会话树、模型调用都要有），故把降级计划抽成纯函数在这里钉住，调用点用源码
  * 扫描守住（与 `review.test.ts` 对闭包内比较值的做法一致）。
  *
@@ -21,10 +21,10 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import {
 	summaryFailurePlan,
-	type EndReviewAction,
-} from '../../../extensions/verification/review/index.js';
+	EndReviewAction,
+} from '../../../extensions/verification/review/landing.js';
 
-const SOURCE_FILE = resolve(__dirname, '../../../extensions/verification/review/index.ts');
+const SOURCE_FILE = resolve(__dirname, '../../../extensions/verification/review/runtime.ts');
 
 describe('summaryFailurePlan — 降级只影响落点，不丢第二个动作', () => {
 	it('「返回并修复」：仍安排修复，并在通知里点明未生成总结', () => {
@@ -33,7 +33,7 @@ describe('summaryFailurePlan — 降级只影响落点，不丢第二个动作',
 		expect(plan.notice).toContain('安排了后续修复任务');
 		// 「未生成总结」必须在文案里：否则用户以为总结成功、只是没显示
 		expect(plan.notice).toContain('未生成总结');
-		// 失败原因要带上（与其余 `/end-review` 文案同一口径）
+		// 失败原因要带上（与其余 `/review-end` 文案同一口径）
 		expect(plan.notice).toContain('model 503');
 	});
 

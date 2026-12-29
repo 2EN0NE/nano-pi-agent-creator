@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { ExtensionAPI } from '@earendil-works/pi-coding-agent';
-import docReviewExtension from '../../../extensions/verification/doc-review/index.js';
+import reviewExtension from '../../../extensions/verification/review/index.js';
 
 /**
  * 键位契约（docs/ui/template-ui/tui-interaction-patterns.md §3.5.1）：**插件只在自己的面板打开时拥有 Esc**。
@@ -15,7 +15,7 @@ import docReviewExtension from '../../../extensions/verification/doc-review/inde
  */
 
 const repoRoot = path.resolve(import.meta.dirname, '../../..');
-const docReviewDir = path.join(repoRoot, 'extensions/verification/doc-review');
+const docReviewDir = path.join(repoRoot, 'extensions/verification/review/doc');
 const helpersDir = path.join(repoRoot, 'extensions/meta/pi-tui-helpers');
 
 function read(...segments: string[]): string {
@@ -23,7 +23,13 @@ function read(...segments: string[]): string {
 }
 
 describe('命令层不碰按键', () => {
-	const commandLayer = ['index.ts', 'wizard.ts', 'report.ts', 'settings-panel.ts', 'format.ts'];
+	const commandLayer = [
+		'pipeline.ts',
+		'wizard.ts',
+		'report.ts',
+		'settings-panel.ts',
+		'format.ts',
+	];
 
 	it.each(commandLayer)('%s 里没有任何按键判断', (file) => {
 		const source = read(docReviewDir, file);
@@ -49,7 +55,7 @@ describe('命令层不碰按键', () => {
 			sendUserMessage: record('sendUserMessage'),
 		} as unknown as ExtensionAPI;
 
-		docReviewExtension(pi);
+		reviewExtension(pi);
 
 		expect(
 			calls.every((name) =>
@@ -75,7 +81,7 @@ describe('Esc 只在面板内生效', () => {
 	});
 
 	it('选择器面板的 esc 交给 pi 自己的 SelectList（不自建按键语义）', () => {
-		const source = read(docReviewDir, 'index.ts');
+		const source = read(docReviewDir, 'pipeline.ts');
 		expect(source).toMatch(/list\.onCancel\s*=/);
 	});
 });

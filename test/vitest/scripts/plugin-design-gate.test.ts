@@ -528,3 +528,98 @@ describe('资源声明边界（ADR-0164 审查修复）', () => {
 		}
 	});
 });
+
+describe('多顶层命令同前缀门禁（ADR-0191）', () => {
+	const commandsSource = (names: string[]) =>
+		names.map((name) => `pi.registerCommand('${name}', { handler() {} });`).join('\n') + '\n';
+
+	it('单命令不触发同前缀规则 → 通过', () => {
+		const root = makeRepo({
+			cat: {
+				demo: {
+					pkg: okPkg(),
+					files: { 'index.ts': commandsSource(['demo']) },
+				},
+			},
+		});
+		const { code, out } = run(root);
+		expect(out).toContain('无违规');
+		expect(code).toBe(0);
+	});
+
+	it('多命令共享同前缀（/demo 与 /demo-end）→ 通过', () => {
+		const root = makeRepo({
+			cat: {
+				demo: {
+					pkg: okPkg(),
+					files: { 'index.ts': commandsSource(['demo', 'demo-end']) },
+				},
+			},
+		});
+		const { code, out } = run(root);
+		expect(out).toContain('无违规');
+		expect(code).toBe(0);
+	});
+
+	it('多命令异前缀（/demo 与 /other）→ command-prefix-mismatch', () => {
+		const root = makeRepo({
+			cat: {
+				demo: {
+					pkg: okPkg(),
+					files: { 'index.ts': commandsSource(['demo', 'other']) },
+				},
+			},
+		});
+		const { code, out } = run(root);
+		expect(code).toBe(1);
+		expect(out).toMatch(/command-prefix-mismatch/);
+		expect(out).toMatch(/demo/);
+	});
+
+	it('存量白名单命中（files: files / diff / changes）→ 通过', () => {
+		const root = makeRepo({
+			cat: {
+				files: {
+					pkg: okPkg(),
+					files: { 'index.ts': commandsSource(['files', 'diff', 'changes']) },
+				},
+			},
+		});
+		const { code, out } = run(root);
+		expect(out).toContain('无违规');
+		expect(code).toBe(0);
+	});
+
+	it('存量扩展新增未登记异前缀命令 → command-prefix-mismatch', () => {
+		const root = makeRepo({
+			cat: {
+				files: {
+					pkg: okPkg(),
+					files: {
+						'index.ts': commandsSource(['files', 'diff', 'changes', 'secret-scan']),
+					},
+				},
+			},
+		});
+		const { code, out } = run(root);
+		expect(code).toBe(1);
+		expect(out).toMatch(/command-prefix-mismatch/);
+		expect(out).toMatch(/secret-scan/);
+	});
+
+	it('存量扩展新增同前缀扩展命令（files-open 挂到已登记主命令 files 下）→ 通过', () => {
+		const root = makeRepo({
+			cat: {
+				files: {
+					pkg: okPkg(),
+					files: {
+						'index.ts': commandsSource(['files', 'diff', 'changes', 'files-open']),
+					},
+				},
+			},
+		});
+		const { code, out } = run(root);
+		expect(out).toContain('无违规');
+		expect(code).toBe(0);
+	});
+});

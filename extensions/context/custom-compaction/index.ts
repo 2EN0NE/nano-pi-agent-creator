@@ -40,6 +40,9 @@ import {
 	setPendingProfile,
 	takeMethodFailure,
 	takePendingAftermath,
+	takeCompactionCancelled,
+	resetCompactionCancelled,
+	branchLeafRelation,
 	getAndClearCompactResult,
 } from './compactor.js';
 import {
@@ -224,6 +227,8 @@ function hostInitiator(reason: 'manual' | 'threshold' | 'overflow'): DecisionIni
 interface AttemptResult {
 	ok: boolean;
 	error?: string;
+	/** 压缩被取消/中止（分支切换或用户 abort）：不是失败，不记失败记录、不发失败通知 */
+	cancelled?: boolean;
 	/** 成功时的过程指标（G5「连续无效」的判据来源） */
 	metric?: { tokensBefore: number; savedTokens: number; summaryLength: number };
 	/** `turn_end` 无中断边界成功时返回的压缩草稿 */
@@ -232,6 +237,20 @@ interface AttemptResult {
 	aborted?: boolean;
 	/** 该方法不能在当前边界执行（外部适配器）→ 剩余计划交回 agent_end */
 	defer?: boolean;
+}
+
+/** pi 侧稳定取消信号：`session_compact_failed.aborted`（该事件在 onError 之前发出） */
+let lastCompactAborted = false;
+
+/** 压缩取消/中止的判定：本扩展自己的取消信号 + pi 的 aborted 稳定字段（不依赖错误文案/名称） */
+function isCompactionCancelledError(): boolean {
+	if (takeCompactionCancelled()) {
+		lastCompactAborted = false;
+		return true;
+	}
+	const abortedByPi = lastCompactAborted;
+	lastCompactAborted = false;
+	return abortedByPi;
 }
 
 /**
@@ -410,6 +429,10 @@ function compactOnce(
 ): Promise<AttemptResult> {
 	const startTime = Date.now();
 	getAndClearCompactResult();
+	// 清掉上一次（尤其是宿主发起）压缩留下的取消标记：若本次在预检阶段就失败
+	// （session_before_compact 未运行），残留 true 会被 onError 误判成取消。
+	resetCompactionCancelled();
+	lastCompactAborted = false;
 	rememberModel(ctx.model);
 	markCompactStart(ctx, profile.id, getLeafId(ctx), source);
 	setPendingProfile(profile);
@@ -461,8 +484,11 @@ function compactOnce(
 					});
 				},
 				onError: (err: Error) => {
-					const message = takeMethodFailure() ?? err.message;
-					log.error('Compaction failed:', message);
+					// strict 模式下「方法失败」也会返回 {cancel:true} 挡掉 Pi 默认摘要，pi 因此把
+					// session_compact_failed.aborted 置 true；有 methodFailure 说明是真实失败，不能算取消。
+					const methodFailure = takeMethodFailure();
+					const message = methodFailure ?? err.message;
+					const cancelled = !methodFailure && isCompactionCancelledError();
 					compactingInProgress = false;
 					setPendingSupplement(undefined);
 					setPendingProfile(undefined);
@@ -470,8 +496,13 @@ function compactOnce(
 					takePendingAftermath();
 					clearRecentCompact();
 					safeStatusRefresh(ctx);
-					if (ctx.hasUI) ctx.ui.notify(`Compaction failed: ${message}`, 'error');
-					settle({ ok: false, error: message });
+					if (cancelled) {
+						log.info('Compaction cancelled; suppressing failure notice:', message);
+					} else {
+						log.error('Compaction failed:', message);
+						if (ctx.hasUI) ctx.ui.notify(`Compaction failed: ${message}`, 'error');
+					}
+					settle({ ok: false, error: message, cancelled });
 				},
 			});
 		} catch (e) {
@@ -561,6 +592,7 @@ async function runPlan(
 	const attemptFn = options.attempt ?? ((_, profile) => compactOnce(ctx, profile, source));
 	compactingInProgress = true;
 	safeStatusRefresh(ctx);
+	const startLeafId = getLeafId(ctx);
 	try {
 		for (let attempt = 0; attempt < plan.length; attempt++) {
 			const methodId = plan[attempt];
@@ -626,6 +658,49 @@ async function runPlan(
 				);
 				return undefined;
 			}
+			if (result.cancelled) {
+				log.info(
+					'Compaction cancelled before completion; skipping failure record and aftermath',
+				);
+				// 取消不是失败（不写 failure/冷却），但决策 jsonl 必须有对应结局记录——
+				// 否则只有开头的进入评估记录，回检无法解释这次压缩为什么没发生。
+				appendDecision({
+					...buildDecisionRecord({
+						initiator,
+						...(boundary ? { boundary } : {}),
+						decision: {
+							...(matched ?? {}),
+							kind: 'wait',
+							plan: [],
+							reason: `cancelled:${methodId}`,
+							maskedRows: matched?.maskedRows ?? [],
+						},
+						usage,
+						sessionId,
+						candidates,
+					}),
+					basePlan,
+					finalPlan: plan,
+					attemptedMethod: methodId,
+				});
+				appendFact(
+					pi,
+					makeFact({
+						kind: 'compact',
+						writer: 'custom-compaction',
+						channel: 'event:compact-plan',
+						mode: ctx.mode,
+						detail: {
+							methodId,
+							attempt: attempt + 1,
+							cancelled: true,
+							reason: result.error ?? 'cancelled',
+							plan,
+						},
+					}),
+				);
+				return undefined;
+			}
 			if (result.ok) {
 				// 成功必留痕：adapter / pass-through 没有过程指标（`setCompactResult` 只在
 				// summarize 成功分支调用），不写记录就等于"这次压缩在 jsonl 里不存在"。
@@ -676,6 +751,26 @@ async function runPlan(
 				// `sendUserMessage` 会确定性抛错（见 AGENTS「compact 事件时序」）。
 				// 同时丢弃 compactor 为本次压缩登记的待办，保证只续跑一轮（ADR-0110 D6）。
 				takePendingAftermath();
+				// 压缩期间分支被切走（如 review 落点回主线）：摘要属于旧分支，不得再续跑。
+				// 只有「确实切走」才拦截；分支无法确认（getBranch 缺失/为空/抛错）时 fail-open
+				// 继续续跑，否则简化宿主/mock 上每次成功压缩都会静默丢掉 invisible-continue。
+				if (startLeafId) {
+					const relation = branchLeafRelation(ctx, startLeafId);
+					if (relation === 'changed') {
+						log.info(
+							'Auto-continue skipped: session branch changed during compaction (start=%s now=%s)',
+							startLeafId,
+							getLeafId(ctx) ?? '-',
+						);
+						return;
+					}
+					if (relation === 'unknown') {
+						log.warn(
+							'Auto-continue proceeding: session branch unconfirmable after compaction (start=%s)',
+							startLeafId,
+						);
+					}
+				}
 				applyAftermath(pi, ctx, profile, initiator);
 				return undefined;
 			}
@@ -1704,7 +1799,7 @@ export default function (pi: ExtensionAPI) {
 	});
 
 	// ── Intercept compaction: custom summarization ────────────
-	pi.on('session_before_compact', buildCompactionHandler());
+	pi.on('session_before_compact', buildCompactionHandler(pi));
 
 	// ── Cleanup after compaction (belt-and-suspenders) ────────
 	pi.on('session_compact', async (event, ctx) => {
@@ -1735,6 +1830,8 @@ export default function (pi: ExtensionAPI) {
 	// 由 `runPlan` 记录（含 not-applicable 分类），这里只补**宿主发起**的那条——
 	// 否则宿主路径的失败在 jsonl 里没有任何痕迹，G5 冷却与回检的失败统计永远是 0。
 	pi.on('session_compact_failed', (event, ctx) => {
+		// 稳定取消信号：该字段在 onError 之前由 pi 发出，供 compactOnce.onError 判取消（不依赖错误文案）
+		lastCompactAborted = Boolean(event.aborted);
 		const pending = takePendingAftermath();
 		if (pending?.selfInitiated) return;
 		// 本插件自己的计划还在推进时，失败由 `runPlan` 记（避免两个写入方各记一条）；

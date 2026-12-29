@@ -19,7 +19,7 @@
  * 6. **判据是插件资产**（ADR-0081）：类型与 rubric 从插件目录读，用户不能增类型/改判据；
  *    可配的只有 ADR-0078 的三个数字（见 config.ts）。
  *
- * 命令：`/doc-review`（交互或带参）、`/end-doc-review`（仅返回 / 返回并总结）。
+ * 命令：`/review doc [...]`（交互或带参）、`/review-end`（仅返回 / 返回并总结）。
  */
 
 import { promises as fs } from 'node:fs';
@@ -82,12 +82,7 @@ import {
 	sessionDir,
 	writeSnapshot,
 } from './snapshots.js';
-import {
-	appendReport,
-	countSourceRefs,
-	registerReportRenderer,
-	type ReportData,
-} from './report.js';
+import { appendReport, countSourceRefs, type ReportData } from './report.js';
 import {
 	binaryRejection,
 	inspectDoc,
@@ -110,9 +105,30 @@ import {
 	type WizardState,
 } from './wizard.js';
 
+import { isCompacting, waitForCompactionToSettle } from '../compaction.js';
+import { findNewUserMessageId } from '../branch-label.js';
+import {
+	collectTurnSnapshot,
+	formatTurnSnapshot,
+	waitForLandedPromptNode,
+	waitForPromptLanded,
+	waitForSessionIdle,
+} from '../turn.js';
+import {
+	DOC_BRANCH_STATUS as BRANCH_STATUS,
+	DOC_STATUS_KEY,
+	getActiveDocRun,
+	isDocReviewRunning,
+	persistDocActive,
+	restoreDocStatus,
+	setActiveDocRun,
+	setDocBranchWidget as setBranchWidget,
+	setDocReviewRunning,
+	setDocStatus as setStatus,
+} from './state.js';
+
 const log = createLogger('doc-review');
 
-const STATUS_KEY = 'doc-review';
 /** 单轮等待上限：分块评审可能很慢，但要能失败而不是永远挂着 */
 const TURN_TIMEOUT_MS = 15 * 60 * 1000;
 const POLL_MS = 100;
@@ -121,43 +137,10 @@ const TYPES = loadTypes();
 const DEFAULT_TYPE = TYPES[0];
 if (!DEFAULT_TYPE) throw new Error('doc-review: 未加载到任何类型');
 
-interface ActiveRun {
-	/** 返回点（fresh 模式下的会话叶子） */
-	originId?: string;
-	typeId: string;
-	path: string;
-	sourcePath?: string;
-	loop: boolean;
-}
-
-/** 会话内持久化的活跃评审（custom entry，不进 LLM 上下文） */
-const SESSION_ENTRY = 'doc-review-session';
 /** 本会话确认过的路径（按用途分键） */
 const PATHS_ENTRY = 'doc-review-paths';
 const PATH_KEY_DOC = 'doc';
 const PATH_KEY_SOURCE = 'source';
-
-let active: ActiveRun | null = null;
-let running = false;
-
-function persistActive(pi: ExtensionAPI, value: ActiveRun | null): void {
-	pi.appendEntry(SESSION_ENTRY, value ? { ...value, active: true } : { active: false });
-}
-
-/**
- * 从当前分支恢复「是否停在评审分支上」。
- * 只在内存里存（旧实现）会丢掉两件事：`/reload` 之后既看不到提示、也调不出 /end-doc-review 的返回点。
- */
-function restoreActive(ctx: ExtensionContext): void {
-	let found: ActiveRun | null = null;
-	for (const entry of ctx.sessionManager.getBranch()) {
-		if (entry.type !== 'custom' || entry.customType !== SESSION_ENTRY) continue;
-		const data = entry.data as (Partial<ActiveRun> & { active?: boolean }) | undefined;
-		found = data?.active && data.originId ? (data as ActiveRun) : null;
-	}
-	active = found;
-	setStatus(ctx, found ? BRANCH_STATUS : undefined);
-}
 
 interface AssistantSnapshot {
 	id: string;
@@ -196,52 +179,12 @@ function getLastAssistant(ctx: ExtensionContext): AssistantSnapshot | null {
 	return null;
 }
 
+/**
+ * 按提示词内容识别「本次提示词已落盘的 user 节点」的共享实现在 `../turn.js`
+ * （`waitForLandedPromptNode`）：重试路径不能用「任意新 user 消息」判据。
+ */
 function sleep(ms: number): Promise<void> {
 	return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-function setStatus(ctx: ExtensionContext, text: string | undefined): void {
-	ctx.ui.setStatus(STATUS_KEY, text === undefined ? undefined : `| doc-review: ${text}`);
-}
-
-/**
- * 「停在评审分支上」的常驻状态栏文案。
- *
- * 常驻提示**不用 widget**：widget 会吃掉 transcript 的可见行数，实测把报告卡片的标题顶出视口
- * （e2e `报告卡片未在超时内出现`）。状态栏不占行，也正是用户说的「像 /review 那样在状态栏
- * 显示当前在评审中」——评审结束后状态栏不清空，一直提示到 `/end-doc-review` 为止。
- * 运行期的单行 widget 是**例外**，见 `setBranchWidget`。
- */
-const BRANCH_WIDGET_KEY = 'doc-review-branch';
-
-const BRANCH_STATUS = '评审分支（新会话）· /end-doc-review 返回';
-
-/**
- * 运行期的**常驻单行**提示：告诉用户「此刻你在评审分支（新会话）里逐块分析」。
- *
- * 为什么不常驻：widget 会占掉 transcript 的可见行数（曾把报告卡片标题顶出视口，e2e 抓到的
- * `报告卡片未在超时内出现`）。所以只在**跑的时候**挂一行，且**写报告前一定清掉**——
- * 两处 `appendReport()` 之前都有显式 `setBranchWidget(ctx, undefined)`，`runReview` 外层
- * 的 `finally` 只是兜住中止/抛错等提前退出路径；评审结束后的常驻提示仍走状态栏
- * （`BRANCH_STATUS`，不占行）。
- */
-function setBranchWidget(ctx: ExtensionContext, text: string | undefined): void {
-	if (!ctx.hasUI) return;
-	if (text === undefined) {
-		ctx.ui.setWidget(BRANCH_WIDGET_KEY, undefined);
-		return;
-	}
-	ctx.ui.setWidget(BRANCH_WIDGET_KEY, (_tui, theme) => {
-		const line = new Text(theme.fg('warning', text), 0, 0);
-		return {
-			render(width: number) {
-				return line.render(width);
-			},
-			invalidate() {
-				line.invalidate();
-			},
-		};
-	});
 }
 
 /**
@@ -262,8 +205,146 @@ async function sendAndCapture(
 	prompt: string,
 	tag: string,
 ): Promise<TurnResult> {
-	const baseline = getLastAssistant(ctx)?.id ?? '';
+	const turnStartedAt = Date.now();
 	log.info('send prompt: tag=%s, len=%d', tag, prompt.length);
+	// 压缩进行中 prompt() 会静默失败：发送前等压缩收尾（工单 02/03 共用原语）
+	const compactionWait = await waitForCompactionToSettle({
+		logLabel: `doc-review-prompt:${tag}`,
+		onWaitStart: () => {
+			if (ctx.hasUI) {
+				ctx.ui.setStatus(DOC_STATUS_KEY, '| doc-review: 等待上下文压缩完成…');
+			}
+		},
+		onWaitEnd: () => {
+			if (ctx.hasUI) restoreDocStatus(ctx);
+		},
+	});
+	if (compactionWait.timedOut) {
+		const detail = `等待上下文压缩超时（${compactionWait.elapsedMs}ms）`;
+		log.error(
+			'doc-review prompt not sent: tag=%s failureDetail=%s elapsedMs=%d compacting=%s timedOut=%s',
+			tag,
+			detail,
+			Date.now() - turnStartedAt,
+			isCompacting(),
+			compactionWait.timedOut,
+		);
+		ctx.ui.notify(`${detail}，评审中止`, 'error');
+		return { snapshot: null, fate: 'timeout' };
+	}
+	// 会话空闲稳定窗口 + 落盘确认（ADR-0190 D5）：与 /review 主路径共用同一套原语。
+	const idleWaitHandlers = {
+		onWaitStart: () => {
+			if (ctx.hasUI) {
+				ctx.ui.setStatus(DOC_STATUS_KEY, '| doc-review: 等待会话空闲…');
+			}
+		},
+		onWaitTick: (elapsedMs: number) => {
+			if (ctx.hasUI) {
+				ctx.ui.setStatus(
+					DOC_STATUS_KEY,
+					`| doc-review: 等待会话空闲… ${Math.round(elapsedMs / 1000)}s`,
+				);
+			}
+		},
+		onWaitEnd: () => {
+			if (ctx.hasUI) restoreDocStatus(ctx);
+		},
+	};
+	const idleWait = await waitForSessionIdle(ctx, {
+		logLabel: `doc-review-prompt:${tag}`,
+		...idleWaitHandlers,
+	});
+	if (idleWait.timedOut) {
+		const detail = `等待会话空闲超时（${idleWait.elapsedMs}ms）`;
+		log.error(
+			'doc-review prompt not sent: tag=%s failureDetail=%s elapsedMs=%d compacting=%s %s',
+			tag,
+			detail,
+			Date.now() - turnStartedAt,
+			isCompacting(),
+			formatTurnSnapshot(
+				collectTurnSnapshot(ctx, {
+					baselineAssistantId: getLastAssistant(ctx)?.id || undefined,
+				}),
+			),
+		);
+		ctx.ui.notify(`${detail}，评审中止`, 'error');
+		return { snapshot: null, fate: 'timeout' };
+	}
+	// 基线快照必须在压缩/空闲等待**之后**、发送之前取：等待期（最长 120s + 600s）里其他扩展的
+	// 自动续跑或用户消息会产生新的助手消息，拿等待前的旧基线会把别人的轮次误判成本轮响应
+	// （与 runtime.ts executeReview 的提示词快照同口径）。
+	// 重试前还要再采样一次（见 attempt > 1）：退避等待期间同样可能产生新消息。
+	let baseline = getLastAssistant(ctx)?.id ?? '';
+	let seenEntryIds = new Set(ctx.sessionManager.getEntries().map((entry) => entry.id));
+	const getPromptNodeId = () =>
+		findNewUserMessageId(ctx.sessionManager.getEntries(), seenEntryIds);
+	let landed = false;
+	let sendError: string | undefined;
+	for (let attempt = 1; attempt <= 2; attempt++) {
+		if (attempt > 1) {
+			log.warn(
+				'doc-review prompt not landed; retrying send (attempt %d/2, tag=%s)',
+				attempt,
+				tag,
+			);
+			const retryIdle = await waitForSessionIdle(ctx, {
+				logLabel: `doc-review-prompt:${tag}:retry`,
+				...idleWaitHandlers,
+			});
+			if (retryIdle.timedOut) break;
+			// 首条提示词可能只是落盘晚于 landing 超时：等空闲后复查，已送达就不再重发。
+			// 复查只认「内容匹配的新 user 节点」：等待期间用户/其他扩展也可能产生 user 消息或
+			// pending 队列，按「任意新 user 消息」会把别人的消息误判成本轮提示词已落盘而跳过重发。
+			if (await waitForLandedPromptNode(ctx, seenEntryIds, prompt)) {
+				landed = true;
+				break;
+			}
+			// 确认首条未送达、准备重发：等待期间可能有其他轮次推进，必须重采样基线/条目集，
+			// 否则会把别人的 user/助手消息误判成本轮提示词已落盘或本轮响应。
+			baseline = getLastAssistant(ctx)?.id ?? '';
+			seenEntryIds = new Set(ctx.sessionManager.getEntries().map((entry) => entry.id));
+		}
+		try {
+			await Promise.resolve(pi.sendUserMessage(prompt, { deliverAs: 'followUp' }));
+		} catch (error) {
+			sendError = error instanceof Error ? error.message : String(error);
+			log.warn(
+				'doc-review prompt send failed (attempt %d/2, tag=%s): %s',
+				attempt,
+				tag,
+				sendError,
+			);
+			continue;
+		}
+		if (await waitForPromptLanded(ctx, getPromptNodeId)) {
+			landed = true;
+			break;
+		}
+		log.warn(
+			'doc-review prompt did not land within timeout (attempt %d/2, tag=%s)',
+			attempt,
+			tag,
+		);
+	}
+	if (!landed) {
+		const detail = sendError
+			? `提示词发送失败：${sendError}`
+			: '提示词未能送达（会话忙或提示词被丢弃）';
+		log.error(
+			'doc-review prompt not landed after 2 attempts: tag=%s failureDetail=%s elapsedMs=%d %s',
+			tag,
+			detail,
+			Date.now() - turnStartedAt,
+			formatTurnSnapshot(
+				collectTurnSnapshot(ctx, { baselineAssistantId: baseline || undefined }),
+			),
+		);
+		ctx.ui.notify(`${detail}，评审中止`, 'error');
+		return { snapshot: null, fate: 'timeout' };
+	}
+	// 发送成功后才记 inject 事实：压缩等待/落盘确认失败时提示词并未送达
 	appendFact(
 		pi,
 		makeFact({
@@ -274,28 +355,68 @@ async function sendAndCapture(
 			detail: { route: 'doc-review-prompt', tag, promptChars: prompt.length },
 		}),
 	);
-	pi.sendUserMessage(prompt, { deliverAs: 'followUp' });
 
 	const deadline = Date.now() + TURN_TIMEOUT_MS;
 	let started = false;
+	let lastTick = 0;
 	while (Date.now() < deadline) {
 		const snapshot = getLastAssistant(ctx);
 		if (snapshot && snapshot.id !== baseline) {
 			started = true;
 			break;
 		}
+		const elapsed = Date.now() - turnStartedAt;
+		if (ctx.hasUI && elapsed - lastTick >= 1000) {
+			lastTick = elapsed;
+			ctx.ui.setStatus(
+				DOC_STATUS_KEY,
+				`| doc-review: 等待评审响应… ${Math.round(elapsed / 1000)}s`,
+			);
+		}
 		await sleep(POLL_MS);
 	}
+	if (ctx.hasUI) restoreDocStatus(ctx);
 	if (!started) {
-		log.warn('turn did not start in time: tag=%s', tag);
+		const snapshotInfo = collectTurnSnapshot(ctx, {
+			baselineAssistantId: baseline || undefined,
+		});
+		log.error(
+			'doc-review turn failed: tag=%s stage=turn-start failureDetail=%s elapsedMs=%d %s',
+			tag,
+			'turn did not start in time',
+			Date.now() - turnStartedAt,
+			formatTurnSnapshot(snapshotInfo),
+		);
 		return { snapshot: null, fate: 'timeout' };
 	}
 	await ctx.waitForIdle();
 
 	const snapshot = getLastAssistant(ctx);
-	if (!snapshot) return { snapshot: null, fate: 'timeout' };
+	if (!snapshot) {
+		const snapshotInfo = collectTurnSnapshot(ctx, {
+			baselineAssistantId: baseline || undefined,
+		});
+		log.error(
+			'doc-review turn failed: tag=%s stage=turn-end failureDetail=%s elapsedMs=%d %s',
+			tag,
+			'no assistant snapshot after idle',
+			Date.now() - turnStartedAt,
+			formatTurnSnapshot(snapshotInfo),
+		);
+		return { snapshot: null, fate: 'timeout' };
+	}
 	if (snapshot.stopReason === 'aborted' || snapshot.stopReason === 'error') {
-		log.warn('turn ended abnormally: tag=%s stopReason=%s', tag, snapshot.stopReason);
+		const snapshotInfo = collectTurnSnapshot(ctx, {
+			baselineAssistantId: baseline || undefined,
+			gotAssistant: snapshot,
+		});
+		log.warn(
+			'turn ended abnormally: tag=%s stopReason=%s elapsedMs=%d %s',
+			tag,
+			snapshot.stopReason,
+			Date.now() - turnStartedAt,
+			formatTurnSnapshot(snapshotInfo),
+		);
 	}
 	log.info(
 		'turn done: tag=%s, chars=%d, stopReason=%s',
@@ -350,7 +471,7 @@ async function navigateTo(
  * 不能用 `leaf !== originId` 判「仍停在评审分支上」：pi 的 `navigateTree` 目标若是一条**用户消息**，
  * 它把 leaf 移到该消息的父节点（见 `navigateTo` 注释）。而循环模式正常收尾时会 `navigateTo(originId)`
  * 回到原处，于是 `leaf !== originId` 依然成立——成功的一次循环会被报成「评审已中止」，
- * 还会持久化一个假返回点（随后 `/end-doc-review` 又把那条用户消息粘回输入框）。
+ * 还会持久化一个假返回点（随后 `/review-end` 又把那条用户消息粘回输入框）。
  *
  * 判据换成「leaf 与 originId 在同一条根路径上」：正常回到原处时二者必为祖先/自身关系；
  * 而中止时 leaf 已经落在新分支上（与 originId 分叉），两者互不为祖先。
@@ -676,7 +797,7 @@ export interface RunOptions {
 }
 
 /**
- * 大文稿确认（B 类对话框：由用户显式发起的 `/doc-review` 走到 `runReview` 时触发，不是自动弹出的）。
+ * 大文稿确认（B 类对话框：由用户显式发起的 `/review doc` 走到 `runReview` 时触发，不是自动弹出的）。
  * 无人可确认时按取消处理——扩大块数意味着更长耗时与更高花费，不能替用户默认点头。
  */
 async function confirmRaiseCap(
@@ -1104,8 +1225,8 @@ async function runReviewInner(
 		// 就正好落在注释里担心的「占行把卡片标题顶出视口」那个窗口里。
 		setBranchWidget(ctx, undefined);
 		if (report) appendReport(pi, report);
-		active = null;
-		persistActive(pi, null);
+		setActiveDocRun(null);
+		persistDocActive(pi, null);
 		ctx.ui.notify(
 			report && report.verdict === 'clean'
 				? `循环完成：无阻塞项（${pass} 轮）`
@@ -1120,7 +1241,7 @@ async function runReviewInner(
 	if (report) appendReport(pi, report);
 	// 只有 fresh 模式才有返回点（opts.originId）。「当前会话」模式无处可回：设 active 会让状态栏和
 	// 完成提示指向一个不存在的返回点，且无 originId 的 active 在 /reload 后会被 restoreActive 丢弃。
-	active = opts.originId
+	const activeRun = opts.originId
 		? {
 				originId: opts.originId,
 				typeId: opts.type.id,
@@ -1129,11 +1250,12 @@ async function runReviewInner(
 				loop: opts.loop,
 			}
 		: null;
-	persistActive(pi, active);
-	setStatus(ctx, active ? BRANCH_STATUS : undefined);
+	setActiveDocRun(activeRun);
+	persistDocActive(pi, activeRun);
+	setStatus(ctx, activeRun ? BRANCH_STATUS : undefined);
 	ctx.ui.notify(
 		`评审完成：${report?.verdict === 'clean' ? '无阻塞项' : `阻塞 P0 ×${report?.counts.P0 ?? 0} / P1 ×${report?.counts.P1 ?? 0}`}` +
-			(active ? '；完成后用 /end-doc-review 返回' : '（当前会话模式，无需返回）'),
+			(activeRun ? '；完成后用 /review-end 返回' : '（当前会话模式，无需返回）'),
 		report?.verdict === 'clean' ? 'info' : 'warning',
 	);
 }
@@ -1175,7 +1297,7 @@ async function selectItem(
 		);
 		return null;
 	}
-	// dialog-source: human 命令入口：/doc-review 选择器组件提供者（ADR-0161 B 类）
+	// dialog-source: human 命令入口：/review doc 选择器组件提供者（ADR-0161 B 类）
 	return ctx.ui.custom<string | null>((tui, theme, _kb, done) => {
 		const container = new Container();
 		container.addChild(
@@ -1802,264 +1924,249 @@ export function createDocReader(
 	};
 }
 
-export default function docReviewExtension(pi: ExtensionAPI): void {
-	registerReportRenderer(pi);
-	pi.on('session_start', (_event, ctx) => restoreActive(ctx));
-	pi.on('session_tree', (_event, ctx) => restoreActive(ctx));
-	log.info('doc-review loaded: types=%s', TYPES.map((type) => type.id).join(','));
+/**
+ * 文稿评审交互流程（由 review 的「文稿评审」第一屏项与 `/review doc [...]` 按需调用）。
+ * 本模块不注册命令（工单 04 命令面统一为 /review 与 /review-end）。
+ */
+export async function runDocReviewFlow(
+	pi: ExtensionAPI,
+	ctx: ExtensionCommandContext,
+	args: string | undefined,
+): Promise<void> {
+	if (ctx.mode !== 'tui') {
+		ctx.ui.notify('/review doc 需要 TUI 交互模式（面板类组件在 RPC 下不可用）', 'error');
+		return;
+	}
+	if (isDocReviewRunning()) {
+		ctx.ui.notify('已在评审中，请等待当前评审结束', 'warning');
+		return;
+	}
 
-	pi.registerCommand('doc-review', {
-		description: '评审文稿（技术文章 / 全文提炼）：大文档分块 + 可选循环修复',
-		handler: async (args, ctx) => {
-			if (ctx.mode !== 'tui') {
-				ctx.ui.notify(
-					'/doc-review 需要 TUI 交互模式（面板类组件在 RPC 下不可用）',
-					'error',
-				);
-				return;
-			}
-			if (running) {
-				ctx.ui.notify('已在评审中，请等待当前评审结束', 'warning');
-				return;
-			}
+	const parsed = parseArgs(args);
+	if (parsed.error) {
+		ctx.ui.notify(parsed.error, 'error');
+		return;
+	}
 
-			const parsed = parseArgs(args);
-			if (parsed.error) {
-				ctx.ui.notify(parsed.error, 'error');
-				return;
-			}
+	const { config } = loadConfig();
+	// 本会话确认过的路径（文稿 / 参照源各一条），让同目录多次选择不必每次从头敲
+	const history = createEntryPathHistory(pi, ctx);
+	const initialType = parsed.type ? TYPES.find((item) => item.id === parsed.type) : undefined;
+	if (parsed.type && !initialType) {
+		ctx.ui.notify(
+			`未知类型 "${parsed.type}"（可选：${TYPES.map((item) => item.id).join(', ')}）`,
+			'error',
+		);
+		return;
+	}
 
-			const { config } = loadConfig();
-			// 本会话确认过的路径（文稿 / 参照源各一条），让同目录多次选择不必每次从头敲
-			const history = createEntryPathHistory(pi, ctx);
-			const initialType = parsed.type
-				? TYPES.find((item) => item.id === parsed.type)
-				: undefined;
-			if (parsed.type && !initialType) {
-				ctx.ui.notify(
-					`未知类型 "${parsed.type}"（可选：${TYPES.map((item) => item.id).join(', ')}）`,
-					'error',
-				);
-				return;
-			}
+	// 阈值与块数上限在本趟运行内**锁定**：向导用它们决定「要不要问策略屏」「这篇能不能切完」，
+	// `runReview` / `buildPlan` 又用同一份快照。若中途允许设置页改动生效，两处判断会各用一份值，
+	// 出现「没被问过策略却按策略切块」或「段数屏按旧上限判可行、buildPlan 按新上限中止」。
+	// 改设置 → 下一趟生效。
+	const constraints: WizardConstraints = {
+		typeGiven: parsed.type !== undefined,
+		pathGiven: parsed.path !== undefined,
+		sourceGiven: parsed.source !== undefined,
+		strategyGiven: parsed.strategy !== undefined,
+		partsGiven: parsed.parts !== undefined,
+		loopGiven: parsed.loop === true,
+		messageCount: ctx.sessionManager
+			.getEntries()
+			.filter((entry) => (entry as { type?: string }).type === 'message').length,
+		splitThresholdChars: config.splitThresholdChars,
+		maxChunks: config.maxChunks,
+	};
 
-			// 阈值与块数上限在本趟运行内**锁定**：向导用它们决定「要不要问策略屏」「这篇能不能切完」，
-			// `runReview` / `buildPlan` 又用同一份快照。若中途允许设置页改动生效，两处判断会各用一份值，
-			// 出现「没被问过策略却按策略切块」或「段数屏按旧上限判可行、buildPlan 按新上限中止」。
-			// 改设置 → 下一趟生效。
-			const constraints: WizardConstraints = {
-				typeGiven: parsed.type !== undefined,
-				pathGiven: parsed.path !== undefined,
-				sourceGiven: parsed.source !== undefined,
-				strategyGiven: parsed.strategy !== undefined,
-				partsGiven: parsed.parts !== undefined,
-				loopGiven: parsed.loop === true,
-				messageCount: ctx.sessionManager
-					.getEntries()
-					.filter((entry) => (entry as { type?: string }).type === 'message').length,
-				splitThresholdChars: config.splitThresholdChars,
-				maxChunks: config.maxChunks,
-			};
+	// 文稿读取：按路径 + `size`/`mtimeMs` 缓存（同一路径被改写后必须重读，见 `createDocReader`）。
+	// 会话目录同时是 PDF 提取产物的落点（`tmp/.doc-review/<session>/extracted/`）。
+	const docDir = sessionDir(ctx.cwd, ctx.sessionManager.getSessionId());
+	const readText = createDocReader(docDir);
 
-			// 文稿读取：按路径 + `size`/`mtimeMs` 缓存（同一路径被改写后必须重读，见 `createDocReader`）。
-			// 会话目录同时是 PDF 提取产物的落点（`tmp/.doc-review/<session>/extracted/`）。
-			const docDir = sessionDir(ctx.cwd, ctx.sessionManager.getSessionId());
-			const readText = createDocReader(docDir);
-
-			// 步骤机（ESC = 返回上一级）在 wizard.ts；这里只提供每一屏的 UI
-			const finalState = await runWizard(
-				{
-					type: initialType,
-					path: parsed.path ? resolvePathInput(parsed.path, ctx.cwd) : undefined,
-					sourcePath: parsed.source
-						? resolvePathInput(parsed.source, ctx.cwd)
-						: undefined,
-					strategy: parsed.strategy,
-					parts: parsed.parts,
-					loop: parsed.loop === true ? true : undefined,
-				},
-				constraints,
-				{
-					readText,
-					onRejected: (_current, message) => ctx.ui.notify(message, 'error'),
-					onCancel: () => ctx.ui.notify('已取消', 'info'),
-					ask: async (step, current, context) => {
-						switch (step) {
-							case 'type':
-								return askTypeStep(ctx, current, context);
-							case 'target':
-								return askTargetStep(ctx, current, context, history);
-							case 'source':
-								return askSourceStep(ctx, current, context, history);
-							case 'strategy': {
-								const caps = current.caps;
-								if (!caps) {
-									throw new Error(
-										'doc-review: 策略屏缺少能力探测结果（wizard 未设置 state.caps）',
-									);
-								}
-								const chosen = await askStrategy(
-									ctx,
-									config.defaultStrategy,
-									current.strategy,
-									context,
-									caps,
-								);
-								if (!chosen) return true;
-								current.strategy = chosen;
-								return false;
-							}
-							case 'parts': {
-								const read = await readText(current);
-								if ('error' in read) {
-									ctx.ui.notify(read.error, 'error');
-									return true;
-								}
-								const chosen = await askParts(
-									ctx,
-									read.text,
-									current.parts,
-									context,
-									// 与 wizard / runReview 同一份口径：确认抬高后本次上限就是 caps.minChunks，
-									// 按配置值判可行会让大文稿的段数屏「没有任何可行输入」（两份 limits 相互矛盾）。
-									Math.max(constraints.maxChunks, current.caps?.minChunks ?? 0),
-								);
-								if (chosen === null) return true;
-								current.parts = chosen;
-								return false;
-							}
-							case 'mode':
-								return askModeStep(ctx, current, context);
-							default:
-								throw new Error(`doc-review: 未知的向导步骤 ${String(step)}`);
+	// 步骤机（ESC = 返回上一级）在 wizard.ts；这里只提供每一屏的 UI
+	const finalState = await runWizard(
+		{
+			type: initialType,
+			path: parsed.path ? resolvePathInput(parsed.path, ctx.cwd) : undefined,
+			sourcePath: parsed.source ? resolvePathInput(parsed.source, ctx.cwd) : undefined,
+			strategy: parsed.strategy,
+			parts: parsed.parts,
+			loop: parsed.loop === true ? true : undefined,
+		},
+		constraints,
+		{
+			readText,
+			onRejected: (_current, message) => ctx.ui.notify(message, 'error'),
+			onCancel: () => ctx.ui.notify('已取消', 'info'),
+			ask: async (step, current, context) => {
+				switch (step) {
+					case 'type':
+						return askTypeStep(ctx, current, context);
+					case 'target':
+						return askTargetStep(ctx, current, context, history);
+					case 'source':
+						return askSourceStep(ctx, current, context, history);
+					case 'strategy': {
+						const caps = current.caps;
+						if (!caps) {
+							throw new Error(
+								'doc-review: 策略屏缺少能力探测结果（wizard 未设置 state.caps）',
+							);
 						}
-					},
-				},
-			);
-			if (!finalState) return;
-
-			const type = finalState.type;
-			const docPath = finalState.path;
-			if (!type || !docPath) {
-				ctx.ui.notify('流程状态不完整，已取消', 'error');
-				return;
-			}
-
-			// 「不接受参照源」的类型：命令行给了 --source 也要丢弃，否则 prompt / 报告口径会变成「已核对原文」
-			let sourcePath = finalState.sourcePath;
-			if (type.reference === 'none' && sourcePath) {
-				ctx.ui.notify(`${type.label} 不接受参照源，已忽略 --source`, 'warning');
-				sourcePath = undefined;
-			}
-
-			const loop = finalState.loop === true;
-			const fresh = finalState.fresh ?? true;
-			// 与 constraints 同一份快照：本次运行的所有策略参数取自向导开始时的配置
-			const strategy = finalState.strategy ?? config.defaultStrategy;
-			const originId = ctx.sessionManager.getLeafId() ?? undefined;
-			const baseId = fresh ? (resolveBase(ctx) ?? originId) : originId;
-			if (!baseId) {
-				ctx.ui.notify('无法确定评审分支基点', 'error');
-				return;
-			}
-
-			running = true;
-			try {
-				await runReview(pi, ctx, {
-					type,
-					path: docPath,
-					// 交互流里 `path` 已是提取后的临时 txt；原始 PDF 只能从这里传给报告溯源
-					originPath: finalState.originPath,
-					sourcePath,
-					strategy,
-					parts: finalState.parts,
-					// 判据是「本次实际选定的策略」，不是命令行标志：回退可能已把 --strategy 清掉，
-					// 此时再按 config.defaultStrategy 强制分块，就是「没被问过策略却按策略切块」。
-					forceStrategy: strategyWasChosen(finalState),
-					loop,
-					baseId,
-					originId: fresh ? originId : undefined,
-					splitThresholdChars: config.splitThresholdChars,
-					// 与 constraints 同一份快照（向导中途改设置 → 下一趟生效）
-					maxChunks: constraints.maxChunks,
-				});
-			} catch (error) {
-				log.error(
-					'doc-review failed: %s',
-					error instanceof Error ? error.message : String(error),
-				);
-				ctx.ui.notify(
-					`评审失败：${error instanceof Error ? error.message : String(error)}`,
-					'error',
-				);
-			} finally {
-				running = false;
-				if (!active) {
-					// 中止 / 失败时我们可能仍停在评审分支上（fresh 模式已经建了分支）：
-					// 把返回点记下来，否则用户看着一棵陌生分支树，连 /end-doc-review 都调不出来。
-					const leaf = ctx.sessionManager.getLeafId();
-					if (fresh && originId && leaf && !isOnOriginPath(ctx, originId, leaf)) {
-						active = {
-							originId,
-							typeId: type.id,
-							path: docPath,
-							sourcePath,
-							loop,
-						};
-						persistActive(pi, active);
-						ctx.ui.notify(
-							'评审已中止，但仍停在评审分支上：输入 /end-doc-review 返回原处',
-							'info',
+						const chosen = await askStrategy(
+							ctx,
+							config.defaultStrategy,
+							current.strategy,
+							context,
+							caps,
 						);
+						if (!chosen) return true;
+						current.strategy = chosen;
+						return false;
 					}
+					case 'parts': {
+						const read = await readText(current);
+						if ('error' in read) {
+							ctx.ui.notify(read.error, 'error');
+							return true;
+						}
+						const chosen = await askParts(
+							ctx,
+							read.text,
+							current.parts,
+							context,
+							// 与 wizard / runReview 同一份口径：确认抬高后本次上限就是 caps.minChunks，
+							// 按配置值判可行会让大文稿的段数屏「没有任何可行输入」（两份 limits 相互矛盾）。
+							Math.max(constraints.maxChunks, current.caps?.minChunks ?? 0),
+						);
+						if (chosen === null) return true;
+						current.parts = chosen;
+						return false;
+					}
+					case 'mode':
+						return askModeStep(ctx, current, context);
+					default:
+						throw new Error(`doc-review: 未知的向导步骤 ${String(step)}`);
 				}
-				// 唯一的状态栏收尾点：有活跃评审分支就留提示（用户才知道要 /end-doc-review）
-				setStatus(ctx, active ? BRANCH_STATUS : undefined);
-			}
+			},
 		},
-	});
+	);
+	if (!finalState) return;
 
-	pi.registerCommand('end-doc-review', {
-		description: '结束文稿评审并返回原位置',
-		handler: async (_args, ctx) => {
-			if (ctx.mode !== 'tui') {
-				ctx.ui.notify('/end-doc-review 需要 TUI 交互模式', 'error');
-				return;
+	const type = finalState.type;
+	const docPath = finalState.path;
+	if (!type || !docPath) {
+		ctx.ui.notify('流程状态不完整，已取消', 'error');
+		return;
+	}
+
+	// 「不接受参照源」的类型：命令行给了 --source 也要丢弃，否则 prompt / 报告口径会变成「已核对原文」
+	let sourcePath = finalState.sourcePath;
+	if (type.reference === 'none' && sourcePath) {
+		ctx.ui.notify(`${type.label} 不接受参照源，已忽略 --source`, 'warning');
+		sourcePath = undefined;
+	}
+
+	const loop = finalState.loop === true;
+	const fresh = finalState.fresh ?? true;
+	// 与 constraints 同一份快照：本次运行的所有策略参数取自向导开始时的配置
+	const strategy = finalState.strategy ?? config.defaultStrategy;
+	const originId = ctx.sessionManager.getLeafId() ?? undefined;
+	const baseId = fresh ? (resolveBase(ctx) ?? originId) : originId;
+	if (!baseId) {
+		ctx.ui.notify('无法确定评审分支基点', 'error');
+		return;
+	}
+
+	setDocReviewRunning(true);
+	try {
+		await runReview(pi, ctx, {
+			type,
+			path: docPath,
+			// 交互流里 `path` 已是提取后的临时 txt；原始 PDF 只能从这里传给报告溯源
+			originPath: finalState.originPath,
+			sourcePath,
+			strategy,
+			parts: finalState.parts,
+			// 判据是「本次实际选定的策略」，不是命令行标志：回退可能已把 --strategy 清掉，
+			// 此时再按 config.defaultStrategy 强制分块，就是「没被问过策略却按策略切块」。
+			forceStrategy: strategyWasChosen(finalState),
+			loop,
+			baseId,
+			originId: fresh ? originId : undefined,
+			splitThresholdChars: config.splitThresholdChars,
+			// 与 constraints 同一份快照（向导中途改设置 → 下一趟生效）
+			maxChunks: constraints.maxChunks,
+		});
+	} catch (error) {
+		log.error('doc-review failed: %s', error instanceof Error ? error.message : String(error));
+		ctx.ui.notify(
+			`评审失败：${error instanceof Error ? error.message : String(error)}`,
+			'error',
+		);
+	} finally {
+		setDocReviewRunning(false);
+		if (!getActiveDocRun()) {
+			// 中止 / 失败时我们可能仍停在评审分支上（fresh 模式已经建了分支）：
+			// 把返回点记下来，否则用户看着一棵陌生分支树，连 /review-end 都调不出来。
+			const leaf = ctx.sessionManager.getLeafId();
+			if (fresh && originId && leaf && !isOnOriginPath(ctx, originId, leaf)) {
+				const activeRun = {
+					originId,
+					typeId: type.id,
+					path: docPath,
+					sourcePath,
+					loop,
+				};
+				setActiveDocRun(activeRun);
+				persistDocActive(pi, activeRun);
+				ctx.ui.notify('评审已中止，但仍停在评审分支上：输入 /review-end 返回原处', 'info');
 			}
-			if (running) {
-				ctx.ui.notify('评审仍在进行中，请等待完成', 'warning');
-				return;
-			}
-			if (!active?.originId) {
-				ctx.ui.notify('当前不在评审分支（未使用新分支，或评审已结束）', 'info');
-				return;
-			}
-			const choice = await selectPanel(ctx, 'doc-review · 结束评审', [
-				'仅返回',
-				'返回并总结',
-			]);
-			if (!choice) {
-				ctx.ui.notify('已取消', 'info');
-				return;
-			}
-			const type = TYPES.find((item) => item.id === active?.typeId) ?? DEFAULT_TYPE;
-			const originId = active.originId;
-			const result =
-				choice === '返回并总结'
-					? await navigateTo(ctx, originId, {
-							summarize: true,
-							customInstructions: type.prompts.get('summary') ?? '',
-							replaceInstructions: true,
-						})
-					: await navigateTo(ctx, originId, { summarize: false });
-			if (result.cancelled) {
-				ctx.ui.notify('导航已取消，如需重试请再次输入 /end-doc-review', 'info');
-				return;
-			}
-			active = null;
-			persistActive(pi, null);
-			setStatus(ctx, undefined);
-			ctx.ui.notify('已返回原位置', 'info');
-		},
-	});
+		}
+		// 唯一的状态栏收尾点：有活跃评审分支就留提示（用户才知道要 /review-end）
+		setStatus(ctx, getActiveDocRun() ? BRANCH_STATUS : undefined);
+	}
+}
+
+/** 结束文稿评审流程（供工单 04 的 `/review-end` 统一调用） */
+export async function endDocReviewFlow(
+	pi: ExtensionAPI,
+	ctx: ExtensionCommandContext,
+): Promise<void> {
+	if (ctx.mode !== 'tui') {
+		ctx.ui.notify('/review-end 需要 TUI 交互模式', 'error');
+		return;
+	}
+	if (isDocReviewRunning()) {
+		ctx.ui.notify('评审仍在进行中，请等待完成', 'warning');
+		return;
+	}
+	const activeRun = getActiveDocRun();
+	if (!activeRun?.originId) {
+		ctx.ui.notify('当前不在评审分支（未使用新分支，或评审已结束）', 'info');
+		return;
+	}
+	const choice = await selectPanel(ctx, 'doc-review · 结束评审', ['仅返回', '返回并总结']);
+	if (!choice) {
+		ctx.ui.notify('已取消', 'info');
+		return;
+	}
+	const type = TYPES.find((item) => item.id === activeRun.typeId) ?? DEFAULT_TYPE;
+	const originId = activeRun.originId;
+	const result =
+		choice === '返回并总结'
+			? await navigateTo(ctx, originId, {
+					summarize: true,
+					customInstructions: type.prompts.get('summary') ?? '',
+					replaceInstructions: true,
+				})
+			: await navigateTo(ctx, originId, { summarize: false });
+	if (result.cancelled) {
+		ctx.ui.notify('导航已取消，如需重试请再次输入 /review-end', 'info');
+		return;
+	}
+	setActiveDocRun(null);
+	persistDocActive(pi, null);
+	setStatus(ctx, undefined);
+	ctx.ui.notify('已返回原位置', 'info');
 }

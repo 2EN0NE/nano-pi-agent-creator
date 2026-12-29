@@ -1,7 +1,7 @@
 /**
  * doc-review / settings-panel — 单屏 3 行的分块设置（ADR-0078 决策 5）
  *
- * 入口挂在 `/doc-review` 第一屏（不是策略选择页）：否则「要审一篇 ≥8000 字符的文档
+ * 入口挂在 `/review doc` 第一屏（不是策略选择页）：否则「要审一篇 ≥8000 字符的文档
  * 才能改 8000 这个阈值」是死锁。
  */
 
@@ -108,7 +108,10 @@ export async function openSettingsPanel(ctx: ExtensionContext): Promise<void> {
 		if (choice === 'defaultStrategy') {
 			const index = CHUNK_STRATEGIES.indexOf(config.defaultStrategy);
 			const next = CHUNK_STRATEGIES[(index + 1) % CHUNK_STRATEGIES.length];
-			saveConfig({ ...config, defaultStrategy: next });
+			if (!saveConfig({ ...config, defaultStrategy: next })) {
+				ctx.ui.notify('写入文稿分块配置失败（详见 review 日志），设置未更改', 'error');
+				continue;
+			}
 			ctx.ui.notify(`默认策略：${STRATEGY_LABELS[next]}`, 'info');
 			continue;
 		}
@@ -134,6 +137,14 @@ export async function openSettingsPanel(ctx: ExtensionContext): Promise<void> {
 		if (clamped !== parsed) {
 			ctx.ui.notify(`${parsed} 超出区间，已回落到 ${clamped}`, 'warning');
 		}
-		saveConfig({ ...config, [isThreshold ? 'splitThresholdChars' : 'maxChunks']: clamped });
+		if (
+			!saveConfig({
+				...config,
+				[isThreshold ? 'splitThresholdChars' : 'maxChunks']: clamped,
+			})
+		) {
+			ctx.ui.notify('写入文稿分块配置失败（详见 review 日志），设置未更改', 'error');
+			continue;
+		}
 	}
 }

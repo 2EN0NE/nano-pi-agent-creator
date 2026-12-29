@@ -7,7 +7,7 @@
  * 命令声明表同时是面板 `? 帮助` 的唯一来源——帮助不另写一份文案。
  */
 
-import type { LoopFixingMode } from './index.js';
+import type { LoopFixingMode } from './state.js';
 import {
 	DEFAULT_BLOCKING_LEVELS,
 	parseBlockingLevels,
@@ -32,8 +32,12 @@ export const REVIEW_COMMANDS: readonly ReviewCommandDecl[] = [
 			'打开选择器；或直接指定目标（staged / uncommitted / branch / commit / since / folder / pr）',
 	},
 	{
-		name: '/end-review',
-		description: '结束审查：仅返回（不需要模型）/ 返回并修复 / 返回并总结',
+		name: '/review resume',
+		description: '恢复被打断的循环修复（重做审查轮或按当前工作区重审下一轮）',
+	},
+	{
+		name: '/review-end',
+		description: '结束评审（代码与文稿统一）：仅返回（不需要模型）/ 返回并修复 / 返回并总结',
 	},
 	{
 		name: '/review setting',

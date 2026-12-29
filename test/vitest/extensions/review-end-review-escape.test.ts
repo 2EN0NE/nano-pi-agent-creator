@@ -1,5 +1,5 @@
 /**
- * review — `/end-review` 总结加载中按 Esc 取消后，必须仍能「仅返回」（回归）
+ * review — `/review-end` 总结加载中按 Esc 取消后，必须仍能「仅返回」（回归）
  *
  * ## 为什么有这条契约
  *
@@ -7,15 +7,15 @@
  * 改选「仅返回（不需要模型）」，不是想放弃返回。旧实现里 `loader.onAbort = () => done(null)`
  * 只关掉了 loader 的 UI，`ctx.navigateTree(originId, { summarize: true })` 仍在后台跑：
  *
- *   ① 后台摘要未结束前重试 `/end-review`：pi 的 `isCompacting` 守卫抛
+ *   ① 后台摘要未结束前重试 `/review-end`：pi 的 `isCompacting` 守卫抛
  *      「Wait for the current compaction or tree navigation to finish…」→ 返回失败；
  *   ② 后台摘要跑完后自行切回主线并广播 `session_tree`：`applyReviewState` 扫当前分支
  *      找不到写在审查旁支上的 REVIEW_STATE 条目 → 清掉 reviewOriginId →
- *      `/end-review` 答「当前没有活跃的审查会话」，返回入口彻底消失。
+ *      `/review-end` 答「当前没有活跃的审查会话」，返回入口彻底消失。
  *
  * ## 为什么这样测
  *
- * `/end-review` 的手柄在扩展工厂闭包里，vitest 里没有真实 pi 会话；但缺陷本身**不在 LLM 或
+ * `/review-end` 的手柄在扩展工厂闭包里，vitest 里没有真实 pi 会话；但缺陷本身**不在 LLM 或
  * 终端**，而在插件与 pi 导航器的契约：Esc 必须真的中止在途的分支总结（pi 内置 /tree 的做法
  * 就是 `session.abortBranchSummary()`）。这里用最小假 ctx 忠实复刻 pi 导航器的三条语义：
  * 进行中守卫抛错、`summarize` 异步可中止、切换后广播 `session_tree`；驱动的是真实的
@@ -216,10 +216,10 @@ function makeHarness() {
 		ctx,
 		notifications,
 		sent,
-		/** 跑一次 `/end-review`，按脚本驱动弹出面板 */
+		/** 跑一次 `/review-end`，按脚本驱动弹出面板 */
 		async endReview(script: UiAction[]) {
 			actions.push(...script);
-			await commands['end-review']!.handler('', ctx);
+			await commands['review-end']!.handler('', ctx);
 		},
 		applySessionStart() {
 			for (const h of handlers.session_start ?? []) h({}, ctx);
@@ -263,7 +263,7 @@ function seedReviewBranch(h: ReturnType<typeof makeHarness>) {
 
 const flush = () => new Promise((resolve) => setImmediate(resolve));
 
-describe('/end-review 总结中按 Esc 取消 → 仍能「仅返回」', () => {
+describe('/review-end 总结中按 Esc 取消 → 仍能「仅返回」', () => {
 	it('Esc 必须真正中止在途的分支总结（而非只关掉 loader）', async () => {
 		const h = makeHarness();
 		seedReviewBranch(h);
@@ -279,7 +279,7 @@ describe('/end-review 总结中按 Esc 取消 → 仍能「仅返回」', () => 
 		expect(h.session.getLeafId()).toBe('s1');
 	});
 
-	it('Esc 后重试 /end-review 选「仅返回」能送回主线并清状态', async () => {
+	it('Esc 后重试 /review-end 选「仅返回」能送回主线并清状态', async () => {
 		const h = makeHarness();
 		const origin = seedReviewBranch(h);
 

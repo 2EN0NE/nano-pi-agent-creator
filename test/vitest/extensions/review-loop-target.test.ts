@@ -21,8 +21,8 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import {
 	degradeLoopTarget,
-	type ReviewTarget,
-} from '../../../extensions/verification/review/index.js';
+	ReviewTarget,
+} from '../../../extensions/verification/review/targets.js';
 
 /** 一个不需要构造 git 环境的普通 diff 目标，用作「原样返回」的样本 */
 const baseBranchTarget: ReviewTarget = { type: 'baseBranch', branch: 'main' };
@@ -76,7 +76,7 @@ describe('循环目标漂移：其余目标一律原样', () => {
 describe('循环目标漂移：接线（结构门禁）', () => {
 	it('循环把有效目标而不是原目标交给 executeReview', () => {
 		const source = readFileSync(
-			resolve(__dirname, '../../../extensions/verification/review/index.ts'),
+			resolve(__dirname, '../../../extensions/verification/review/runtime.ts'),
 			'utf-8',
 		);
 		expect(source).toMatch(/const effectiveTarget = degradeLoopTarget\(target, pass\)/);
@@ -85,7 +85,7 @@ describe('循环目标漂移：接线（结构门禁）', () => {
 
 	it('每轮都记录有效目标，便于事后核对漂移（ADR-0106 D4）', () => {
 		const source = readFileSync(
-			resolve(__dirname, '../../../extensions/verification/review/index.ts'),
+			resolve(__dirname, '../../../extensions/verification/review/runtime.ts'),
 			'utf-8',
 		);
 		expect(source).toMatch(/effective target: %s/);

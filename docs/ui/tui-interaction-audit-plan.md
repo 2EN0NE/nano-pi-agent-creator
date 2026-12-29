@@ -191,7 +191,7 @@
 | `tui/plannotator-tui`             | `/plannotator-tui` 文件选择/外部 Herdr                          | 选择器有顶框/footer/中文空态；外部评审界面不在本仓，不能声称迁移完成；只核对选择器 Esc 取消、打开外部面板后焦点归还                                                                                                  |
 | `tui/questionnaire`               | 模型驱动问卷                                                    | `Space` 多选、`Enter` 提交/补答、`Tab`/`Shift+Tab` 切题；无公开命令所以不挂 `?` 帮助是已登记例外；补取消不等于同意、多选/其他互斥和 Esc 回退                                                                         |
 | `verification/ci-watch`           | `/ci-watch` 监控菜单/配置                                       | P0-2 Ctrl+O 提示错误；已有 `?` 帮助和无「重跑」文案断言；不扩建失败日志浏览器，只修提示/实际键与滚动预算                                                                                                             |
-| `verification/doc-review`         | `/doc-review` 向导与分块设置面板                                | 向导多屏 Esc 规则由 `wizard.ts` 与 `doc-review-key-contract.test.ts` 锁定，命令层不抢 Esc；分块设置面板已有帮助和底框；补面板内 Esc 返回上一屏而不退到主输入、取消不写回；不改评分/模块顺序                          |
+| `verification/review`（文稿管线） | `/review doc` 向导与分块设置面板                                | 向导多屏 Esc 规则由 `wizard.ts` 与 `doc-review-key-contract.test.ts` 锁定，命令层不抢 Esc；分块设置面板已有帮助和底框；补面板内 Esc 返回上一屏而不退到主输入、取消不写回；不改评分/模块顺序                          |
 | `verification/review`             | `/review` profile/target/执行面板                               | 五种选择/结果面板共享 `withReviewHelp` 与中文 footer；静态扫描未见 P0/P1；补多屏 Esc 返回保留已选 profile/target、搜索输入态 F1 可达、取消不启动评审                                                                 |
 
 > 说明：表中 A 类按「有自绘交互面」归并；`meta/pi-tui-helpers` 是共享零件库，不单独作为产品入口列入上表，下面按纯库列出。

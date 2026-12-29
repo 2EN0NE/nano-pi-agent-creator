@@ -421,3 +421,32 @@ compaction 侧文件，**不碰** pi-schedule 的 `0187`。
 `test/e2e/extensions/custom-compaction/tui-expect.smoke.test.sh`（3 处注释），然后 `npm run adr:index`。
 
 合并完成后 `0187`（dev 侧）由 pi-schedule ADR 占用，编号无空洞，故 `RETIRED.md` 不登记墓碑。
+
+## 第十一批（2026-12-29，`wt/verification` → `dev` 合并前）
+
+`wt/verification` 侧三份 ADR 与 `dev` 上已合入的编号撞号：分支 `0187`（审查循环恢复点）撞
+`dev` 的 `0187`（`0187-pi-schedule-control-and-primitives.md`，pi-schedule 总控）、分支 `0188`
+（review 吸收 doc-review）撞 `dev` 的 `0188`（`0188-turn-end-compaction-boundary.md`，turn_end
+边界压缩），分支原有的 `0189`（插件同前缀规范）也需一并顺延以保持连续。按「进入 dev 的先后」，
+`dev` 侧两份保留原号，`wt/verification` 侧三份整体顺延到 `dev` 当时最大号 `0188` 之后：
+`0187` → `0189`、`0188` → `0190`、`0189` → `0191`。本批只改 `wt/verification` 侧文件，
+**不碰** pi-schedule 的 `0187` 与 turn_end 压缩的 `0188`。
+
+| 旧编号 | 新编号 | 主题                                               | 文件                                       |
+| ------ | ------ | -------------------------------------------------- | ------------------------------------------ |
+| 0187   | 0189   | 审查循环恢复点：显式恢复、分支作用域与不重放旧报告 | `0189-review-loop-recovery.md`             |
+| 0188   | 0190   | review 吸收 doc-review：薄壳懒加载、统一入口与收口 | `0190-review-absorb-doc-review.md`         |
+| 0189   | 0191   | 插件多顶层命令共享主命令前缀（同前缀规范与门禁）   | `0191-plugin-command-prefix-convention.md` |
+
+已改位置：三份 ADR 的 H1 与相对链接、`GLOSSARY.md`（薄入口壳 / doc-review 并入 review 3 行）、
+`docs/adr/0083` 与 `docs/adr/0096` 修订注记链接、`docs/adr/0147`（3 处修订注记）、
+`docs/extension-authoring.md`（2 处）、`docs/ui/review.md`（2 处）、
+`docs/ui/template-ui/tui-interaction-patterns.md`、`AGENTS.md`、
+`extensions/verification/review/{README.md,runtime.ts,recovery.ts,doc/config.ts,doc/pipeline.ts}`、
+`extensions/verification/review/CHANGELOG.md`、`scripts/check-plugin-design.mjs`（2 处）、
+`test/e2e/extensions/review/tui-expect.smoke.test.sh`、
+`test/vitest/extensions/review-loop-recovery*.test.ts`、`test/vitest/scripts/plugin-design-gate.test.ts`，
+然后 `npm run adr:index`。
+
+合并完成后 `0187`/`0188`（dev 侧）由 pi-schedule 与 turn_end 压缩占用，`0189`–`0191` 为本次顺延号，
+编号无空洞，故 `RETIRED.md` 不登记墓碑。

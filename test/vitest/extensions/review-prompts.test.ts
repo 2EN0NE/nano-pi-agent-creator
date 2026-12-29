@@ -18,12 +18,11 @@
  */
 
 import { describe, it, expect } from 'vitest';
+import { loadProfiles, ReviewProfile } from '../../../extensions/verification/review/profiles.js';
 import {
-	loadProfiles,
 	buildReviewPrompt,
-	type ReviewTarget,
-	type ReviewProfile,
-} from '../../../extensions/verification/review/index.js';
+	ReviewTarget,
+} from '../../../extensions/verification/review/targets.js';
 
 const codeReview: ReviewProfile = loadProfiles().find((p) => p.id === 'code-review')!;
 

@@ -239,6 +239,7 @@ retiredAssets:
         - prompt-editor # 内嵌进 preset（preset/prompt-editor.ts 注册 /prompt）
         - mode-switcher # ADR-0093：preset 吸收，/mode 已并入 /preset
         - test-analysis # 并入 review（目录插件）
+        - doc-review # 并入 review：文稿管线按需加载（工单 03/04）
         - session-breakdown # 并入 session-analytics
         - git-checkpoint # ADR-0094：由 pi-rewind 取代
         - pi-eventlog # ADR-0116 改名 pi-journal（旧目录残留会双装）
