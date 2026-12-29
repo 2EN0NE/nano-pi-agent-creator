@@ -7,7 +7,7 @@ export const sleepCommands: readonly HelpCommand[] = [
 	{ usage: '/sleep review', description: '打开候选记忆列表' },
 	{ usage: '/sleep memories', description: '打开正式记忆列表' },
 	{ usage: '/sleep settings', description: '打开设置面板' },
-	{ usage: '/sleep schedule', description: '打开夜间调度管理' },
+	{ usage: '/sleep schedule', description: '查看夜间调度只读摘要与 /schedule 入口' },
 	{ usage: '/sleep run', description: '预览并确认手动整理' },
 	{ usage: '/sleep help', description: '显示命令用法' },
 ];

@@ -1,6 +1,9 @@
-import { resolve } from 'node:path';
+import { isInWindow, windowKeyFor } from '@zenone/pi-schedule';
 import { runNightQualityCheck, type ClassifierCaller } from './classifier.ts';
-import { captureDecision, loadUserConfig, normalizeConfig, readProjectPolicy } from './config.ts';
+import { captureDecision, loadUserConfig, normalizeConfig } from './config.ts';
+import { resolveProjectAnchor } from './project.ts';
+import { migrateLegacyProjects } from './migrate.ts';
+import { sleepEffectiveSpec, sleepGateStatus } from './schedule.ts';
 import { runDoctor } from './doctor.ts';
 import { localDay } from './format.ts';
 import {
@@ -106,48 +109,30 @@ export interface RunOutcome {
 	urgency?: number;
 }
 
-function minutes(clock: string): number {
-	const [h, m] = clock.split(':').map((part) => Number(part));
-	return (h ?? 0) * 60 + (m ?? 0);
-}
-
 export { localDay };
 
 export function inScheduleWindow(
 	now: Date,
 	config: SleepConfig,
 ): { inWindow: boolean; windowKey: string } {
-	const start = minutes(config.schedule.start);
-	const end = minutes(config.schedule.end);
-	const cur = now.getHours() * 60 + now.getMinutes();
-	if (start === end)
-		return {
-			inWindow: false,
-			windowKey: `${localDay(now)}:${config.schedule.start}-${config.schedule.end}`,
-		};
-	if (start < end) {
-		return {
-			inWindow: cur >= start && cur < end,
-			windowKey: `${localDay(now)}:${config.schedule.start}-${config.schedule.end}`,
-		};
-	}
-	const inWindow = cur >= start || cur < end;
-	const anchor = cur >= start ? now : new Date(now.getTime() - 86400_000);
+	// 执行规则真相源在 pi-schedule 控制态（持久化规则优先，回退插件默认窗口）。
+	const spec = sleepEffectiveSpec(config);
 	return {
-		inWindow,
-		windowKey: `${localDay(anchor)}:${config.schedule.start}-${config.schedule.end}`,
+		inWindow: isInWindow(spec, now),
+		windowKey: windowKeyFor(spec, now),
 	};
 }
 
 function authorizedProjects(root: string, config: SleepConfig): string[] {
-	const out: string[] = [];
+	const out = new Set<string>();
 	for (const [project, grant] of Object.entries(config.projects)) {
 		if (!grant.capture) continue;
-		const policy = readProjectPolicy(project);
-		if (policy.denyCapture) continue;
-		if (pendingCaptureFor(root, project).length) out.push(resolve(project));
+		const anchor = resolveProjectAnchor(project);
+		// 检查原授权键目录与锚点两层的项目策略（worktree/子目录的 denyCapture 收紧同样生效）。
+		if (!captureDecision(config, project).allowed) continue;
+		if (pendingCaptureFor(root, anchor).length) out.add(anchor);
 	}
-	return out;
+	return [...out];
 }
 
 function nightCallsUsed(root: string, windowKey: string): number {
@@ -218,7 +203,12 @@ interface SkipMeta {
 // 也不覆盖 lastAttempt（否则每晚固定在窗口内的后续触发点都会把计数写成 2、把最后尝试写成它）。
 const RE_TRIGGER_REASONS = new Set(['already-ran-window']);
 
-function recordSkip(root: string, mode: RunMode, reason: string, meta: SkipMeta = {}): RunOutcome {
+export function recordSkip(
+	root: string,
+	mode: RunMode,
+	reason: string,
+	meta: SkipMeta = {},
+): RunOutcome {
 	const at = new Date().toISOString();
 	const rec: RunRecord = {
 		batchId: newId('b'),
@@ -280,7 +270,7 @@ export async function previewRun(
 	};
 	if (options.cwd) {
 		const decision = captureDecision(config, options.cwd);
-		if (decision.allowed) account(resolve(options.cwd));
+		if (decision.allowed) account(resolveProjectAnchor(options.cwd));
 	} else {
 		for (const project of authorizedProjects(options.root, config)) account(project);
 	}
@@ -308,6 +298,8 @@ export async function runOnce(options: RunOptions): Promise<RunOutcome> {
 	ensureStore(root);
 	const now = options.now ?? new Date();
 	const mode = options.mode;
+	// 非预检路径才做存量项目键迁移（dry-run 保持严格只读）。
+	if (mode !== 'dry-run') migrateLegacyProjects(root, now);
 	const config = normalizeConfig(options.config ?? loadUserConfig(root));
 	const win = inScheduleWindow(now, config);
 	const endpoint = validateEndpoint(config.llm);
@@ -338,7 +330,8 @@ export async function runOnce(options: RunOptions): Promise<RunOutcome> {
 	let intervalWaived = false;
 
 	if (mode === 'scheduled') {
-		if (!config.schedule.enabled) return recordSkip(root, mode, 'schedule-paused');
+		const scheduleGate = sleepGateStatus();
+		if (!scheduleGate.allowed) return recordSkip(root, mode, scheduleGate.reason);
 		if (!win.inWindow) return recordSkip(root, mode, 'outside-window');
 		const night = readState(root).night;
 		// 只在「本窗口已由自动整理启动过」时跳过；手动整理只占共享限额，不占自动窗口名额。
@@ -347,7 +340,7 @@ export async function runOnce(options: RunOptions): Promise<RunOutcome> {
 		}
 		const pendingTargets = options.cwd
 			? captureDecision(config, options.cwd).allowed
-				? [resolve(options.cwd)]
+				? [resolveProjectAnchor(options.cwd)]
 				: []
 			: authorizedProjects(root, config);
 		const pendingTotal = pendingTargets.reduce(
@@ -387,7 +380,7 @@ export async function runOnce(options: RunOptions): Promise<RunOutcome> {
 	if (options.cwd) {
 		const decision = captureDecision(config, options.cwd);
 		if (!decision.allowed) return recordSkip(root, mode, `capture-${decision.reason}`);
-		targets = [resolve(options.cwd)];
+		targets = [resolveProjectAnchor(options.cwd)];
 	} else {
 		targets = authorizedProjects(root, config);
 	}
@@ -525,7 +518,8 @@ export async function runOnce(options: RunOptions): Promise<RunOutcome> {
 			const existingSummaries = listCandidates(root)
 				.filter(
 					(candidate) =>
-						resolve(candidate.project) === project && candidate.status !== 'rejected',
+						resolveProjectAnchor(candidate.project) === project &&
+						candidate.status !== 'rejected',
 				)
 				.slice(-SUMMARY_WINDOW)
 				// 候选正文可能来自用户编辑或模型回显：与材料同样先脱敏再外发（ADR-0183 D3）。

@@ -96,6 +96,7 @@ profiles:
             # ── 元管理 ──
             - preset # preset 管理（聚合 tools/skills 等 4 子模块）⚠ flag: --preset
             - ui-decision # 判定模型能力总控（/ui-decision，ADR-0140）
+            - pi-schedule # 定时任务总控（/schedule，ADR-0187）：总控门/登记表/私有凭证与 OS 调度原语
             - ci-watch
             - worktree # /worktree git worktree 隔离开发管理 ⚠ flag: --worktree
         # ── 全局通用技能（research/ 和分析类 analyze/） ──
@@ -206,6 +207,7 @@ profiles:
                 - goal
                 - custom-rename # 已放 user-install（会话自动命名）
                 - message-time # 已放 user-install（消息时间注记）
+                - pi-schedule # 已放 user-install（定时任务总控，ADR-0187）
                 - plannotator-tui # 已移出 user-install（30 天零使用，工单 01）；保留排除以防项目级误同步
                 # 以下插件为不常用或待观察
                 - control # 已放 user-install（agent 组织，ADR-0038）

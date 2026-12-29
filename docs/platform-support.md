@@ -14,7 +14,7 @@
 | `npm run e2e`                                      | ✅                                             | ❌                                                                    | ✅                                   |
 | `scripts/offline.sh` 打包 / `install.sh`           | ✅（目标是老 Linux）                           | ❌                                                                    | ❌                                   |
 | `scripts/project-sync-pack.mjs`（`pack`/`check`）  | ✅（glibc Linux 目标）                         | ❌                                                                    | ❌（Git Bash 不行；WSL 按 Linux 用） |
-| 插件系统调度注册（pi-sleep-memory）                | ✅（macOS LaunchAgent / Linux crontab 标记块） | ❌（`unsupported-platform`，状态显示不支持）                          | ❌                                   |
+| 插件系统调度注册（pi-schedule / pi-sleep-memory）  | ✅（macOS LaunchAgent / Linux crontab 标记块） | ❌（`unsupported-platform`，状态显示不支持）                          | ❌                                   |
 
 ## Windows 用户需要知道的六件事
 

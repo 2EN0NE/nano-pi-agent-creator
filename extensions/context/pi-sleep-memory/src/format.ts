@@ -87,6 +87,18 @@ export function describeRunReason(reason: string): string {
 			return '待整理材料不足记录下限';
 		case 'too-soon':
 			return '距上次整理不足最小间隔';
+		case 'schedule-gate-disabled':
+			return '调度总控已禁用';
+		case 'schedule-skipped-once':
+			return '已设置单次跳过';
+		case 'schedule-gate-unreadable':
+			return '调度总控不可读取';
+		case 'env-file-insecure':
+			return '私有调度凭证权限过宽';
+		case 'env-file-invalid':
+			return '私有调度凭证格式无效';
+		case 'no-env-file':
+			return '未设置私有调度凭证';
 		default:
 			if (reason.startsWith('capture-')) return '当前项目未授权采集';
 			return reason;

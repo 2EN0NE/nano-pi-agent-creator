@@ -4,6 +4,7 @@
 - 日期：2026-12-20
 - 关系：配套 [ADR-0182](0182-pi-sleep-memory-trust-boundaries.md) 的记忆权限及 [ADR-0184](0184-pi-sleep-memory-classifier-advice.md) 的判定能力；操作入口见 [TUI 设计稿](../ui/pi-sleep-memory.md)。
 - ⚠️ **部分被修订**（2026-12-21，[ADR-0185](0185-pi-sleep-memory-lifecycle-and-linux-schedule.md)）：D1「系统调度只交付 macOS」被修订为 macOS 与 Linux（cron 标记块）同语义；D4「不落未脱敏隔离副本」被澄清为隔离区可存**脱敏后的限长摘录**（原报文仍不落盘，含疑似敏感内容仍整条跳过）。其余条目继续有效。
+- ⚠️ **部分被修订**（2026-12-27，[ADR-0187](0187-pi-schedule-control-and-primitives.md)）：D1 的调度注册与 D4 的环境注入语义改由 `@zenone/pi-schedule` 统一承载（OS 标签 `com.zenone.pi-schedule.<taskId>`、cron 标记块 `# BEGIN/END pi-schedule:<taskId>`、凭证走 0600 私有 env 文件且不进 plist/crontab）；其余条目继续有效。
 
 ## 背景
 

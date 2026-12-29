@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.3.0 (2026-12-29)
+
+- 定时配置彻底收口到 `@zenone/pi-schedule`（ADR-0187 D3/D6）：旧版本地 `config.schedule.{enabled,start,end}` 在非只读入口（`session_start` / 面板打开 / `run --manual|--scheduled`）一次性幂等迁移到控制态（写 `.bak` 备份 + `schedule-migrated` 日志 + `migrated` 标记），已存在 pi-schedule 显式规则/开关时不覆盖；只读入口（status / doctor / `--dry-run` / inject）严格不写盘。
+- 窗口判定与生效规则统一走 `@zenone/pi-schedule`（`effectiveTaskRule` + `isInWindow`/`windowKeyFor`）：在 `/schedule` 改窗口或设置单次跳过后夜间链路立即生效；scheduled 入口的总控门检查覆盖 `schedule-skipped-once` 拦截并留痕。
+- `/sleep settings` 移除重复的夜间开关与窗口开始/结束字段（保留模型、端点、保留期、项目授权等业务设置），改为「夜间调度（规则/开关）→ 由 /schedule 管理」回填入口；`/sleep schedule` 收敛为只读摘要（生效规则、运行状态含单次跳过截止、系统任务、凭证就绪度）并回填 `/schedule`。
+- 运行历史按新协议上报：scheduled 与 manual 均写 `recordTaskRun`（来源 `trigger`、`reasonText` 中文原因、单行纯指标 `summary`，不含记忆正文）；`schedule-skipped-once` 补中文原因映射。
+- 0.1.0 旧调度项探测/清理改调 `cleanupLegacyOsSchedule`/`detectLegacyOsSchedule` 统一原语，源码彻底移除直接调用 `launchctl`/`crontab`。
+
+## 0.2.0 (2026-12-27)
+
+- 项目归属改为项目锚点（ADR-0187 D1）：git 仓库内归并到主仓库根（覆盖主仓/全部 worktree/子目录，submodule 独立），非 git 精确匹配 realpath 目录且不向上继承；采集授权、采集缓冲、候选/正式记忆作用域与注入匹配、夜间分批四处统一，项目级 denyCapture 同时检查 cwd 与锚点。
+- 存量 worktree 数据在非只读生命周期点（会话启动、打开面板、非预检运行）自动幂等迁移到主仓库根：写盘前生成时间戳备份并写日志留痕，已删路径原样保留；doctor/status/--dry-run/context 保持严格只读。
+- 调度实现收敛到 @zenone/pi-schedule：移除重复 launchctl/crontab 实现，OS 标签统一为 com.zenone.pi-schedule.pi-sleep-memory；夜间入口串联总控门 → 0600 私有调度环境 → 整理 → 运行摘要；接入 pi-schedule:discover；/sleep schedule 展示总控与凭证就绪度并支持注册/注销/同步/清除凭证。
+- 审阅后底部状态栏即时联动刷新（面板内数据变更触发 onChanged，面板关闭兜底刷新）。
+- 升级兼容：注册/注销时自动探测并清理 0.1.0 旧 label（默认 `com.zenone.pi-sleep-memory.nightly` 或配置自定义 label）的 plist 与旧 cron 标记块 `# BEGIN/END pi-sleep-memory-nightly`，`/sleep schedule` 显示旧版调度项提示；`/sleep schedule` 菜单计数与 6 项一致（夜间开关说明/返回概览可选中）；调度迁移在 `session_start` 也触发；凭证就绪度只认 0600 私有 env 文件（交互进程 env 仅提示）；项目锚点缓存加容量上限；存量迁移的配置读取移入 store 锁内。
+- 审查修正（五）：夜间批量整理（`authorizedProjects`）改按原授权键目录做 `captureDecision`（同时检查该目录与锚点两层策略），修复 worktree/旧子目录的 `denyCapture` 在无 cwd 夜间路径被忽略的信任边界回归；存量迁移对「旧目录被项目级 denyCapture 收紧」的锚点不再授予采集授权（事件日志记录 `policyDenied` 计数）；`loadSleepTaskEnv` 透传 `deps.env`（与 `sleepEnvReadiness` 同口径）。
+- 审查修正（四）：夜间入口在声明了 `apiKeyEnv`、但 0600 私有 env 文件不存在（从未同步凭证）时以 `no-env-file` 跳过并留痕（不再进入整理后落到 `credential-missing`）；`sleepDataRoot`/`sleepScheduleRoot` 改用 `@zenone/pi-schedule` 导出的 `defaultRoot({ home, env, plugin, envVar })`，不再自写一份路径推导。
+- 审查修正（三）：新增的调度跳过原因（`schedule-gate-disabled`/`schedule-gate-unreadable`/`env-file-insecure`/`env-file-invalid`/`no-env-file`）补中文映射，`lastAttempt` 展示不再出现裸英文重复；设置页「项目策略」改用 `readEffectiveProjectPolicy` 与 `captureDecision` 同口径（cwd 与项目锚点双查），worktree 下不再出现「未禁用」与「关闭 (project-deny)」自相矛盾。
+- 审查修正（二）：`/sleep schedule` 注册/移除系统任务前先渲染「正在…」进度帧再进入同步 OS 调用；调度总控与凭证就绪度缓存到 `refreshSchedule()`（`render()` 不再每帧同步读盘）；凭证摘要复用 pi-schedule 导出的 `describeTaskEnv`；打开面板存量迁移用例改为真实 worktree 数据与迁移结果断言（替换恒真断言）。
+- 审查修正：项目锚点缓存改为进程内永久（不再 30s TTL 后在 TUI render/输入热路径同步 spawn git），面板打开与配置重载时预热 cwd 与所有已授权项目键的锚点；`--path-format=absolute` 不可用（git < 2.31）时退回相对 `--git-common-dir` 并 `log.warn`；存量迁移完成后写 `data/migrations.json` 标记，后续 `session_start`/开面板/运行 O(1) 短路；同步私有凭证时当前环境缺失的变量保留已保存旧值并回报 `preserved`。
+
 ## 0.1.0 (2026-12-20)
 
 - 首个全 TypeScript 版本：显式项目采集授权、手动/夜间整理、候选与正式记忆审阅、中文 TUI 与设置、macOS 调度管理、中英文语言 bench。

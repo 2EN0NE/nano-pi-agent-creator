@@ -20,6 +20,7 @@ import {
 	summarizeServed,
 } from './store.ts';
 import { setSimilarity, tokens } from './text.ts';
+import { resolveProjectAnchor } from './project.ts';
 import type { CaptureRecord, Candidate, FormalMemory, MemoryKind } from './types.ts';
 
 export type FindingKind =
@@ -102,7 +103,7 @@ function prepareRecords(
 	return records.map((record) => ({
 		record,
 		tokens: tokensFor(record.text, cache),
-		scope: projectOf(record),
+		scope: projectOf(record) ? resolveProjectAnchor(projectOf(record)!) : null,
 		marker: hasCorrectionMarker(record.text),
 		clock: clockOf(record),
 	}));
@@ -121,7 +122,11 @@ function relearnedAfter(
 	const since = Date.parse(sinceIso);
 	const target = tokensFor(text, cache);
 	return captures.some((record) => {
-		if (project !== null && record.project !== project) return false;
+		if (
+			project !== null &&
+			resolveProjectAnchor(record.project) !== resolveProjectAnchor(project)
+		)
+			return false;
 		if (Date.parse(record.at) < since) return false;
 		return setSimilarity(target, tokensFor(record.text, cache)) >= 0.3;
 	});
@@ -214,9 +219,10 @@ function windowOverflowFindings(root: string): Finding[] {
 	const captures = readCapture(root);
 	const byProject = new Map<string, CaptureRecord[]>();
 	for (const record of captures) {
-		const list = byProject.get(record.project) ?? [];
+		const key = resolveProjectAnchor(record.project);
+		const list = byProject.get(key) ?? [];
 		list.push(record);
-		byProject.set(record.project, list);
+		byProject.set(key, list);
 	}
 	const findings: Finding[] = [];
 	for (const [project, records] of byProject) {

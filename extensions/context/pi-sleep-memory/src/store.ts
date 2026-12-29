@@ -10,6 +10,7 @@ import {
 } from 'node:fs';
 import { dirname, join, resolve, sep } from 'node:path';
 import { dataDir, ensurePrivateDir, loadUserConfig, writePrivateFile } from './config.ts';
+import { resolveProjectAnchor } from './project.ts';
 import { WEEK_MS } from './limits.ts';
 import { cleanTags, findSimilar, findSimilarAll, hashText } from './text.ts';
 import type {
@@ -250,7 +251,7 @@ export function appendCapture(
 		const record: CaptureRecord = {
 			id: newId('r'),
 			at: (input.now ?? new Date()).toISOString(),
-			project: resolve(input.cwd),
+			project: resolveProjectAnchor(input.cwd),
 			text,
 			source: 'user',
 			kind: 'input',
@@ -301,8 +302,8 @@ export function readCapture(root: string): CaptureRecord[] {
 }
 
 export function pendingCaptureFor(root: string, cwd: string): CaptureRecord[] {
-	const project = resolve(cwd);
-	return readCapture(root).filter((record) => resolve(record.project) === project);
+	const project = resolveProjectAnchor(cwd);
+	return readCapture(root).filter((record) => resolveProjectAnchor(record.project) === project);
 }
 
 export function removeCaptured(root: string, ids: readonly string[]): void {
@@ -349,10 +350,11 @@ export function findMemory(root: string, id: string): FormalMemory | undefined {
 }
 
 export function memoryPoolFor(root: string, cwd: string, now = new Date()): FormalMemory[] {
-	const project = resolve(cwd);
+	const project = resolveProjectAnchor(cwd);
 	return listMemories(root, now).filter(
 		(memory) =>
-			memory.scope === 'global' || (memory.project && resolve(memory.project) === project),
+			memory.scope === 'global' ||
+			(memory.project && resolveProjectAnchor(memory.project) === project),
 	);
 }
 
@@ -396,14 +398,14 @@ export function addCandidates(
 ): Candidate[] {
 	return withStoreLock(root, () => {
 		ensureStore(root);
-		const project = resolve(meta.project);
+		const project = resolveProjectAnchor(meta.project);
 		const all = listCandidates(root);
 		// 去重只在同一项目内判定：候选与批准都是项目作用域，跨项目比对会把别的项目的
 		// 同文本候选当成重复而静默丢弃。已拒绝判定（rejected）的记录只对「那一条候选」生效，
 		// 不作为去重基线：否则被拒文本会永久吞掉同项目的新相近候选，而模型又看不到被拒摘要
 		// （existingSummaries 排除 rejected），会反复重提并被静默丢弃。
 		const existing = all.filter(
-			(c) => resolve(c.project) === project && c.status !== 'rejected',
+			(c) => resolveProjectAnchor(c.project) === project && c.status !== 'rejected',
 		);
 		const created: Candidate[] = [];
 		const seenHashes = new Set(existing.map((c) => hashText(c.text)));
@@ -531,7 +533,7 @@ export function approveCandidate(
 			text,
 			kind: target.kind,
 			scope: options.scope,
-			project: options.scope === 'global' ? null : resolve(target.project),
+			project: options.scope === 'global' ? null : resolveProjectAnchor(target.project),
 			approvedAt: (options.now ?? new Date()).toISOString(),
 			originCandidate: target.id,
 			...(target.tags?.length ? { tags: target.tags } : {}),
@@ -758,16 +760,16 @@ export function captureCounts(root: string): { total: number } {
 }
 
 export function pendingCandidateCount(root: string, cwd?: string): number {
-	const project = cwd ? resolve(cwd) : null;
+	const project = cwd ? resolveProjectAnchor(cwd) : null;
 	return listCandidates(root).filter(
-		(c) => c.status === 'pending' && (!project || resolve(c.project) === project),
+		(c) => c.status === 'pending' && (!project || resolveProjectAnchor(c.project) === project),
 	).length;
 }
 
 export function conflictCandidates(root: string, cwd: string): Candidate[] {
-	const project = resolve(cwd);
+	const project = resolveProjectAnchor(cwd);
 	return listCandidates(root).filter(
-		(c) => c.status === 'pending' && resolve(c.project) === project,
+		(c) => c.status === 'pending' && resolveProjectAnchor(c.project) === project,
 	);
 }
 
@@ -895,7 +897,7 @@ export function appendQuarantine(
 		const entry: QuarantineEntry = {
 			id: newId('q'),
 			at: (input.now ?? new Date()).toISOString(),
-			project: resolve(input.project),
+			project: resolveProjectAnchor(input.project),
 			shape: input.shape,
 			excerpt: input.excerpt,
 		};

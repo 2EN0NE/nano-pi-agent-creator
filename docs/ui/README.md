@@ -20,3 +20,4 @@
 - [custom-compaction：规则、方法库、设置、历史与规则反馈草图](custom-compaction.md)
 - [review：方案与目标两屏的选项顺序、默认焦点与文案语义](review.md)
 - [pi-sleep-memory：夜间概览、记忆审阅与联动设置（讨论中）](pi-sleep-memory.md)
+- [pi-schedule：定时任务总控面板（已实现）](pi-schedule.md)

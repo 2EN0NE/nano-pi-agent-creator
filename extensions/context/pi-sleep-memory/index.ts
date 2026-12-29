@@ -15,6 +15,9 @@ import { formatDoctorReport, runDoctor } from './src/doctor.ts';
 import { describeAttempt, describeRunReason, formatLocalTime, statusLabel } from './src/format.ts';
 import { CAPABILITY_CONFLICT, CAPABILITY_NIGHT_QC } from './src/gate.ts';
 import { buildInjectionBlock } from './src/inject.ts';
+import { migrateLegacyProjects, migrateLegacySchedule } from './src/migrate.ts';
+import { setProjectAnchorWarner } from './src/project.ts';
+import { sleepTaskDescriptor } from './src/schedule.ts';
 import {
 	appendCapture,
 	appendQuarantine,
@@ -33,6 +36,8 @@ import { listPiModelChoices, type PiModelRegistryLike } from './src/model-picker
 import { openSleepPanel, type DecisionToken, type View } from './src/tui.ts';
 
 const log = createLogger('pi-sleep-memory');
+// 项目锚点解析降级（旧 git / 非 git 目录）时留痕，便于排查 worktree 未归并。
+setProjectAnchorWarner((message) => log.warn('%s', message));
 
 function disabled(): boolean {
 	return process.env.PI_SLEEP_MEMORY_DISABLE === '1';
@@ -90,7 +95,7 @@ function formatStatus(root: string): string {
 		`数据目录：${root}`,
 		`采集材料：${snapshot.captured} · 待审候选：${snapshot.pendingCandidates} · 正式记忆：${snapshot.formalMemories}`,
 		`采集统计：接受 ${stats?.accepted ?? 0} · 敏感跳过 ${stats?.skippedSensitive ?? 0} · 过长跳过 ${stats?.skippedTooLong ?? 0} · 未授权跳过 ${stats?.skippedUnauthorized ?? 0} · 隔离 ${(stats as { quarantined?: number } | null)?.quarantined ?? 0}`,
-		`调度状态：${schedule.state} · 夜间开关：${snapshot.nightlyEnabled ? '开' : '关'}`,
+		`调度状态：${schedule.state} · 运行状态：${snapshot.nightlyEnabled ? '已启用' : '未启用'} · 规则：${(snapshot.schedule as { rule?: string }).rule ?? '未知'}`,
 		`整理模型：${snapshot.modelConfigured ? '已配置' : '未配置'}`,
 		`上次运行：${last ? `${formatLocalTime(last.at, { seconds: false })} ${statusLabel(last.status)} · ${describeRunReason(last.reason)}（${last.reason}）` : '尚无记录'}`,
 		`最后尝试：${lastAttempt ? describeAttempt(lastAttempt, Number(snapshot.skipCount) || 0) : '尚无记录'}`,
@@ -226,6 +231,32 @@ export default function sleepMemoryExtension(pi: ExtensionAPI) {
 		});
 	});
 
+	// 定时任务总控发现协议（ADR-0187 D6）：让 /schedule 管到本插件的夜间任务。
+	pi.events?.on('pi-schedule:discover', (reply) => {
+		try {
+			const descriptor = sleepTaskDescriptor(loadUserConfig(root), { root });
+			(
+				reply as (task: {
+					taskId: string;
+					plugin: string;
+					label: string;
+					description: string;
+					spec: unknown;
+					envNames: string[];
+					osLabel: string;
+					entry: { command: string[] };
+					staticEnv?: Record<string, string>;
+					logDir?: string;
+				}) => void
+			)(descriptor);
+		} catch (error) {
+			log.warn(
+				'pi-schedule discovery failed: %s',
+				error instanceof Error ? error.message : 'unknown',
+			);
+		}
+	});
+
 	const updateStatus = (ctx: ExtensionContext) => {
 		if (!ctx.hasUI || typeof ctx.ui?.setStatus !== 'function') return;
 		try {
@@ -241,6 +272,30 @@ export default function sleepMemoryExtension(pi: ExtensionAPI) {
 		servedThisSession.clear();
 		warnedMissingSessionId = false;
 		log.info('session_start root=%s cwd=%s', root, ctx.cwd);
+		try {
+			migrateLegacyProjects(root);
+		} catch (error) {
+			log.warn(
+				'projects migration failed: %s',
+				error instanceof Error ? error.message : 'unknown',
+			);
+		}
+		try {
+			const migrated = migrateLegacySchedule(root);
+			if (migrated.migrated)
+				log.info(
+					'schedule legacy config migrated to pi-schedule reason=%s backups=%d',
+					migrated.reason,
+					migrated.backups.length,
+				);
+			else if (migrated.reason !== 'already-migrated')
+				log.warn('schedule legacy migration skipped reason=%s', migrated.reason);
+		} catch (error) {
+			log.warn(
+				'schedule migration failed: %s',
+				error instanceof Error ? error.message : 'unknown',
+			);
+		}
 		updateStatus(ctx);
 	});
 
@@ -390,6 +445,30 @@ export default function sleepMemoryExtension(pi: ExtensionAPI) {
 		ctx: ExtensionContext,
 		options: { initial?: { tab?: number; view?: View }; autoManual?: boolean } = {},
 	) => {
+		try {
+			migrateLegacyProjects(root);
+		} catch (error) {
+			log.warn(
+				'projects migration failed: %s',
+				error instanceof Error ? error.message : 'unknown',
+			);
+		}
+		try {
+			const migrated = migrateLegacySchedule(root);
+			if (migrated.migrated)
+				log.info(
+					'schedule legacy config migrated to pi-schedule reason=%s backups=%d',
+					migrated.reason,
+					migrated.backups.length,
+				);
+			else if (migrated.reason !== 'already-migrated')
+				log.warn('schedule legacy migration skipped reason=%s', migrated.reason);
+		} catch (error) {
+			log.warn(
+				'schedule migration failed: %s',
+				error instanceof Error ? error.message : 'unknown',
+			);
+		}
 		await openSleepPanel({
 			ctx,
 			root,
@@ -402,8 +481,11 @@ export default function sleepMemoryExtension(pi: ExtensionAPI) {
 					// SAFETY: Pi's ModelRegistry facade implements the four read-only methods; the cast only narrows its wider Model<T> signatures.
 					(sessionCtx ?? ctx).modelRegistry as unknown as PiModelRegistryLike,
 				),
+			onChanged: () => updateStatus(ctx),
 			...options,
 		});
+		// 面板关闭后再兜底刷新一次，覆盖不经数据变更的路径（帮助回填等）。
+		updateStatus(ctx);
 	};
 
 	pi.registerCommand('sleep', {

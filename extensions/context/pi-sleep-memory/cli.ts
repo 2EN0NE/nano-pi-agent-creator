@@ -1,15 +1,24 @@
 #!/usr/bin/env node
 import { pathToFileURL } from 'node:url';
 import { resolve } from 'node:path';
+import { describeTriggerSpec } from '@zenone/pi-schedule';
+import { recordTaskRun } from '@zenone/pi-schedule';
 import { loadUserConfig, defaultConfigRoot } from './src/config.ts';
-import { runOnce, previewRun } from './src/consolidate.ts';
+import { runOnce, previewRun, recordSkip } from './src/consolidate.ts';
 import { formatDoctorReport, runDoctor } from './src/doctor.ts';
-import { describeAttempt, formatLocalTime } from './src/format.ts';
+import { describeAttempt, describeRunReason, formatLocalTime } from './src/format.ts';
 import { buildInjectionBlock } from './src/inject.ts';
 import { KEEP_DEFAULT_WEEKS } from './src/limits.ts';
+import { migrateLegacySchedule } from './src/migrate.ts';
 import { formatMineClues, mineClues } from './src/mine.ts';
 import { recordReplayConclusion, writeReplayPlan } from './src/replay.ts';
-import { getScheduleStatus } from './src/schedule.ts';
+import {
+	SLEEP_TASK_ID,
+	getScheduleStatus,
+	loadSleepTaskEnv,
+	sleepEffectiveSpec,
+	sleepGateStatus,
+} from './src/schedule.ts';
 import {
 	captureCounts,
 	clearRefusal,
@@ -143,6 +152,8 @@ export function statusSnapshot(root: string): Record<string, unknown> {
 	const state = readState(root);
 	const candidates = listCandidates(root);
 	const schedule = getScheduleStatus(config);
+	const gate = sleepGateStatus();
+	const spec = sleepEffectiveSpec(config);
 	const doctor = runDoctor(root);
 	return {
 		root,
@@ -165,9 +176,12 @@ export function statusSnapshot(root: string): Record<string, unknown> {
 			loaded: schedule.loaded,
 			plistExists: schedule.plistExists,
 			detail: schedule.detail,
+			rule: describeTriggerSpec(spec),
+			gate: gate.allowed ? 'allowed' : gate.reason,
+			skipUntil: gate.until ?? null,
 		},
 		modelConfigured: validateModel(config),
-		nightlyEnabled: config.schedule.enabled,
+		nightlyEnabled: gate.allowed,
 	};
 }
 
@@ -223,7 +237,7 @@ export async function runCli(
 				`采集材料：${snapshot.captured} · 待审候选：${snapshot.pendingCandidates} · 正式记忆：${snapshot.formalMemories}`,
 			);
 			write(
-				`调度状态：${schedule.state} · 夜间开关：${snapshot.nightlyEnabled ? '开' : '关'}`,
+				`调度状态：${schedule.state} · 运行状态：${snapshot.nightlyEnabled ? '已启用' : '未启用'} · 规则：${(snapshot.schedule as { rule?: string }).rule ?? '未知'}`,
 			);
 			write(`整理模型：${snapshot.modelConfigured ? '已配置' : '未配置'}`);
 			const last = snapshot.lastRun as { at: string; status: string; reason: string } | null;
@@ -441,20 +455,58 @@ export async function runCli(
 			write(`用法错误：${gateArgs.error}`);
 			return 2;
 		}
-		const outcome = dry
-			? await previewRun({
-					root: args.root,
-					// 预检与整理同范围：显式 `--cwd` 或手动模式才限定到当前/指定项目；
-					// 否则（`--dry-run`/`--scheduled` 未指定 --cwd）按所有已授权项目预检。
-					cwd: manual || (dry && args.cwdExplicit) ? args.cwd : undefined,
-					mode: 'dry-run',
-				})
-			: await runOnce({
-					root: args.root,
-					mode,
-					cwd: manual ? args.cwd : undefined,
-					...gateArgs,
-				});
+		const startedAt = Date.now();
+		// 非只读入口（manual/scheduled）：先把旧定时配置一次性幂等迁移到 pi-schedule 控制态。
+		// dry-run 保持严格只读，不触发迁移。
+		if (mode !== 'dry-run') migrateLegacySchedule(args.root);
+		// 夜间独立入口链路（ADR-0187 D7）：总控门 → 0600 私有调度环境 → 整理 → 运行摘要。
+		let skippedReason: string | null = null;
+		if (mode === 'scheduled') {
+			const gate = sleepGateStatus();
+			if (!gate.allowed) skippedReason = gate.reason;
+			else {
+				const envResult = loadSleepTaskEnv();
+				if (!envResult.ok) skippedReason = envResult.reason;
+				// 声明了凭证环境变量、但 0600 私有 env 文件不存在（从未同步凭证）：在入口就
+				// 以 no-env-file 跳过，不让流程进入整理后落到 credential-missing（ADR-0187 D7）。
+				else if (
+					envResult.reason === 'no-env-file' &&
+					loadUserConfig(args.root).llm.apiKeyEnv
+				)
+					skippedReason = 'no-env-file';
+			}
+		}
+		const outcome = skippedReason
+			? recordSkip(args.root, mode, skippedReason)
+			: dry
+				? await previewRun({
+						root: args.root,
+						// 预检与整理同范围：显式 `--cwd` 或手动模式才限定到当前/指定项目；
+						// 否则（`--dry-run`/`--scheduled` 未指定 --cwd）按所有已授权项目预检。
+						cwd: manual || (dry && args.cwdExplicit) ? args.cwd : undefined,
+						mode: 'dry-run',
+					})
+				: await runOnce({
+						root: args.root,
+						mode,
+						cwd: manual ? args.cwd : undefined,
+						...gateArgs,
+					});
+		if (mode !== 'dry-run') {
+			const result = outcome as Awaited<ReturnType<typeof runOnce>>;
+			const recorded = recordTaskRun(SLEEP_TASK_ID, {
+				trigger: mode === 'manual' ? 'manual' : 'scheduled',
+				status: result.status,
+				reason: result.reason,
+				reasonText: describeRunReason(result.reason),
+				durationMs: Date.now() - startedAt,
+				summary: `${result.projects}项目 · ${result.records}材料 → ${result.candidates}候选`,
+			});
+			// 手动运行在任务尚未登记时不算异常；scheduled 入口必须留痕。
+			if (!recorded.ok && !(mode === 'manual' && recorded.reason === 'task-not-registered'))
+				write(`运行摘要未写入登记表：${recorded.reason}`);
+		}
+
 		if (args.json) {
 			if (mode === 'dry-run')
 				write(JSON.stringify({ reason: 'dry-run', ...outcome }, null, 2));

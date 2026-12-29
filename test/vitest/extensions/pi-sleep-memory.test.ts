@@ -68,6 +68,8 @@ import {
 	unregisterSchedule,
 	windowTriggers,
 } from '../../../extensions/context/pi-sleep-memory/src/schedule.ts';
+import * as sched from '../../../extensions/meta/pi-schedule/api.js';
+import { resolveProjectAnchor } from '../../../extensions/context/pi-sleep-memory/src/project.ts';
 import {
 	SleepPanel,
 	openSleepPanel,
@@ -436,15 +438,17 @@ describe('pi-sleep-memory consolidation runs', () => {
 		appendCapture(root, { cwd: project, text: '第二份材料不应同夜自动再跑' });
 		const second = await runOnce({ root, mode: 'scheduled', config, now: nowNight, callModel });
 		expect(second.reason).toBe('already-ran-window');
-		const paused = { ...config, schedule: { ...config.schedule, enabled: false } };
+		// 暂停由 pi-schedule 单任务总控开关表达（旧 config.schedule.enabled 不再决定）
+		sched.setTaskGate('pi-sleep-memory', false);
 		const pausedOutcome = await runOnce({
 			root,
 			mode: 'scheduled',
-			config: paused,
+			config,
 			now: new Date(2026, 11, 21, 3, 10, 0),
 			callModel,
 		});
-		expect(pausedOutcome.reason).toBe('schedule-paused');
+		expect(pausedOutcome.reason).toBe('schedule-gate-disabled');
+		sched.setTaskGate('pi-sleep-memory', true);
 	});
 
 	it('night QC is optional, gate-checked and records an unverified hint when unavailable', async () => {
@@ -714,9 +718,16 @@ describe('pi-sleep-memory macOS scheduling', () => {
 		const registered = registerSchedule(config, deps);
 		expect(registered.ok).toBe(true);
 		expect(calls.some((c) => c.includes('bootstrap'))).toBe(true);
-		expect(existsSync(join(home, 'Library', 'LaunchAgents', 'com.test.sleep.plist'))).toBe(
-			true,
-		);
+		expect(
+			existsSync(
+				join(
+					home,
+					'Library',
+					'LaunchAgents',
+					'com.zenone.pi-schedule.pi-sleep-memory.plist',
+				),
+			),
+		).toBe(true);
 		const unregistered = unregisterSchedule(config, deps);
 		expect(unregistered.ok).toBe(true);
 		expect(existsSync(join(home, 'Library', 'LaunchAgents', 'com.test.sleep.plist'))).toBe(
@@ -810,6 +821,40 @@ describe('pi-sleep-memory TUI', () => {
 		panel.handleInput('\r');
 		expect(listMemories(root)).toHaveLength(0);
 		expect(added[0]!.id).toBeTruthy();
+	});
+
+	it('审核动作后立即回调 onChanged 刷新宿主状态栏', () => {
+		const root = tempRoot();
+		const project = tempRoot();
+		saveUserConfig(root, grantProject(previewConfig(), project, true));
+		addCandidates(root, [{ text: '审核后状态栏应立即联动', kind: 'procedure' as const }], {
+			project,
+			batchId: 'b1',
+		});
+		let changes = 0;
+		const panel = new SleepPanel({
+			ctx: { ui: { input: async () => undefined } } as never,
+			root,
+			cwd: project,
+			tui,
+			theme,
+			done: () => {},
+			onChanged: () => {
+				changes += 1;
+			},
+			queryDecision: () => ({ allowed: true, token: 'x' }),
+			now: () => new Date(2026, 11, 20, 3, 30),
+		});
+		panel.tab = 1;
+		panel.view = 'review';
+		panel.handleInput('\r'); // open detail
+		panel.handleInput('\x1b[B'); // approve action
+		panel.handleInput('\r'); // open confirm
+		panel.handleInput('\x1b[B'); // confirm button
+		const before = changes;
+		panel.handleInput('\r'); // confirm approve
+		expect(listMemories(root)).toHaveLength(1);
+		expect(changes).toBeGreaterThan(before);
 	});
 
 	it('settings keep drafts, toggle project grant, and save explicitly', async () => {
@@ -1213,9 +1258,9 @@ describe('pi-sleep-memory review fixes', () => {
 		panel.settingsIndex = 0;
 		panel.handleInput('\r');
 		await Promise.resolve();
-		expect(panel.draft.projects[project]).toBeUndefined();
+		expect(panel.draft.projects[resolveProjectAnchor(project)]).toBeUndefined();
 		panel.handleInput(' ');
-		expect(panel.draft.projects[project]?.capture).toBe(true);
+		expect(panel.draft.projects[resolveProjectAnchor(project)]?.capture).toBe(true);
 	});
 
 	it('corrupt store/config files fail loudly instead of silently resetting', () => {
@@ -1327,11 +1372,18 @@ describe('pi-sleep-memory review fixes', () => {
 		const res = unregisterSchedule(config, deps);
 		expect(res).toEqual({ ok: false, reason: 'bootout-failed' });
 		// 回读说任务仍在加载：plist 不能被删，否则状态会误报「未注册」而任务还在跑。
-		expect(existsSync(join(home, 'Library', 'LaunchAgents', 'com.test.sleep.fail.plist'))).toBe(
-			true,
-		);
+		expect(
+			existsSync(
+				join(
+					home,
+					'Library',
+					'LaunchAgents',
+					'com.zenone.pi-schedule.pi-sleep-memory.plist',
+				),
+			),
+		).toBe(true);
 		const status = getScheduleStatus(config, deps);
-		expect(status.state).toBe('registered-paused');
+		expect(status.state).toBe('registered-enabled');
 		expect(status.loaded).toBe(true);
 	});
 
@@ -1403,7 +1455,7 @@ describe('pi-sleep-memory review fixes (round 2)', () => {
 			.render(80)
 			.map(stripAnsi)
 			.find((line) => line.includes('>'))!;
-		expect(highlighted).toContain('夜间窗口开始');
+		expect(highlighted).toContain('整理模型');
 		for (let i = panel.settingsIndex; i < panel.settingsFieldCount() - 1; i += 1)
 			panel.handleInput('\x1b[B');
 		expect(panel.settingsIndex).toBe(panel.settingsFieldCount() - 1);
@@ -1413,7 +1465,7 @@ describe('pi-sleep-memory review fixes (round 2)', () => {
 		expect(loadUserConfig(root).capture.retentionDays).toBe(3);
 	});
 
-	it('保存设置时拒绝起止相同的夜间窗口，不落盘空转配置', async () => {
+	it('设置页不再暴露夜间窗口字段（已收口到 /schedule 引导）', async () => {
 		const root = tempRoot();
 		const project = tempRoot();
 		saveUserConfig(root, previewConfig());
@@ -1429,14 +1481,11 @@ describe('pi-sleep-memory review fixes (round 2)', () => {
 		panel.tab = 3;
 		panel.view = 'settings';
 		panel.settingsPage = 1;
-		panel.settingsIndex = panel.settingsFieldCount() - 1;
-		panel.draft.schedule.start = '03:00';
-		panel.draft.schedule.end = '03:00';
-		panel.handleInput('\r');
-		await new Promise((done) => setTimeout(done, 5));
-		const saved = loadUserConfig(root).schedule;
-		expect(saved.start).not.toBe(saved.end);
-		expect(panel.note).toContain('不能相同');
+		const rendered = panel.render(120).map(stripAnsi).join('\n');
+		expect(rendered).not.toContain('夜间窗口开始');
+		expect(rendered).not.toContain('夜间窗口结束');
+		expect(rendered).toContain('夜间调度（规则/开关）');
+		expect(rendered).toContain('/schedule');
 	});
 
 	it('confirming an action that does not set a view returns to the calling view', () => {
@@ -1996,7 +2045,7 @@ describe('pi-sleep-memory Pi model picker', () => {
 			panel.tab = 3;
 			panel.view = 'settings';
 			panel.settingsPage = 1;
-			panel.settingsIndex = 3;
+			panel.settingsIndex = 1;
 			panel.handleInput('\r');
 			await new Promise((resolve) => setTimeout(resolve, 0));
 			expect(panel.view).toBe('model-setup');
@@ -2039,7 +2088,7 @@ describe('pi-sleep-memory Pi model picker', () => {
 			styledPanel.tab = 3;
 			styledPanel.view = 'settings';
 			styledPanel.settingsPage = 1;
-			styledPanel.settingsIndex = 3;
+			styledPanel.settingsIndex = 1;
 			styledPanel.handleInput('\r');
 			await new Promise((resolve) => setTimeout(resolve, 0));
 			styledPanel.render(80);
@@ -2161,7 +2210,7 @@ describe('pi-sleep-memory Pi model picker', () => {
 			panel.tab = 3;
 			panel.view = 'settings';
 			panel.settingsPage = 1;
-			panel.settingsIndex = 3;
+			panel.settingsIndex = 1;
 			panel.handleInput('\r');
 			await new Promise((resolve) => setTimeout(resolve, 0));
 			expect(panel.view).toBe('model-setup');
@@ -2705,7 +2754,7 @@ describe('pi-sleep-memory run diagnostics & display', () => {
 		});
 		panel.view = 'settings';
 		panel.settingsPage = 1;
-		panel.settingsIndex = 8;
+		panel.settingsIndex = 6;
 		expect(panel.render(80).map(stripAnsi).join('\n')).toContain('输出 token 上限    600');
 		panel.handleInput('\r');
 		panel.inputMode!.input.setValue('');

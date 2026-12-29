@@ -33,6 +33,8 @@ export interface SleepConfig {
 		start: string;
 		end: string;
 		label: string;
+		/** 旧版本地定时配置已迁移到 pi-schedule 控制态（幂等标记，ADR-0187 D3）。 */
+		migrated?: boolean;
 	};
 	classifier: {
 		conflictAdvice: boolean;

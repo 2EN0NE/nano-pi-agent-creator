@@ -53,6 +53,7 @@ import {
 } from '../../../extensions/context/pi-sleep-memory/src/limits.ts';
 import { applyPiModelChoice } from '../../../extensions/context/pi-sleep-memory/src/model-picker.ts';
 import { mineClues } from '../../../extensions/context/pi-sleep-memory/src/mine.ts';
+import { resolveProjectAnchor } from '../../../extensions/context/pi-sleep-memory/src/project.ts';
 import {
 	planPath,
 	recordReplayConclusion,
@@ -70,7 +71,9 @@ import {
 	unregisterSchedule,
 	CRON_BEGIN,
 	CRON_END,
+	SLEEP_TASK_ID,
 } from '../../../extensions/context/pi-sleep-memory/src/schedule.ts';
+import * as sched from '../../../extensions/meta/pi-schedule/api.js';
 import { SleepPanel, PANEL_ROWS } from '../../../extensions/context/pi-sleep-memory/src/tui.ts';
 import { runCli } from '../../../extensions/context/pi-sleep-memory/cli.ts';
 import sleepMemoryExtension from '../../../extensions/context/pi-sleep-memory/index.ts';
@@ -1119,7 +1122,7 @@ describe('08 重复偏好识别 mine', () => {
 		const clues = mineClues(root);
 		expect(clues).toHaveLength(1);
 		expect(clues[0]!.sessions.sort()).toEqual(['s1', 's2']);
-		expect(clues[0]!.project).toBe(resolve(project));
+		expect(clues[0]!.project).toBe(resolveProjectAnchor(project));
 		expect(listCandidates(root)).toHaveLength(0);
 	});
 
@@ -1201,7 +1204,7 @@ describe('10 Linux 调度（cron）', () => {
 				if (args[0] === '-l') {
 					return crontab
 						? { ok: true, stdout: crontab, stderr: '' }
-						: { ok: false, stdout: '', stderr: 'no crontab for tester' };
+						: { ok: false, status: 1, stdout: '', stderr: 'no crontab for tester' };
 				}
 				if (args[0] === '-') {
 					crontab = stdin ?? '';
@@ -1229,15 +1232,15 @@ describe('10 Linux 调度（cron）', () => {
 		expect(tab).toContain(foreign.trim());
 		expect(tab).toContain(CRON_BEGIN);
 		expect(tab).toContain(CRON_END);
-		expect(tab).toContain('run --scheduled');
+		expect(tab).toContain("'--scheduled'");
 		const status = getScheduleStatus(config, deps);
 		expect(status.state).toBe('registered-enabled');
 		expect(status.loaded).toBe(true);
-		const paused = getScheduleStatus(
-			{ ...config, schedule: { ...config.schedule, enabled: false } },
-			deps,
-		);
-		expect(paused.state).toBe('registered-paused');
+		// 暂停状态由 pi-schedule 的单任务总控开关表达（旧 config.schedule.enabled 不再决定状态）
+		const schedRoot = sched.defaultRoot({ home: deps.home, env: deps.env });
+		sched.setTaskGate(SLEEP_TASK_ID, false, schedRoot);
+		expect(getScheduleStatus(config, deps).state).toBe('registered-paused');
+		sched.setTaskGate(SLEEP_TASK_ID, true, schedRoot);
 		// 重复注册幂等（不会叠两块）
 		registerSchedule(config, deps);
 		expect(getCrontab().split(CRON_BEGIN).length - 1).toBe(1);
@@ -1286,8 +1289,7 @@ describe('10 Linux 调度（cron）', () => {
 		const config = previewConfig();
 		config.schedule.enabled = true;
 		// ① BEGIN 缺 END：裁剪会把其后他人的条目一并丢掉，必须直接拒绝
-		const malformed =
-			'# BEGIN pi-sleep-memory-nightly\n0 3 * * * /usr/local/bin/my-backup.sh\n5 4 * * * /usr/local/bin/other-job.sh\n';
+		const malformed = `${CRON_BEGIN}\n0 3 * * * /usr/local/bin/my-backup.sh\n5 4 * * * /usr/local/bin/other-job.sh\n`;
 		const { deps, getCrontab } = linuxScheduler(malformed);
 		expect(registerSchedule(config, deps)).toEqual({
 			ok: false,
@@ -1301,8 +1303,7 @@ describe('10 Linux 调度（cron）', () => {
 		expect(status.state).toBe('unknown');
 		expect(status.detail).toBe('cron-block-malformed');
 		// ③ END 排在 BEGIN 之前（孤立的 END）：同样算坏块，否则 stripCronBlock 会丢掉其后的用户条目
-		const reversed =
-			'# END pi-sleep-memory-nightly\n0 2 * * * /usr/local/bin/foo.sh\n# BEGIN pi-sleep-memory-nightly\n0 3 * * * /usr/local/bin/user-task.sh\n';
+		const reversed = `${CRON_END}\n0 2 * * * /usr/local/bin/foo.sh\n${CRON_BEGIN}\n0 3 * * * /usr/local/bin/user-task.sh\n`;
 		const reversedScheduler = linuxScheduler(reversed);
 		expect(registerSchedule(config, reversedScheduler.deps)).toEqual({
 			ok: false,
@@ -1330,13 +1331,13 @@ describe('10 Linux 调度（cron）', () => {
 				if (args[0] === '-l')
 					return written
 						? { ok: true, stdout: written, stderr: '' }
-						: { ok: false, stdout: '', stderr: 'no crontab for tester' };
+						: { ok: false, status: 1, stdout: '', stderr: 'no crontab for tester' };
 				written = stdin ?? '';
 				return { ok: true, stdout: '', stderr: '' };
 			},
 		};
 		expect(registerSchedule(config, percentDeps).ok).toBe(true);
-		const line = written.split('\n').find((item) => item.includes('run --scheduled')) ?? '';
+		const line = written.split('\n').find((item) => item.includes('--scheduled')) ?? '';
 		expect(line).toContain('h\\%me');
 		// 除转义的 % 之外不应有裸 %
 		expect(line.replace(/\\%/g, '')).not.toContain('%');
@@ -1489,7 +1490,9 @@ describe('11 CLI 参数校验', () => {
 		};
 		// 不带 --manual 的 dry-run 以前会静默丢掉 --cwd，把全部已授权项目都列进来
 		expect(preview.records).toBe(1);
-		expect(preview.projects.map((item) => item.project)).toEqual([resolve(projectA)]);
+		expect(preview.projects.map((item) => item.project)).toEqual([
+			resolveProjectAnchor(projectA),
+		]);
 	});
 });
 
@@ -1601,6 +1604,11 @@ describe('12 审查修正（暂缓/跳过留痕/所述时刻归属）', () => {
 		expect(describeRunReason('below-record-floor')).not.toBe('below-record-floor');
 		expect(describeRunReason('too-soon')).not.toBe('too-soon');
 		expect(describeRunReason('no-candidates')).not.toBe('no-candidates');
+		expect(describeRunReason('schedule-gate-disabled')).not.toBe('schedule-gate-disabled');
+		expect(describeRunReason('schedule-gate-unreadable')).not.toBe('schedule-gate-unreadable');
+		expect(describeRunReason('env-file-insecure')).not.toBe('env-file-insecure');
+		expect(describeRunReason('env-file-invalid')).not.toBe('env-file-invalid');
+		expect(describeRunReason('no-env-file')).not.toBe('no-env-file');
 		expect(describeRunReason('ok')).toBe('整理成功');
 		const root = tempRoot();
 		const project = '/tmp/sleep-cli-proj';
@@ -1850,7 +1858,7 @@ describe('自动上限：输入上限按模型上下文窗口、调用上限按�
 		expect(rendered).toContain('自动（34400 字符）');
 		// 改成显式 5 次 → 再留空 → 回到自动
 		panel.draft.llm.callsPerNight = 5;
-		panel.settingsIndex = 6;
+		panel.settingsIndex = 4;
 		panel.handleInput('\r');
 		await Promise.resolve();
 		expect(panel.inputMode).not.toBeNull();
@@ -1858,7 +1866,7 @@ describe('自动上限：输入上限按模型上下文窗口、调用上限按�
 		expect(panel.draft.llm.callsPerNight).toBe(0);
 		// 单次输入上限同理：显式 5000 → 留空 → 自动
 		panel.draft.llm.maxInputChars = 5000;
-		panel.settingsIndex = 7;
+		panel.settingsIndex = 5;
 		panel.handleInput('\r');
 		await Promise.resolve();
 		expect(panel.inputMode).not.toBeNull();
@@ -1879,7 +1887,9 @@ describe('13 审查修正（跨项目去重/跳过可见/远端预检/窗口规�
 		const second = addCandidates(root, [{ text }], { project: projectB, batchId: 'b2' });
 		expect(first).toHaveLength(1);
 		expect(second).toHaveLength(1);
-		expect(listCandidates(root).filter((c) => c.project === resolve(projectB))).toHaveLength(1);
+		expect(
+			listCandidates(root).filter((c) => c.project === resolveProjectAnchor(projectB)),
+		).toHaveLength(1);
 		// 同项目内仍去重
 		expect(addCandidates(root, [{ text }], { project: projectA, batchId: 'b3' })).toHaveLength(
 			0,
@@ -1967,7 +1977,7 @@ describe('13 审查修正（跨项目去重/跳过可见/远端预检/窗口规�
 		expect(text).toContain('预检未通过');
 	});
 
-	it('保存设置按规范化后的夜间窗口比较，3:00 与 03:00 判为相同被拒', async () => {
+	it('设置页不再暴露夜间窗口/开关字段，仅保留 /schedule 入口', async () => {
 		const root = tempRoot();
 		const project = tempRoot();
 		saveUserConfig(root, previewConfig());
@@ -1984,12 +1994,12 @@ describe('13 审查修正（跨项目去重/跳过可见/远端预检/窗口规�
 		panel.tab = 3;
 		panel.view = 'settings';
 		panel.settingsPage = 1;
-		panel.draft.schedule.start = '3:00';
-		panel.draft.schedule.end = '03:00';
-		panel.settingsIndex = panel.settingsFieldCount() - 1;
-		panel.handleInput('\r');
-		await new Promise((resolve) => setTimeout(resolve, 0));
-		expect(panel.note).toContain('不能相同');
+		const rendered = panel.render(120).map(stripAnsi).join('\n');
+		expect(rendered).not.toContain('夜间窗口开始');
+		expect(rendered).not.toContain('夜间窗口结束');
+		expect(rendered).toContain('夜间调度（规则/开关）');
+		expect(rendered).toContain('/schedule');
+		// 旧窗口字段保持原值（不再从设置页编辑）
 		expect(loadUserConfig(root).schedule.start).toBe('03:00');
 		expect(loadUserConfig(root).schedule.end).toBe('06:00');
 	});
@@ -2060,7 +2070,7 @@ describe('审查修复回归', () => {
 		panel.tab = 3;
 		panel.view = 'settings';
 		panel.settingsPage = 1;
-		panel.settingsIndex = 3;
+		panel.settingsIndex = 1;
 		panel.handleInput('\r');
 		await new Promise((resolve) => setTimeout(resolve, 0));
 		expect(panel.view).toBe('model-setup');
@@ -2073,7 +2083,7 @@ describe('审查修复回归', () => {
 		expect(panel.wizardLlm?.contextWindow).toBeUndefined();
 	});
 
-	it('非法时间/保留天数/环境变量名在输入时被拒并提示，不写入草稿', () => {
+	it('非法保留天数在输入时被拒并提示，不写入草稿', () => {
 		const root = tempRoot();
 		const project = tempRoot();
 		saveUserConfig(root, previewConfig());
@@ -2088,13 +2098,7 @@ describe('审查修复回归', () => {
 		});
 		panel.view = 'settings';
 		panel.settingsPage = 1;
-		panel.settingsIndex = 1;
-		panel.handleInput('\r');
-		panel.inputMode!.input.setValue('9:99');
-		panel.handleInput('\r');
-		expect(panel.draft.schedule.start).toBe('03:00');
-		expect(panel.note).toContain('时间格式');
-		panel.settingsIndex = 9;
+		panel.settingsIndex = 7;
 		panel.handleInput('\r');
 		panel.inputMode!.input.setValue('999');
 		panel.handleInput('\r');

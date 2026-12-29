@@ -1,16 +1,17 @@
 import { Input, Key, matchesKey, truncateToWidth, visibleWidth } from '@earendil-works/pi-tui';
+import { describeTriggerSpec, nextTriggerDate } from '@zenone/pi-schedule';
 import { withPluginHelp } from '@zenone/pi-tui-helpers';
 import type { ExtensionContext } from '@earendil-works/pi-coding-agent';
-import { resolve } from 'node:path';
 import { sleepCommands } from '../commands.ts';
 import { adviseConflict, type ClassifierCaller } from './classifier.ts';
 import {
 	captureDecision,
 	defaultConfigRoot,
+	grantProject,
 	loadUserConfig,
 	normalizeConfig,
 	projectGrant,
-	readProjectPolicy,
+	readEffectiveProjectPolicy,
 	saveUserConfig,
 } from './config.ts';
 import { previewRun, runOnce } from './consolidate.ts';
@@ -24,6 +25,7 @@ import {
 	statusLabel,
 } from './format.ts';
 import { CAPABILITY_CONFLICT } from './gate.ts';
+import { resolveProjectAnchor } from './project.ts';
 import {
 	AUTO_CALLS_MAX,
 	CONSOLIDATION_WINDOW,
@@ -40,9 +42,11 @@ import {
 } from './model-picker.ts';
 import { summarizeModelTarget, testModelConnection, type ModelTestResult } from './model-setup.ts';
 import {
+	describeTaskEnv,
 	getScheduleStatus,
-	registerSchedule,
-	unregisterSchedule,
+	sleepEffectiveSpec,
+	sleepEnvReadiness,
+	sleepGateStatus,
 	type ScheduleStatus,
 } from './schedule.ts';
 import {
@@ -94,6 +98,8 @@ export interface SleepPanelOptions {
 	tui: PanelTui;
 	theme: PanelTheme;
 	done: () => void;
+	/** 面板内数据变更（审核/整理/保存）后回调，供宿主立即刷新底部状态栏。 */
+	onChanged?: () => void;
 	queryDecision: (capabilityId: string) => DecisionToken;
 	classifierCall?: ClassifierCaller;
 	classifierAvailable?: () => Promise<boolean>;
@@ -148,12 +154,14 @@ export class SleepPanel {
 	private tui: PanelTui;
 	private theme: PanelTheme;
 	private done: () => void;
+	private ctx: ExtensionContext;
 	private queryDecision: (capabilityId: string) => DecisionToken;
 	private classifierCall?: ClassifierCaller;
 	private classifierAvailable?: () => Promise<boolean>;
 	private loadModelChoices?: () => PiModelChoice[] | Promise<PiModelChoice[]>;
 	private connectionTest: (llm: SleepConfig['llm']) => Promise<ModelTestResult>;
 	private now: () => Date;
+	private onChanged?: () => void;
 
 	tab = 0;
 	view: View = 'overview';
@@ -176,6 +184,8 @@ export class SleepPanel {
 	settingsPage: 0 | 1 = 0;
 	settingsIndex = 0;
 	scheduleStatus: ScheduleStatus | null = null;
+	private scheduleGate: ReturnType<typeof sleepGateStatus> | null = null;
+	private scheduleReadiness: ReturnType<typeof sleepEnvReadiness> | null = null;
 	activeCandidateId: string | null = null;
 	activeMemoryId: string | null = null;
 	similarMemories: FormalMemory[] = [];
@@ -200,6 +210,8 @@ export class SleepPanel {
 
 	private invalidateDoctor(): void {
 		this.doctorCache = null;
+		// 数据变了：通知宿主刷新底部状态栏（待审数等），不等下一次输入事件。
+		this.onChanged?.();
 	}
 
 	private startRunTicker(): void {
@@ -222,6 +234,7 @@ export class SleepPanel {
 		this.tui = options.tui;
 		this.theme = options.theme;
 		this.done = options.done;
+		this.ctx = options.ctx;
 		this.queryDecision = options.queryDecision;
 		this.classifierCall = options.classifierCall;
 		this.classifierAvailable = options.classifierAvailable;
@@ -236,21 +249,34 @@ export class SleepPanel {
 				: undefined);
 		this.connectionTest = options.connectionTest ?? ((llm) => testModelConnection(llm));
 		this.now = options.now ?? (() => new Date());
+		this.onChanged = options.onChanged;
 		this.config = loadUserConfig(this.root);
 		this.draft = structuredClone(this.config);
+		this.warmProjectAnchors();
 		this.refreshSchedule();
 		// 默认聚焦待审入口；无待审候选时聚焦运行详情（设计稿）。
 		this.selected = pendingCandidateCount(this.root, this.cwd) ? 0 : 2;
 	}
 
+	/** 提前解析锚点，避免 render/输入热路径在缓存未命中时同步 spawn git。 */
+	private warmProjectAnchors(): void {
+		if (!this.config) return;
+		resolveProjectAnchor(this.cwd);
+		for (const key of Object.keys(this.config.projects)) resolveProjectAnchor(key);
+	}
+
 	private refreshSchedule(): void {
 		if (!this.config) return;
 		this.scheduleStatus = getScheduleStatus(this.config);
+		// 总控门与凭证就绪度是同步文件 IO，只在打开/动作后刷新，render 只读缓存。
+		this.scheduleGate = sleepGateStatus();
+		this.scheduleReadiness = sleepEnvReadiness(this.config);
 	}
 
 	private reloadConfig(): void {
 		this.config = loadUserConfig(this.root);
 		this.draft = structuredClone(this.config);
+		this.warmProjectAnchors();
 	}
 
 	private reload(): void {
@@ -303,21 +329,20 @@ export class SleepPanel {
 	}> {
 		if (this.settingsPage === 0) {
 			const decision = captureDecision(this.draft, this.cwd);
-			const policy = readProjectPolicy(this.cwd);
+			const policy = readEffectiveProjectPolicy(this.cwd);
 			const grant = projectGrant(this.draft, this.cwd)?.capture === true;
 			return [
 				{
 					label: `[${grant ? 'x' : ' '}] 允许采集此项目`,
 					value: '来源：用户授权',
 					toggle: () => {
-						// 与 config.projectGrant / grantProject 保持同一 key（resolve(cwd)）。
-						const key = resolve(this.cwd);
-						if (grant) delete this.draft.projects[key];
-						else
-							this.draft.projects[key] = {
-								capture: true,
-								grantedAt: this.now().toISOString(),
-							};
+						// 与 config.projectGrant / grantProject 保持同一锚点键（项目锚点）。
+						this.draft = grantProject(
+							this.draft,
+							this.cwd,
+							!grant,
+							this.now().toISOString(),
+						);
 					},
 				},
 				{
@@ -334,37 +359,9 @@ export class SleepPanel {
 		const llm = this.draft.llm;
 		return [
 			{
-				label: `[${this.draft.schedule.enabled ? 'x' : ' '}] 夜间整理`,
-				value: '保存后生效',
-				toggle: () => {
-					this.draft.schedule.enabled = !this.draft.schedule.enabled;
-				},
-			},
-			{
-				label: '夜间窗口开始',
-				value: this.draft.schedule.start,
-				edit: () =>
-					this.editField('夜间窗口开始时间 (HH:MM)', this.draft.schedule.start, (v) => {
-						const clock = v.trim();
-						if (!/^([01]?\d|2[0-3]):[0-5]\d$/.test(clock)) {
-							this.setNote('时间格式应为 HH:MM（00:00–23:59）');
-							return;
-						}
-						this.draft.schedule.start = clock;
-					}),
-			},
-			{
-				label: '夜间窗口结束',
-				value: this.draft.schedule.end,
-				edit: () =>
-					this.editField('夜间窗口结束时间 (HH:MM)', this.draft.schedule.end, (v) => {
-						const clock = v.trim();
-						if (!/^([01]?\d|2[0-3]):[0-5]\d$/.test(clock)) {
-							this.setNote('时间格式应为 HH:MM（00:00–23:59）');
-							return;
-						}
-						this.draft.schedule.end = clock;
-					}),
+				label: '夜间调度（规则/开关）',
+				value: '由 /schedule 管理（回填 /schedule）',
+				edit: () => this.openScheduleGuide(),
 			},
 			{
 				label: '整理模型',
@@ -1122,7 +1119,7 @@ export class SleepPanel {
 				if (this.modelSetupStep === 'manual') return this.manualFields().length;
 				return this.reviewActions().length;
 			case 'schedule':
-				return 4;
+				return 6;
 			case 'run':
 				return 1;
 			default:
@@ -1586,13 +1583,7 @@ export class SleepPanel {
 			this.setNote('没有需要保存的更改');
 			return;
 		}
-		// 先按保存路径同样的规范化（3:00 → 03:00）再比较；否则原始字符串不相等但落盘后
-		// 起止相同，会存下一个永远不会开的空转窗口。
 		const normalized = normalizeConfig(this.draft);
-		if (normalized.schedule.start === normalized.schedule.end) {
-			this.setNote('夜间窗口的开始与结束时间不能相同，请改成不同的时间');
-			return;
-		}
 		const plan = planPurge(this.root, normalized, this.now());
 		const next = structuredClone(normalized);
 		const check = validateEndpoint(next.llm);
@@ -1656,71 +1647,35 @@ export class SleepPanel {
 			callsPerNight: next.llm.callsPerNight,
 			contextWindow: next.llm.contextWindow ?? null,
 			allowRemote: next.llm.allowRemote,
-			scheduleEnabled: next.schedule.enabled,
+			scheduleEnabled: this.scheduleGate?.allowed === true,
 			captureRetentionDays: next.capture.retentionDays,
 			candidateRetentionDays: next.candidates.retentionDays,
 		});
 		this.reload();
 	}
 
+	private openScheduleGuide(): void {
+		try {
+			this.ctx.ui?.setEditorText?.('/schedule');
+		} catch {
+			/* 回填失败不打断面板 */
+		}
+		this.done();
+	}
+
 	private async activateSchedule(): Promise<void> {
 		const status = this.scheduleStatus;
-		if (!status) return;
 		if (this.selected === 0) {
-			if (status.state === 'unsupported' || status.state === 'remote') {
-				this.setNote(
-					status.state === 'unsupported'
-						? '当前平台不支持系统调度'
-						: '远程会话不开放系统注册',
-				);
-				return;
-			}
-			if (status.plistExists || status.loaded) {
-				this.openConfirm({
-					title: '确认移除系统任务',
-					lines: ['移除后不再自动唤醒；不会删除记忆，也不会修改夜间开关。'],
-					confirmLabel: '确认移除',
-					onConfirm: () => {
-						const res = unregisterSchedule(this.config);
-						this.refreshSchedule();
-						this.setNote(res.ok ? '已移除系统任务' : `移除失败：${res.reason}`);
-					},
-				});
-			} else {
-				this.openConfirm({
-					title: '确认注册系统任务',
-					lines: [
-						// 按平台给出真实的改动对象：Linux 写 crontab 标记块，macOS 注册 LaunchAgent（ADR-0185 D7）。
-						status.path === 'crontab'
-							? '在当前用户的 crontab 写入本插件的标记块（只改自己的块），无需 sudo。'
-							: '为当前 macOS 用户注册 LaunchAgent，无需 sudo。',
-						'注册后夜间开关状态保持不变；Pi 退出后仍可触发。',
-						'注册本身不发送材料。',
-					],
-					confirmLabel: '确认注册',
-					onConfirm: () => {
-						const res = registerSchedule(this.config);
-						this.refreshSchedule();
-						this.setNote(
-							res.ok ? '已提交注册请求，请查看状态确认' : `注册失败：${res.reason}`,
-						);
-					},
-				});
-			}
-			return;
-		}
-		if (this.selected === 1) {
+			this.refreshSchedule();
 			this.setNote(
-				status.state === 'unregistered'
-					? '未注册'
-					: status.state === 'unknown'
-						? `状态未知：${status.detail}`
-						: `调度状态：${status.state} · ${status.detail}`,
+				status
+					? `已刷新调度状态：${this.scheduleLabel(status.state)}（规则与开关由 /schedule 管理）`
+					: '已刷新调度状态',
 			);
 			return;
 		}
-		if (this.selected === 2) {
-			this.setNote('夜间开关在设置中修改，保存后只影响后续运行');
+		if (this.selected === 1) {
+			this.openScheduleGuide();
 			return;
 		}
 		this.view = 'overview';
@@ -1833,8 +1788,19 @@ export class SleepPanel {
 			lines.push(
 				`  采集统计：接受 ${stats?.accepted ?? 0} · 敏感跳过 ${stats?.skippedSensitive ?? 0} · 过长跳过 ${stats?.skippedTooLong ?? 0} · 未授权跳过 ${stats?.skippedUnauthorized ?? 0}`,
 			);
+			const effectiveSpec = sleepEffectiveSpec(this.config);
+			const gate = this.scheduleGate;
+			const runState = !gate
+				? '未知'
+				: gate.allowed
+					? '已启用'
+					: gate.reason === 'schedule-skipped-once'
+						? `单次跳过（至 ${gate.until ? formatLocalTime(gate.until, { seconds: false }) : '未知'} 恢复）`
+						: gate.reason === 'schedule-gate-unreadable'
+							? '总控不可读取（按禁止处理）'
+							: '已停用';
 			lines.push(
-				`  调度：${state ? this.scheduleLabel(state.state) : '未知'} · 夜间开关：${this.config.schedule.enabled ? '开' : '关'} · 窗口 ${this.config.schedule.start}–${this.config.schedule.end}`,
+				`  调度：${state ? this.scheduleLabel(state.state) : '未知'} · 运行状态：${runState} · 规则 ${describeTriggerSpec(effectiveSpec)}（/schedule 管理）`,
 			);
 			lines.push(
 				`  上次运行：${last ? `${formatLocalTime(last.at, { seconds: false })} ${statusLabel(last.status)} · ${describeRunReason(last.reason)} · 候选 ${last.candidates}` : '尚无记录'}`,
@@ -2011,17 +1977,40 @@ export class SleepPanel {
 			if (this.note) lines.push(`  ${fg('accent', this.note)}`);
 		} else if (this.view === 'schedule') {
 			const status = this.scheduleStatus;
-			lines.push(`  系统任务：${status ? this.scheduleLabel(status.state) : '未知'}`);
+			const gate = this.scheduleGate;
+			const spec = sleepEffectiveSpec(this.config);
+			const now = this.now();
+			const gateText = !gate
+				? '未知'
+				: gate.allowed
+					? '已启用'
+					: gate.reason === 'schedule-gate-unreadable'
+						? '总控不可读取（按禁止处理）'
+						: gate.reason === 'schedule-skipped-once'
+							? `单次跳过（至 ${gate.until ? formatLocalTime(gate.until, { seconds: false }) : '未知'} 自动恢复）`
+							: gate.reason === 'schedule-gate-disabled'
+								? '已停用（总控或任务开关关闭）'
+								: `已停用（${gate.reason}）`;
+			const next = nextTriggerDate(spec, now);
+			const nextText = next ? formatLocalTime(next.toISOString(), { seconds: false }) : '无';
+			const envNames = this.config.llm.apiKeyEnv ? [this.config.llm.apiKeyEnv] : [];
+			const envText = describeTaskEnv(envNames, this.scheduleReadiness ?? undefined);
+			lines.push(`  执行规则：${describeTriggerSpec(spec)}（由 /schedule 管理）`);
+			lines.push(`  运行状态：${gateText} · 下次 ${nextText}（本机）`);
 			lines.push(
-				`  夜间整理：${this.config.schedule.enabled ? '已启用' : '已暂停'} · 窗口 ${this.config.schedule.start}–${this.config.schedule.end}`,
+				`  系统任务：${status ? this.scheduleLabel(status.state) : '未知'} · 私有凭证：${envText}`,
 			);
 			lines.push(`  详情：${status?.detail ?? 'unknown'}`);
+			if (status?.legacyPresent)
+				lines.push(
+					'  旧版调度项：发现旧 label/旧 cron 标记，请在 /schedule 重新注册或注销以清理',
+				);
 			lines.push('  ──────────────────────────────────────────');
-			const action =
-				status && (status.plistExists || status.loaded)
-					? '移除当前用户的夜间任务'
-					: '注册当前用户的夜间任务';
-			const items = [action, '查看调度状态', '夜间开关说明', '返回概览'];
+			const items = [
+				'刷新调度状态',
+				'前往 /schedule 管理规则与系统任务（回填 /schedule）',
+				'返回概览',
+			];
 			items.forEach((item, index) => {
 				const marker = index === this.selected ? '>' : ' ';
 				lines.push(

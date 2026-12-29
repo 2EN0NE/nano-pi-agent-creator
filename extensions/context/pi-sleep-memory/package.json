@@ -1,6 +1,6 @@
 {
 	"name": "@zenone/pi-sleep-memory",
-	"version": "0.1.0",
+	"version": "0.3.0",
 	"description": "Personal nightly memory review: capture authorized input, consolidate into candidates, review and approve formal memories in a Chinese TUI",
 	"type": "module",
 	"license": "MIT",

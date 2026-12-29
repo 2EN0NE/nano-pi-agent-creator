@@ -9,6 +9,7 @@ import {
 } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
+import { resolveProjectAnchor } from './project.ts';
 import type { ProjectGrant, SleepConfig } from './types.ts';
 
 export const PLUGIN_NAME = 'pi-sleep-memory';
@@ -35,6 +36,7 @@ export function defaultConfig(): SleepConfig {
 			start: '03:00',
 			end: '06:00',
 			label: 'com.zenone.pi-sleep-memory.nightly',
+			migrated: false,
 		},
 		classifier: {
 			conflictAdvice: false,
@@ -143,6 +145,7 @@ export function normalizeConfig(raw: unknown): SleepConfig {
 				typeof schedule.label === 'string' && /^[A-Za-z0-9._-]+$/.test(schedule.label)
 					? schedule.label
 					: base.schedule.label,
+			migrated: schedule.migrated === true,
 		},
 		classifier: {
 			conflictAdvice: classifier.conflictAdvice === true,
@@ -254,15 +257,31 @@ export function readProjectPolicy(cwd: string): ProjectPolicy {
 }
 
 export function projectGrant(config: SleepConfig, cwd: string): ProjectGrant | undefined {
-	const key = resolve(cwd);
-	return config.projects[key];
+	const anchor = resolveProjectAnchor(cwd);
+	const direct = config.projects[anchor];
+	if (direct) return direct;
+	// 兼容尚未迁移的旧路径键：按项目锚点归一后仍命中同一项目。
+	for (const [key, grant] of Object.entries(config.projects)) {
+		if (resolveProjectAnchor(key) === anchor) return grant;
+	}
+	return undefined;
+}
+
+export function readEffectiveProjectPolicy(cwd: string): ProjectPolicy {
+	// 项目级 denyCapture 同时检查当前目录与项目锚点，任一收紧即取该结果（ADR-0182 D2 修订）。
+	const anchor = resolveProjectAnchor(cwd);
+	for (const dir of new Set([resolve(cwd), anchor])) {
+		const policy = readProjectPolicy(dir);
+		if (policy.denyCapture) return policy;
+	}
+	return { denyCapture: false, reason: 'unset' };
 }
 
 export function captureDecision(
 	config: SleepConfig,
 	cwd: string,
 ): { allowed: boolean; reason: string } {
-	const policy = readProjectPolicy(cwd);
+	const policy = readEffectiveProjectPolicy(cwd);
 	if (policy.denyCapture) return { allowed: false, reason: policy.reason };
 	const grant = projectGrant(config, cwd);
 	if (!grant?.capture) return { allowed: false, reason: 'no-user-grant' };
@@ -275,10 +294,12 @@ export function grantProject(
 	capture: boolean,
 	now = new Date().toISOString(),
 ): SleepConfig {
-	const key = resolve(cwd);
+	const anchor = resolveProjectAnchor(cwd);
 	const next = structuredClone(config);
-	if (capture) next.projects[key] = { capture: true, grantedAt: now };
-	else delete next.projects[key];
+	for (const key of Object.keys(next.projects)) {
+		if (key === anchor || resolveProjectAnchor(key) === anchor) delete next.projects[key];
+	}
+	if (capture) next.projects[anchor] = { capture: true, grantedAt: now };
 	return next;
 }
 
